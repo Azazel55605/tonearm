@@ -7,6 +7,11 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: "dist" },
   // In development, forward API calls to a locally running tonearm-server.
-  server: { proxy: { "/api": server, "/healthz": server } },
+  server: {
+    proxy: {
+      "/api": { target: server, ws: true },
+      "/healthz": server,
+    },
+  },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
 });

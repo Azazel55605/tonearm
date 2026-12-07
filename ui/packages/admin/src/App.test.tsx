@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { App } from "./App";
+
+type Route = (init: RequestInit | undefined) => [number, unknown];
+
+/** Fakes the server: maps "METHOD /path" to a status and JSON body. */
+function fakeServer(routes: Record<string, Route>) {
+  const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    const key = `${init?.method ?? "GET"} ${url.pathname}`;
+    const route = routes[key];
+    const [status, body] = route
+      ? route(init)
+      : [404, { error: { code: "not_found", message: `No route ${key}` } }];
+    return new Response(body === null ? null : JSON.stringify(body), { status });
+  });
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+
+const admin = {
+  id: 1,
+  username: "admin",
+  role: "admin",
+  createdAt: 0,
+  scopes: ["read", "stream", "scan", "admin"],
+};
+const unauthorized: Route = () => [
+  401,
+  { error: { code: "unauthorized", message: "Sign in to continue." } },
+];
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("App", () => {
+  it("asks for the admin account on first run", async () => {
+    fakeServer({ "GET /api/v1/setup": () => [200, { needed: true }] });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Create the admin account" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "one password" } });
+    fireEvent.change(screen.getByLabelText("Repeat password"), { target: { value: "another" } });
+    expect(screen.getByText("The passwords don't match.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create account" }).disabled).toBe(
+      true,
+    );
+  });
+
+  it("signs in and shows the overview", async () => {
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": unauthorized,
+      "POST /api/v1/auth/login": (init) => {
+        const { password } = JSON.parse(String(init?.body)) as { password: string };
+        return password === "correct horse"
+          ? [200, { token: "tas_x", user: admin }]
+          : [
+              401,
+              { error: { code: "invalid_credentials", message: "Wrong username or password." } },
+            ];
+      },
+      "GET /api/v1/library/stats": () => [
+        200,
+        {
+          artists: 3,
+          albums: 4,
+          tracks: 40,
+          durationMs: 9_000_000,
+          sizeBytes: 2_000_000_000,
+          filesWithErrors: 0,
+        },
+      ],
+      "GET /api/v1/scans": () => [200, []],
+    });
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "nope nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Wrong username or password.");
+
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    expect(await screen.findByText("4 albums · 40 tracks")).toBeTruthy();
+    expect(screen.getByText("Signed in as admin")).toBeTruthy();
+  });
+
+  it("tells listeners the admin is for admins", async () => {
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [
+        200,
+        { ...admin, username: "sam", role: "user", scopes: ["read", "stream"] },
+      ],
+    });
+    render(<App />);
+    expect(await screen.findByText("This page is for admins")).toBeTruthy();
+  });
+});

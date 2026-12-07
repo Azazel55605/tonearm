@@ -1,0 +1,246 @@
+/** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
+ * session cookie set at login, so no token handling is needed here. */
+
+export type Role = "admin" | "user";
+export type Scope = "read" | "stream" | "scan" | "admin";
+
+export interface User {
+  id: number;
+  username: string;
+  role: Role;
+  createdAt: number;
+}
+
+export interface Me extends User {
+  scopes: Scope[];
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface Artwork {
+  id: number;
+  width: number;
+  height: number;
+  dominant: string | null;
+  vibrant: string | null;
+  url: string;
+}
+
+export interface Album {
+  id: number;
+  title: string;
+  artist: { id: number; name: string };
+  year: number | null;
+  trackCount: number;
+  durationMs: number;
+  format: {
+    codec: string;
+    sampleRate: number | null;
+    bitDepth: number | null;
+    lossless: boolean;
+  } | null;
+  artwork: Artwork | null;
+  addedAt: number;
+}
+
+export interface LibraryStats {
+  artists: number;
+  albums: number;
+  tracks: number;
+  durationMs: number;
+  sizeBytes: number;
+  filesWithErrors: number;
+}
+
+export interface LibraryRoot {
+  id: number;
+  path: string;
+  available: boolean;
+  trackCount: number;
+  createdAt: number;
+}
+
+export type ScanStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface ScanJob {
+  id: number;
+  status: ScanStatus;
+  fullRescan: boolean;
+  startedAt: number;
+  finishedAt: number | null;
+  filesFound: number;
+  filesDone: number;
+  added: number;
+  updated: number;
+  removed: number;
+  errors: number;
+  message: string | null;
+}
+
+export interface ScanProgress {
+  jobId: number;
+  status: ScanStatus;
+  phase: "walking" | "reading" | "cleaning" | "done";
+  filesFound: number;
+  filesToRead: number;
+  filesDone: number;
+  added: number;
+  updated: number;
+  removed: number;
+  errors: number;
+  message: string | null;
+}
+
+export interface ApiToken {
+  id: number;
+  name: string;
+  scopes: Scope[];
+  createdAt: number;
+  lastUsedAt: number | null;
+  expiresAt: number | null;
+}
+
+export interface CreatedApiToken extends ApiToken {
+  secret: string;
+}
+
+/** An error the server explained. `message` is written for people. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+type Fetch = typeof fetch;
+
+export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetchImpl(`/api/v1${path}`, {
+        method,
+        credentials: "same-origin",
+        headers: body === undefined ? {} : { "content-type": "application/json" },
+        body: body === undefined ? null : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError(0, "network", "Can't reach the server. Check that it is running.");
+    }
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    let json: unknown = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      // Not JSON; handled below.
+    }
+    if (!res.ok) {
+      const err = (json as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(
+        res.status,
+        err?.code ?? "unknown",
+        err?.message ?? `The server answered with status ${res.status}.`,
+      );
+    }
+    return json as T;
+  }
+
+  return {
+    setupStatus: () => request<{ needed: boolean }>("GET", "/setup"),
+    setup: (username: string, password: string) =>
+      request<{ token: string; user: Me }>("POST", "/setup", { username, password }),
+    login: (username: string, password: string) =>
+      request<{ token: string; user: Me }>("POST", "/auth/login", { username, password }),
+    logout: () => request<undefined>("POST", "/auth/logout"),
+    me: () => request<Me>("GET", "/auth/me"),
+    changePassword: (currentPassword: string, newPassword: string) =>
+      request<undefined>("PUT", "/auth/password", { currentPassword, newPassword }),
+    tokens: () => request<ApiToken[]>("GET", "/auth/tokens"),
+    createToken: (name: string, scopes: Scope[], expiresInDays?: number) =>
+      request<CreatedApiToken>("POST", "/auth/tokens", { name, scopes, expiresInDays }),
+    deleteToken: (id: number) => request<undefined>("DELETE", `/auth/tokens/${id}`),
+
+    users: () => request<User[]>("GET", "/users"),
+    createUser: (username: string, password: string, role: Role) =>
+      request<User>("POST", "/users", { username, password, role }),
+    updateUser: (id: number, change: { role?: Role; password?: string }) =>
+      request<User>("PATCH", `/users/${id}`, change),
+    deleteUser: (id: number) => request<undefined>("DELETE", `/users/${id}`),
+
+    stats: () => request<LibraryStats>("GET", "/library/stats"),
+    roots: () => request<LibraryRoot[]>("GET", "/library/roots"),
+    addRoot: (path: string) => request<LibraryRoot>("POST", "/library/roots", { path }),
+    deleteRoot: (id: number) => request<undefined>("DELETE", `/library/roots/${id}`),
+    albums: (sort: "title" | "artist" | "year" | "added", offset = 0, limit = 100) =>
+      request<Page<Album>>("GET", `/albums?sort=${sort}&offset=${offset}&limit=${limit}`),
+
+    scans: () => request<ScanJob[]>("GET", "/scans"),
+    startScan: (full = false) => request<ScanJob>("POST", "/scans", { full }),
+    cancelScan: () => request<undefined>("POST", "/scans/cancel"),
+  };
+}
+
+export type Api = ReturnType<typeof createApi>;
+export const api = createApi();
+
+/** Follows scan progress over a WebSocket, reconnecting while open. */
+export function watchScans(onProgress: (p: ScanProgress) => void): () => void {
+  let socket: WebSocket | null = null;
+  let closed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const connect = () => {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${proto}://${location.host}/api/v1/scans/events`);
+    socket.onmessage = (e) => {
+      try {
+        onProgress(JSON.parse(String(e.data)) as ScanProgress);
+      } catch {
+        // Ignore messages this version can't read.
+      }
+    };
+    socket.onclose = () => {
+      if (!closed) retry = setTimeout(connect, 3000);
+    };
+  };
+  connect();
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+    socket?.close();
+  };
+}
+
+export function formatBytes(n: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
+}
+
+export function formatHours(ms: number): string {
+  const h = ms / 3_600_000;
+  if (ms < 60_000) return "under a minute";
+  if (h < 1) return `${Math.round(ms / 60_000)} min`;
+  return `${h < 10 ? h.toFixed(1) : Math.round(h)} h`;
+}
+
+export function formatDate(unixSeconds: number): string {
+  return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}

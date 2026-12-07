@@ -1,20 +1,24 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, AudioLines, FolderOpen, Radio, Settings, Speaker, Users } from "lucide-react";
+import { Activity, AudioLines, FolderOpen, LogOut, Radio, Users as UsersIcon } from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
+  Button,
   EmptyState,
-  Glass,
   NavItem,
   NowStreaming,
   Sidebar,
-  StatusBadge,
   generatedCover,
 } from "@tonearm/design";
 import { demoSessions } from "@tonearm/design/demo";
-import { fetchHealth, type HealthState } from "./health";
+import { ApiError, api, type Me } from "./api";
+import { Library } from "./pages/Library";
+import { Overview } from "./pages/Overview";
+import { Scans } from "./pages/Scans";
+import { SignIn } from "./pages/SignIn";
+import { Users } from "./pages/Users";
 
-type Page = "overview" | "streaming" | "folders" | "scans" | "users" | "devices" | "settings";
+type Page = "overview" | "library" | "scans" | "users" | "streaming";
 
 interface PageInfo {
   id: Page;
@@ -22,19 +26,15 @@ interface PageInfo {
   icon: ReactNode;
 }
 
-const OVERVIEW: PageInfo = { id: "overview", label: "Overview", icon: <Activity size={18} /> };
-
 const PAGES: PageInfo[] = [
-  OVERVIEW,
-  { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
-  { id: "folders", label: "Library folders", icon: <FolderOpen size={18} /> },
+  { id: "overview", label: "Overview", icon: <Activity size={18} /> },
+  { id: "library", label: "Library", icon: <FolderOpen size={18} /> },
   { id: "scans", label: "Scans", icon: <AudioLines size={18} /> },
-  { id: "users", label: "Users", icon: <Users size={18} /> },
-  { id: "devices", label: "Devices", icon: <Speaker size={18} /> },
-  { id: "settings", label: "Settings", icon: <Settings size={18} /> },
+  { id: "users", label: "Users", icon: <UsersIcon size={18} /> },
+  { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
 ];
 
-/** Sample sessions until the server exposes its sessions API (Phase 1). */
+/** Sample sessions until the server reports live streams (Phase 2). */
 function StreamingPreview() {
   const [sessions, setSessions] = useState(demoSessions);
   return (
@@ -50,44 +50,106 @@ function StreamingPreview() {
   );
 }
 
-function Overview() {
-  const [health, setHealth] = useState<HealthState>({ kind: "loading" });
+type Session =
+  | { kind: "loading" }
+  | { kind: "setup" }
+  | { kind: "signed-out" }
+  | { kind: "signed-in"; me: Me }
+  | { kind: "error"; message: string };
+
+export function App() {
+  const [session, setSession] = useState<Session>({ kind: "loading" });
+  const [page, setPage] = useState<Page>("overview");
+
   useEffect(() => {
     let live = true;
-    void fetchHealth().then((h) => live && setHealth(h));
+    void (async () => {
+      try {
+        const { needed } = await api.setupStatus();
+        if (needed) return live && setSession({ kind: "setup" });
+        const me = await api.me();
+        if (live) setSession({ kind: "signed-in", me });
+      } catch (err) {
+        if (!live) return;
+        if (err instanceof ApiError && err.status === 401) setSession({ kind: "signed-out" });
+        else
+          setSession({
+            kind: "error",
+            message: err instanceof ApiError ? err.message : "Something went wrong.",
+          });
+      }
+    })();
     return () => {
       live = false;
     };
   }, []);
-  return (
-    <Glass className="admin-card" aria-live="polite">
-      <span className="ta-label">Server</span>
-      {health.kind === "loading" && <p className="ta-secondary">Checking…</p>}
-      {health.kind === "ok" && (
-        <>
-          <p className="ta-title">Running</p>
-          <p className="ta-data ta-secondary">Version {health.health.version}</p>
-        </>
-      )}
-      {health.kind === "error" && (
-        <>
-          <StatusBadge status="problem" label="Not reachable" />
-          <p className="ta-secondary">{health.message}</p>
-        </>
-      )}
-    </Glass>
-  );
-}
 
-export function App() {
-  const [page, setPage] = useState<Page>("overview");
-  const current = PAGES.find((p) => p.id === page) ?? OVERVIEW;
+  const signOut = async () => {
+    await api.logout().catch(() => {});
+    setSession({ kind: "signed-out" });
+    setPage("overview");
+  };
+
+  const backdrop = <AmbientBackdrop src={generatedCover("tonearm-server")} />;
+
+  if (session.kind === "loading") return backdrop;
+  if (session.kind === "error")
+    return (
+      <>
+        {backdrop}
+        <main className="admin-signin">
+          <EmptyState title="Can't open the admin" body={session.message} />
+        </main>
+      </>
+    );
+  if (session.kind === "setup" || session.kind === "signed-out")
+    return (
+      <>
+        {backdrop}
+        <SignIn
+          setup={session.kind === "setup"}
+          onSignedIn={(me) => setSession({ kind: "signed-in", me })}
+        />
+      </>
+    );
+
+  const { me } = session;
+  if (me.role !== "admin")
+    return (
+      <>
+        {backdrop}
+        <main className="admin-signin">
+          <EmptyState
+            title="This page is for admins"
+            body={`You're signed in as ${me.username}. Play music from the Tonearm app; an admin can change your role.`}
+            action={<Button onClick={() => void signOut()}>Sign out</Button>}
+          />
+        </main>
+      </>
+    );
+
+  const current = PAGES.find((p) => p.id === page);
   return (
     <>
-      <AmbientBackdrop src={generatedCover("tonearm-server")} />
+      {backdrop}
       <AppShell
         sidebar={
-          <Sidebar label="Server" header={<span className="admin-wordmark">Tonearm</span>}>
+          <Sidebar
+            label="Server"
+            header={<span className="admin-wordmark">Tonearm</span>}
+            footer={
+              <>
+                <span className="admin-account ta-secondary">Signed in as {me.username}</span>
+                <ul role="list" className="ta-nav-list">
+                  <NavItem
+                    icon={<LogOut size={18} />}
+                    label="Sign out"
+                    onSelect={() => void signOut()}
+                  />
+                </ul>
+              </>
+            }
+          >
             {PAGES.map((p) => (
               <NavItem
                 key={p.id}
@@ -102,19 +164,13 @@ export function App() {
       >
         <header className="admin-head">
           <span className="ta-label">Server</span>
-          <h1 className="ta-headline">{current.label}</h1>
+          <h1 className="ta-headline">{current?.label}</h1>
         </header>
-        {page === "overview" ? (
-          <Overview />
-        ) : page === "streaming" ? (
-          <StreamingPreview />
-        ) : (
-          <EmptyState
-            icon={current.icon}
-            title={`${current.label} isn't available yet`}
-            body="This server version only reports its health. Library management arrives in the next release."
-          />
-        )}
+        {page === "overview" && <Overview onGo={setPage} />}
+        {page === "library" && <Library onScan={() => setPage("scans")} />}
+        {page === "scans" && <Scans />}
+        {page === "users" && <Users me={me} />}
+        {page === "streaming" && <StreamingPreview />}
       </AppShell>
     </>
   );
