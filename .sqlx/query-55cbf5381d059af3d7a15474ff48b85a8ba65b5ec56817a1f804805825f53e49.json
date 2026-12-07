@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n            (SELECT COUNT(*) FROM artist_summaries WHERE album_count > 0) AS \"artists!: i64\",\n            (SELECT COUNT(*) FROM albums) AS \"albums!: i64\",\n            (SELECT COUNT(*) FROM tracks) AS \"tracks!: i64\",\n            (SELECT COALESCE(SUM(duration_ms), 0) FROM tracks) AS \"duration_ms!: i64\",\n            (SELECT COALESCE(SUM(size), 0) FROM files WHERE kind = 'audio') AS \"size_bytes!: i64\",\n            (SELECT COUNT(*) FROM files WHERE error IS NOT NULL) AS \"errors!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "artists!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "albums!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "tracks!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "duration_ms!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "errors!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "55cbf5381d059af3d7a15474ff48b85a8ba65b5ec56817a1f804805825f53e49"
+}

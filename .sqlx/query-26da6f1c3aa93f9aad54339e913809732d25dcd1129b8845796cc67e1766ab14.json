@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE scan_jobs SET status = 'failed', finished_at = ?, message = 'The server stopped during the scan.'\n             WHERE status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "26da6f1c3aa93f9aad54339e913809732d25dcd1129b8845796cc67e1766ab14"
+}

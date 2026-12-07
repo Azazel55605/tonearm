@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE scan_jobs SET status = ?, finished_at = COALESCE(?, finished_at), files_found = ?,\n             files_done = ?, added = ?, updated = ?, removed = ?, errors = ?, message = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "5a195653d640f18c1983ddcbfbfcf0c95b2aeab7ea6b0a24ee2ad9a1c26fc8ed"
+}

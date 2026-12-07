@@ -1,1 +1,1 @@
-doc-valid-idents = ["AirPlay", "ReplayGain", "PipeWire", "CoreAudio", "OpenSubsonic", "ListenBrainz", "WavPack", "DoP", "UPnP", "DLNA", "AVTransport", "RenderingControl", "..", "DSD"]
+doc-valid-idents = ["AirPlay", "ReplayGain", "PipeWire", "CoreAudio", "OpenSubsonic", "ListenBrainz", "WavPack", "DoP", "UPnP", "DLNA", "AVTransport", "RenderingControl", "..", "DSD", "OpenAPI", "MusicBrainz", "WebSocket", "SQLite"]

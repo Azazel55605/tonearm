@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO files (root_id, path, kind, size, mtime, scanned_at, error)\n                 VALUES (?, ?, ?, ?, ?, ?, ?)\n                 ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,\n                   kind = excluded.kind, scanned_at = excluded.scanned_at, error = excluded.error\n                 RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0b6694806d6042c0df07d614f2ccc243c507d77e065dd8e74633e4138591e65e"
+}

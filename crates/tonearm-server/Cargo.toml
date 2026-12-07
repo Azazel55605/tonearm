@@ -1,27 +1,40 @@
 [package]
 name = "tonearm-server"
-description = "Tonearm media server."
+description = "Self-hosted Tonearm music server."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "tonearm-server"
-path = "src/main.rs"
-
 [dependencies]
 tonearm-core.workspace = true
+tonearm-library.workspace = true
 axum.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+sqlx.workspace = true
+argon2.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+base64.workspace = true
+toml.workspace = true
+mdns-sd.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+tower-http.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+futures-util.workspace = true
+tower.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
-tower = { version = "0.5", features = ["util"] }
+tonearm-library = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
 http-body-util = "0.1"
 
 [lints]

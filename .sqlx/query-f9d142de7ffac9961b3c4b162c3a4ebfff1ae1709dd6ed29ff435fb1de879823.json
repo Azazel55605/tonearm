@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tracks (file_id, cue_file_id, album_id, artist_id, title, track_number, disc_number,\n            year, genre, composer, duration_ms, start_ms, end_ms, codec, sample_rate, bit_depth, channels,\n            bitrate_kbps, lossless, musicbrainz_recording_id, replaygain_track_gain, replaygain_track_peak,\n            replaygain_album_gain, replaygain_album_peak, lyrics, created_at, updated_at)\n         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n         ON CONFLICT (file_id, start_ms) DO UPDATE SET\n            cue_file_id = excluded.cue_file_id, album_id = excluded.album_id, artist_id = excluded.artist_id,\n            title = excluded.title, track_number = excluded.track_number, disc_number = excluded.disc_number,\n            year = excluded.year, genre = excluded.genre, composer = excluded.composer,\n            duration_ms = excluded.duration_ms, end_ms = excluded.end_ms, codec = excluded.codec,\n            sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth, channels = excluded.channels,\n            bitrate_kbps = excluded.bitrate_kbps, lossless = excluded.lossless,\n            musicbrainz_recording_id = excluded.musicbrainz_recording_id,\n            replaygain_track_gain = excluded.replaygain_track_gain,\n            replaygain_track_peak = excluded.replaygain_track_peak,\n            replaygain_album_gain = excluded.replaygain_album_gain,\n            replaygain_album_peak = excluded.replaygain_album_peak,\n            lyrics = excluded.lyrics, updated_at = excluded.updated_at\n         RETURNING id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 27
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f9d142de7ffac9961b3c4b162c3a4ebfff1ae1709dd6ed29ff435fb1de879823"
+}

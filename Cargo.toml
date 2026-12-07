@@ -14,8 +14,8 @@ tonearm-core = { path = "crates/tonearm-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
-axum = "0.8.9"
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+axum = { version = "0.8.9", features = ["ws"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "fs", "sync", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tonearm-library = { path = "crates/tonearm-library" }
@@ -26,7 +26,8 @@ argon2 = "0.6.0"
 sha2 = "0.11.3"
 toml = "0.9.8"
 mdns-sd = "0.22.1"
-utoipa = { version = "6.0.0", features = ["axum_extras"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "preserve_order", "preserve_path_order"] }
+utoipa-axum = "0.3.0"
 tower-http = { version = "0.7.1", features = ["fs", "trace"] }
 rust-embed = "8.14.0"
 walkdir = "2.5.1"
@@ -35,6 +36,7 @@ tempfile = "3.27.0"
 base64 = "0.23.1"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
+tower = { version = "0.5.2", features = ["util"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

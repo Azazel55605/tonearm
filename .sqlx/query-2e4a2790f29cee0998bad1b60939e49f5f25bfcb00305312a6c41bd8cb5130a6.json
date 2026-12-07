@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM tracks)\n             AND id NOT IN (SELECT DISTINCT artist_id FROM albums)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "2e4a2790f29cee0998bad1b60939e49f5f25bfcb00305312a6c41bd8cb5130a6"
+}

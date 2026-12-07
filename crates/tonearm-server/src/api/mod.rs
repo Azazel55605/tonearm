@@ -1,0 +1,113 @@
+//! The REST API under `/api/v1`, with its OpenAPI document at
+//! `/api/v1/openapi.json`.
+
+// Handler doc comments become the OpenAPI descriptions; their errors are
+// listed there as responses, not in `# Errors` sections.
+#![allow(clippy::missing_errors_doc)]
+
+pub mod auth;
+pub mod dto;
+pub mod library;
+pub mod media;
+pub mod scans;
+pub mod users;
+
+use axum::Json;
+use axum::Router;
+use axum::routing::get;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
+use utoipa::{Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::AppState;
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Tonearm API",
+        description = "Browse, search and stream a Tonearm library. Authenticate with \
+            `Authorization: Bearer <token>` (a session token from /auth/login or an API token) \
+            or the `tonearm_session` cookie set by login."
+    ),
+    modifiers(&Security),
+    tags(
+        (name = "auth", description = "Setup, login, sessions and API tokens"),
+        (name = "users", description = "Accounts (admins)"),
+        (name = "library", description = "Browsing, search and library folders"),
+        (name = "media", description = "Streaming and artwork"),
+        (name = "scans", description = "Library scans"),
+        (name = "system", description = "Health"),
+    )
+)]
+struct ApiDoc;
+
+struct Security;
+
+impl Modify for Security {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        );
+        components.add_security_scheme(
+            "cookie",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(
+                crate::auth::SESSION_COOKIE,
+            ))),
+        );
+    }
+}
+
+/// Server health; no authentication.
+#[utoipa::path(get, path = "/healthz", tag = "system",
+    responses((status = 200, body = dto::Health)))]
+pub async fn healthz() -> Json<dto::Health> {
+    Json(dto::Health {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// Builds the API routes and the OpenAPI document.
+pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
+    let v1 = OpenApiRouter::new()
+        .routes(routes!(auth::setup_status, auth::setup))
+        .routes(routes!(auth::login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::me))
+        .routes(routes!(auth::change_password))
+        .routes(routes!(auth::list_tokens, auth::create_token))
+        .routes(routes!(auth::delete_token))
+        .routes(routes!(users::list, users::create))
+        .routes(routes!(users::update, users::delete))
+        .routes(routes!(library::stats))
+        .routes(routes!(library::list_roots, library::add_root))
+        .routes(routes!(library::delete_root))
+        .routes(routes!(library::list_artists))
+        .routes(routes!(library::get_artist))
+        .routes(routes!(library::list_albums))
+        .routes(routes!(library::get_album))
+        .routes(routes!(library::get_track))
+        .routes(routes!(library::search))
+        .routes(routes!(media::stream))
+        .routes(routes!(media::artwork))
+        .routes(routes!(scans::list, scans::start))
+        .routes(routes!(scans::cancel))
+        .routes(routes!(scans::events))
+        .routes(routes!(scans::get));
+    let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(healthz))
+        .nest("/api/v1", v1)
+        .split_for_parts();
+    let doc = api.clone();
+    let router = router.route(
+        "/api/v1/openapi.json",
+        get(move || {
+            let doc = doc.clone();
+            async move { Json(doc) }
+        }),
+    );
+    (router, api)
+}

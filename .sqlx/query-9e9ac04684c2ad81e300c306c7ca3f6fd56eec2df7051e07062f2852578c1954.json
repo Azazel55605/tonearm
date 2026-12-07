@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT r.id AS \"id!\", r.path, r.created_at,\n             (SELECT COUNT(*) FROM tracks t JOIN files f ON f.id = t.file_id WHERE f.root_id = r.id) AS \"tracks!: i64\"\n           FROM library_roots r ORDER BY r.path",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "library_roots",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "library_roots",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "library_roots",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "tracks!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9e9ac04684c2ad81e300c306c7ca3f6fd56eec2df7051e07062f2852578c1954"
+}
