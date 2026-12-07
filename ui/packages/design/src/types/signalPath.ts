@@ -122,3 +122,19 @@ export function parseSignalPath(v: unknown): SignalPath {
   }
   return v as unknown as SignalPath;
 }
+
+const PROPERTY_LABELS: Record<string, string> = {
+  sampleRate: "Sample rate",
+  bitDepth: "Bit depth",
+  exclusiveMode: "Exclusive mode",
+  replayGain: "ReplayGain",
+  dsd: "DSD",
+};
+
+/** Readable label for a stage property key, e.g. `sampleRate` → "Sample rate". */
+export function propertyLabel(key: string): string {
+  const known = PROPERTY_LABELS[key];
+  if (known) return known;
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

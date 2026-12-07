@@ -5,6 +5,7 @@ import {
   STATUS_LABEL,
   formatAudio,
   overallStatus,
+  propertyLabel,
   type SignalPath,
   type Stage,
   type StageProperty,
@@ -69,7 +70,7 @@ function PropertyRow({ p }: { p: StageProperty }) {
   const mismatch = p.configured !== null && p.reported !== null && p.configured !== p.reported;
   return (
     <tr data-mismatch={mismatch || undefined}>
-      <th scope="row">{p.key}</th>
+      <th scope="row">{propertyLabel(p.key)}</th>
       <td>{p.configured ?? "—"}</td>
       <td>{p.reported ?? <span className="ta-tertiary">not reported</span>}</td>
     </tr>

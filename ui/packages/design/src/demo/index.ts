@@ -302,6 +302,13 @@ export function demoSessions(): StreamSession[] {
   ];
 }
 
+/** Index in `demoPlaylist` of an album's first track. */
+export const firstTrackOf = (albumTitle: string) =>
+  Math.max(
+    0,
+    demoPlaylist.findIndex((t) => t.album === albumTitle),
+  );
+
 /** Every track of every album, in order, for the simulated player. */
 export const demoPlaylist: NowPlayingTrack[] = demoAlbums.flatMap((al) =>
   al.tracks.map((t) => ({
@@ -366,6 +373,12 @@ export function useDemoPlayer(startIndex = 1) {
     onSeek: setPosition,
     onVolume: setVolume,
     onNext: () => go(1),
+    /** Plays an entry of `demoPlaylist` from the start. */
+    playIndex: (i: number) => {
+      setIndex(i);
+      setPosition(0);
+      setPlaying(true);
+    },
     onPrevious: () => (position > 3 ? setPosition(0) : go(-1)),
     queueHandlers: {
       onMoveUpNext: (from: number, to: number) =>

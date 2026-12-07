@@ -425,8 +425,9 @@
 
 .ta-album-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(168px, 42vw), 1fr));
-  gap: var(--ta-space-8) var(--ta-space-6);
+  grid-template-columns: repeat(auto-fill, minmax(min(168px, calc(50% - var(--ta-space-3))), 1fr));
+  column-gap: clamp(var(--ta-space-4), 3cqi, var(--ta-space-6));
+  row-gap: var(--ta-space-8);
 }
 
 .ta-album-card {
@@ -1405,7 +1406,8 @@ button.ta-player-bar__track:disabled {
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   gap: var(--ta-space-5);
   block-size: 100%;
-  padding: 0 var(--ta-space-4) var(--ta-space-4);
+  padding: env(safe-area-inset-top, 0px) var(--ta-space-4)
+    max(var(--ta-space-4), env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   border-radius: inherit;
   transition: transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid);

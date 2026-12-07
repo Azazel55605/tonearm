@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import example from "../../../../../fixtures/signal-path.example.json";
-import { formatAudio, overallStatus, parseSignalPath } from "./signalPath";
+import { formatAudio, overallStatus, parseSignalPath, propertyLabel } from "./signalPath";
 
 describe("signal path contract", () => {
   it("parses the fixture shared with the Rust crate", () => {
@@ -37,5 +37,14 @@ describe("formatAudio", () => {
     [{ sampleRate: 5_644_800, bitDepth: 1, channels: 2, encoding: "dop" }, "DSD128 (DoP)"],
   ] as const)("%o → %s", (format, expected) => {
     expect(formatAudio(format)).toBe(expected);
+  });
+});
+
+describe("propertyLabel", () => {
+  it("names known keys and sentence-cases the rest", () => {
+    expect(propertyLabel("sampleRate")).toBe("Sample rate");
+    expect(propertyLabel("exclusiveMode")).toBe("Exclusive mode");
+    expect(propertyLabel("transcoding")).toBe("Transcoding");
+    expect(propertyLabel("outputBufferMs")).toBe("Output buffer ms");
   });
 });
