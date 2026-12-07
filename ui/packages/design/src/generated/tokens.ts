@@ -32,9 +32,9 @@ export const tokens = {
   },
   "glass": {
     "tint": {
-      "thin": "rgba(28, 25, 23, 0.62)",
-      "regular": "rgba(26, 24, 22, 0.66)",
-      "thick": "rgba(22, 20, 19, 0.76)"
+      "thin": "rgba(26, 23, 21, 0.72)",
+      "regular": "rgba(24, 22, 20, 0.76)",
+      "thick": "rgba(20, 18, 17, 0.82)"
     },
     "blur": {
       "thin": "16px",
@@ -50,13 +50,29 @@ export const tokens = {
     "rim": {
       "bright": "rgba(255, 250, 244, 0.55)",
       "dim": "rgba(255, 250, 244, 0.16)"
-    }
+    },
+    "artMix": "14%",
+    "artDarken": "60%",
+    "rimArtMix": "35%"
   },
   "ambient": {
     "opacity": 0.3,
     "blur": "72px",
     "saturate": "150%",
     "scale": 1.2
+  },
+  "art": {
+    "dominant": "#1c1a18",
+    "vibrant": "#8a7f74"
+  },
+  "immersive": {
+    "opacity": 0.55,
+    "blur": "90px",
+    "saturate": "160%",
+    "scale": 1.4,
+    "fieldOpacity": 0.35,
+    "scrim": "rgba(13, 12, 11, 0.5)",
+    "drift": "38s"
   },
   "font": {
     "family": {
@@ -118,7 +134,8 @@ export const tokens = {
     "duration": {
       "fast": "140ms",
       "base": "240ms",
-      "slow": "420ms"
+      "slow": "420ms",
+      "art": "700ms"
     },
     "easing": {
       "standard": "cubic-bezier(0.2, 0, 0, 1)",
@@ -148,7 +165,7 @@ export type Tokens = typeof tokens;
 
 /** Opaque glass fallbacks (tint composited over the plinth). */
 export const glassSolid = {
-  "thin": "#191715",
-  "regular": "#181615",
-  "thick": "#161413"
+  "thin": "#181614",
+  "regular": "#171514",
+  "thick": "#141211"
 } as const;

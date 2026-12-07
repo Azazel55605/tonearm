@@ -1,5 +1,18 @@
 /* Generated from ui/packages/design/tokens.json by scripts/build-tokens.ts. Do not edit. */
 
+/* Registered so album colours can transition smoothly. */
+@property --ta-art-dominant {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1c1a18;
+}
+
+@property --ta-art-vibrant {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #8a7f74;
+}
+
 :root {
   --ta-color-base-plinth: #141312;
   --ta-color-base-plinth-deep: #0d0c0b;
@@ -18,9 +31,9 @@
   --ta-color-status-problem: #f6857a;
   --ta-color-line-hairline: rgba(255, 246, 236, 0.08);
   --ta-color-line-strong: rgba(255, 246, 236, 0.16);
-  --ta-glass-tint-thin: rgba(28, 25, 23, 0.62);
-  --ta-glass-tint-regular: rgba(26, 24, 22, 0.66);
-  --ta-glass-tint-thick: rgba(22, 20, 19, 0.76);
+  --ta-glass-tint-thin: rgba(26, 23, 21, 0.72);
+  --ta-glass-tint-regular: rgba(24, 22, 20, 0.76);
+  --ta-glass-tint-thick: rgba(20, 18, 17, 0.82);
   --ta-glass-blur-thin: 16px;
   --ta-glass-blur-regular: 28px;
   --ta-glass-blur-thick: 44px;
@@ -32,10 +45,22 @@
   --ta-glass-inner-light: rgba(255, 250, 244, 0.07);
   --ta-glass-rim-bright: rgba(255, 250, 244, 0.55);
   --ta-glass-rim-dim: rgba(255, 250, 244, 0.16);
+  --ta-glass-art-mix: 14%;
+  --ta-glass-art-darken: 60%;
+  --ta-glass-rim-art-mix: 35%;
   --ta-ambient-opacity: 0.3;
   --ta-ambient-blur: 72px;
   --ta-ambient-saturate: 150%;
   --ta-ambient-scale: 1.2;
+  --ta-art-dominant: #1c1a18;
+  --ta-art-vibrant: #8a7f74;
+  --ta-immersive-opacity: 0.55;
+  --ta-immersive-blur: 90px;
+  --ta-immersive-saturate: 160%;
+  --ta-immersive-scale: 1.4;
+  --ta-immersive-field-opacity: 0.35;
+  --ta-immersive-scrim: rgba(13, 12, 11, 0.5);
+  --ta-immersive-drift: 38s;
   --ta-font-family-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
   --ta-font-family-body: 'Hanken Grotesk Variable', 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
   --ta-font-family-mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, 'SFMono-Regular', monospace;
@@ -79,6 +104,7 @@
   --ta-motion-duration-fast: 140ms;
   --ta-motion-duration-base: 240ms;
   --ta-motion-duration-slow: 420ms;
+  --ta-motion-duration-art: 700ms;
   --ta-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --ta-motion-easing-liquid: cubic-bezier(0.34, 1.32, 0.42, 1);
   --ta-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -94,9 +120,9 @@
   --ta-z-sheet: 40;
   --ta-z-dialog: 50;
   --ta-z-toast: 60;
-  --ta-glass-solid-thin: #191715;
-  --ta-glass-solid-regular: #181615;
-  --ta-glass-solid-thick: #161413;
+  --ta-glass-solid-thin: #181614;
+  --ta-glass-solid-regular: #171514;
+  --ta-glass-solid-thick: #141211;
   --ta-ambient-worst: #5b5a59;
 }
 

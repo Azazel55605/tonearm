@@ -74,6 +74,15 @@ function parseColor(value: string): Rgba | null {
   return null;
 }
 
+/** CSS `color-mix(in srgb, a, b p)`: premultiplied interpolation, `p` in 0..1 is b's share. */
+function mix(a: Rgba, b: Rgba, p: number): Rgba {
+  const alpha = a.a * (1 - p) + b.a * p;
+  const ch = (x: number, y: number) => (x * a.a * (1 - p) + y * b.a * p) / alpha;
+  return { r: ch(a.r, b.r), g: ch(a.g, b.g), b: ch(a.b, b.b), a: alpha };
+}
+
+const percent = (v: string) => Number(v.replace("%", "")) / 100;
+
 /** Source-over compositing of `fg` onto an opaque `bg`. */
 function over(fg: Rgba, bg: Rgba): Rgba {
   const mix = (f: number, b: number) => Math.round(f * fg.a + b * (1 - fg.a));
@@ -127,15 +136,34 @@ const glassSolid = Object.fromEntries(
   glassLevels.map((l) => [l, over(color(`glass.tint.${l}`), plinth)]),
 ) as Record<(typeof glassLevels)[number], Rgba>;
 
+const whiteOpaque: Rgba = { r: 255, g: 255, b: 255, a: 1 };
+const artMix = percent(get("glass.artMix"));
+/** Brightest backdrop of the immersive Now Playing background, scrim included. */
+const immersiveWorst = (() => {
+  const art = over({ ...whiteOpaque, a: Number(get("immersive.opacity")) }, plinth);
+  const field = over({ ...whiteOpaque, a: Number(get("immersive.fieldOpacity")) }, art);
+  return over(color("immersive.scrim"), field);
+})();
+
 /** Expands a contrast surface name into the opaque backdrops it can appear on. */
 function surfaces(name: string): [string, Rgba][] {
   if (name === "ambient") return [["ambient (worst case)", ambientWorst]];
+  if (name === "immersive") return [["immersive (worst case)", immersiveWorst]];
   const g = /^glass\.(\w+)$/.exec(name);
   if (g) {
-    const tint = color(`glass.tint.${g[1]}`);
+    const level = g[1] as (typeof glassLevels)[number];
+    const tint = color(`glass.tint.${level}`);
+    // Worst-case art tint: white artwork, darkened toward the plinth by
+    // glass.artDarken, then mixed into the tint at glass.artMix.
+    const artColour = mix(whiteOpaque, plinth, percent(get("glass.artDarken")));
+    const artTint = mix(tint, artColour, artMix);
+    const artSolid = mix(glassSolid[level], artColour, artMix);
     return [
       [`${name} over plinth`, over(tint, plinth)],
       [`${name} over ambient`, over(tint, ambientWorst)],
+      [`${name} art-tinted over plinth`, over(artTint, plinth)],
+      [`${name} art-tinted over ambient`, over(artTint, ambientWorst)],
+      [`${name} art-tinted, reduced transparency`, artSolid],
     ];
   }
   return [[name, color(`color.${name}`)]];
@@ -182,9 +210,14 @@ function buildCss(): string {
     "  --ta-glass-saturate: 100%;",
     "  --ta-ambient-opacity: 0;",
   ];
+  const property = (name: string, initial: string) =>
+    `@property ${name} {\n  syntax: "<color>";\n  inherits: true;\n  initial-value: ${initial};\n}\n`;
   return [
     `/* ${header} */`,
     "",
+    "/* Registered so album colours can transition smoothly. */",
+    property("--ta-art-dominant", get("art.dominant")),
+    property("--ta-art-vibrant", get("art.vibrant")),
     ":root {",
     ...lines,
     ...solid,
