@@ -1,6 +1,6 @@
 # Tonearm — Project Plan
 
-Status: **Draft / pre-implementation.** This document describes the intended
+Status: **Phase 0 complete.** This document describes the intended
 architecture, the reasoning behind deviations from the initial sketch, and the
 phased delivery plan with acceptance criteria. Individual decisions will be
 recorded as Architecture Decision Records in [`docs/adr/`](adr/).
@@ -91,7 +91,11 @@ environment variables.
 
 ## 4. Phases
 
-### Phase 0 — Foundations
+### Phase 0 — Foundations ✅
+Also delivered: the cross-product design language (smoked-acrylic glass,
+ADR 0008, `docs/design/design-language.md`) with a component library and
+gallery, an admin UI shell, and a container image with a health endpoint.
+
 **Tasks:** Cargo workspace and crate skeletons; `rust-toolchain.toml`,
 `rustfmt.toml`, `deny.toml`; pnpm workspace for `ui/packages/*` (Vite, React,
 TypeScript, ESLint); `CLAUDE.md` with conventions and commands; ADRs (monorepo
@@ -173,4 +177,4 @@ manual testing on real hardware; each phase ships a manual test checklist for:
    Android 14 (API 34). Older versions fall back to shared output, reported
    honestly as *Modified* in the Signal Path. A userspace USB audio driver is
    out of scope for now.
-5. **Default port.** Proposed: `8350`.
+5. **Default port.** `8350` (used by the Phase 0 server).

@@ -4,8 +4,11 @@ A bit-perfect music player ecosystem: a self-hosted media server for your NAS
 or Linux box, plus native Rust-based desktop and mobile apps that play local
 files, stream from the server, and send audio to network renderers.
 
-> **Status:** planning. No code yet — see [`docs/PLAN.md`](docs/PLAN.md) for
-> the architecture, phased roadmap and open decisions.
+> **Status:** Phase 0 (foundations) complete: workspace, CI, design system,
+> container image with a health endpoint. Not usable as a music server yet.
+> See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
+
+![Desktop app concept: glass sidebar, album grid and player bar](docs/design/images/desktop.png)
 
 ## Highlights (planned)
 
@@ -18,14 +21,33 @@ files, stream from the server, and send audio to network renderers.
 - **Casting** to UPnP/DLNA and Chromecast, with AirPlay planned.
 - **One design system** shared by the desktop app, mobile app and admin UI.
 
-## Repository layout (planned)
+## Design
+
+Smoked-acrylic glass over a warm near-black base, lit only by the album that
+is playing. One component library serves the server admin UI, the desktop app
+and the mobile app. See the [design language](docs/design/design-language.md).
+
+## Development
+
+Requirements: Rust (stable), Node 24+, pnpm, Docker. Common commands are in
+[`CLAUDE.md`](CLAUDE.md).
+
+```sh
+cargo test --workspace
+pnpm install && pnpm test
+pnpm --filter @tonearm/design dev   # design gallery
+docker build -t tonearm . && docker run -p 8350:8350 tonearm
+```
+
+## Repository layout
 
 ```
 crates/   Rust workspace: core, library, engine, client, cast, server
 apps/     desktop + mobile app shell
 ui/       design tokens, shared components, admin UI
 docker/   container build
-docs/     plan and architecture decision records
+docs/     plan, architecture decision records, design guide, test checklists
+fixtures/ data shared by Rust and TypeScript tests
 ```
 
 ## License
