@@ -1,0 +1,126 @@
+/* Generated from ui/packages/design/tokens.json by scripts/build-tokens.ts. Do not edit. */
+
+:root {
+  --ta-color-base-plinth: #141312;
+  --ta-color-base-plinth-deep: #0d0c0b;
+  --ta-color-base-plinth-raised: #1c1a18;
+  --ta-color-text-primary: #f0ebe4;
+  --ta-color-text-secondary: #bab2a8;
+  --ta-color-text-tertiary: #a39b93;
+  --ta-color-text-disabled: #6b655f;
+  --ta-color-accent-default: #a3c2de;
+  --ta-color-accent-strong: #c6d9eb;
+  --ta-color-accent-on: #0f161d;
+  --ta-color-accent-wash: rgba(163, 194, 222, 0.14);
+  --ta-color-status-bit-perfect: #7dd39f;
+  --ta-color-status-unknown: #aea79f;
+  --ta-color-status-modified: #eca94e;
+  --ta-color-status-problem: #f6857a;
+  --ta-color-line-hairline: rgba(255, 246, 236, 0.08);
+  --ta-color-line-strong: rgba(255, 246, 236, 0.16);
+  --ta-glass-tint-thin: rgba(28, 25, 23, 0.62);
+  --ta-glass-tint-regular: rgba(26, 24, 22, 0.66);
+  --ta-glass-tint-thick: rgba(22, 20, 19, 0.76);
+  --ta-glass-blur-thin: 16px;
+  --ta-glass-blur-regular: 28px;
+  --ta-glass-blur-thick: 44px;
+  --ta-glass-saturate: 165%;
+  --ta-glass-edge: rgba(255, 246, 236, 0.10);
+  --ta-glass-specular: rgba(255, 250, 244, 0.30);
+  --ta-glass-sheen: rgba(255, 250, 244, 0.08);
+  --ta-glass-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --ta-glass-inner-light: rgba(255, 250, 244, 0.07);
+  --ta-glass-rim-bright: rgba(255, 250, 244, 0.55);
+  --ta-glass-rim-dim: rgba(255, 250, 244, 0.16);
+  --ta-ambient-opacity: 0.3;
+  --ta-ambient-blur: 72px;
+  --ta-ambient-saturate: 150%;
+  --ta-ambient-scale: 1.2;
+  --ta-font-family-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+  --ta-font-family-body: 'Hanken Grotesk Variable', 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --ta-font-family-mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, 'SFMono-Regular', monospace;
+  --ta-font-size-micro: 0.6875rem;
+  --ta-font-size-caption: 0.75rem;
+  --ta-font-size-small: 0.8125rem;
+  --ta-font-size-body: 0.9375rem;
+  --ta-font-size-body-large: 1.0625rem;
+  --ta-font-size-title: 1.375rem;
+  --ta-font-size-headline: 1.875rem;
+  --ta-font-size-display: 2.75rem;
+  --ta-font-size-hero: 4rem;
+  --ta-font-weight-regular: 400;
+  --ta-font-weight-medium: 500;
+  --ta-font-weight-semibold: 600;
+  --ta-font-weight-bold: 700;
+  --ta-font-leading-tight: 1.1;
+  --ta-font-leading-snug: 1.3;
+  --ta-font-leading-normal: 1.5;
+  --ta-font-tracking-display: -0.025em;
+  --ta-font-tracking-normal: 0;
+  --ta-font-tracking-label: 0.06em;
+  --ta-space-0: 0;
+  --ta-space-1: 4px;
+  --ta-space-2: 8px;
+  --ta-space-3: 12px;
+  --ta-space-4: 16px;
+  --ta-space-5: 20px;
+  --ta-space-6: 24px;
+  --ta-space-8: 32px;
+  --ta-space-10: 40px;
+  --ta-space-12: 48px;
+  --ta-space-16: 64px;
+  --ta-space-20: 80px;
+  --ta-radius-xs: 6px;
+  --ta-radius-sm: 10px;
+  --ta-radius-md: 16px;
+  --ta-radius-lg: 24px;
+  --ta-radius-xl: 32px;
+  --ta-radius-pill: 999px;
+  --ta-motion-duration-fast: 140ms;
+  --ta-motion-duration-base: 240ms;
+  --ta-motion-duration-slow: 420ms;
+  --ta-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ta-motion-easing-liquid: cubic-bezier(0.34, 1.32, 0.42, 1);
+  --ta-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ta-layout-sidebar: 264px;
+  --ta-layout-player-bar: 88px;
+  --ta-layout-mini-player: 64px;
+  --ta-layout-tab-bar: 64px;
+  --ta-layout-touch-target: 44px;
+  --ta-layout-content-max: 1440px;
+  --ta-z-base: 0;
+  --ta-z-sticky: 10;
+  --ta-z-player: 20;
+  --ta-z-sheet: 40;
+  --ta-z-dialog: 50;
+  --ta-z-toast: 60;
+  --ta-glass-solid-thin: #191715;
+  --ta-glass-solid-regular: #181615;
+  --ta-glass-solid-thick: #161413;
+  --ta-ambient-worst: #5b5a59;
+}
+
+/* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --ta-glass-tint-thin: var(--ta-glass-solid-thin);
+    --ta-glass-tint-regular: var(--ta-glass-solid-regular);
+    --ta-glass-tint-thick: var(--ta-glass-solid-thick);
+    --ta-glass-blur-thin: 0px;
+    --ta-glass-blur-regular: 0px;
+    --ta-glass-blur-thick: 0px;
+    --ta-glass-saturate: 100%;
+    --ta-ambient-opacity: 0;
+  }
+}
+
+:root[data-transparency="reduced"] {
+  --ta-glass-tint-thin: var(--ta-glass-solid-thin);
+  --ta-glass-tint-regular: var(--ta-glass-solid-regular);
+  --ta-glass-tint-thick: var(--ta-glass-solid-thick);
+  --ta-glass-blur-thin: 0px;
+  --ta-glass-blur-regular: 0px;
+  --ta-glass-blur-thick: 0px;
+  --ta-glass-saturate: 100%;
+  --ta-ambient-opacity: 0;
+}
