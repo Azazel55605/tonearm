@@ -14,3 +14,4 @@ not edited in substance; a new ADR supersedes an old one.
 | [0006](0006-docker-image.md) | Server container image | Accepted |
 | [0007](0007-authentication.md) | Authentication | Proposed |
 | [0008](0008-design-language.md) | Design language: smoked-acrylic glass | Accepted |
+| [0009](0009-album-colours-and-motion.md) | Album-derived colour, dynamic background and motion | Accepted |

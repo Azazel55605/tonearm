@@ -18,6 +18,10 @@ Run the live gallery with `pnpm --filter @tonearm/design dev`.
 - **Ambient light.** The only light comes from the album that is playing.
   Its artwork, heavily blurred and capped in brightness, sits behind all
   glass. With nothing playing, the server and apps use a generated cover.
+- **Glass follows the album.** Two colours are taken from each cover
+  (*dominant* and *vibrant*, see [ADR 0009](../adr/0009-album-colours-and-motion.md)).
+  The dominant colour tints the glass; the vibrant one warms the rim. On a
+  track change both ease to the new album over 700 ms.
 - **Signal colour.** Green, grey, orange and red belong to the Signal Path
   and mean *Bit-perfect*, *Unknown*, *Modified* and *Problem*. They are
   never used for decoration, branding or generic success/error states.
@@ -46,8 +50,11 @@ Nest glass sparingly. Glass inside glass uses `flat` (no outer shadow).
   tint is composited over both the plinth and the brightest possible ambient
   backdrop, and every text colour must reach WCAG AA (4.5:1) on all of them.
   `pnpm tokens:check` fails otherwise, and CI runs it.
-- Status colours may appear on glass or the plinth only, never directly on
-  ambient light.
+- The check also covers art-tinted glass with the worst possible cover
+  (pure white), so text stays readable whatever is playing.
+- Only primary text may sit directly on ambient or immersive light (big
+  titles). Secondary and tertiary text, and status colours, always sit on
+  glass or the plinth. Content areas are therefore thin glass panes.
 - Status is never conveyed by colour alone: `StatusBadge` always includes a
   text label, and `SignalTrace` has a spoken description.
 - Every interactive element has a visible `:focus-visible` ring in the accent
@@ -84,6 +91,55 @@ loaded from external font services.
 - The headline states the outcome in plain words: *Bit-perfect from source
   to output*, or the stage that changed the audio and how.
 
+## Now Playing
+
+Desktop and mobile both have a dedicated current-track view with an
+**immersive background**: the cover, larger and brighter than the ambient
+light, with two colour fields from the album drifting slowly while music
+plays.
+
+- **Desktop:** opened from the track in the player bar. Cover and title on
+  the left; a glass panel on the right with tabs for **Lyrics**, **Queue**,
+  **Details** and **Signal path**. The player bar stays.
+- **Mobile:** full screen, opened from the mini player; swipe down on the
+  top edge to close. Lyrics replace the cover in place; Queue, Details and
+  Signal path open as sheets.
+- The cover morphs between the player and Now Playing.
+
+![Desktop Now Playing with synced lyrics](images/desktop-now-playing.png)
+
+### Queue
+
+*Played* (collapsed), *Playing next* (tracks added by hand) and
+*Continuing from …* (the album or playlist that was started). Rows are
+reordered by dragging the handle or, with the handle focused, the arrow
+keys; moves are announced to screen readers. Rows can be removed; the
+queue can be cleared or saved as a playlist.
+
+### Lyrics
+
+Synced lyrics (from `.lrc` files or embedded synced tags) highlight the
+current line and keep it centred; selecting a line seeks to it. Scrolling
+by hand pauses the follow for a few seconds. Unsynced lyrics are plain
+text. Without lyrics, the view says how to add them.
+
+### Details
+
+Signal Path summary, track and album facts, credits, the file itself
+(format, audio, bitrate, size, path), ReplayGain values (stating whether
+they are applied) and MusicBrainz identifiers.
+
+## Server: Now streaming
+
+One card per active stream: who, which app and device, home network or
+remote (IP address for admins), the track with progress, exactly what the
+server sends (*Original · FLAC 24-bit / 96 kHz · 2.9 Mbps* or *Transcoded ·
+… · reason*), the Transport status, and where it plays, including cast
+sessions the server hosts. Admins can stop a stream or open its Signal
+Path. A summary line totals streams, transcodes and bandwidth.
+
+![Server Now streaming](images/server-now-streaming.png)
+
 ## Layout
 
 - **Desktop app and server admin:** `AppShell` with a floating thick-glass
@@ -94,19 +150,27 @@ loaded from external font services.
 - Components that appear in both contexts (Now Playing, track lists) adapt
   to their **container** width, not the viewport.
 
-| Mobile Now Playing | Server admin |
+| Mobile Now Playing | Mobile lyrics |
 |---|---|
-| ![Mobile Now Playing](images/mobile-now-playing.png) | ![Server admin overview](images/server-admin.png) |
+| ![Mobile Now Playing](images/mobile-now-playing.png) | ![Mobile lyrics in place of the cover](images/mobile-lyrics.png) |
 
 ## Motion
 
 - `standard` easing for most transitions, `liquid` (slight overshoot) for
   things that physically move: sheets, pressed buttons, slider thumbs,
-  album hover.
+  album hover, queue rows, the current lyric line.
 - Durations: 140 ms (hover, colour), 240 ms (press, small moves), 420 ms
-  (sheets, dialogs, artwork changes).
-- One moving thing at a time. No ambient animation besides the level meter
-  on the playing track.
+  (sheets, dialogs, view changes), 700 ms (album colour and light on track
+  change).
+- Track change: the new cover's light fades in over the old one, and glass
+  tint and rim ease to the new colours.
+- Opening Now Playing morphs the cover from the player into place.
+- The immersive background drifts on 38 s and 52 s cycles, only while
+  music plays.
+- A Signal Path stage that changes status pulses twice, so a change (for
+  example resampling starting) is noticed.
+- One moving thing at a time. Nothing loops unless music is playing. Reduced
+  motion turns off drift, morphs and pulses.
 
 ## Copy
 
