@@ -4,6 +4,7 @@
 //! the server, the apps and the engine alike.
 
 pub mod error;
+pub mod palette;
 pub mod signal_path;
 pub mod tokens;
 

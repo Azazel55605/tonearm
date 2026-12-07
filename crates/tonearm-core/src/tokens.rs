@@ -57,12 +57,12 @@ pub const COLOR_STATUS_PROBLEM: Rgba = Rgba::new(246, 133, 122, 255);
 pub const COLOR_LINE_HAIRLINE: Rgba = Rgba::new(255, 246, 236, 20);
 /// `rgba(255, 246, 236, 0.16)`
 pub const COLOR_LINE_STRONG: Rgba = Rgba::new(255, 246, 236, 41);
-/// `rgba(28, 25, 23, 0.62)`
-pub const GLASS_TINT_THIN: Rgba = Rgba::new(28, 25, 23, 158);
-/// `rgba(26, 24, 22, 0.66)`
-pub const GLASS_TINT_REGULAR: Rgba = Rgba::new(26, 24, 22, 168);
-/// `rgba(22, 20, 19, 0.76)`
-pub const GLASS_TINT_THICK: Rgba = Rgba::new(22, 20, 19, 194);
+/// `rgba(26, 23, 21, 0.72)`
+pub const GLASS_TINT_THIN: Rgba = Rgba::new(26, 23, 21, 184);
+/// `rgba(24, 22, 20, 0.76)`
+pub const GLASS_TINT_REGULAR: Rgba = Rgba::new(24, 22, 20, 194);
+/// `rgba(20, 18, 17, 0.82)`
+pub const GLASS_TINT_THICK: Rgba = Rgba::new(20, 18, 17, 209);
 /// `rgba(255, 246, 236, 0.10)`
 pub const GLASS_EDGE: Rgba = Rgba::new(255, 246, 236, 26);
 /// `rgba(255, 250, 244, 0.30)`
@@ -75,12 +75,18 @@ pub const GLASS_INNER_LIGHT: Rgba = Rgba::new(255, 250, 244, 18);
 pub const GLASS_RIM_BRIGHT: Rgba = Rgba::new(255, 250, 244, 140);
 /// `rgba(255, 250, 244, 0.16)`
 pub const GLASS_RIM_DIM: Rgba = Rgba::new(255, 250, 244, 41);
+/// `#1c1a18`
+pub const ART_DOMINANT: Rgba = Rgba::new(28, 26, 24, 255);
+/// `#8a7f74`
+pub const ART_VIBRANT: Rgba = Rgba::new(138, 127, 116, 255);
+/// `rgba(13, 12, 11, 0.5)`
+pub const IMMERSIVE_SCRIM: Rgba = Rgba::new(13, 12, 11, 128);
 /// `composited`
-pub const GLASS_SOLID_THIN: Rgba = Rgba::new(25, 23, 21, 255);
+pub const GLASS_SOLID_THIN: Rgba = Rgba::new(24, 22, 20, 255);
 /// `composited`
-pub const GLASS_SOLID_REGULAR: Rgba = Rgba::new(24, 22, 21, 255);
+pub const GLASS_SOLID_REGULAR: Rgba = Rgba::new(23, 21, 20, 255);
 /// `composited`
-pub const GLASS_SOLID_THICK: Rgba = Rgba::new(22, 20, 19, 255);
+pub const GLASS_SOLID_THICK: Rgba = Rgba::new(20, 18, 17, 255);
 /// `4px`
 pub const SPACE_1: f32 = 4.0;
 /// `8px`
