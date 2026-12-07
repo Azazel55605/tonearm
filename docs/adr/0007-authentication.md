@@ -1,6 +1,6 @@
 # 0007. Authentication
 
-- **Status:** Proposed (to be confirmed when Phase 1 starts)
+- **Status:** Accepted (Phase 1)
 - **Date:** 2026-12-07
 
 ## Context
@@ -16,7 +16,21 @@ each user's password.
 - Passwords are hashed with Argon2id and never stored recoverably.
 - Interactive logins create session tokens; automation uses scoped API
   tokens. Both are random, shown once, and stored only as hashes.
-- Roles: `admin` and `user` initially.
+- Roles: `admin` and `user` initially. Scopes: `read`, `stream`, `scan`,
+  `admin`. Admins hold all four, users `read` and `stream`. An API token's
+  scopes are limited to its owner's current role, so demoting a user also
+  narrows their tokens.
+- Tokens are 32 random bytes, base64url, prefixed `tas_` (session) or `tak_`
+  (API token); only their SHA-256 is stored. Clients send
+  `Authorization: Bearer …`; the admin UI uses an `HttpOnly`, `SameSite=Strict`
+  cookie instead.
+- Sessions slide: each use extends them up to `session_days`. A password
+  change or reset ends the user's other sessions.
+- Ten failed logins for a username within 15 minutes block it for the rest of
+  that window. Unknown usernames are checked against a dummy hash so timing
+  doesn't reveal which accounts exist.
+- The first admin is created in the browser (`/api/v1/setup`, open only while
+  no account exists) or from `TONEARM_ADMIN_USER` / `TONEARM_ADMIN_PASSWORD`.
 - The OpenSubsonic layer supports the API-key authentication extension only;
   legacy password/token authentication is not offered.
 

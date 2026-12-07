@@ -1,6 +1,6 @@
 # Tonearm — Project Plan
 
-Status: **Phase 0 complete.** This document describes the intended
+Status: **Phase 1 complete.** This document describes the intended
 architecture, the reasoning behind deviations from the initial sketch, and the
 phased delivery plan with acceptance criteria. Individual decisions will be
 recorded as Architecture Decision Records in [`docs/adr/`](adr/).
@@ -116,7 +116,7 @@ UI lint/typecheck/test, Docker build); license; Signal Path types in core.
 - Token generation is deterministic; CI fails on drift or on an AA contrast failure.
 - Each ADR states status, context, decision and consequences.
 
-### Phase 1 — Server MVP
+### Phase 1 — Server MVP ✅
 **Tasks:** SQLite schema with migrations (library roots, files, tracks, albums,
 artists, artwork, users, API tokens, sessions, scan jobs, settings, FTS5
 index); incremental multi-root scanner as a background job with progress over

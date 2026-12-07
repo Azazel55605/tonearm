@@ -188,14 +188,67 @@ Logs from the app: `adb logcat | grep -iE "tonearm|chromium|RustStdout"`.
 ## Server
 
 ```sh
-cargo run -p tonearm-server                  # http://localhost:8350/healthz
+cargo run -p tonearm-server                  # http://localhost:8350
+TONEARM_MUSIC_DIR=~/Music cargo run -p tonearm-server
 TONEARM_PORT=9000 TONEARM_LOG=debug cargo run -p tonearm-server
 ```
 
+On first start, open the address in a browser and create the admin account,
+or set `TONEARM_ADMIN_USER` and `TONEARM_ADMIN_PASSWORD` before starting (used
+only while no account exists). Then add a library folder and scan it.
+
+The API lives under `/api/v1`; its OpenAPI document is at
+`/api/v1/openapi.json`. Clients authenticate with `Authorization: Bearer
+<token>`, using the token from `POST /api/v1/auth/login` or a personal API
+token from `POST /api/v1/auth/tokens`.
+
+### Configuration
+
+Settings are read from `tonearm.toml` in the config folder (written with
+commented defaults on first start). Environment variables override the file:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TONEARM_CONFIG_DIR` | `config` (`/config` in Docker) | Database, settings, cache |
+| `TONEARM_CACHE_DIR` | `<config>/cache` | Artwork and thumbnails |
+| `TONEARM_BIND` | `0.0.0.0` | Address to listen on |
+| `TONEARM_PORT` | `8350` | Port |
+| `TONEARM_MUSIC_DIR` | `/music` in Docker | Added as a library folder if it exists |
+| `TONEARM_LIBRARY` | – | More library folders, separated like `PATH` (`:`) |
+| `TONEARM_SCAN_ON_STARTUP` | `true` | Scan for changes when the server starts |
+| `TONEARM_SESSION_DAYS` | `30` | How long an unused sign-in lasts |
+| `TONEARM_MDNS` | `true` | Announce `_tonearm._tcp` on the local network |
+| `TONEARM_MDNS_NAME` | `Tonearm` | Name apps show for this server |
+| `TONEARM_ADMIN_USER`, `TONEARM_ADMIN_PASSWORD` | – | First admin, if no account exists |
+| `TONEARM_LOG` | `info` | Log filter, e.g. `debug` or `info,tonearm_server=debug` |
+
+### Database and SQL
+
+Migrations in `crates/tonearm-server/migrations` run at start. Queries written
+with `sqlx::query!` are checked at compile time against `.sqlx/`. After adding
+or changing one, regenerate it (needs `cargo install sqlx-cli
+--no-default-features --features sqlite`):
+
+```sh
+cd crates/tonearm-server
+export DATABASE_URL=sqlite://$PWD/dev.db
+sqlx database create && sqlx migrate run
+cd ../.. && cargo sqlx prepare --workspace -- --all-targets
+```
+
+### Tests
+
+`cargo test -p tonearm-server` runs an end-to-end test against a temporary
+database and a generated library (FLAC, WAV, a CUE sheet, covers): setup,
+login, scan, browse, search, byte-exact Range streaming, incremental rescans
+and permissions. Fixtures come from `tonearm_library::testing`.
+
 ## Admin UI
 
-The admin UI needs the server running for its health card; the dev server
-forwards `/api` and `/healthz` to it.
+The release binary embeds the admin UI from `ui/packages/admin/dist`, so run
+`pnpm build` before `cargo build --release`. Debug builds read the folder from
+disk, so a rebuilt UI shows up on reload. For UI work, run the Vite dev server;
+it forwards `/api` (including the scan WebSocket) and `/healthz` to the server.
 
 ```sh
 cargo run -p tonearm-server                  # terminal 1
@@ -216,7 +269,10 @@ For arm64 (e.g. a NAS) from an amd64 machine: `docker buildx build --platform
 linux/arm64 -t tonearm:arm64 --load .` (the runtime stage needs QEMU/binfmt;
 the Rust build itself is cross-compiled).
 
-See `docker-compose.example.yml` for a Compose setup.
+See `docker-compose.example.yml` for a Compose setup. The image builds the
+admin UI itself and compiles SQL from `.sqlx/`, so it needs neither Node nor a
+database on the build machine. mDNS discovery only works with
+`network_mode: host`; otherwise apps connect by address.
 
 ## Checks (same as CI)
 

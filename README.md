@@ -4,8 +4,10 @@ A bit-perfect music player ecosystem: a self-hosted media server for your NAS
 or Linux box, plus native Rust-based desktop and mobile apps that play local
 files, stream from the server, and send audio to network renderers.
 
-> **Status:** Phase 0 (foundations) complete: workspace, CI, design system,
-> container image with a health endpoint. Not usable as a music server yet.
+> **Status:** Phase 1 (server) complete: the server scans a library (tags,
+> CUE sheets, artwork), serves a documented REST API with search and
+> byte-exact streaming, and has a web admin for folders, scans and users.
+> There is no player app yet; the desktop and mobile apps are skeletons.
 > See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
 
 ![Desktop app concept: glass sidebar, album grid and player bar](docs/design/images/desktop.png)
@@ -39,7 +41,8 @@ cargo test --workspace
 pnpm install && pnpm test
 pnpm --filter @tonearm/design dev   # design gallery
 cd apps/tonearm-app && pnpm tauri dev   # app skeleton (Linux); see docs for Android
-docker build -t tonearm . && docker run -p 8350:8350 tonearm
+docker build -t tonearm . && docker run -p 8350:8350 -v "$PWD/config:/config" \
+  -v /path/to/music:/music:ro tonearm   # then open http://localhost:8350
 ```
 
 ## Repository layout

@@ -65,3 +65,26 @@ returns a bit-perfect Signal Path, and Now Playing fills the screen edge to edge
 
 Webviews still to check: WebView2 (Windows), WKWebView (macOS, iOS), and Android
 System WebView on older phones.
+
+## Phase 1
+
+### Server on a NAS or Linux host
+
+- [ ] With a real library (thousands of albums), the first scan finishes and
+      the admin shows the expected album and track counts. Note the time.
+- [ ] A second scan with no changes finishes in seconds and reports no changes.
+- [ ] Retag one album with a tag editor, scan: only that album updates and its
+      track ids (and any app queue) stay valid.
+- [ ] Albums with CUE sheets show one track per CUE entry with correct starts.
+- [ ] Odd files (DSF, APE, WavPack, ALAC in M4A, Opus) are listed with the
+      right format, or counted as unreadable without stopping the scan.
+- [ ] A music folder on a network share (SMB/NFS) scans; a share that goes
+      away is reported as "Not found" rather than emptying the library.
+- [ ] Streaming a hi-res track to a browser or `curl` with seeking (Range)
+      plays and matches the file (`cmp`).
+- [ ] Apps or `avahi-browse -r _tonearm._tcp` see the server on the LAN with
+      `network_mode: host`.
+- [ ] Admin UI in Firefox, Chrome and Safari: setup, sign-in, add folder,
+      scan with live progress, add/delete users, sign out.
+- [ ] Ten wrong passwords lock that username for 15 minutes; others can still
+      sign in.
