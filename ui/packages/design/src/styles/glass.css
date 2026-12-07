@@ -8,16 +8,57 @@
  *   4. ::before  a rim that is brightest at the top-left edge, like light catching acrylic
  *   5. ::after   (interactive glass only) a soft specular hotspot that follows the pointer
  *
+ * The tint and rim take on the current album's colours (--ta-art-dominant,
+ * --ta-art-vibrant). The album colour is first darkened toward the plinth, so
+ * even white artwork keeps text above WCAG AA; the token build proves it.
+ *
  * With reduced transparency the tokens swap the tint for an opaque colour and the
  * blur for 0px, so every rule here keeps working unchanged.
  */
+
+/* Album colours ease from one track to the next (properties are registered in tokens.css). */
+:root,
+.ta-art {
+  transition:
+    --ta-art-dominant var(--ta-motion-duration-art) var(--ta-motion-easing-standard),
+    --ta-art-vibrant var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
+}
+
+:root {
+  --ta-art-tint: color-mix(
+    in srgb,
+    var(--ta-art-dominant),
+    var(--ta-color-base-plinth) var(--ta-glass-art-darken)
+  );
+  --ta-art-rim: color-mix(
+    in srgb,
+    var(--ta-glass-rim-bright),
+    var(--ta-art-vibrant) var(--ta-glass-rim-art-mix)
+  );
+}
+
+/* Re-derive inside scopes that set their own album colours. */
+.ta-art {
+  --ta-art-tint: color-mix(
+    in srgb,
+    var(--ta-art-dominant),
+    var(--ta-color-base-plinth) var(--ta-glass-art-darken)
+  );
+  --ta-art-rim: color-mix(
+    in srgb,
+    var(--ta-glass-rim-bright),
+    var(--ta-art-vibrant) var(--ta-glass-rim-art-mix)
+  );
+}
 
 .ta-glass {
   --_tint: var(--ta-glass-tint-regular);
   --_blur: var(--ta-glass-blur-regular);
   position: relative;
   isolation: isolate;
-  background: linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%), var(--_tint);
+  background:
+    linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%),
+    color-mix(in srgb, var(--_tint), var(--ta-art-tint) var(--ta-glass-art-mix));
   -webkit-backdrop-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate));
   backdrop-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate));
   border: 1px solid var(--ta-glass-edge);
@@ -55,7 +96,7 @@
   padding: 1px;
   background: linear-gradient(
     145deg,
-    var(--ta-glass-rim-bright),
+    var(--ta-art-rim),
     transparent 30%,
     transparent 70%,
     var(--ta-glass-rim-dim)
@@ -106,7 +147,18 @@
   opacity: var(--ta-ambient-opacity);
   filter: blur(var(--ta-ambient-blur)) saturate(var(--ta-ambient-saturate));
   transform: scale(var(--ta-ambient-scale));
-  transition: background-image var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+
+/* Track changes: the new light fades in over the old one, then the old one is removed. */
+.ta-ambient__light[data-entering],
+.ta-immersive__art[data-entering] {
+  animation: ta-light-in var(--ta-motion-duration-art) var(--ta-motion-easing-standard) both;
+}
+
+@keyframes ta-light-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .ta-ambient[data-contained] {
@@ -124,4 +176,89 @@
     transparent 30%,
     var(--ta-color-base-plinth) 85%
   );
+}
+
+/*
+ * Immersive background for the dedicated Now Playing view: the artwork, larger
+ * and brighter than the ambient light, plus two colour fields from the album
+ * palette that drift slowly while music plays. A scrim keeps primary text
+ * readable; everything else sits on glass.
+ */
+.ta-immersive {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--ta-color-base-plinth);
+  border-radius: inherit;
+}
+
+.ta-immersive__art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: var(--ta-immersive-opacity);
+  filter: blur(var(--ta-immersive-blur)) saturate(var(--ta-immersive-saturate));
+  transform: scale(var(--ta-immersive-scale));
+}
+
+.ta-immersive__field {
+  position: absolute;
+  inset: -25%;
+  opacity: var(--ta-immersive-field-opacity);
+  mix-blend-mode: screen;
+  animation: ta-drift var(--ta-immersive-drift) ease-in-out infinite alternate;
+  animation-play-state: paused;
+}
+
+.ta-immersive__field[data-field="a"] {
+  background: radial-gradient(40% 35% at 30% 35%, var(--ta-art-vibrant), transparent 70%);
+}
+
+.ta-immersive__field[data-field="b"] {
+  background: radial-gradient(45% 40% at 70% 70%, var(--ta-art-dominant), transparent 70%);
+  animation-duration: calc(var(--ta-immersive-drift) * 1.37);
+  animation-direction: alternate-reverse;
+}
+
+.ta-immersive[data-playing] .ta-immersive__field {
+  animation-play-state: running;
+}
+
+.ta-immersive__scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--ta-immersive-scrim);
+}
+
+@keyframes ta-drift {
+  0% {
+    transform: translate(-6%, -4%) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate(5%, 3%) rotate(8deg) scale(1.08);
+  }
+  100% {
+    transform: translate(-2%, 6%) rotate(-6deg) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-immersive__field {
+    animation: none;
+  }
+}
+
+:root[data-transparency="reduced"] .ta-immersive__art,
+:root[data-transparency="reduced"] .ta-immersive__field {
+  display: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ta-immersive__art,
+  .ta-immersive__field {
+    display: none;
+  }
 }

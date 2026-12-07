@@ -72,9 +72,12 @@ export function SeekBar({ position, duration, onSeek }: SeekBarProps) {
 export function SignalButton({
   path,
   onOpen,
+  compact = false,
 }: {
   path: SignalPath;
   onOpen?: (() => void) | undefined;
+  /** Trace only; the format stays in the accessible name. */
+  compact?: boolean;
 }) {
   const lastFormat = [...path.stages]
     .reverse()
@@ -90,7 +93,7 @@ export function SignalButton({
       aria-label={`Signal path: ${STATUS_LABEL[overallStatus(path)]}, ${fmt}. Show details`}
     >
       <SignalTrace path={path} />
-      <span className="ta-data">{fmt}</span>
+      {!compact && <span className="ta-data">{fmt}</span>}
     </button>
   );
 }
@@ -106,6 +109,9 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   /** Name of the output device, e.g. "USB DAC" or "Living room (UPnP)". */
   outputName: string;
   className?: string;
+  /** Opens the dedicated Now Playing view. */
+  onOpenNowPlaying?: () => void;
+  artTransitionName?: string | undefined;
 }
 
 /** Desktop player bar: a floating thick-glass slab along the bottom edge. */
@@ -119,13 +125,25 @@ export function PlayerBar(props: PlayerBarProps) {
       className={cx("ta-player-bar", props.className)}
       aria-label="Player"
     >
-      <div className="ta-player-bar__track">
-        <Artwork src={track.artUrl} seed={`${track.artist} — ${track.album}`} alt="" size={56} />
-        <div className="ta-player-bar__titles">
+      <button
+        type="button"
+        className="ta-player-bar__track"
+        onClick={props.onOpenNowPlaying}
+        disabled={!props.onOpenNowPlaying}
+        aria-label={`${track.title} by ${track.artist}. Open now playing`}
+      >
+        <Artwork
+          src={track.artUrl}
+          seed={`${track.artist} — ${track.album}`}
+          alt=""
+          size={56}
+          transitionName={props.artTransitionName}
+        />
+        <span className="ta-player-bar__titles">
           <span className="ta-player-bar__title">{track.title}</span>
           <span className="ta-secondary">{track.artist}</span>
-        </div>
-      </div>
+        </span>
+      </button>
       <div className="ta-player-bar__center">
         <Transport {...props} />
         <SeekBar position={position} duration={track.durationSec} onSeek={onSeek} />
@@ -155,6 +173,7 @@ export interface MiniPlayerProps {
   onPlayPause: () => void;
   onExpand: () => void;
   signalPath: SignalPath;
+  artTransitionName?: string | undefined;
 }
 
 /** Mobile mini player, docked above the tab bar. Tapping the track expands Now Playing. */
@@ -165,12 +184,19 @@ export function MiniPlayer({
   onPlayPause,
   onExpand,
   signalPath,
+  artTransitionName,
 }: MiniPlayerProps) {
   const pct = track.durationSec ? (position / track.durationSec) * 100 : 0;
   return (
     <Glass level="thick" className="ta-mini-player" aria-label="Player">
       <button type="button" className="ta-mini-player__expand" onClick={onExpand}>
-        <Artwork src={track.artUrl} seed={`${track.artist} — ${track.album}`} alt="" size={44} />
+        <Artwork
+          src={track.artUrl}
+          seed={`${track.artist} — ${track.album}`}
+          alt=""
+          size={44}
+          transitionName={artTransitionName}
+        />
         <span className="ta-mini-player__titles">
           <span className="ta-mini-player__title">{track.title}</span>
           <span className="ta-secondary">{track.artist}</span>

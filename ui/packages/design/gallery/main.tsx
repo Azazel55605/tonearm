@@ -28,10 +28,13 @@ import {
   EmptyState,
   Glass,
   MiniPlayer,
+  MobileNowPlaying,
   NavItem,
   NavSection,
-  NowPlaying,
+  NowPlayingView,
+  NowStreaming,
   PlayerBar,
+  QueueView,
   SignalPathPanel,
   Sidebar,
   StatusBadge,
@@ -39,11 +42,15 @@ import {
   TabItem,
   TrackList,
   TrackRow,
+  artStyle,
   generatedCover,
   glassSolid,
   tokens,
+  useArtPalette,
+  withViewTransition,
+  type NowPlayingTab,
 } from "../src";
-import { albums, bitPerfectPath, modifiedPath, track, tracks } from "./data";
+import { coverFor, demoAlbums, demoModifiedPath, demoSessions, useDemoPlayer } from "../src/demo";
 
 function Wordmark() {
   return (
@@ -60,29 +67,25 @@ function Wordmark() {
   );
 }
 
-function usePlayer() {
-  const [playing, setPlaying] = useState(true);
-  const [position, setPosition] = useState(96);
-  const [volume, setVolume] = useState(72);
-  return {
-    playing,
-    onPlayPause: () => setPlaying((p) => !p),
-    position,
-    onSeek: setPosition,
-    volume,
-    onVolume: setVolume,
-  };
-}
-
-function DesktopFrame({ onOpenSignal }: { onOpenSignal: () => void }) {
-  const player = usePlayer();
+function DesktopFrame() {
+  const p = useDemoPlayer(1);
+  const palette = useArtPalette(p.track.artUrl);
+  const [view, setView] = useState<"library" | "nowPlaying">("library");
+  const [tab, setTab] = useState<NowPlayingTab>("lyrics");
+  const [signalOpen, setSignalOpen] = useState(false);
   return (
-    <div className="g-frame g-frame--desktop">
-      <AmbientBackdrop src={track.artUrl} contained />
+    <div className="g-frame g-frame--desktop ta-art" style={artStyle(palette)}>
+      <AmbientBackdrop src={p.track.artUrl} contained />
       <div className="g-desktop">
         <Sidebar label="Library" header={<Wordmark />}>
           <NavItem icon={<Home size={18} />} label="Home" />
-          <NavItem icon={<Disc3 size={18} />} label="Albums" active meta="1,284" />
+          <NavItem
+            icon={<Disc3 size={18} />}
+            label="Albums"
+            active={view === "library"}
+            meta="1,284"
+            onSelect={() => setView("library")}
+          />
           <NavItem icon={<Mic2 size={18} />} label="Artists" meta="412" />
           <NavItem icon={<ListMusic size={18} />} label="Playlists" />
           <NavSection title="Sources">
@@ -90,200 +93,255 @@ function DesktopFrame({ onOpenSignal }: { onOpenSignal: () => void }) {
             <NavItem icon={<Radio size={18} />} label="Home server" />
           </NavSection>
         </Sidebar>
-        <main className="g-desktop__main">
-          <header className="g-page-head">
-            <div>
-              <span className="ta-label">Home server</span>
-              <h1 className="ta-headline">Albums</h1>
-            </div>
-            <Button icon={<Search size={16} />}>Search</Button>
-          </header>
-          <AlbumGrid label="Albums">
-            {albums.map((a) => (
-              <AlbumCard key={a.title} title={a.title} artist={a.artist} badge={a.badge} />
-            ))}
-          </AlbumGrid>
-        </main>
+        {view === "nowPlaying" ? (
+          <NowPlayingView
+            track={p.track}
+            palette={palette}
+            playing={p.playing}
+            position={p.position}
+            signalPath={p.signalPath}
+            lyrics={p.lyrics}
+            details={p.details}
+            queue={<QueueView queue={p.queue} {...p.queueHandlers} />}
+            onSeek={p.onSeek}
+            onClose={() => withViewTransition(() => setView("library"))}
+            tab={tab}
+            onTabChange={setTab}
+            artTransitionName="g-desktop-art"
+          />
+        ) : (
+          <Glass level="thin" flat className="g-desktop__main">
+            <header className="g-page-head">
+              <div>
+                <span className="ta-label">Home server</span>
+                <h1 className="ta-headline">Albums</h1>
+              </div>
+              <Button icon={<Search size={16} />}>Search</Button>
+            </header>
+            <AlbumGrid label="Albums">
+              {demoAlbums.map((a) => (
+                <AlbumCard
+                  key={a.title}
+                  title={a.title}
+                  artist={a.artist}
+                  badge={a.badge}
+                  artUrl={coverFor(a)}
+                />
+              ))}
+            </AlbumGrid>
+          </Glass>
+        )}
         <PlayerBar
           className="g-desktop__player"
-          track={track}
-          {...player}
-          signalPath={bitPerfectPath}
-          onOpenSignalPath={onOpenSignal}
+          track={p.track}
+          playing={p.playing}
+          onPlayPause={p.onPlayPause}
+          onPrevious={p.onPrevious}
+          onNext={p.onNext}
+          position={p.position}
+          onSeek={p.onSeek}
+          volume={p.volume}
+          onVolume={p.onVolume}
+          signalPath={p.signalPath}
+          onOpenSignalPath={() => setSignalOpen(true)}
           outputName="USB DAC"
+          onOpenNowPlaying={() =>
+            withViewTransition(() =>
+              setView((v) => (v === "nowPlaying" ? "library" : "nowPlaying")),
+            )
+          }
+          artTransitionName={view === "nowPlaying" ? undefined : "g-desktop-art"}
         />
       </div>
+      <Dialog
+        open={signalOpen}
+        onClose={() => setSignalOpen(false)}
+        title="Signal path"
+        variant="sheet"
+      >
+        <SignalPathPanel path={p.signalPath} hideLabel />
+      </Dialog>
     </div>
   );
 }
 
 function MobileFrame() {
-  const player = usePlayer();
+  const p = useDemoPlayer(0);
+  const palette = useArtPalette(p.track.artUrl);
   const [expanded, setExpanded] = useState(false);
+  const album = demoAlbums[0];
   return (
-    <div className="g-frame g-frame--phone">
-      <AmbientBackdrop src={track.artUrl} contained />
-      <div className="g-phone">
-        {expanded ? (
-          <div className="g-phone__now">
-            <Button variant="ghost" size="sm" onClick={() => setExpanded(false)}>
-              Close
-            </Button>
-            <NowPlaying track={track} {...player} signalPath={modifiedPath} />
+    <div className="g-frame g-frame--phone ta-art" style={artStyle(palette)}>
+      <AmbientBackdrop src={p.track.artUrl} contained />
+      {expanded ? (
+        <MobileNowPlaying
+          track={p.track}
+          palette={palette}
+          playing={p.playing}
+          position={p.position}
+          signalPath={p.signalPath}
+          lyrics={p.lyrics}
+          details={p.details}
+          queue={<QueueView queue={p.queue} {...p.queueHandlers} />}
+          onSeek={p.onSeek}
+          onPlayPause={p.onPlayPause}
+          onPrevious={p.onPrevious}
+          onNext={p.onNext}
+          onClose={() => withViewTransition(() => setExpanded(false))}
+          artTransitionName="g-phone-art"
+        />
+      ) : (
+        <div className="g-phone">
+          <Glass level="thin" flat className="g-phone__content">
+            <span className="ta-label">Album</span>
+            <h1 className="ta-headline">{album?.title}</h1>
+            <p className="ta-secondary">
+              {album?.artist} · {album?.year} · 24-bit / 96 kHz
+            </p>
+            <TrackList label="Tracks">
+              {album?.tracks.map((t, i) => (
+                <TrackRow
+                  key={t.title}
+                  index={i + 1}
+                  title={t.title}
+                  durationSec={t.durationSec}
+                  format="24/96"
+                  current={t.title === p.track.title}
+                />
+              ))}
+            </TrackList>
+          </Glass>
+          <div className="g-phone__dock">
+            <MiniPlayer
+              track={p.track}
+              playing={p.playing}
+              position={p.position}
+              onPlayPause={p.onPlayPause}
+              onExpand={() => withViewTransition(() => setExpanded(true))}
+              signalPath={p.signalPath}
+              artTransitionName="g-phone-art"
+            />
+            <TabBar label="Main">
+              <TabItem icon={<Home size={20} />} label="Home" />
+              <TabItem icon={<Library size={20} />} label="Library" active />
+              <TabItem icon={<Search size={20} />} label="Search" />
+              <TabItem icon={<Speaker size={20} />} label="Devices" />
+            </TabBar>
           </div>
-        ) : (
-          <>
-            <div className="g-phone__content">
-              <span className="ta-label">Album</span>
-              <h1 className="ta-headline">Quiet Machinery</h1>
-              <p className="ta-secondary">Lena Osk · 2024 · 24-bit / 96 kHz</p>
-              <TrackList label="Tracks">
-                {tracks.map((t, i) => (
-                  <TrackRow key={t.title} index={i + 1} {...t} current={i === 1} />
-                ))}
-              </TrackList>
-            </div>
-            <div className="g-phone__dock">
-              <MiniPlayer
-                track={track}
-                playing={player.playing}
-                position={player.position}
-                onPlayPause={player.onPlayPause}
-                onExpand={() => setExpanded(true)}
-                signalPath={modifiedPath}
-              />
-              <TabBar label="Main">
-                <TabItem icon={<Home size={20} />} label="Home" />
-                <TabItem icon={<Library size={20} />} label="Library" active />
-                <TabItem icon={<Search size={20} />} label="Search" />
-                <TabItem icon={<Speaker size={20} />} label="Devices" />
-              </TabBar>
-            </div>
-          </>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function AdminFrame() {
   const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<"overview" | "streaming">("streaming");
+  const [sessions, setSessions] = useState(demoSessions);
   return (
     <div className="g-frame g-frame--admin">
       <AmbientBackdrop src={generatedCover("server")} contained />
       <div className="g-admin">
         <Sidebar label="Server" header={<Wordmark />}>
-          <NavItem icon={<Activity size={18} />} label="Overview" active />
+          <NavItem
+            icon={<Activity size={18} />}
+            label="Overview"
+            active={page === "overview"}
+            onSelect={() => setPage("overview")}
+          />
+          <NavItem
+            icon={<Radio size={18} />}
+            label="Now streaming"
+            meta={sessions.length}
+            active={page === "streaming"}
+            onSelect={() => setPage("streaming")}
+          />
           <NavItem icon={<FolderOpen size={18} />} label="Library folders" />
           <NavItem icon={<AudioLines size={18} />} label="Scans" />
           <NavItem icon={<Users size={18} />} label="Users" />
-          <NavItem icon={<Speaker size={18} />} label="Devices" />
           <NavItem icon={<Settings size={18} />} label="Settings" />
         </Sidebar>
-        <main className="g-admin__main">
-          <header className="g-page-head">
-            <div>
-              <span className="ta-label">Server</span>
-              <h1 className="ta-headline">Overview</h1>
-            </div>
-            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setOpen(true)}>
-              Add folder
-            </Button>
-          </header>
-          <div className="g-stats">
-            <Glass className="g-stat">
-              <span className="ta-label">Tracks</span>
-              <span className="g-stat__value">18,402</span>
-              <span className="ta-secondary">in 1,284 albums</span>
-            </Glass>
-            <Glass className="g-stat">
-              <span className="ta-label">Last scan</span>
-              <span className="g-stat__value">12 min ago</span>
-              <span className="ta-secondary">3 added, 0 removed</span>
-            </Glass>
-            <Glass className="g-stat">
-              <span className="ta-label">Now streaming</span>
-              <span className="g-stat__value">2</span>
-              <span className="ta-secondary">1 original, 1 transcoded</span>
-            </Glass>
-          </div>
-          <Glass className="g-panel">
-            <h2 className="ta-title">Library folders</h2>
-            <table className="g-table">
-              <thead>
-                <tr>
-                  <th scope="col">Folder</th>
-                  <th scope="col">Tracks</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td className="ta-data">/music/lossless</td>
-                  <td className="ta-data">16,930</td>
-                  <td className="ta-secondary">Watching for changes</td>
-                </tr>
-                <tr>
-                  <td className="ta-data">/music/dsd</td>
-                  <td className="ta-data">1,472</td>
-                  <td className="ta-secondary">Scheduled scan, every 6 hours</td>
-                </tr>
-              </tbody>
-            </table>
-          </Glass>
-        </main>
+        <Glass level="thin" flat className="g-admin__main">
+          {page === "streaming" ? (
+            <>
+              <header className="g-page-head">
+                <div>
+                  <span className="ta-label">Server</span>
+                  <h1 className="ta-headline">Now streaming</h1>
+                </div>
+              </header>
+              <NowStreaming
+                sessions={sessions}
+                onStop={(id) => setSessions((s) => s.filter((x) => x.id !== id))}
+                onShowSignalPath={() => setOpen(true)}
+              />
+            </>
+          ) : (
+            <>
+              <header className="g-page-head">
+                <div>
+                  <span className="ta-label">Server</span>
+                  <h1 className="ta-headline">Overview</h1>
+                </div>
+                <Button variant="primary" icon={<Plus size={16} />}>
+                  Add folder
+                </Button>
+              </header>
+              <div className="g-stats">
+                <Glass className="g-stat">
+                  <span className="ta-label">Tracks</span>
+                  <span className="g-stat__value">18,402</span>
+                  <span className="ta-secondary">in 1,284 albums</span>
+                </Glass>
+                <Glass className="g-stat">
+                  <span className="ta-label">Last scan</span>
+                  <span className="g-stat__value">12 min ago</span>
+                  <span className="ta-secondary">3 added, 0 removed</span>
+                </Glass>
+                <Glass className="g-stat">
+                  <span className="ta-label">Now streaming</span>
+                  <span className="g-stat__value">{sessions.length}</span>
+                  <span className="ta-secondary">open Now streaming for details</span>
+                </Glass>
+              </div>
+            </>
+          )}
+        </Glass>
       </div>
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Add library folder"
-        actions={
-          <>
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={() => setOpen(false)}>
-              Add folder
-            </Button>
-          </>
-        }
-      >
-        <p className="ta-secondary">
-          Choose a folder inside <span className="ta-data">/music</span>. Tonearm reads it but never
-          changes your files.
-        </p>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Signal path" variant="sheet">
+        <SignalPathPanel path={demoModifiedPath} hideLabel />
       </Dialog>
     </div>
   );
 }
 
-function Swatch({ name, value, note }: { name: string; value: string; note?: string }) {
+function Swatch({ name, value }: { name: string; value: string }) {
   return (
     <div className="g-swatch">
       <span className="g-swatch__chip" style={{ background: value }} />
       <span className="g-swatch__name">{name}</span>
-      <span className="ta-data ta-tertiary">{note ?? value}</span>
+      <span className="ta-data ta-tertiary">{value}</span>
     </div>
   );
 }
 
 function Gallery() {
-  const [signalOpen, setSignalOpen] = useState(false);
   const c = tokens.color;
+  const heroArt = coverFor(demoAlbums[0] ?? { artist: "", title: "" });
   return (
     <>
       <a className="ta-skip-link" href="#main">
         Skip to content
       </a>
-      <AmbientBackdrop src={track.artUrl} />
+      <AmbientBackdrop src={heroArt} />
       <main id="main" className="g-page">
         <header className="g-hero">
           <Wordmark />
           <h1 className="ta-display g-hero__title">Smoked acrylic, lit by the record.</h1>
           <p className="g-hero__lede ta-secondary">
             One design language for the Tonearm server, desktop app and mobile app. Surfaces are
-            tinted glass over a warm near-black plinth. The only light comes from the album that is
-            playing. Colour that means something is reserved for the Signal Path.
+            tinted glass that takes on the colours of the album playing. Colour that means something
+            is reserved for the Signal Path.
           </p>
           <div className="g-hero__trace">
             <StatusBadge status="bitPerfect" />
@@ -298,10 +356,11 @@ function Gallery() {
             Desktop
           </h2>
           <p className="ta-secondary">
-            Floating sidebar and player bar in thick glass. The player bar shows the Signal Path
-            trace and the output format; selecting it opens the full report.
+            Select the track in the player bar to open Now Playing, with lyrics, queue, details and
+            the Signal Path. Skip tracks to see the light, glass tint and background follow the
+            album.
           </p>
-          <DesktopFrame onOpenSignal={() => setSignalOpen(true)} />
+          <DesktopFrame />
         </section>
 
         <div className="g-split">
@@ -310,8 +369,7 @@ function Gallery() {
               Mobile
             </h2>
             <p className="ta-secondary">
-              Touch-first: 44 px minimum targets, mini player docked above the tab bar. Tap the mini
-              player to open Now Playing.
+              Tap the mini player to open Now Playing. Swipe down on its top edge to close.
             </p>
             <MobileFrame />
           </section>
@@ -324,7 +382,7 @@ function Gallery() {
               can't be read back, the stage says so instead of guessing.
             </p>
             <Glass level="regular" className="g-panel">
-              <SignalPathPanel path={modifiedPath} />
+              <SignalPathPanel path={demoModifiedPath} />
             </Glass>
           </section>
         </div>
@@ -334,8 +392,8 @@ function Gallery() {
             Server admin
           </h2>
           <p className="ta-secondary">
-            The same glass and type in a denser layout. Without a track playing, the server uses a
-            generated cover for its light.
+            Now streaming shows every active stream: who, on which device, what is playing, and
+            exactly what the server sends.
           </p>
           <AdminFrame />
         </section>
@@ -380,14 +438,6 @@ function Gallery() {
           />
         </section>
       </main>
-      <Dialog
-        open={signalOpen}
-        onClose={() => setSignalOpen(false)}
-        title="Signal path"
-        variant="sheet"
-      >
-        <SignalPathPanel path={bitPerfectPath} hideLabel />
-      </Dialog>
     </>
   );
 }

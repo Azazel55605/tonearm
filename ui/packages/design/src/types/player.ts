@@ -1,0 +1,97 @@
+/**
+ * UI-level models for playback views. The server API types (Phase 1) will be
+ * generated from OpenAPI and mapped onto these.
+ */
+import type { ArtPalette } from "../art/palette";
+import type { StageStatus } from "./signalPath";
+
+export interface QueueItem {
+  /** Unique per queue entry (the same track can be queued twice). */
+  id: string;
+  title: string;
+  artist: string;
+  album?: string | undefined;
+  artUrl?: string | undefined;
+  durationSec: number;
+}
+
+export interface Queue {
+  /** Already played, oldest first. */
+  history: QueueItem[];
+  /** Added by the listener; plays before the context continues. */
+  upNext: QueueItem[];
+  /** Where playback continues from, e.g. the album or playlist that was started. */
+  context: { label: string; items: QueueItem[] };
+}
+
+export interface LyricLine {
+  /** Start time in milliseconds; null for unsynced lyrics. */
+  timeMs: number | null;
+  text: string;
+}
+
+export interface Lyrics {
+  lines: LyricLine[];
+  /** Where the lyrics came from, e.g. "Embedded in file" or "Copper Wire.lrc". */
+  source: string;
+}
+
+export interface Credit {
+  role: string;
+  names: string[];
+}
+
+export interface TrackDetailsData {
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist?: string | undefined;
+  year?: number | undefined;
+  trackNumber?: number | undefined;
+  trackCount?: number | undefined;
+  discNumber?: number | undefined;
+  genre?: string | undefined;
+  credits: Credit[];
+  file: {
+    path: string;
+    codec: string;
+    container: string;
+    sizeBytes: number;
+    bitrateKbps: number;
+    sampleRate: number;
+    bitDepth: number;
+    channels: number;
+  };
+  replayGain?: { trackGainDb: number; albumGainDb: number; trackPeak: number } | undefined;
+  musicBrainz?: { recordingId?: string; releaseId?: string } | undefined;
+  palette?: ArtPalette | undefined;
+}
+
+export type Delivery =
+  | { kind: "original"; format: string; bitrateKbps: number }
+  | { kind: "transcoded"; from: string; to: string; bitrateKbps: number; reason: string };
+
+export interface StreamSession {
+  id: string;
+  user: string;
+  client: { app: string; device: string };
+  network: "local" | "remote";
+  /** Shown to admins only. */
+  address?: string | undefined;
+  track: {
+    title: string;
+    artist: string;
+    album: string;
+    artUrl?: string | undefined;
+    durationSec: number;
+  };
+  positionSec: number;
+  state: "playing" | "paused";
+  delivery: Delivery;
+  /** Status of the Transport stage as seen by the server. */
+  transport: StageStatus;
+  /** Output reported by the client, e.g. "USB DAC (exclusive)". */
+  output?: string | undefined;
+  /** Set when the server itself hosts the playback (cast session). */
+  castTo?: string | undefined;
+}

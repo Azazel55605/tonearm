@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import {
   STAGE_KINDS,
   STAGE_LABEL,
@@ -32,6 +32,16 @@ export interface SignalTraceProps {
  */
 export function SignalTrace({ path, className }: SignalTraceProps) {
   const byKind = new Map(path.stages.map((s) => [s.kind, s]));
+  // Remember the previous path so a stage whose status changes can pulse once.
+  const [prev, setPrev] = useState(path);
+  const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
+  if (prev !== path) {
+    const before = new Map(prev.stages.map((s) => [s.kind, s.status]));
+    setChanged(
+      new Set(path.stages.filter((s) => before.get(s.kind) !== s.status).map((s) => s.kind)),
+    );
+    setPrev(path);
+  }
   const description = describeSignalPath(path);
   return (
     <span
@@ -42,7 +52,13 @@ export function SignalTrace({ path, className }: SignalTraceProps) {
       {STAGE_KINDS.map((kind) => {
         const stage = byKind.get(kind);
         return (
-          <span key={kind} className="ta-trace__segment" data-status={stage?.status ?? "absent"} />
+          <span
+            // Remount on status change so the pulse animation replays.
+            key={`${kind}-${stage?.status ?? "absent"}`}
+            className="ta-trace__segment"
+            data-status={stage?.status ?? "absent"}
+            data-changed={changed.has(kind) || undefined}
+          />
         );
       })}
     </span>

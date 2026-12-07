@@ -75,7 +75,7 @@
 }
 
 .g-frame--desktop {
-  block-size: 720px;
+  block-size: 780px;
 }
 
 .g-desktop {
@@ -94,6 +94,7 @@
   gap: var(--ta-space-8);
   overflow: auto;
   padding: var(--ta-space-6) var(--ta-space-6) var(--ta-space-8);
+  border-radius: var(--ta-radius-xl);
 }
 
 .g-desktop__player {
@@ -126,19 +127,13 @@
   align-content: start;
   gap: var(--ta-space-2);
   overflow: auto;
-  padding: var(--ta-space-12) var(--ta-space-4) var(--ta-space-4);
+  margin: var(--ta-space-10) var(--ta-space-2) 0;
+  padding: var(--ta-space-5) var(--ta-space-3) var(--ta-space-4);
+  border-radius: 32px;
 }
 
 .g-phone__content .ta-track-list {
   margin-block-start: var(--ta-space-4);
-}
-
-.g-phone__now {
-  display: grid;
-  align-content: start;
-  gap: var(--ta-space-4);
-  overflow: auto;
-  padding: var(--ta-space-10) var(--ta-space-5) var(--ta-space-8);
 }
 
 .g-phone__dock {
@@ -148,7 +143,7 @@
 }
 
 .g-frame--admin {
-  block-size: 620px;
+  block-size: 720px;
 }
 
 .g-admin {

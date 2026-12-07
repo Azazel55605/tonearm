@@ -37,16 +37,29 @@ export interface ArtworkProps {
   className?: string;
   /** Adds the soft glow of the artwork's own colours beneath it. */
   glow?: boolean;
+  /** view-transition-name, so the cover can morph between views. Must be unique on screen. */
+  transitionName?: string | undefined;
 }
 
-export function Artwork({ src, seed, alt, size, className, glow = false }: ArtworkProps) {
+export function Artwork({
+  src,
+  seed,
+  alt,
+  size,
+  className,
+  glow = false,
+  transitionName,
+}: ArtworkProps) {
   const [failed, setFailed] = useState(false);
   const url = src && !failed ? src : generatedCover(seed);
   return (
     <span
       className={cx("ta-artwork", className)}
       data-glow={glow || undefined}
-      style={size === undefined ? undefined : { width: size, height: size }}
+      style={{
+        ...(size === undefined ? {} : { width: size, height: size }),
+        ...(transitionName ? { viewTransitionName: transitionName } : {}),
+      }}
     >
       {glow && <img className="ta-artwork__glow" src={url} alt="" aria-hidden="true" />}
       <img
