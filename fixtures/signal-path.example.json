@@ -1,0 +1,52 @@
+{
+  "stages": [
+    {
+      "kind": "source",
+      "status": "bitPerfect",
+      "summary": "FLAC · 24-bit / 96 kHz",
+      "input": null,
+      "output": { "sampleRate": 96000, "bitDepth": 24, "channels": 2, "encoding": "pcmInt" },
+      "properties": [],
+      "notes": []
+    },
+    {
+      "kind": "transport",
+      "status": "bitPerfect",
+      "summary": "Streamed from server · original file",
+      "input": null,
+      "output": null,
+      "properties": [{ "key": "transcoding", "configured": "off", "reported": "off" }],
+      "notes": []
+    },
+    {
+      "kind": "decoder",
+      "status": "bitPerfect",
+      "summary": "FLAC decoder",
+      "input": { "sampleRate": 96000, "bitDepth": 24, "channels": 2, "encoding": "pcmInt" },
+      "output": { "sampleRate": 96000, "bitDepth": 24, "channels": 2, "encoding": "pcmInt" },
+      "properties": [],
+      "notes": []
+    },
+    {
+      "kind": "processing",
+      "status": "modified",
+      "summary": "Resampled to 48 kHz",
+      "input": { "sampleRate": 96000, "bitDepth": 24, "channels": 2, "encoding": "pcmInt" },
+      "output": { "sampleRate": 48000, "bitDepth": 24, "channels": 2, "encoding": "pcmInt" },
+      "properties": [{ "key": "resampler", "configured": "auto", "reported": "sinc, 48 kHz" }],
+      "notes": ["The output device does not accept 96 kHz in its current mode."]
+    },
+    {
+      "kind": "output",
+      "status": "unknown",
+      "summary": "PipeWire · USB DAC",
+      "input": { "sampleRate": 48000, "bitDepth": 24, "channels": 2, "encoding": "pcmInt" },
+      "output": null,
+      "properties": [
+        { "key": "sampleRate", "configured": "48000", "reported": null },
+        { "key": "exclusiveMode", "configured": "off", "reported": null }
+      ],
+      "notes": ["The audio server does not report the device's actual format."]
+    }
+  ]
+}
