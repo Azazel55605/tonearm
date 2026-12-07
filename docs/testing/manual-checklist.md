@@ -31,5 +31,37 @@ Open the gallery (`pnpm --filter @tonearm/design build`, then serve
       focus returns to the button.
 - [ ] VoiceOver / TalkBack / Orca reads the trace as "Signal path, Bit-perfect…".
 
-Webviews to check during the Phase 2 app-shell spike: WebKitGTK (Linux),
-WebView2 (Windows), WKWebView (macOS, iOS), Android System WebView.
+- [ ] Now Playing: the cover morphs from the player into place (Chromium-based
+      engines; elsewhere the view switches instantly), the background drifts only
+      while playing, and lyrics follow the song and pause following when scrolled.
+- [ ] Changing track crossfades the ambient light and the glass tint over about 0.7 s.
+- [ ] Queue: drag a row by its handle; with the handle focused, arrow keys move it
+      and a screen reader announces the new position.
+
+### App skeleton on devices
+
+Build as described in [development.md](../development.md#desktop-and-mobile-app-skeleton),
+open **Diagnostics** and record, per device: OS version, webview version, which
+features are supported, and the frame rate while scrolling the album grid.
+
+- [ ] Linux (WebKitGTK): the window opens, Diagnostics shows `linux · desktop` and
+      the engine bridge shows a bit-perfect Signal Path.
+- [ ] Linux: glass blur renders; the app stays smooth (note fps) on integrated graphics.
+- [ ] Linux, X11 and Wayland sessions both work.
+- [ ] Android phone: the APK installs and opens; Diagnostics shows `android · aarch64`
+      and the engine bridge works.
+- [ ] Android: content sits clear of the status bar, notch and gesture bar; Now
+      Playing's background reaches the screen edges.
+- [ ] Android: swipe down on the top of Now Playing closes it; the system back
+      gesture behaves sensibly (currently it leaves the app; to be designed).
+- [ ] Android: note fps for the album grid and Now Playing on a mid-range phone; if
+      blur is slow, try "Reduce transparency" and note the difference.
+- [ ] Android: rotating the phone and using split screen keep the layout usable.
+
+Checked so far (development machine, not real hardware): Linux release build
+starts on Wayland; Android 16 emulator (x86_64, WebView Chrome 158) installs and
+runs the app, all five webview features are supported, the engine bridge
+returns a bit-perfect Signal Path, and Now Playing fills the screen edge to edge.
+
+Webviews still to check: WebView2 (Windows), WKWebView (macOS, iOS), and Android
+System WebView on older phones.

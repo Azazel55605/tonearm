@@ -30,13 +30,15 @@ and the mobile app. See the [design language](docs/design/design-language.md).
 ## Development
 
 Requirements: Rust (stable), Node 24+, pnpm, Docker. Full build and test
-instructions, including testing components on a phone, are in
+instructions, including the Linux and Android app skeletons and testing
+components on a phone, are in
 [`docs/development.md`](docs/development.md).
 
 ```sh
 cargo test --workspace
 pnpm install && pnpm test
 pnpm --filter @tonearm/design dev   # design gallery
+cd apps/tonearm-app && pnpm tauri dev   # app skeleton (Linux); see docs for Android
 docker build -t tonearm . && docker run -p 8350:8350 tonearm
 ```
 
@@ -44,7 +46,7 @@ docker build -t tonearm . && docker run -p 8350:8350 tonearm
 
 ```
 crates/   Rust workspace: core, library, engine, client, cast, server
-apps/     desktop + mobile app shell
+apps/     desktop + mobile app (Tauri 2 skeleton, sample data, no audio yet)
 ui/       design tokens, shared components, admin UI
 docker/   container build
 docs/     plan, architecture decision records, design guide, test checklists

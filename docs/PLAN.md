@@ -95,6 +95,11 @@ environment variables.
 Also delivered: the cross-product design language (smoked-acrylic glass,
 ADR 0008, `docs/design/design-language.md`) with a component library and
 gallery, an admin UI shell, and a container image with a health endpoint.
+Since then: album-derived colour and motion (ADR 0009), Now Playing views
+with lyrics, queue and details, the server's Now streaming view, and an app
+skeleton (`apps/tonearm-app`, Tauri 2) for Linux and Android that runs the
+interface on sample data. The skeleton gives the Phase 2 app-shell spike
+something to measure on real devices; it has no audio.
 
 **Tasks:** Cargo workspace and crate skeletons; `rust-toolchain.toml`,
 `rustfmt.toml`, `deny.toml`; pnpm workspace for `ui/packages/*` (Vite, React,
