@@ -1,0 +1,18 @@
+.admin-wordmark {
+  font-family: var(--ta-font-family-display);
+  font-weight: var(--ta-font-weight-semibold);
+  font-size: var(--ta-font-size-body-large);
+}
+
+.admin-head {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin-block-end: var(--ta-space-8);
+}
+
+.admin-card {
+  display: grid;
+  gap: var(--ta-space-2);
+  max-inline-size: 360px;
+  padding: var(--ta-space-6);
+}
