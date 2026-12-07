@@ -1,0 +1,150 @@
+/* App layout only; components come from @tonearm/design. */
+html,
+body,
+#root {
+  block-size: 100%;
+}
+
+body {
+  overflow: hidden;
+}
+
+.app-wordmark {
+  font-family: var(--ta-font-family-display);
+  font-weight: 600;
+  font-size: var(--ta-font-size-title);
+}
+
+.app-head {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin-block-end: var(--ta-space-5);
+}
+
+/* The pane is the main area's surface, so the area itself needs no padding. */
+.ta-shell__main:has(> .app-pane) {
+  padding: 0;
+}
+
+.app-pane {
+  block-size: 100%;
+  overflow: auto;
+  padding: var(--ta-space-6);
+  border-radius: var(--ta-radius-lg);
+}
+
+/* Mobile layout: content above a dock with mini player and tab bar. */
+.app-mobile {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  block-size: 100%;
+  padding: env(safe-area-inset-top) var(--ta-space-3) 0;
+  gap: var(--ta-space-3);
+}
+
+.app-mobile__content {
+  overflow: auto;
+  padding: var(--ta-space-5) var(--ta-space-4);
+  border-radius: var(--ta-radius-lg);
+  margin-block-start: var(--ta-space-3);
+}
+
+.app-mobile__dock {
+  display: grid;
+  gap: var(--ta-space-2);
+  padding-block-end: max(env(safe-area-inset-bottom), var(--ta-space-2));
+}
+
+/* Full screen, under the system bars; the view pads itself for safe areas. */
+.app-mobile-player {
+  position: fixed;
+  inset: 0;
+}
+
+.app-mobile-player > * {
+  block-size: 100%;
+}
+
+/* Diagnostics */
+.diag {
+  display: grid;
+  gap: var(--ta-space-4);
+  max-inline-size: 760px;
+}
+
+.diag-card {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-5);
+}
+
+.diag-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ta-space-2) var(--ta-space-4);
+  margin: 0;
+}
+
+.diag-list dt {
+  color: var(--ta-color-text-secondary);
+}
+
+.diag-list dd {
+  margin: 0;
+}
+
+.diag-ua {
+  overflow-wrap: anywhere;
+  font-size: var(--ta-font-size-small);
+}
+
+.diag-features {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diag-card {
+  container-type: inline-size;
+}
+
+.diag-features li {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: var(--ta-space-1) var(--ta-space-3);
+  align-items: baseline;
+}
+
+@container (max-width: 480px) {
+  .diag-features li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .diag-features li + li {
+    padding-block-start: var(--ta-space-2);
+    border-block-start: 1px solid var(--ta-color-line-hairline);
+  }
+}
+
+.diag-mark {
+  display: inline-flex;
+  gap: var(--ta-space-1);
+  align-items: center;
+  color: var(--ta-color-text-secondary);
+}
+
+.diag-mark[data-ok] {
+  color: var(--ta-color-text-primary);
+}
+
+.diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+
+.diag-hint {
+  font-size: var(--ta-font-size-small);
+}

@@ -20,6 +20,9 @@ RUN xx-apk add --no-cache musl-dev gcc
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
+# Workspace member; only its manifest and sources are needed for Cargo to load the workspace.
+COPY apps/tonearm-app/src-tauri/Cargo.toml apps/tonearm-app/src-tauri/build.rs apps/tonearm-app/src-tauri/
+COPY apps/tonearm-app/src-tauri/src apps/tonearm-app/src-tauri/src
 COPY fixtures ./fixtures
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/build,id=tonearm-build-$TARGETPLATFORM \

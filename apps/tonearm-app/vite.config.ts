@@ -1,0 +1,19 @@
+import { defineConfig } from "vitest/config";
+import react from "@vitejs/plugin-react";
+
+// Set by `tauri android dev` / `tauri ios dev` so devices on the network can reach the dev server.
+const host = process.env.TAURI_DEV_HOST;
+
+export default defineConfig({
+  plugins: [react()],
+  clearScreen: false,
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: host || false,
+    ...(host ? { hmr: { protocol: "ws", host, port: 1421 } } : {}),
+    watch: { ignored: ["**/src-tauri/**"] },
+  },
+  build: { outDir: "dist", target: "es2022" },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
+});
