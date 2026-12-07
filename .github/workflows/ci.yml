@@ -15,6 +15,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # SQL is checked against the query data in .sqlx; a stale entry fails the
+  # build. Regenerate with `cargo sqlx prepare --workspace -- --all-targets`.
+  SQLX_OFFLINE: "true"
 
 jobs:
   rust:

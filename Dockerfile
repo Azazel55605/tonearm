@@ -5,10 +5,23 @@
 #   docker build -t tonearm .                 # default: includes ffmpeg for transcoding
 #   docker build -t tonearm:slim --target slim .
 #
-# The Rust binary is cross-compiled on the build machine's native platform
-# (no QEMU) using tonistiigi/xx, then copied into a small Alpine runtime.
+# The admin UI is built first and embedded in the binary. The Rust binary is
+# cross-compiled on the build machine's native platform (no QEMU) using
+# tonistiigi/xx, then copied into a small Alpine runtime.
 
 ARG ALPINE_VERSION=3.25
+
+FROM --platform=$BUILDPLATFORM node:24-alpine AS ui
+RUN npm install -g pnpm@12.26.0
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY ui ./ui
+COPY fixtures ./fixtures
+# Workspace member; only its manifest is needed for pnpm to read the lockfile.
+COPY apps/tonearm-app/package.json apps/tonearm-app/
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
+    pnpm install --frozen-lockfile --filter "@tonearm/admin..." \
+ && pnpm --filter @tonearm/admin build
 
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0 AS xx
 
@@ -24,6 +37,10 @@ COPY crates ./crates
 COPY apps/tonearm-app/src-tauri/Cargo.toml apps/tonearm-app/src-tauri/build.rs apps/tonearm-app/src-tauri/
 COPY apps/tonearm-app/src-tauri/src apps/tonearm-app/src-tauri/src
 COPY fixtures ./fixtures
+# Checked SQL queries, so the build needs no database (see `cargo sqlx prepare`).
+COPY .sqlx ./.sqlx
+ENV SQLX_OFFLINE=true
+COPY --from=ui /src/ui/packages/admin/dist ./ui/packages/admin/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/build,id=tonearm-build-$TARGETPLATFORM \
     xx-cargo build --release --locked -p tonearm-server --target-dir ./build \

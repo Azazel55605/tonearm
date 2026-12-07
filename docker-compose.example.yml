@@ -7,11 +7,18 @@ services:
     restart: unless-stopped
     ports:
       - "8350:8350"
+    # Apps find the server on the local network over mDNS, which needs the
+    # host's network. Use this instead of `ports:` if you want discovery;
+    # otherwise apps connect by address. Not supported by Docker Desktop.
+    # network_mode: host
     environment:
       # Run as this user/group. Match the owner of your music files (`id` on the host).
       PUID: "1000"
       PGID: "1000"
       TONEARM_LOG: info
+      # Optional: create the first admin on start instead of in the browser.
+      # TONEARM_ADMIN_USER: admin
+      # TONEARM_ADMIN_PASSWORD: change-me-please
     volumes:
       - ./config:/config # database, artwork cache, settings
       - /path/to/music:/music:ro # read-only: Tonearm never changes your files
