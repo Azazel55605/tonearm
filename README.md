@@ -29,8 +29,9 @@ and the mobile app. See the [design language](docs/design/design-language.md).
 
 ## Development
 
-Requirements: Rust (stable), Node 24+, pnpm, Docker. Common commands are in
-[`CLAUDE.md`](CLAUDE.md).
+Requirements: Rust (stable), Node 24+, pnpm, Docker. Full build and test
+instructions, including testing components on a phone, are in
+[`docs/development.md`](docs/development.md).
 
 ```sh
 cargo test --workspace
