@@ -1,0 +1,9 @@
+target/
+build/
+**/node_modules/
+**/dist/
+.git/
+.github/
+.playwright-mcp/
+docs/
+config/

@@ -1,0 +1,17 @@
+# Example Compose file. Copy to docker-compose.yml and adjust paths and ids.
+services:
+  tonearm:
+    image: ghcr.io/azazel55605/tonearm:latest
+    # build: .            # or build locally from this repository
+    container_name: tonearm
+    restart: unless-stopped
+    ports:
+      - "8350:8350"
+    environment:
+      # Run as this user/group. Match the owner of your music files (`id` on the host).
+      PUID: "1000"
+      PGID: "1000"
+      TONEARM_LOG: info
+    volumes:
+      - ./config:/config # database, artwork cache, settings
+      - /path/to/music:/music:ro # read-only: Tonearm never changes your files

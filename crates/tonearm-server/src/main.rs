@@ -3,7 +3,7 @@
 //! Phase 0 ships only the health endpoint so the container build and
 //! healthcheck can be exercised; the library, API and admin UI arrive in Phase 1.
 
-use std::net::SocketAddr;
+use std::{io::IsTerminal, net::SocketAddr};
 
 use axum::{Json, Router, routing::get};
 use serde::Serialize;
@@ -33,6 +33,7 @@ fn app() -> Router {
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_env("TONEARM_LOG").unwrap_or_else(|_| "info".into()))
+        .with_ansi(std::io::stdout().is_terminal())
         .init();
 
     let port = std::env::var("TONEARM_PORT")
