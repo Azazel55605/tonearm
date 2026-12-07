@@ -1,13 +1,26 @@
 [package]
 name = "tonearm-library"
+description = "Music library indexing: scanning, tags, CUE sheets and artwork."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Fixture generators for other crates' tests.
+testing = ["dep:tempfile"]
+
 [dependencies]
 tonearm-core.workspace = true
+lofty.workspace = true
+image.workspace = true
+walkdir.workspace = true
+thiserror.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

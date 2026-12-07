@@ -1,4 +1,11 @@
-//! Music library indexing: folder scanning, tag and CUE sheet parsing, artwork
-//! extraction and change watching. Shared by the server and the desktop app.
-//!
-//! Implementation starts in Phase 1.
+//! Music library indexing: folder scanning, tag and CUE sheet parsing, and
+//! artwork selection. Shared by the server and the desktop app; storage is
+//! up to the caller.
+
+pub mod artwork;
+pub mod cue;
+pub mod scan;
+pub mod tags;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
