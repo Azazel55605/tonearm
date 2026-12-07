@@ -1,0 +1,11 @@
+/target
+node_modules/
+dist/
+.env
+.env.*
+*.db
+*.db-*
+/config/
+.DS_Store
+.idea/
+.vscode/
