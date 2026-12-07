@@ -6,10 +6,13 @@ export function Sidebar({
   children,
   label,
   header,
+  footer,
 }: {
   children: ReactNode;
   label: string;
   header?: ReactNode;
+  /** Pinned to the bottom, e.g. the signed-in account. */
+  footer?: ReactNode;
 }) {
   return (
     <Glass as="aside" level="thick" className="ta-sidebar">
@@ -19,6 +22,7 @@ export function Sidebar({
           {children}
         </ul>
       </nav>
+      {footer && <div className="ta-sidebar__footer">{footer}</div>}
     </Glass>
   );
 }

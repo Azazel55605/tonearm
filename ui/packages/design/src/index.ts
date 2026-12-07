@@ -6,6 +6,7 @@ export * from "./components/Button";
 export * from "./components/Details";
 export * from "./components/Dialog";
 export * from "./components/EmptyState";
+export * from "./components/Form";
 export * from "./components/Glass";
 export * from "./components/Library";
 export * from "./components/Lyrics";

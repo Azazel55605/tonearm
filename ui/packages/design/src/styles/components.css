@@ -757,6 +757,13 @@
 /* ---------- Dialog / sheet ---------- */
 
 .ta-dialog {
+  /* The reset's margin: 0 and glass's position: relative override the
+     browser's modal centring, so restore it here. */
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: fit-content;
+  block-size: fit-content;
   max-inline-size: min(560px, calc(100vw - 2 * var(--ta-space-4)));
   max-block-size: calc(100dvh - 2 * var(--ta-space-8));
   padding: 0;
@@ -852,6 +859,17 @@
 
 .ta-sidebar__header {
   padding-inline: var(--ta-space-3);
+}
+
+.ta-sidebar:has(> .ta-sidebar__footer) {
+  grid-template-rows: auto 1fr auto;
+}
+
+.ta-sidebar__footer {
+  display: grid;
+  gap: var(--ta-space-2);
+  padding-block-start: var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
 }
 
 .ta-nav-list {
@@ -1567,4 +1585,156 @@ button.ta-player-bar__track:disabled {
   display: flex;
   justify-content: flex-end;
   gap: var(--ta-space-2);
+}
+
+/* ---------- Forms, progress, tables ---------- */
+
+/* Forms ------------------------------------------------------------------ */
+.ta-field {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+
+.ta-field__label {
+  font-size: var(--ta-font-size-small);
+  font-weight: var(--ta-font-weight-medium);
+  color: var(--ta-color-text-secondary);
+}
+
+.ta-field__hint,
+.ta-field__error {
+  font-size: var(--ta-font-size-small);
+  color: var(--ta-color-text-tertiary);
+}
+
+/* Errors are text, not colour: the message says what is wrong. */
+.ta-field__error {
+  color: var(--ta-color-text-primary);
+}
+
+.ta-field__error::before {
+  content: "! ";
+  font-weight: var(--ta-font-weight-bold);
+}
+
+.ta-input {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: var(--ta-space-2) var(--ta-space-3);
+  border-radius: var(--ta-radius-md);
+  border: 1px solid var(--ta-color-line-strong);
+  background: color-mix(in srgb, var(--ta-color-base-plinth-deep) 55%, transparent);
+  color: var(--ta-color-text-primary);
+  font: inherit;
+  transition:
+    border-color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard),
+    background var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+
+.ta-input::placeholder {
+  color: var(--ta-color-text-tertiary);
+}
+
+.ta-input:hover {
+  border-color: var(--ta-color-text-tertiary);
+}
+
+.ta-input:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.ta-field[data-invalid] .ta-input {
+  border-color: var(--ta-color-text-primary);
+  border-width: 2px;
+}
+
+.ta-select {
+  appearance: none;
+  padding-inline-end: var(--ta-space-8);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ta-color-text-secondary) 50%),
+    linear-gradient(135deg, var(--ta-color-text-secondary) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.ta-select option {
+  background: var(--ta-color-base-plinth-raised);
+  color: var(--ta-color-text-primary);
+}
+
+/* Progress --------------------------------------------------------------- */
+.ta-progress {
+  position: relative;
+  block-size: 6px;
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-hairline);
+  overflow: hidden;
+}
+
+.ta-progress > span {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-radius: inherit;
+  background: var(--ta-color-text-primary);
+  transition: inline-size var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+
+.ta-progress[data-indeterminate] > span {
+  inline-size: 30%;
+  animation: ta-progress-slide 1.4s var(--ta-motion-easing-standard) infinite;
+}
+
+@keyframes ta-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-progress[data-indeterminate] > span {
+    animation: none;
+    inline-size: 100%;
+    opacity: 0.4;
+  }
+}
+
+/* Tables ----------------------------------------------------------------- */
+.ta-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--ta-font-size-small);
+}
+
+.ta-table th {
+  text-align: start;
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-micro);
+  letter-spacing: var(--ta-font-tracking-label);
+  text-transform: uppercase;
+  font-weight: var(--ta-font-weight-regular);
+  color: var(--ta-color-text-tertiary);
+  padding: var(--ta-space-2) var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-strong);
+}
+
+.ta-table td {
+  padding: var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+  vertical-align: middle;
+}
+
+.ta-table td[data-numeric],
+.ta-table th[data-numeric] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
