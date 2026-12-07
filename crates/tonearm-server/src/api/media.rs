@@ -35,10 +35,8 @@ pub async fn stream(
     if tokio::fs::metadata(&row.path).await.is_err() {
         return Err(ApiError::NotFound("file"));
     }
-    let res = ServeFile::new(&row.path)
-        .oneshot(req)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    // ServeFile reports I/O problems as responses; its error type is Infallible.
+    let Ok(res) = ServeFile::new(&row.path).oneshot(req).await;
     let mut res = res.map(Body::new);
     res.headers_mut().insert(
         CACHE_CONTROL,
