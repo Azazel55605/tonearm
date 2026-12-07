@@ -16,3 +16,16 @@
   max-inline-size: 360px;
   padding: var(--ta-space-6);
 }
+
+.admin-stack {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+
+.admin-preview {
+  padding: var(--ta-space-2) var(--ta-space-4);
+  border-radius: var(--ta-radius-pill);
+  border: 1px dashed var(--ta-color-line-strong);
+  justify-self: start;
+  font-size: var(--ta-font-size-small);
+}
