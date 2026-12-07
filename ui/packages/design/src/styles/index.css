@@ -1,0 +1,19 @@
+/*
+ * Tonearm design system entry point.
+ * Import once per app: `import "@tonearm/design/styles.css";`
+ *
+ * Cascade layers keep specificity flat: anything in a later layer wins over
+ * an earlier one regardless of selector weight, and app styles written
+ * outside a layer win over all of them.
+ */
+@layer reset, base, glass, components, utilities;
+
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/martian-mono";
+@import "../generated/tokens.css";
+@import "./reset.css" layer(reset);
+@import "./base.css" layer(base);
+@import "./glass.css" layer(glass);
+@import "./components.css" layer(components);
+@import "./utilities.css" layer(utilities);

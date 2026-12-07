@@ -1,0 +1,77 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import example from "../../../../../fixtures/signal-path.example.json";
+import { parseSignalPath } from "../types/signalPath";
+import { IconButton } from "./Button";
+import { Dialog } from "./Dialog";
+import { SignalPathPanel, SignalTrace } from "./SignalPath";
+import { StatusBadge } from "./Status";
+import { formatDuration } from "../util";
+
+const path = parseSignalPath(example);
+
+describe("StatusBadge", () => {
+  it("always carries a text label, not colour alone", () => {
+    render(<StatusBadge status="bitPerfect" />);
+    expect(screen.getByText("Bit-perfect")).toBeTruthy();
+  });
+});
+
+describe("SignalTrace", () => {
+  it("describes the path for screen readers", () => {
+    render(<SignalTrace path={path} />);
+    const img = screen.getByRole("img");
+    expect(img.getAttribute("aria-label")).toBe(
+      "Signal path, Modified. Processing: Resampled to 48 kHz.",
+    );
+  });
+
+  it("keeps five positions even when stages are missing", () => {
+    const { container } = render(<SignalTrace path={{ stages: path.stages.slice(0, 2) }} />);
+    const segs = container.querySelectorAll(".ta-trace__segment");
+    expect(segs).toHaveLength(5);
+    expect(segs[4]?.getAttribute("data-status")).toBe("absent");
+  });
+});
+
+describe("SignalPathPanel", () => {
+  it("shows configured and reported values side by side", () => {
+    render(<SignalPathPanel path={path} />);
+    expect(screen.getByRole("heading", { name: "Processing: Resampled to 48 kHz" })).toBeTruthy();
+    expect(screen.getAllByText("not reported")).toHaveLength(2);
+    expect(screen.getByText("sinc, 48 kHz").closest("tr")?.hasAttribute("data-mismatch")).toBe(
+      true,
+    );
+  });
+});
+
+describe("IconButton", () => {
+  it("exposes its label as the accessible name", async () => {
+    const onClick = vi.fn();
+    render(<IconButton label="Next" icon={<span />} onClick={onClick} />);
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Dialog", () => {
+  it("closes from its close button", async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open onClose={onClose} title="Add library folder">
+        body
+      </Dialog>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Close", hidden: true }));
+    expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([
+    [0, "0:00"],
+    [245, "4:05"],
+    [3725, "1:02:05"],
+  ])("%d → %s", (s, out) => expect(formatDuration(s)).toBe(out));
+});

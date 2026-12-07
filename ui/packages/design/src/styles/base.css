@@ -1,0 +1,96 @@
+:root {
+  color-scheme: dark;
+  background: var(--ta-color-base-plinth);
+  color: var(--ta-color-text-primary);
+  font-family: var(--ta-font-family-body);
+  font-size: 100%;
+  line-height: var(--ta-font-leading-normal);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  min-height: 100dvh;
+  font-size: var(--ta-font-size-body);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ta-color-line-strong) transparent;
+}
+
+::selection {
+  background: var(--ta-color-accent-wash);
+  color: var(--ta-color-text-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 3px;
+}
+
+a {
+  color: var(--ta-color-accent-default);
+  text-underline-offset: 0.2em;
+}
+
+/* Type roles. Display type is used sparingly: page titles and the playing track. */
+.ta-display,
+.ta-headline,
+.ta-title {
+  font-family: var(--ta-font-family-display);
+  letter-spacing: var(--ta-font-tracking-display);
+  line-height: var(--ta-font-leading-tight);
+  font-weight: var(--ta-font-weight-semibold);
+  font-optical-sizing: auto;
+}
+
+.ta-display {
+  font-size: clamp(var(--ta-font-size-headline), 5vw, var(--ta-font-size-display));
+}
+
+.ta-headline {
+  font-size: var(--ta-font-size-headline);
+}
+
+.ta-title {
+  font-size: var(--ta-font-size-title);
+  line-height: var(--ta-font-leading-snug);
+}
+
+/* Data: formats, rates, bit depths, durations. Tabular figures always. */
+.ta-data {
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-caption);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* Small uppercase labels above groups ("Output", "Library folders"). */
+.ta-label {
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-micro);
+  letter-spacing: var(--ta-font-tracking-label);
+  text-transform: uppercase;
+  color: var(--ta-color-text-tertiary);
+}
+
+.ta-secondary {
+  color: var(--ta-color-text-secondary);
+}
+
+.ta-tertiary {
+  color: var(--ta-color-text-tertiary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

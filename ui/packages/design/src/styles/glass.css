@@ -1,0 +1,127 @@
+/*
+ * Smoked acrylic glass.
+ *
+ * Layers, back to front:
+ *   1. backdrop-filter blur + saturation of whatever is behind (usually ambient album light)
+ *   2. a warm smoke tint (contrast-checked: text stays AA even over the brightest ambient)
+ *   3. a faint top sheen
+ *   4. ::before  a rim that is brightest at the top-left edge, like light catching acrylic
+ *   5. ::after   (interactive glass only) a soft specular hotspot that follows the pointer
+ *
+ * With reduced transparency the tokens swap the tint for an opaque colour and the
+ * blur for 0px, so every rule here keeps working unchanged.
+ */
+
+.ta-glass {
+  --_tint: var(--ta-glass-tint-regular);
+  --_blur: var(--ta-glass-blur-regular);
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%), var(--_tint);
+  -webkit-backdrop-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate));
+  backdrop-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate));
+  border: 1px solid var(--ta-glass-edge);
+  border-radius: var(--ta-radius-lg);
+  box-shadow:
+    inset 0 1px 0 var(--ta-glass-specular),
+    inset 0 18px 32px -20px var(--ta-glass-inner-light),
+    inset 0 -1px 0 rgb(0 0 0 / 0.22),
+    var(--ta-glass-shadow);
+}
+
+.ta-glass[data-level="thin"] {
+  --_tint: var(--ta-glass-tint-thin);
+  --_blur: var(--ta-glass-blur-thin);
+}
+
+.ta-glass[data-level="thick"] {
+  --_tint: var(--ta-glass-tint-thick);
+  --_blur: var(--ta-glass-blur-thick);
+}
+
+.ta-glass[data-flat] {
+  box-shadow:
+    inset 0 1px 0 var(--ta-glass-specular),
+    inset 0 18px 32px -20px var(--ta-glass-inner-light),
+    inset 0 -1px 0 rgb(0 0 0 / 0.22);
+}
+
+.ta-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    145deg,
+    var(--ta-glass-rim-bright),
+    transparent 30%,
+    transparent 70%,
+    var(--ta-glass-rim-dim)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.ta-glass[data-interactive]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(
+    circle at var(--ta-pointer-x, 50%) var(--ta-pointer-y, 0%),
+    rgb(255 250 244 / 0.12),
+    transparent 60%
+  );
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+  pointer-events: none;
+}
+
+.ta-glass[data-interactive]:hover::after {
+  opacity: 1;
+}
+
+/* Ambient album-art light. Sits behind everything; capped by --ta-ambient-opacity. */
+.ta-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--ta-color-base-plinth);
+}
+
+.ta-ambient__light {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: var(--ta-ambient-opacity);
+  filter: blur(var(--ta-ambient-blur)) saturate(var(--ta-ambient-saturate));
+  transform: scale(var(--ta-ambient-scale));
+  transition: background-image var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+
+.ta-ambient[data-contained] {
+  position: absolute;
+  border-radius: inherit;
+}
+
+/* Fade into the plinth at the edges so the light pools rather than fills. */
+.ta-ambient::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    120% 90% at 50% 20%,
+    transparent 30%,
+    var(--ta-color-base-plinth) 85%
+  );
+}

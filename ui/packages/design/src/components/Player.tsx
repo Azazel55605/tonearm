@@ -1,0 +1,229 @@
+import { Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
+import { cx, formatDuration } from "../util";
+import { Artwork } from "./Artwork";
+import { IconButton } from "./Button";
+import { Glass } from "./Glass";
+import { SignalTrace } from "./SignalPath";
+import { Slider } from "./Slider";
+
+export interface NowPlayingTrack {
+  title: string;
+  artist: string;
+  album: string;
+  artUrl?: string | undefined;
+  durationSec: number;
+}
+
+export interface TransportProps {
+  playing: boolean;
+  onPlayPause: () => void;
+  onPrevious?: (() => void) | undefined;
+  onNext?: (() => void) | undefined;
+  size?: "md" | "lg";
+}
+
+export function Transport({
+  playing,
+  onPlayPause,
+  onPrevious,
+  onNext,
+  size = "md",
+}: TransportProps) {
+  const iconSize = size === "lg" ? 26 : 20;
+  return (
+    <div className="ta-transport" data-size={size}>
+      <IconButton label="Previous" icon={<SkipBack size={iconSize} />} onClick={onPrevious} />
+      <IconButton
+        label={playing ? "Pause" : "Play"}
+        icon={playing ? <Pause size={iconSize} /> : <Play size={iconSize} />}
+        variant="primary"
+        size="lg"
+        onClick={onPlayPause}
+      />
+      <IconButton label="Next" icon={<SkipForward size={iconSize} />} onClick={onNext} />
+    </div>
+  );
+}
+
+export interface SeekBarProps {
+  position: number;
+  duration: number;
+  onSeek: (sec: number) => void;
+}
+
+export function SeekBar({ position, duration, onSeek }: SeekBarProps) {
+  return (
+    <div className="ta-seek">
+      <span className="ta-data ta-secondary">{formatDuration(position)}</span>
+      <Slider
+        label="Seek"
+        value={position}
+        max={duration}
+        onChange={onSeek}
+        valueText={`${formatDuration(position)} of ${formatDuration(duration)}`}
+      />
+      <span className="ta-data ta-secondary">{formatDuration(duration)}</span>
+    </div>
+  );
+}
+
+/** Format + trace, as a button that opens the full Signal Path. */
+export function SignalButton({
+  path,
+  onOpen,
+}: {
+  path: SignalPath;
+  onOpen?: (() => void) | undefined;
+}) {
+  const lastFormat = [...path.stages]
+    .reverse()
+    .map((s) => s.input ?? s.output)
+    .find((f) => f !== null);
+  const fmt = lastFormat ? formatAudio(lastFormat) : "—";
+  return (
+    <button
+      type="button"
+      className="ta-signal-button"
+      onClick={onOpen}
+      aria-haspopup="dialog"
+      aria-label={`Signal path: ${STATUS_LABEL[overallStatus(path)]}, ${fmt}. Show details`}
+    >
+      <SignalTrace path={path} />
+      <span className="ta-data">{fmt}</span>
+    </button>
+  );
+}
+
+export interface PlayerBarProps extends Omit<TransportProps, "size"> {
+  track: NowPlayingTrack;
+  position: number;
+  onSeek: (sec: number) => void;
+  volume: number;
+  onVolume: (v: number) => void;
+  signalPath: SignalPath;
+  onOpenSignalPath?: () => void;
+  /** Name of the output device, e.g. "USB DAC" or "Living room (UPnP)". */
+  outputName: string;
+  className?: string;
+}
+
+/** Desktop player bar: a floating thick-glass slab along the bottom edge. */
+export function PlayerBar(props: PlayerBarProps) {
+  const { track, position, onSeek, volume, onVolume, signalPath, onOpenSignalPath, outputName } =
+    props;
+  return (
+    <Glass
+      as="footer"
+      level="thick"
+      className={cx("ta-player-bar", props.className)}
+      aria-label="Player"
+    >
+      <div className="ta-player-bar__track">
+        <Artwork src={track.artUrl} seed={`${track.artist} — ${track.album}`} alt="" size={56} />
+        <div className="ta-player-bar__titles">
+          <span className="ta-player-bar__title">{track.title}</span>
+          <span className="ta-secondary">{track.artist}</span>
+        </div>
+      </div>
+      <div className="ta-player-bar__center">
+        <Transport {...props} />
+        <SeekBar position={position} duration={track.durationSec} onSeek={onSeek} />
+      </div>
+      <div className="ta-player-bar__end">
+        <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
+        <span className="ta-player-bar__output ta-secondary">{outputName}</span>
+        <span className="ta-player-bar__volume">
+          <Volume2 size={18} aria-hidden="true" className="ta-tertiary" />
+          <Slider
+            label="Volume"
+            value={volume}
+            max={100}
+            onChange={onVolume}
+            valueText={`${volume} percent`}
+          />
+        </span>
+      </div>
+    </Glass>
+  );
+}
+
+export interface MiniPlayerProps {
+  track: NowPlayingTrack;
+  playing: boolean;
+  position: number;
+  onPlayPause: () => void;
+  onExpand: () => void;
+  signalPath: SignalPath;
+}
+
+/** Mobile mini player, docked above the tab bar. Tapping the track expands Now Playing. */
+export function MiniPlayer({
+  track,
+  playing,
+  position,
+  onPlayPause,
+  onExpand,
+  signalPath,
+}: MiniPlayerProps) {
+  const pct = track.durationSec ? (position / track.durationSec) * 100 : 0;
+  return (
+    <Glass level="thick" className="ta-mini-player" aria-label="Player">
+      <button type="button" className="ta-mini-player__expand" onClick={onExpand}>
+        <Artwork src={track.artUrl} seed={`${track.artist} — ${track.album}`} alt="" size={44} />
+        <span className="ta-mini-player__titles">
+          <span className="ta-mini-player__title">{track.title}</span>
+          <span className="ta-secondary">{track.artist}</span>
+        </span>
+        <span className="ta-visually-hidden">Open now playing</span>
+      </button>
+      <SignalTrace path={signalPath} className="ta-mini-player__trace" />
+      <IconButton
+        label={playing ? "Pause" : "Play"}
+        icon={playing ? <Pause size={22} /> : <Play size={22} />}
+        size="lg"
+        onClick={onPlayPause}
+      />
+      <span className="ta-mini-player__progress" style={{ width: `${pct}%` }} aria-hidden="true" />
+    </Glass>
+  );
+}
+
+export interface NowPlayingProps extends Omit<TransportProps, "size"> {
+  track: NowPlayingTrack;
+  position: number;
+  onSeek: (sec: number) => void;
+  signalPath: SignalPath;
+  onOpenSignalPath?: () => void;
+}
+
+/**
+ * Now Playing. Stacks vertically in narrow containers (phones) and sits
+ * side by side in wide ones, using container queries rather than viewport size.
+ */
+export function NowPlaying(props: NowPlayingProps) {
+  const { track, position, onSeek, signalPath, onOpenSignalPath } = props;
+  return (
+    <section className="ta-now-playing" aria-label="Now playing">
+      <div className="ta-now-playing__layout">
+        <Artwork
+          src={track.artUrl}
+          seed={`${track.artist} — ${track.album}`}
+          alt={`Cover of ${track.album}`}
+          glow
+          className="ta-now-playing__art"
+        />
+        <div className="ta-now-playing__body">
+          <div className="ta-now-playing__titles">
+            <h1 className="ta-display">{track.title}</h1>
+            <p className="ta-now-playing__artist">{track.artist}</p>
+            <p className="ta-secondary">{track.album}</p>
+          </div>
+          <SeekBar position={position} duration={track.durationSec} onSeek={onSeek} />
+          <Transport {...props} size="lg" />
+          <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,88 @@
+import type { ReactNode } from "react";
+import { cx, formatDuration } from "../util";
+import { Artwork } from "./Artwork";
+
+export interface AlbumCardProps {
+  title: string;
+  artist: string;
+  artUrl?: string | undefined;
+  /** Short format hint shown under the artist, e.g. "24/96" or "DSD64". */
+  badge?: string | undefined;
+  onOpen?: () => void;
+}
+
+export function AlbumCard({ title, artist, artUrl, badge, onOpen }: AlbumCardProps) {
+  return (
+    <div className="ta-album-card" role="listitem">
+      <button type="button" className="ta-album-card__hit" onClick={onOpen}>
+        <Artwork src={artUrl} seed={`${artist} — ${title}`} alt="" className="ta-album-card__art" />
+        <span className="ta-album-card__title">{title}</span>
+      </button>
+      <span className="ta-album-card__meta">
+        <span className="ta-secondary">{artist}</span>
+        {badge && <span className="ta-data ta-tertiary">{badge}</span>}
+      </span>
+    </div>
+  );
+}
+
+export function AlbumGrid({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <div className="ta-album-grid" role="list" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
+export interface TrackRowProps {
+  index?: number | undefined;
+  title: string;
+  artist?: string | undefined;
+  durationSec: number;
+  format?: string | undefined;
+  /** Marks the row as the one currently playing. */
+  current?: boolean;
+  onPlay?: () => void;
+  trailing?: ReactNode;
+}
+
+export function TrackRow({
+  index,
+  title,
+  artist,
+  durationSec,
+  format,
+  current = false,
+  onPlay,
+  trailing,
+}: TrackRowProps) {
+  return (
+    <li className={cx("ta-track-row")} data-current={current || undefined}>
+      <button
+        type="button"
+        className="ta-track-row__hit"
+        onClick={onPlay}
+        aria-current={current ? "true" : undefined}
+      >
+        <span className="ta-track-row__index ta-data" aria-hidden="true">
+          {current ? <span className="ta-eq" /> : index}
+        </span>
+        <span className="ta-track-row__text">
+          <span className="ta-track-row__title">{title}</span>
+          {artist && <span className="ta-track-row__artist ta-secondary">{artist}</span>}
+        </span>
+        {format && <span className="ta-data ta-tertiary ta-track-row__format">{format}</span>}
+        <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
+      </button>
+      {trailing && <span className="ta-track-row__trailing">{trailing}</span>}
+    </li>
+  );
+}
+
+export function TrackList({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <ol className="ta-track-list" role="list" aria-label={label}>
+      {children}
+    </ol>
+  );
+}
