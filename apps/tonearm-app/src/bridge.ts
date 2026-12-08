@@ -98,6 +98,12 @@ export interface Artist {
   name: string;
   albumCount: number;
   trackCount: number;
+  /** A cover from one of the artist's albums. */
+  artworkId: number | null;
+}
+
+export interface ArtistDetail extends Artist {
+  albums: Album[];
 }
 
 export interface SearchResults {
@@ -165,6 +171,9 @@ export const library = {
   albums: (sort = "added", offset = 0, limit = 200) =>
     server.get<Page<Album>>(`albums?sort=${sort}&offset=${offset}&limit=${limit}`),
   album: (id: number) => server.get<AlbumDetail>(`albums/${id}`),
+  artists: (offset = 0, limit = 500) =>
+    server.get<Page<Artist>>(`artists?offset=${offset}&limit=${limit}`),
+  artist: (id: number) => server.get<ArtistDetail>(`artists/${id}`),
   search: (q: string) => server.get<SearchResults>(`search?q=${encodeURIComponent(q)}`),
   folders: (at?: FolderRef) =>
     server.get<FolderListing>(

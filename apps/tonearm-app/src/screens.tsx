@@ -33,6 +33,8 @@ import {
   server,
   type Album,
   type AlbumDetail,
+  type Artist,
+  type ArtistDetail,
   type Folder as FolderEntry,
   type FolderListing,
   type FolderRef,
@@ -197,7 +199,7 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
 
 // Library ----------------------------------------------------------------------
 
-export type LibraryView = "albums" | "folders";
+export type LibraryView = "albums" | "artists" | "folders";
 export type FolderLayout = "tiles" | "list";
 export type TrackOrder = "number" | "title" | "file";
 
@@ -219,6 +221,7 @@ export function LibraryScreen({
   folders,
   onFolders,
   onOpenAlbum,
+  onOpenArtist,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -226,6 +229,7 @@ export function LibraryScreen({
   folders: FolderPlace;
   onFolders: (f: FolderPlace) => void;
   onOpenAlbum: (a: Album) => void;
+  onOpenArtist: (a: Artist) => void;
 }) {
   return (
     <>
@@ -237,6 +241,7 @@ export function LibraryScreen({
         onChange={onView}
         tabs={[
           { id: "albums", label: "Albums", content: <AlbumsView onOpen={onOpenAlbum} /> },
+          { id: "artists", label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
           {
             id: "folders",
             label: "Folders",
@@ -284,6 +289,72 @@ function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
   );
 }
 
+function plural(n: number, one: string, many: string) {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
+function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
+  const { data, error } = useLoad(() => library.artists(), []);
+  if (error) return <Problem message={error} />;
+  if (!data) return null;
+  if (data.items.length === 0) {
+    return <EmptyState title="No artists yet" body="Scan a music folder on the server first." />;
+  }
+  return (
+    <AlbumGrid label="Artists">
+      {data.items.map((a) => (
+        <AlbumCard
+          key={a.id}
+          title={a.name}
+          artist={plural(a.albumCount, "album", "albums")}
+          artUrl={artUrl(a.artworkId, 384)}
+          onOpen={() => onOpen(a)}
+        />
+      ))}
+    </AlbumGrid>
+  );
+}
+
+/** One artist: their albums. */
+export function ArtistScreen({
+  id,
+  onOpenAlbum,
+  onBack,
+}: {
+  id: number;
+  onOpenAlbum: (a: Album) => void;
+  onBack: () => void;
+}) {
+  const { data, error } = useLoad<ArtistDetail>(() => library.artist(id), [id]);
+  if (error) return <Problem message={error} />;
+  if (!data) return null;
+  return (
+    <>
+      <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
+        Back
+      </Button>
+      <Head label="Artist" title={data.name}>
+        <p className="ta-secondary">
+          {plural(data.albumCount, "album", "albums")} ·{" "}
+          {plural(data.trackCount, "track", "tracks")}
+        </p>
+      </Head>
+      <AlbumGrid label={`Albums by ${data.name}`}>
+        {data.albums.map((a) => (
+          <AlbumCard
+            key={a.id}
+            title={a.title}
+            artist={a.year ? String(a.year) : a.artist.name}
+            artUrl={artUrl(a.artwork?.id, 384)}
+            badge={formatBadge(a.format)}
+            onOpen={() => onOpenAlbum(a)}
+          />
+        ))}
+      </AlbumGrid>
+    </>
+  );
+}
+
 const byText = (a: string, b: string) =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
@@ -295,7 +366,7 @@ export function orderTracks(tracks: Track[], order: TrackOrder): Track[] {
 }
 
 function tracksLabel(n: number) {
-  return `${n.toLocaleString()} ${n === 1 ? "track" : "tracks"}`;
+  return plural(n, "track", "tracks");
 }
 
 function FoldersView({

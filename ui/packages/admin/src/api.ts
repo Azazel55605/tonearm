@@ -1,3 +1,4 @@
+import type { StreamSession } from "@tonearm/design";
 /** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
  * session cookie set at login, so no token handling is needed here. */
 
@@ -101,7 +102,24 @@ export interface FolderRef {
 
 export interface Folder extends FolderRef {
   trackCount: number;
+  /** A cover from the music inside. */
+  artworkId: number | null;
 }
+
+export interface Artist {
+  id: number;
+  name: string;
+  albumCount: number;
+  trackCount: number;
+  artworkId: number | null;
+}
+
+export interface ArtistDetail extends Artist {
+  albums: Album[];
+}
+
+/** A listener, as the server's Now streaming list reports it. */
+export type StreamSessionDto = StreamSession & { signalPath: string | null };
 
 export interface FolderListing {
   folder: Folder | null;
@@ -250,6 +268,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       ),
     albums: (sort: "title" | "artist" | "year" | "added", offset = 0, limit = 100) =>
       request<Page<Album>>("GET", `/albums?sort=${sort}&offset=${offset}&limit=${limit}`),
+    artists: (offset = 0, limit = 500) =>
+      request<Page<Artist>>("GET", `/artists?offset=${offset}&limit=${limit}`),
+    artist: (id: number) => request<ArtistDetail>("GET", `/artists/${id}`),
+    streams: () => request<StreamSessionDto[]>("GET", "/streams"),
 
     scans: () => request<ScanJob[]>("GET", "/scans"),
     startScan: (full = false) => request<ScanJob>("POST", "/scans", { full }),
@@ -258,6 +280,11 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
 }
 
 export type Api = ReturnType<typeof createApi>;
+
+/** Cover URL for an artwork id, through the session cookie. */
+export function artworkUrl(id: number | null | undefined, size = 256): string | undefined {
+  return id == null ? undefined : `/api/v1/artwork/${id}?size=${size}`;
+}
 export const api = createApi();
 
 /** Follows scan progress over a WebSocket, reconnecting while open. */

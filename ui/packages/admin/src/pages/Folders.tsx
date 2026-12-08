@@ -1,7 +1,27 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Folder, FolderMinus } from "lucide-react";
-import { Button, Dialog, EmptyState, IconButton, TrackList, TrackRow } from "@tonearm/design";
-import { ApiError, api, type FolderListing, type FolderRef, type Track } from "../api";
+import { ChevronRight, Folder, FolderMinus, LayoutGrid, List } from "lucide-react";
+import {
+  AlbumCard,
+  AlbumGrid,
+  Button,
+  Dialog,
+  EmptyState,
+  IconButton,
+  TrackList,
+  TrackRow,
+} from "@tonearm/design";
+import { ApiError, api, artworkUrl, type FolderListing, type FolderRef, type Track } from "../api";
+
+type Layout = "tiles" | "list";
+const layoutKey = "tonearm.admin.folderLayout";
+
+function storedLayout(): Layout {
+  try {
+    return localStorage.getItem(layoutKey) === "tiles" ? "tiles" : "list";
+  } catch {
+    return "list";
+  }
+}
 
 function trackFormat(t: Track): string {
   const f = t.format;
@@ -30,6 +50,16 @@ export function Folders({
   const [excluding, setExcluding] = useState<FolderRef | null>(null);
   const [excludeError, setExcludeError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  // The list is the default here: it has the Exclude buttons.
+  const [layout, setLayout] = useState<Layout>(storedLayout);
+  const chooseLayout = (l: Layout) => {
+    setLayout(l);
+    try {
+      localStorage.setItem(layoutKey, l);
+    } catch {
+      // Not remembered.
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -103,6 +133,39 @@ export function Folders({
       )}
 
       {listing.folders.length > 0 && (
+        <div className="admin-row admin-row--end">
+          <div className="admin-segmented" role="group" aria-label="Show folders as">
+            <IconButton
+              label="Tiles"
+              icon={<LayoutGrid size={16} />}
+              pressed={layout === "tiles"}
+              onClick={() => chooseLayout("tiles")}
+            />
+            <IconButton
+              label="List"
+              icon={<List size={16} />}
+              pressed={layout === "list"}
+              onClick={() => chooseLayout("list")}
+            />
+          </div>
+        </div>
+      )}
+
+      {listing.folders.length > 0 && layout === "tiles" && (
+        <AlbumGrid label="Folders">
+          {listing.folders.map((f) => (
+            <AlbumCard
+              key={`${f.rootId}:${f.path}`}
+              title={f.name}
+              artist={count(f.trackCount)}
+              artUrl={artworkUrl(f.artworkId, 256)}
+              onOpen={() => setAt({ rootId: f.rootId, path: f.path, name: f.name })}
+            />
+          ))}
+        </AlbumGrid>
+      )}
+
+      {listing.folders.length > 0 && layout === "list" && (
         <ul className="admin-folder-list" aria-label="Folders">
           {listing.folders.map((f) => (
             <li key={`${f.rootId}:${f.path}`} className="admin-folder-item">
@@ -111,7 +174,13 @@ export function Folders({
                 className="admin-folder-row"
                 onClick={() => setAt({ rootId: f.rootId, path: f.path, name: f.name })}
               >
-                <Folder size={18} aria-hidden="true" />
+                {f.artworkId != null ? (
+                  <img className="admin-folder-art" src={artworkUrl(f.artworkId, 96)} alt="" />
+                ) : (
+                  <span className="admin-folder-art admin-folder-art--empty" aria-hidden="true">
+                    <Folder size={18} />
+                  </span>
+                )}
                 <span className="admin-folder-row__name">{f.name}</span>
                 <span className="ta-data ta-tertiary">{count(f.trackCount)}</span>
               </button>

@@ -300,3 +300,23 @@
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+
+.admin-folder-art {
+  flex: none;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--ta-radius-sm);
+  object-fit: cover;
+}
+
+.admin-folder-art--empty {
+  display: grid;
+  place-items: center;
+  background: var(--ta-color-line-hairline);
+  color: var(--ta-color-text-secondary);
+}
+
+.admin-segmented {
+  display: inline-flex;
+  gap: var(--ta-space-1);
+}

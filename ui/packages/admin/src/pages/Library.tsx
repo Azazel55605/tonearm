@@ -14,10 +14,11 @@ import {
 } from "@tonearm/design";
 import { ApiError, api, type Album, type LibraryRoot } from "../api";
 import { FolderPicker } from "./FolderPicker";
+import { Artists } from "./Artists";
 import { Folders } from "./Folders";
 
 type Sort = "title" | "artist" | "year" | "added";
-type View = "albums" | "folders";
+type View = "albums" | "artists" | "folders";
 
 /** What the folder picker is choosing, if it's open. */
 type Picking = { kind: "root" } | { kind: "exclude"; root: LibraryRoot } | null;
@@ -271,6 +272,7 @@ export function Library({ onScan }: { onScan: () => void }) {
                 </div>
               ),
             },
+            { id: "artists", label: "Artists", content: <Artists /> },
             {
               id: "folders",
               label: "Folders",

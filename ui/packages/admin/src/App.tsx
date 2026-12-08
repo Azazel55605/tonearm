@@ -9,8 +9,8 @@ import {
   NowStreaming,
   Sidebar,
   generatedCover,
+  type StreamSession,
 } from "@tonearm/design";
-import { demoSessions } from "@tonearm/design/demo";
 import { ApiError, api, type Me } from "./api";
 import { Library } from "./pages/Library";
 import { Overview } from "./pages/Overview";
@@ -34,18 +34,38 @@ const PAGES: PageInfo[] = [
   { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
 ];
 
-/** Sample sessions until the server reports live streams (Phase 2). */
-function StreamingPreview() {
-  const [sessions, setSessions] = useState(demoSessions);
+/** Everyone listening, as apps report it; refreshed every few seconds. */
+function LiveStreams() {
+  const [sessions, setSessions] = useState<StreamSession[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api.streams().then(
+        (s) => {
+          if (!live) return;
+          setSessions(s);
+          setError(null);
+        },
+        (e: unknown) => {
+          if (live) setError(e instanceof ApiError ? e.message : String(e));
+        },
+      );
+    void load();
+    const id = setInterval(() => void load(), 5000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, []);
   return (
     <div className="admin-stack">
-      <p className="admin-preview ta-secondary" role="note">
-        Preview with sample sessions. Live streams appear here once the server reports them.
-      </p>
-      <NowStreaming
-        sessions={sessions}
-        onStop={(id) => setSessions((s) => s.filter((x) => x.id !== id))}
-      />
+      {error && (
+        <p className="admin-error" role="alert">
+          {error}
+        </p>
+      )}
+      {sessions && <NowStreaming sessions={sessions} />}
     </div>
   );
 }
@@ -170,7 +190,7 @@ export function App() {
         {page === "library" && <Library onScan={() => setPage("scans")} />}
         {page === "scans" && <Scans />}
         {page === "users" && <Users me={me} />}
-        {page === "streaming" && <StreamingPreview />}
+        {page === "streaming" && <LiveStreams />}
       </AppShell>
     </>
   );

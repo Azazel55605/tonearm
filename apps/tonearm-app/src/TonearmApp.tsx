@@ -39,6 +39,7 @@ import {
 import { Diagnostics } from "./Diagnostics";
 import {
   AlbumScreen,
+  ArtistScreen,
   Connect,
   DevicesScreen,
   LibraryScreen,
@@ -51,6 +52,7 @@ import { usePlayer, useServerReports, type Player } from "./usePlayer";
 type Screen =
   | { kind: "library" }
   | { kind: "album"; id: number }
+  | { kind: "artist"; id: number }
   | { kind: "search" }
   | { kind: "devices" }
   | { kind: "diagnostics" };
@@ -212,10 +214,11 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     withViewTransition(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)));
   const toggleNow = (open: boolean) => withViewTransition(() => setNowOpen(open));
   const openAlbum = (a: Album) => push({ kind: "album", id: a.id });
+  const openArtist = (a: { id: number }) => push({ kind: "artist", id: a.id });
   const currentId = p.current?.id ?? null;
   const positionSec = p.positionMs / 1000;
-  const onLibrary =
-    screen.kind === "library" || (screen.kind === "album" && stack[0]?.kind === "library");
+  // Albums and artists opened from the library still count as the library.
+  const onLibrary = stack[0]?.kind === "library";
 
   const libraryEl = (
     <LibraryScreen
@@ -224,6 +227,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
       folders={folders}
       onFolders={setFolders}
       onOpenAlbum={openAlbum}
+      onOpenArtist={openArtist}
       currentId={currentId}
       onPlay={p.playTracks}
     />
@@ -231,6 +235,8 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   const other =
     screen.kind === "album" ? (
       <AlbumScreen id={screen.id} currentId={currentId} onPlay={p.playTracks} onBack={back} />
+    ) : screen.kind === "artist" ? (
+      <ArtistScreen id={screen.id} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
       <DevicesScreen />
     ) : screen.kind === "diagnostics" ? (

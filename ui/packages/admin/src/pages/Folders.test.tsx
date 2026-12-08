@@ -19,20 +19,20 @@ const track = (id: number, title: string): Track => ({
 const top: FolderListing = {
   folder: null,
   parents: [],
-  folders: [{ rootId: 1, path: "", name: "music", trackCount: 3 }],
+  folders: [{ rootId: 1, path: "", name: "music", trackCount: 3, artworkId: null }],
   tracks: [],
 };
 const root: FolderListing = {
-  folder: { rootId: 1, path: "", name: "music", trackCount: 3 },
+  folder: { rootId: 1, path: "", name: "music", trackCount: 3, artworkId: null },
   parents: [],
   folders: [
-    { rootId: 1, path: "Lena Osk", name: "Lena Osk", trackCount: 2 },
-    { rootId: 1, path: "Singles", name: "Singles", trackCount: 1 },
+    { rootId: 1, path: "Lena Osk", name: "Lena Osk", trackCount: 2, artworkId: 4 },
+    { rootId: 1, path: "Singles", name: "Singles", trackCount: 1, artworkId: null },
   ],
   tracks: [],
 };
 const album: FolderListing = {
-  folder: { rootId: 1, path: "Lena Osk", name: "Lena Osk", trackCount: 2 },
+  folder: { rootId: 1, path: "Lena Osk", name: "Lena Osk", trackCount: 2, artworkId: 4 },
   parents: [{ rootId: 1, path: "", name: "music" }],
   folders: [],
   tracks: [track(1, "Before the Needle Drops"), track(2, "Copper Wire")],

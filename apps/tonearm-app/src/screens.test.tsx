@@ -141,6 +141,7 @@ describe("Library", () => {
       onView: () => {},
       onFolders,
       onOpenAlbum: () => {},
+      onOpenArtist: () => {},
       currentId: null,
       onPlay: () => {},
     };
