@@ -107,6 +107,9 @@ pub enum PlayerEvent {
     Position {
         ms: u64,
     },
+    Buffered {
+        ms: u64,
+    },
     SignalPath {
         path: SignalPath,
     },
@@ -136,6 +139,7 @@ impl From<Event> for PlayerEvent {
             },
             Event::Track { index, id } => Self::Track { index, id },
             Event::Position { ms } => Self::Position { ms },
+            Event::Buffered { ms } => Self::Buffered { ms },
             Event::SignalPath(path) => Self::SignalPath { path },
             Event::Error { index, message } => Self::Error { index, message },
             Event::QueueEnded => Self::QueueEnded,

@@ -14,7 +14,7 @@ pub mod report;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use decode::{Block, Decoder, SourceInfo, StreamOpener, StreamReader};
+pub use decode::{Block, BufferMonitor, Decoder, SourceInfo, StreamOpener, StreamReader};
 pub use output::{
     AudioOutput, MemoryLog, MemoryOutput, NullOutput, OutputRequest, OutputSession, Samples,
 };

@@ -273,6 +273,11 @@ impl StreamReader for ServerStream {
     fn byte_len(&self) -> Option<u64> {
         Some(self.0.len())
     }
+
+    #[cfg(target_os = "android")]
+    fn buffer_monitor(&self) -> Option<tonearm_engine::BufferMonitor> {
+        Some(Box::new(self.0.buffer_monitor()))
+    }
 }
 
 impl StreamOpener for ServerTrack {

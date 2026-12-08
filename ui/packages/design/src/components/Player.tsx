@@ -1,3 +1,4 @@
+import { useRef, useState, type CSSProperties } from "react";
 import { Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
 import { cx, formatDuration } from "../util";
@@ -8,6 +9,7 @@ import { SignalTrace } from "./SignalPath";
 import { Slider } from "./Slider";
 
 export interface NowPlayingTrack {
+  id?: number;
   title: string;
   artist: string;
   album: string;
@@ -50,18 +52,63 @@ export interface SeekBarProps {
   position: number;
   duration: number;
   onSeek: (sec: number) => void;
+  scrubOnRelease?: boolean;
+  seeking?: boolean | undefined;
+  buffered?: number | undefined;
 }
 
-export function SeekBar({ position, duration, onSeek }: SeekBarProps) {
+export function SeekBar({
+  position,
+  duration,
+  onSeek,
+  scrubOnRelease,
+  seeking,
+  buffered,
+}: SeekBarProps) {
+  const pointer = useRef<number | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const shown = preview ?? position;
+  const cancel = () => {
+    pointer.current = null;
+    setPreview(null);
+  };
   return (
-    <div className="ta-seek">
-      <span className="ta-data ta-secondary">{formatDuration(position)}</span>
+    <div
+      className="ta-seek"
+      aria-busy={seeking || undefined}
+      data-scrubbing={preview !== null || undefined}
+      style={
+        buffered === undefined || !duration
+          ? undefined
+          : ({ "--buffer-end": `${Math.min(100, (100 * buffered) / duration)}%` } as CSSProperties)
+      }
+    >
+      <span className="ta-data ta-secondary">{formatDuration(shown)}</span>
       <Slider
         label="Seek"
-        value={position}
+        value={shown}
         max={duration}
-        onChange={onSeek}
-        valueText={`${formatDuration(position)} of ${formatDuration(duration)}`}
+        disabled={duration <= 0}
+        onChange={(value) => (pointer.current === null ? onSeek(value) : setPreview(value))}
+        onPointerDown={(e) => {
+          if (!scrubOnRelease || !e.isPrimary || e.button !== 0) return;
+          pointer.current = e.pointerId;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setPreview(Number(e.currentTarget.value));
+        }}
+        onPointerUp={(e) => {
+          if (pointer.current !== e.pointerId) return;
+          const value = Number(e.currentTarget.value);
+          cancel();
+          onSeek(value);
+        }}
+        onPointerCancel={(e) => {
+          if (pointer.current === e.pointerId) cancel();
+        }}
+        onLostPointerCapture={(e) => {
+          if (pointer.current === e.pointerId) cancel();
+        }}
+        valueText={`${formatDuration(shown)} of ${formatDuration(duration)}${buffered === undefined ? "" : `, buffered to about ${formatDuration(Math.min(duration, buffered))}`}`}
       />
       <span className="ta-data ta-secondary">{formatDuration(duration)}</span>
     </div>
@@ -214,7 +261,7 @@ export function MiniPlayer({
           src={track.artUrl}
           seed={`${track.artist} — ${track.album}`}
           alt=""
-          size={44}
+          size="var(--ta-space-10)"
           transitionName={artTransitionName}
         />
         <span className="ta-mini-player__titles">

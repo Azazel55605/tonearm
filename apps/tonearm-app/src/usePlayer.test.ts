@@ -43,6 +43,19 @@ const path = {
 };
 
 describe("player state", () => {
+  it("keeps a mobile scrub target through old position ticks until the decoder confirms it", () => {
+    let s = reduce(initialPlayer, { type: "seek", ms: 71000, waitForDecoder: true });
+    s = reduce(s, { type: "event", event: { type: "position", ms: 5000 } });
+    expect(s.seekTargetMs).toBe(71000);
+    expect(s.positionMs).toBe(5000);
+    s = reduce(s, { type: "event", event: { type: "position", ms: 71000 } });
+    expect(s.seekTargetMs).toBeNull();
+    expect(s.positionMs).toBe(71000);
+    s = reduce(s, { type: "event", event: { type: "buffered", ms: 80000 } });
+    expect(s.bufferedMs).toBe(80000);
+    s = reduce(s, { type: "event", event: { type: "track", index: 1, id: "2" } });
+    expect(s.bufferedMs).toBeNull();
+  });
   it("reattaches to the native Android queue after the WebView returns", () => {
     const state = reduce(initialPlayer, {
       type: "snapshot",

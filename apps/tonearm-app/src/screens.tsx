@@ -10,12 +10,15 @@ import {
   List,
   Play,
   Search as SearchIcon,
+  SlidersHorizontal,
+  X,
   Server,
   Speaker,
 } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
+  Artwork,
   Button,
   Checkbox,
   EmptyState,
@@ -95,10 +98,21 @@ function trackRows(
   onPlay: (index: number) => void,
   numbered: (t: Track, i: number) => number,
   onQueue?: PlayProps["onQueue"],
+  tiles = false,
 ) {
   return tracks.map((t, i) => (
     <TrackRow
       key={`${t.id}`}
+      artwork={
+        tiles && (
+          <Artwork
+            className="app-track-cover"
+            src={artUrl(t.artworkId, 192)}
+            seed={`${t.albumArtist.name} — ${t.album.name}`}
+            alt=""
+          />
+        )
+      }
       index={numbered(t, i)}
       title={t.title}
       artist={t.artist.name}
@@ -214,6 +228,11 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
 // Library ----------------------------------------------------------------------
 
 export type LibraryView = "albums" | "artists" | "folders";
+export type LibraryTool = "search" | "filters" | null;
+interface MobileLibraryTools {
+  open: LibraryTool;
+  select: (tool: LibraryTool) => void;
+}
 export type FolderLayout = "tiles" | "list";
 export type TrackOrder = "number" | "title" | "file";
 
@@ -240,6 +259,7 @@ export function LibraryScreen({
   onOpenArtist,
   query,
   onQuery,
+  mobileTools,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -250,19 +270,51 @@ export function LibraryScreen({
   onOpenArtist: (a: Artist) => void;
   query: string;
   onQuery: (q: string) => void;
+  mobileTools?: MobileLibraryTools | undefined;
 }) {
+  const searchOpen = !mobileTools || mobileTools.open === "search";
+  const filtersOpen = !mobileTools || mobileTools.open === "filters";
   return (
     <>
       <div className="app-library-head">
-        <Head label="Server" title="Library" />
-        <TextField
-          label="Search the library"
-          type="search"
-          className="app-library-search"
-          placeholder="Artists, albums and tracks"
-          value={query}
-          onChange={(e) => onQuery(e.target.value)}
-        />
+        {mobileTools ? (
+          <>
+            <Head
+              title={
+                query.trim()
+                  ? "Search"
+                  : { albums: "Albums", artists: "Artists", folders: "Folders" }[view]
+              }
+            />
+            <div className="app-library-actions">
+              <IconButton
+                label="Library filters"
+                icon={<SlidersHorizontal size={20} />}
+                aria-expanded={filtersOpen}
+                onClick={() => mobileTools.select(filtersOpen ? null : "filters")}
+              />
+              <IconButton
+                label={searchOpen ? "Close search" : "Search the library"}
+                icon={searchOpen ? <X size={20} /> : <SearchIcon size={20} />}
+                aria-expanded={searchOpen}
+                onClick={() => mobileTools.select(searchOpen ? null : "search")}
+              />
+            </div>
+          </>
+        ) : (
+          <Head label="Server" title="Library" />
+        )}
+        {searchOpen && (
+          <TextField
+            label="Search the library"
+            type="search"
+            autoFocus={!!mobileTools}
+            className="app-library-search"
+            placeholder="Artists, albums and tracks"
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+          />
+        )}
       </div>
       {query.trim() ? (
         <SearchResults
@@ -274,16 +326,29 @@ export function LibraryScreen({
       ) : (
         <Tabs<LibraryView>
           label="Browse by"
-          className="app-library-tabs"
+          className={
+            filtersOpen ? "app-library-tabs" : "app-library-tabs app-library-tabs--collapsed"
+          }
           value={view}
           onChange={onView}
           tabs={[
-            { id: "albums", label: "Albums", content: <AlbumsView onOpen={onOpenAlbum} /> },
+            {
+              id: "albums",
+              label: "Albums",
+              content: <AlbumsView filtersOpen={filtersOpen} onOpen={onOpenAlbum} />,
+            },
             { id: "artists", label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
             {
               id: "folders",
               label: "Folders",
-              content: <FoldersView place={folders} onPlace={onFolders} {...play} />,
+              content: (
+                <FoldersView
+                  place={folders}
+                  onPlace={onFolders}
+                  mobileTools={mobileTools}
+                  {...play}
+                />
+              ),
             },
           ]}
         />
@@ -296,7 +361,7 @@ type AlbumSort = "added" | "title" | "artist" | "year";
 const PAGE = 120;
 
 /** All albums with a sort order; changing the order starts the list afresh. */
-function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
+function AlbumsView({ onOpen, filtersOpen }: { onOpen: (a: Album) => void; filtersOpen: boolean }) {
   const [sort, setSort] = useState<AlbumSort>(() => {
     try {
       return (localStorage.getItem("tonearm.library.albumSort") as AlbumSort | null) ?? "added";
@@ -312,7 +377,15 @@ function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
       // Not remembered.
     }
   };
-  return <AlbumPages key={sort} sort={sort} onSort={chooseSort} onOpen={onOpen} />;
+  return (
+    <AlbumPages
+      key={sort}
+      sort={sort}
+      onSort={chooseSort}
+      onOpen={onOpen}
+      filtersOpen={filtersOpen}
+    />
+  );
 }
 
 /** Albums loaded a page at a time as the end of the grid comes into view. */
@@ -320,8 +393,10 @@ function AlbumPages({
   sort,
   onSort,
   onOpen,
+  filtersOpen,
 }: {
   sort: AlbumSort;
+  filtersOpen: boolean;
   onSort: (s: AlbumSort) => void;
   onOpen: (a: Album) => void;
 }) {
@@ -384,22 +459,25 @@ function AlbumPages({
         <p className="ta-secondary">
           {total !== null && (
             <>
-              <span className="ta-data">{total.toLocaleString()}</span> albums
+              <span className="ta-data">{total.toLocaleString()}</span>{" "}
+              {total === 1 ? "album" : "albums"}
             </>
           )}
         </p>
-        <SelectField
-          label="Sort by"
-          className="app-order"
-          value={sort}
-          onChange={(e) => onSort(e.target.value as AlbumSort)}
-          options={[
-            { value: "added", label: "Recently added" },
-            { value: "title", label: "Title" },
-            { value: "artist", label: "Artist" },
-            { value: "year", label: "Year" },
-          ]}
-        />
+        {filtersOpen && (
+          <SelectField
+            label="Sort by"
+            className="app-order"
+            value={sort}
+            onChange={(e) => onSort(e.target.value as AlbumSort)}
+            options={[
+              { value: "added", label: "Recently added" },
+              { value: "title", label: "Title" },
+              { value: "artist", label: "Artist" },
+              { value: "year", label: "Year" },
+            ]}
+          />
+        )}
       </div>
       <AlbumGrid label="Albums">
         {albums.map((a) => (
@@ -509,13 +587,57 @@ function tracksLabel(n: number) {
   return plural(n, "track", "tracks");
 }
 
+function FolderPath({
+  data,
+  go,
+  mobile,
+}: {
+  data: FolderListing;
+  go: (f: FolderRef | null) => void;
+  mobile: boolean;
+}) {
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (mobile && nav.current) nav.current.scrollLeft = nav.current.scrollWidth;
+  }, [mobile, data.folder?.rootId, data.folder?.path]);
+  return (
+    <nav ref={nav} aria-label="Folder path" className="app-crumbs" data-no-swipe="">
+      <ol>
+        {data.folder &&
+          [null, ...data.parents].map((c) => (
+            <li key={c ? `${c.rootId}:${c.path}` : "top"}>
+              <button
+                type="button"
+                className="app-link"
+                onClick={() => go(c)}
+                title={c?.name ?? "All folders"}
+              >
+                {mobile && !c && <Folder size={15} aria-hidden="true" />}
+                {c?.name ?? "All folders"}
+              </button>
+              <ChevronRight size={14} aria-hidden="true" />
+            </li>
+          ))}
+        <li aria-current="page" className="app-crumbs__here">
+          {data.folder?.name ?? "All folders"}
+        </li>
+      </ol>
+    </nav>
+  );
+}
+
 function FoldersView({
   place,
   onPlace,
   currentId,
   onPlay,
   onQueue,
-}: PlayProps & { place: FolderPlace; onPlace: (p: FolderPlace) => void }) {
+  mobileTools,
+}: PlayProps & {
+  place: FolderPlace;
+  onPlace: (p: FolderPlace) => void;
+  mobileTools?: MobileLibraryTools | undefined;
+}) {
   const { data, error } = useLoad<FolderListing>(
     () => library.folders(place.at ?? undefined),
     [place.at?.rootId, place.at?.path],
@@ -524,58 +646,49 @@ function FoldersView({
   if (error) return <Problem message={error} />;
   if (!data) return null;
 
-  const crumbs: (FolderRef | null)[] = [null, ...data.parents];
   const tracks = orderTracks(data.tracks, place.order);
+  const trackTiles = !!mobileTools && place.layout === "tiles";
   const open = (f: FolderEntry) => go({ rootId: f.rootId, path: f.path, name: f.name });
 
   return (
     <div className="app-folders-view">
       <div className="app-toolbar">
-        <nav aria-label="Folder path" className="app-crumbs">
-          <ol>
-            {data.folder &&
-              crumbs.map((c) => (
-                <li key={c ? `${c.rootId}:${c.path}` : "top"}>
-                  <button type="button" className="app-link" onClick={() => go(c)}>
-                    {c ? c.name : "All folders"}
-                  </button>
-                  <ChevronRight size={14} aria-hidden="true" />
-                </li>
-              ))}
-            <li aria-current="page" className="app-crumbs__here">
-              {data.folder?.name ?? "All folders"}
-            </li>
-          </ol>
-        </nav>
-        <div className="app-toolbar__tools">
-          {tracks.length > 1 && (
-            <SelectField
-              label="Order tracks by"
-              className="app-order"
-              value={place.order}
-              onChange={(e) => onPlace({ ...place, order: e.target.value as TrackOrder })}
-              options={[
-                { value: "number", label: "Track number" },
-                { value: "title", label: "Title" },
-                { value: "file", label: "File name" },
-              ]}
-            />
-          )}
-          <div className="app-segmented" role="group" aria-label="Show folders as">
-            <IconButton
-              label="Tiles"
-              icon={<LayoutGrid size={16} />}
-              pressed={place.layout === "tiles"}
-              onClick={() => onPlace({ ...place, layout: "tiles" })}
-            />
-            <IconButton
-              label="List"
-              icon={<List size={16} />}
-              pressed={place.layout === "list"}
-              onClick={() => onPlace({ ...place, layout: "list" })}
-            />
+        <FolderPath data={data} go={go} mobile={!!mobileTools} />
+        {(!mobileTools || mobileTools.open === "filters") && (
+          <div className="app-toolbar__tools" data-no-swipe="">
+            {tracks.length > 1 && (
+              <SelectField
+                label="Order tracks by"
+                className="app-order"
+                value={place.order}
+                onChange={(e) => onPlace({ ...place, order: e.target.value as TrackOrder })}
+                options={[
+                  { value: "number", label: "Track number" },
+                  { value: "title", label: "Title" },
+                  { value: "file", label: "File name" },
+                ]}
+              />
+            )}
+            <div
+              className="app-segmented"
+              role="group"
+              aria-label={mobileTools ? "Folder layout" : "Show folders as"}
+            >
+              <IconButton
+                label="Tiles"
+                icon={<LayoutGrid size={16} />}
+                pressed={place.layout === "tiles"}
+                onClick={() => onPlace({ ...place, layout: "tiles" })}
+              />
+              <IconButton
+                label="List"
+                icon={<List size={16} />}
+                pressed={place.layout === "list"}
+                onClick={() => onPlace({ ...place, layout: "list" })}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {data.folders.length === 0 && tracks.length === 0 && (
@@ -642,13 +755,17 @@ function FoldersView({
               </div>
             </header>
           )}
-          <TrackList label="Tracks in this folder">
+          <TrackList
+            label="Tracks in this folder"
+            className={trackTiles ? "app-track-tiles" : undefined}
+          >
             {trackRows(
               tracks,
               currentId,
               (i) => onPlay(tracks, i),
               (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
               onQueue,
+              trackTiles,
             )}
           </TrackList>
         </section>

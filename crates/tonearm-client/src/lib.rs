@@ -361,6 +361,14 @@ struct State {
     closed: bool,
 }
 
+impl State {
+    fn next_chunk(&self, count: u64) -> Option<u64> {
+        let failed = self.error.as_ref().map(|(chunk, _)| *chunk);
+        (self.want..self.want.saturating_add(AHEAD).min(count))
+            .find(|c| !self.chunks.contains_key(c) && Some(*c) != failed)
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
@@ -445,17 +453,32 @@ impl Fetcher {
 /// briefly busy (a big scan, a NAS waking its disks) doesn't stop playback.
 const RETRY_DELAYS_MS: &[u64] = &[0, 250, 750, 1500, 3000, 4500, 5000];
 
-fn fetch_with_retries(shared: &Arc<Shared>, fetcher: &Fetcher, chunk: u64) -> Result<Fetched> {
+fn fetch_with_retries(
+    shared: &Shared,
+    fetcher: &Fetcher,
+    chunk: u64,
+    count: u64,
+) -> Option<Result<Fetched>> {
     let mut last = None;
     for delay in RETRY_DELAYS_MS {
-        if *delay > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(*delay));
-        }
-        if shared.lock().closed {
-            break;
+        // A seek or close can abandon a failed speculative request immediately.
+        // Do not spend the new position's buffer time retrying the old one.
+        {
+            let needed = |st: &State| !st.closed && st.next_chunk(count) == Some(chunk);
+            let (st, _) = shared
+                .changed
+                .wait_timeout_while(
+                    shared.lock(),
+                    std::time::Duration::from_millis(*delay),
+                    |st| needed(st),
+                )
+                .unwrap_or_else(PoisonError::into_inner);
+            if !needed(&st) {
+                return None;
+            }
         }
         match fetcher.fetch(chunk * CHUNK) {
-            Ok(f) => return Ok(f),
+            Ok(f) => return Some(Ok(f)),
             // A missing track or lost permission won't fix itself.
             Err(
                 e @ (ClientError::Unauthorized
@@ -463,12 +486,14 @@ fn fetch_with_retries(shared: &Arc<Shared>, fetcher: &Fetcher, chunk: u64) -> Re
                     status: 400..=499, ..
                 }),
             ) => {
-                return Err(e);
+                return Some(Err(e));
             }
             Err(e) => last = Some(e),
         }
     }
-    Err(last.unwrap_or_else(|| ClientError::Network("stopped".into())))
+    Some(Err(
+        last.unwrap_or_else(|| ClientError::Network("stopped".into()))
+    ))
 }
 
 fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
@@ -479,11 +504,7 @@ fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
                 if st.closed {
                     return;
                 }
-                let want = st.want;
-                let failed = st.error.as_ref().map(|(c, _)| *c);
-                let next = (want..(want + AHEAD).min(chunks))
-                    .find(|c| !st.chunks.contains_key(c) && Some(*c) != failed);
-                if let Some(t) = next {
+                if let Some(t) = st.next_chunk(chunks) {
                     break t;
                 }
                 st = shared
@@ -492,7 +513,9 @@ fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let result = fetch_with_retries(shared, fetcher, target);
+        let Some(result) = fetch_with_retries(shared, fetcher, target, chunks) else {
+            continue;
+        };
         let mut st = shared.lock();
         match result {
             Ok(f) => {
@@ -573,6 +596,23 @@ impl RangeReader {
         }
         n.saturating_sub(self.pos % CHUNK)
     }
+
+    /// Observes the contiguous cache at the reader's current chunk. Returns its
+    /// exclusive byte end and the file size without opening another request.
+    pub fn buffer_monitor(&self) -> impl Fn() -> Option<(u64, u64)> + Send + Sync + 'static {
+        let shared = Arc::clone(&self.shared);
+        let len = self.len;
+        move || {
+            let st = shared.lock();
+            let mut chunk = st.want;
+            let mut end = None;
+            while let Some(bytes) = st.chunks.get(&chunk) {
+                end = Some((chunk * CHUNK + bytes.len() as u64, len));
+                chunk += 1;
+            }
+            end
+        }
+    }
 }
 
 impl Drop for RangeReader {
@@ -635,6 +675,12 @@ impl Seek for RangeReader {
         };
         self.pos = u64::try_from(target)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"))?;
+        let chunk = self.pos.min(self.len) / CHUNK;
+        let mut st = self.shared.lock();
+        if st.want != chunk {
+            st.want = chunk;
+            self.shared.changed.notify_all();
+        }
         Ok(self.pos)
     }
 }
@@ -642,6 +688,30 @@ impl Seek for RangeReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeking_moves_the_read_ahead_window_before_the_next_read() {
+        let len = CHUNK * 4 + 30;
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+        });
+        let full = usize::try_from(CHUNK).unwrap();
+        for (chunk, bytes) in [(0, full), (3, full), (4, 30)] {
+            shared.lock().chunks.insert(chunk, Arc::new(vec![0; bytes]));
+        }
+        let mut reader = RangeReader {
+            shared,
+            len,
+            pos: 0,
+        };
+        let cached = reader.buffer_monitor();
+        assert_eq!(cached(), Some((CHUNK, len)));
+        reader.seek(SeekFrom::Start(CHUNK + 1)).unwrap();
+        assert_eq!(cached(), None);
+        reader.seek(SeekFrom::Start(CHUNK * 3 + 16)).unwrap();
+        assert_eq!(cached(), Some((len, len)));
+    }
 
     #[test]
     fn base_urls_are_normalised() {

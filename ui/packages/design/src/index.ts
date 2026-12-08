@@ -22,5 +22,6 @@ export * from "./components/Tabs";
 export * from "./types/player";
 export * from "./types/signalPath";
 export { withViewTransition } from "./motion";
+export { useSwipe } from "./useSwipe";
 export { tokens, glassSolid } from "./generated/tokens";
 export { cx, formatDuration } from "./util";

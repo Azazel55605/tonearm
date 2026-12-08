@@ -188,3 +188,20 @@ the screen-off playback and server transport checks.
       Check that playback works through the shared mixer and reports Modified.
 - [ ] Disconnect the DAC during playback, select Android system output, and
       resume. Reconnect the DAC and check that it reappears in Output.
+
+#### Android touch controls
+
+The Android 16 emulator passed library swipes, breadcrumb navigation, search,
+filters and switching between tiles and rows in a folder containing only tracks.
+Now Playing passed cover swipes, the lyrics transition, queue dismissal with
+Android Back, and closing with a tap or downward swipe on the handle. On a
+ten-minute FLAC with about 3:29 cached, the seek thumb followed a drag to 9:01.
+Native playback kept its position during the drag, then resumed at 9:01 and
+fetched audio there. Playback controls were reachable in landscape.
+
+- [ ] On a phone, drag the seek thumb back and forth on a long track over
+      Wi-Fi. Release beyond the buffered section and check where playback resumes.
+- [ ] Open Now Playing and immediately swipe down. Reopen it, swipe the cover
+      left and right, then scroll through lyrics without closing the player.
+- [ ] Open a deep folder, switch between tiles and rows, and play the last
+      track. Check the last row clears the floating player and navigation bar.

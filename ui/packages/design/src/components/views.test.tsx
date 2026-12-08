@@ -1,12 +1,75 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { demoLyrics, demoQueue, demoSessions } from "../demo";
+import { useSwipe } from "../useSwipe";
 import { activeLine, LyricsView } from "./Lyrics";
 import { describeDelivery } from "./NowStreaming";
 import { moveItem, ReorderableList } from "./Queue";
 import { Tabs } from "./Tabs";
+import { SeekBar } from "./Player";
+
+describe("Mobile seek bar", () => {
+  it("previews a touch drag through playback ticks and seeks once on release", () => {
+    const seek = vi.fn();
+    const bar = (position: number) => (
+      <SeekBar position={position} duration={120} onSeek={seek} scrubOnRelease />
+    );
+    const { rerender } = render(bar(12));
+    const input = screen.getByRole("slider", { name: "Seek" });
+    const touch = { pointerId: 7, isPrimary: true, pointerType: "touch", button: 0 };
+    fireEvent.pointerDown(input, touch);
+    fireEvent.change(input, { target: { value: "68" } });
+    rerender(bar(13));
+    expect(input.getAttribute("aria-valuetext")).toBe("1:08 of 2:00");
+    expect(seek).not.toHaveBeenCalled();
+    fireEvent.pointerUp(input, touch);
+    expect(seek.mock.calls).toEqual([[68]]);
+    fireEvent.pointerDown(input, touch);
+    fireEvent.change(input, { target: { value: "22" } });
+    fireEvent.pointerCancel(input, touch);
+    expect(seek).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: "14" } });
+    expect(seek).toHaveBeenLastCalledWith(14);
+  });
+});
+
+describe("Touch navigation", () => {
+  it("recognises a flick on release and leaves cancelled drags and nested scrollers alone", () => {
+    const back = vi.fn();
+    const open = vi.fn();
+    function Pane() {
+      return (
+        <section aria-label="Library" {...useSwipe({ right: back })}>
+          <button onClick={open}>Album</button>
+          <nav aria-label="Folder path" data-no-swipe />
+        </section>
+      );
+    }
+    render(<Pane />);
+    const album = screen.getByRole("button", { name: "Album" });
+    const path = screen.getByRole("navigation", { name: "Folder path" });
+    const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0 };
+    const start = { ...touch, clientX: 20, clientY: 10 };
+    const end = { ...touch, clientX: 95, clientY: 12 };
+    fireEvent.pointerDown(album, start);
+    fireEvent.pointerUp(album, end);
+    fireEvent.click(album, { detail: 1 });
+    expect(back).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.pointerDown(album, start);
+    fireEvent.pointerCancel(album, end);
+    fireEvent.pointerUp(album, end);
+    fireEvent.pointerDown(path, start);
+    fireEvent.pointerUp(path, end);
+    expect(back).toHaveBeenCalledOnce();
+    fireEvent.pointerDown(album, start);
+    fireEvent.pointerUp(album, start);
+    fireEvent.click(album, { detail: 1 });
+    expect(open).toHaveBeenCalledOnce();
+  });
+});
 
 describe("moveItem", () => {
   it("moves forwards and backwards", () => {

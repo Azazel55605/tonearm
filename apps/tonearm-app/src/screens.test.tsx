@@ -191,6 +191,46 @@ describe("Library albums and search", () => {
     onPlay: () => {},
   };
 
+  it("switches the tracks in a leaf folder between playable tiles and rows on mobile", async () => {
+    const at = { rootId: 1, path: "Records/Live", name: "Live" };
+    const tracks = [track(1, "Opening", "01.flac", 1), track(2, "Finale", "02.flac", 2)];
+    invoke.mockResolvedValue({
+      folder: { ...at, artworkId: null },
+      parents: [],
+      folders: [],
+      tracks,
+    });
+    const onPlay = vi.fn();
+    const onQueue = vi.fn();
+    const select = vi.fn();
+    const props = {
+      ...base,
+      onPlay,
+      onQueue,
+      view: "folders" as const,
+      query: "",
+      mobileTools: { open: null, select },
+    };
+    const folder = { at, order: "number" as const };
+    const { container, rerender } = render(
+      <LibraryScreen {...props} folders={{ ...folder, layout: "tiles" }} />,
+    );
+    await screen.findByText("Finale");
+    expect(container.querySelectorAll(".app-track-cover")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /Finale.*Lena/ }));
+    expect(onPlay).toHaveBeenCalledWith(tracks, 1);
+    fireEvent.click(screen.getByRole("button", { name: "Play Opening next" }));
+    expect(onQueue).toHaveBeenCalledWith([tracks[0]], "next");
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search the library" }));
+    expect(select).toHaveBeenCalledWith("search");
+    fireEvent.click(screen.getByRole("button", { name: "Library filters" }));
+    expect(select).toHaveBeenCalledWith("filters");
+    rerender(<LibraryScreen {...props} folders={{ ...folder, layout: "list" }} />);
+    expect(container.querySelector(".app-track-cover")).toBeNull();
+    expect(screen.getByText("Finale")).toBeTruthy();
+  });
+
   it("loads more albums than one page", async () => {
     invoke.mockImplementation((_cmd: string, args: { path: string }) => {
       const offset = Number(new URLSearchParams(args.path.split("?")[1]).get("offset"));

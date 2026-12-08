@@ -1,10 +1,11 @@
-import { useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ListMusic, Info, MicVocal } from "lucide-react";
 import type { ArtPalette } from "../art/palette";
 import { artStyle } from "../art/palette";
 import type { Lyrics, TrackDetailsData } from "../types/player";
 import type { SignalPath } from "../types/signalPath";
 import { cx } from "../util";
+import { useSwipe } from "../useSwipe";
 import { ImmersiveBackdrop } from "./Ambient";
 import { Artwork } from "./Artwork";
 import { IconButton } from "./Button";
@@ -131,6 +132,9 @@ export function NowPlayingView(props: NowPlayingViewProps) {
 }
 
 export type MobileNowPlayingProps = Shared & {
+  seeking?: boolean;
+  buffered?: number | undefined;
+  onSwipePrevious?: () => void;
   onPlayPause: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
@@ -146,64 +150,75 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
     props;
   const [showLyrics, setShowLyrics] = useState(false);
   const [sheet, setSheet] = useState<"queue" | "details" | "signal" | null>(null);
-  const [pull, setPull] = useState<{ id: number; startY: number; dy: number } | null>(null);
-
-  const onDown = (e: PointerEvent<HTMLElement>) => {
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    setPull({ id: e.pointerId, startY: e.clientY, dy: 0 });
-  };
-  const onMove = (e: PointerEvent) => {
-    if (pull && e.pointerId === pull.id)
-      setPull({ ...pull, dy: Math.max(0, e.clientY - pull.startY) });
-  };
-  const onUp = (e: PointerEvent) => {
-    if (!pull || e.pointerId !== pull.id) return;
-    if (pull.dy > 120) onClose();
-    setPull(null);
-  };
+  const [pull, setPull] = useState(0);
+  const dismiss = useSwipe({ down: onClose, onPull: setPull });
+  const cover = useSwipe({
+    down: onClose,
+    onPull: setPull,
+    left: props.onNext,
+    right: props.onSwipePrevious ?? props.onPrevious,
+  });
 
   const style = {
     ...artStyle(palette ?? null),
-    transform: pull ? `translateY(${pull.dy}px)` : undefined,
+    transform: pull ? `translateY(${pull}px)` : undefined,
     transition: pull ? "none" : undefined,
   } as CSSProperties;
 
   return (
     <section className="ta-np-mobile ta-art" style={style} aria-label="Now playing">
       <ImmersiveBackdrop src={track.artUrl} playing={playing} />
-      <header
+      <button
+        type="button"
+        aria-label="Close now playing"
+        onClick={onClose}
         className="ta-np-mobile__grab"
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        onPointerCancel={() => setPull(null)}
+        {...dismiss}
       >
         <span className="ta-np-mobile__grabber" aria-hidden="true" />
-        <IconButton label="Close now playing" icon={<ChevronDown size={22} />} onClick={onClose} />
-      </header>
-      <div className="ta-np-mobile__main">
-        {showLyrics ? (
-          <Glass level="thin" className="ta-np-mobile__lyrics">
-            <LyricsView
-              lyrics={lyrics}
-              positionMs={position * 1000}
-              onSeek={(ms) => onSeek(ms / 1000)}
-            />
-          </Glass>
-        ) : (
+      </button>
+      <div
+        className="ta-np-mobile__main"
+        data-cover={!showLyrics || undefined}
+        {...(!showLyrics ? cover : {})}
+      >
+        <div className="ta-np-mobile__cover" inert={showLyrics} aria-hidden={showLyrics}>
           <Artwork
+            key={track.artUrl ?? track.album}
             src={track.artUrl}
             seed={`${track.artist} — ${track.album}`}
             alt={`Cover of ${track.album}`}
             glow
             className="ta-np-mobile__art"
-            transitionName={props.artTransitionName}
+            transitionName={showLyrics ? undefined : props.artTransitionName}
           />
-        )}
+        </div>
+        <Glass
+          level="thin"
+          className="ta-np-mobile__lyrics"
+          inert={!showLyrics}
+          aria-hidden={!showLyrics}
+        >
+          <LyricsView
+            lyrics={lyrics}
+            positionMs={position * 1000}
+            onSeek={(ms) => onSeek(ms / 1000)}
+          />
+        </Glass>
       </div>
-      <Titles track={track} size="md" />
+      <div className="ta-np-mobile__title" {...dismiss}>
+        <Titles track={track} size="md" />
+      </div>
       <Glass level="thin" className="ta-np-mobile__controls">
-        <SeekBar position={position} duration={track.durationSec} onSeek={onSeek} />
+        <SeekBar
+          key={track.id ?? `${track.title}/${track.album}`}
+          position={position}
+          duration={track.durationSec}
+          onSeek={onSeek}
+          scrubOnRelease
+          seeking={props.seeking}
+          buffered={props.buffered}
+        />
         <Transport
           playing={playing}
           onPlayPause={props.onPlayPause}

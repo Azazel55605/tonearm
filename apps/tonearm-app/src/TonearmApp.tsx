@@ -1,5 +1,12 @@
 /** The app inside Tauri: a real server library played by the Rust engine. */
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { Activity, Disc3, Library, LogOut, ShieldAlert, Speaker } from "lucide-react";
 import {
@@ -22,6 +29,7 @@ import {
   TabItem,
   useArtPalette,
   useDocumentArtPalette,
+  useSwipe,
   withViewTransition,
   type Lyrics,
   type NowPlayingTab,
@@ -49,6 +57,7 @@ import {
   LibraryScreen,
   OutputList,
   type FolderPlace,
+  type LibraryTool,
   type LibraryView,
 } from "./screens";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
@@ -110,6 +119,7 @@ const nothingPlaying: NowPlayingTrack = {
 function nowPlaying(t: Track | null): NowPlayingTrack {
   if (!t) return nothingPlaying;
   return {
+    id: t.id,
     title: t.title,
     artist: t.artist.name,
     album: t.album.name,
@@ -187,7 +197,8 @@ function Connected({
   const track = nowPlaying(p.current);
   const palette = useArtPalette(track.artUrl);
   useDocumentArtPalette(palette);
-  const narrow = useNarrow();
+  const smallWindow = useNarrow();
+  const narrow = smallWindow || android;
   // Screens opened from another (an album from the library or search) stack up,
   // so Back returns to where you were. The library stays mounted underneath.
   const [stack, setStack] = useState<Screen[]>([{ kind: "library" }]);
@@ -201,6 +212,21 @@ function Connected({
   });
   const [tab, setTab] = useState<NowPlayingTab>("queue");
   const [query, setQuery] = useState("");
+  const [tool, setTool] = useState<LibraryTool>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = dock.current;
+    if (!narrow || !el) return;
+    const measure = () => {
+      if (el.offsetHeight)
+        el.parentElement?.style.setProperty("--app-dock-height", `${el.offsetHeight}px`);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [narrow]);
   const [outputOpen, setOutputOpen] = useState(false);
   const [outputVersion, setOutputVersion] = useState(0);
   const [signalOpen, setSignalOpen] = useState(false);
@@ -243,36 +269,45 @@ function Connected({
     };
   }, [screen.kind, outputVersion]);
 
+  const navigate = (change: () => void) => {
+    // The mobile pane already has an entrance animation. Keep the dock and
+    // touch targets live while the new content comes in.
+    if (narrow) change();
+    else withViewTransition(change);
+  };
   const root = (s: Screen) =>
-    withViewTransition(() => {
+    navigate(() => {
       setStack([s]);
       setNowOpen(false);
     });
   const push = (s: Screen) =>
-    withViewTransition(() => {
+    navigate(() => {
       setStack((st) => [...st, s]);
       setNowOpen(false);
     });
-  const back = () =>
-    withViewTransition(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)));
-  const toggleNow = (open: boolean) => withViewTransition(() => setNowOpen(open));
+  const back = () => navigate(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)));
+  const toggleNow = (open: boolean) => navigate(() => setNowOpen(open));
   const openAlbum = (a: Album) => push({ kind: "album", id: a.id });
   const openArtist = (a: { id: number }) => push({ kind: "artist", id: a.id });
   const currentId = p.current?.id ?? null;
   const queue = (tracks: Track[], where: "next" | "end") =>
     where === "next" ? p.playNext(tracks) : p.addToQueue(tracks);
-  const positionSec = p.positionMs / 1000;
+  const positionSec = (p.seekTargetMs ?? p.positionMs) / 1000;
   // Albums and artists opened from the library still count as the library.
   const onLibrary = stack[0]?.kind === "library";
 
   const inFolder = view === "folders" && folders.at !== null;
-  const handleBack = useEffectEvent(() => {
+  const selectTool = (next: LibraryTool) => {
+    if (next !== "search") setQuery("");
+    setTool(next);
+  };
+  const goBack = () => {
     const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (dialog) dialog.close();
     else if (nowOpen) toggleNow(false);
     else if (stack.length > 1) back();
     else if (!onLibrary) root({ kind: "library" });
-    else if (query) setQuery("");
+    else if (tool || query) selectTool(null);
     else if (inFolder && folders.at) {
       const { rootId, path } = folders.at;
       const parent = path.split("/").slice(0, -1).join("/");
@@ -281,10 +316,18 @@ function Connected({
         at: path ? { rootId, path: parent, name: parent.split("/").pop() ?? "" } : null,
       });
     }
-  });
+  };
+  const handleBack = useEffectEvent(goBack);
   const interceptBack =
     android &&
-    (nowOpen || outputOpen || signalOpen || stack.length > 1 || !onLibrary || !!query || inFolder);
+    (nowOpen ||
+      outputOpen ||
+      signalOpen ||
+      stack.length > 1 ||
+      !onLibrary ||
+      !!tool ||
+      !!query ||
+      inFolder);
   useEffect(() => {
     if (!interceptBack) return;
     const listener = onBackButtonPress(() => handleBack());
@@ -292,6 +335,22 @@ function Connected({
       void listener.then((l) => l.unregister());
     };
   }, [interceptBack]);
+
+  const browseViews = ["albums", "artists", "folders"] as const;
+  const viewIndex = browseViews.indexOf(view);
+  const atBrowseRoot = screen.kind === "library" && !tool && !query && !inFolder;
+  const previousView = browseViews[viewIndex - 1];
+  const nextView = browseViews[viewIndex + 1];
+  const librarySwipe = useSwipe({
+    right: !onLibrary
+      ? undefined
+      : !atBrowseRoot
+        ? goBack
+        : previousView
+          ? () => setView(previousView)
+          : undefined,
+    left: atBrowseRoot && nextView ? () => setView(nextView) : undefined,
+  });
 
   const libraryEl = (
     <LibraryScreen
@@ -303,6 +362,7 @@ function Connected({
       onOpenArtist={openArtist}
       query={query}
       onQuery={setQuery}
+      mobileTools={narrow ? { open: tool, select: selectTool } : undefined}
       currentId={currentId}
       onPlay={p.playTracks}
       onQueue={queue}
@@ -368,6 +428,8 @@ function Connected({
         {nowOpen && (
           <div className="app-mobile-player">
             <MobileNowPlaying
+              seeking={p.seekTargetMs !== null}
+              buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
               track={track}
               palette={palette}
               playing={p.playing}
@@ -379,6 +441,7 @@ function Connected({
               onSeek={p.seek}
               onPlayPause={p.playPause}
               onPrevious={p.previous}
+              onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
               onNext={p.next}
               onClose={() => toggleNow(false)}
               artTransitionName="now-art"
@@ -386,15 +449,10 @@ function Connected({
           </div>
         )}
         <div className="app-mobile" hidden={nowOpen}>
-          <Glass
-            level="thin"
-            flat
-            as="section"
-            className="app-mobile__content app-mobile__content--panes"
-          >
+          <main className="app-mobile__content app-mobile__content--panes" {...librarySwipe}>
             {panes}
-          </Glass>
-          <div className="app-mobile__dock">
+          </main>
+          <div className="app-mobile__dock" ref={dock}>
             {errorBanner}
             <MiniPlayer
               track={track}

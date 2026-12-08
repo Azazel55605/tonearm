@@ -118,22 +118,20 @@ export function DemoApp() {
               onPlayPause={p.onPlayPause}
               onPrevious={p.onPrevious}
               onNext={p.onNext}
-              onClose={() => withViewTransition(() => setMobilePlayer(false))}
+              onClose={() => setMobilePlayer(false)}
               artTransitionName="now-art"
             />
           </div>
         ) : (
           <div className="app-mobile">
-            <Glass level="thin" flat as="section" className="app-mobile__content">
-              {content}
-            </Glass>
+            <main className="app-mobile__content">{content}</main>
             <div className="app-mobile__dock">
               <MiniPlayer
                 track={p.track}
                 playing={p.playing}
                 position={p.position}
                 onPlayPause={p.onPlayPause}
-                onExpand={() => withViewTransition(() => setMobilePlayer(true))}
+                onExpand={() => setMobilePlayer(true)}
                 signalPath={p.signalPath}
                 artTransitionName="now-art"
               />

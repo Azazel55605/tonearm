@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, isValidElement, type CSSProperties, type ReactNode } from "react";
 import { cx } from "../util";
 import { Glass } from "./Glass";
 
@@ -68,9 +68,22 @@ export function NavItem({ icon, label, active = false, onSelect, meta }: NavItem
 
 /** Mobile bottom navigation. Four or five destinations at most. */
 export function TabBar({ children, label }: { children: ReactNode; label: string }) {
+  const items = Children.toArray(children).filter(isValidElement<NavItemProps>);
+  const selected = items.findIndex((item) => item.props.active);
   return (
     <Glass as="nav" level="thick" className="ta-tab-bar" aria-label={label}>
-      <ul role="list">{children}</ul>
+      <ul
+        role="list"
+        data-selected={selected >= 0 || undefined}
+        style={
+          {
+            "--tab-width": `${100 / Math.max(1, items.length)}%`,
+            "--tab-offset": `${selected * 100}%`,
+          } as CSSProperties
+        }
+      >
+        {children}
+      </ul>
     </Glass>
   );
 }

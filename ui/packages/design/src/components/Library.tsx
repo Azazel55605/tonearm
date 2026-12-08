@@ -35,6 +35,7 @@ export function AlbumGrid({ children, label }: { children: ReactNode; label: str
 }
 
 export interface TrackRowProps {
+  artwork?: ReactNode;
   index?: number | undefined;
   title: string;
   artist?: string | undefined;
@@ -47,6 +48,7 @@ export interface TrackRowProps {
 }
 
 export function TrackRow({
+  artwork,
   index,
   title,
   artist,
@@ -64,6 +66,7 @@ export function TrackRow({
         onClick={onPlay}
         aria-current={current ? "true" : undefined}
       >
+        {artwork}
         <span className="ta-track-row__index ta-data" aria-hidden="true">
           {current ? <span className="ta-eq" /> : index}
         </span>
@@ -79,9 +82,17 @@ export function TrackRow({
   );
 }
 
-export function TrackList({ children, label }: { children: ReactNode; label: string }) {
+export function TrackList({
+  children,
+  label,
+  className,
+}: {
+  children: ReactNode;
+  label: string;
+  className?: string | undefined;
+}) {
   return (
-    <ol className="ta-track-list" role="list" aria-label={label}>
+    <ol className={cx("ta-track-list", className)} role="list" aria-label={label}>
       {children}
     </ol>
   );

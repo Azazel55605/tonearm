@@ -395,6 +395,10 @@ impl tonearm_engine::StreamReader for MemoryStream {
     fn byte_len(&self) -> Option<u64> {
         Some(self.0.get_ref().len() as u64)
     }
+    fn buffer_monitor(&self) -> Option<tonearm_engine::BufferMonitor> {
+        let size = self.0.get_ref().len() as u64;
+        Some(Box::new(move || Some((size, size))))
+    }
 }
 
 struct MemoryOpener(Vec<u8>);
@@ -434,6 +438,7 @@ fn streams_play_bit_perfect_like_files() {
     let seen = until_ended(&events);
     drop(player);
     assert!(output.log().int == input, "streamed samples changed");
+    assert!(seen.contains(&Event::Buffered { ms: 416 }));
     let path = seen
         .iter()
         .find_map(|e| match e {
@@ -443,6 +448,34 @@ fn streams_play_bit_perfect_like_files() {
         .unwrap();
     assert_eq!(path.overall(), StageStatus::BitPerfect);
     assert!(path.stages[1].summary.starts_with("Streamed from memory"));
+}
+
+#[test]
+fn buffered_stream_time_is_relative_to_the_cue_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cue.flac");
+    write_flac(&path, 48_000, 24, 2, &signal(24_000, 2, 24, 14));
+    let opener = std::sync::Arc::new(MemoryOpener(std::fs::read(path).unwrap()));
+    let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::Load {
+        queue: vec![TrackSpec {
+            id: "excerpt".into(),
+            source: TrackSource::Stream(opener),
+            start_ms: 100,
+            end_ms: Some(350),
+        }],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    let buffered: Vec<_> = seen
+        .iter()
+        .filter_map(|event| match event {
+            Event::Buffered { ms } => Some(*ms),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(buffered, [250]);
 }
 
 /// Opens a stream after a delay, recording when it was asked to.

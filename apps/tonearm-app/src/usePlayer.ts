@@ -17,6 +17,9 @@ export interface PlayerState {
   index: number;
   state: PlaybackState;
   positionMs: number;
+  /** Android keeps showing the user's target while the decoder refills at a seek. */
+  seekTargetMs: number | null;
+  bufferedMs: number | null;
   signalPath: SignalPath;
   /** The last problem the engine reported, shown until playback moves on. */
   error: string | null;
@@ -31,6 +34,8 @@ export const initialPlayer: PlayerState = {
   index: 0,
   state: "stopped",
   positionMs: 0,
+  seekTargetMs: null,
+  bufferedMs: null,
   signalPath: emptyPath,
   error: null,
   known: {},
@@ -47,7 +52,7 @@ type Action =
   | { type: "event"; event: PlayerEvent }
   | { type: "load"; queue: Track[]; index: number }
   | { type: "insert"; tracks: Track[]; at: number }
-  | { type: "seek"; ms: number }
+  | { type: "seek"; ms: number; waitForDecoder?: boolean }
   | { type: "error"; message: string };
 
 function safePath(raw: unknown): SignalPath {
@@ -63,6 +68,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
     case "snapshot":
       return {
         ...a.snapshot,
+        bufferedMs: a.snapshot.bufferedMs ?? null,
+        seekTargetMs: null,
         signalPath: safePath(a.snapshot.signalPath),
         known: remember({}, a.snapshot.queue),
       };
@@ -72,6 +79,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         queue: a.queue,
         index: a.index,
         positionMs: 0,
+        bufferedMs: null,
+        seekTargetMs: null,
         signalPath: emptyPath,
         error: null,
         known: remember(s.known, a.queue),
@@ -87,24 +96,45 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
       };
     }
     case "seek":
-      return { ...s, positionMs: a.ms };
+      return a.waitForDecoder
+        ? { ...s, seekTargetMs: a.ms, bufferedMs: null }
+        : { ...s, positionMs: a.ms, seekTargetMs: null };
     case "error":
-      return { ...s, error: a.message };
+      return { ...s, error: a.message, seekTargetMs: null };
     case "event": {
       const e = a.event;
       switch (e.type) {
         case "state":
-          return { ...s, state: e.state };
+          return {
+            ...s,
+            state: e.state,
+            seekTargetMs: e.state === "stopped" ? null : s.seekTargetMs,
+            bufferedMs: e.state === "stopped" ? null : s.bufferedMs,
+          };
         case "track":
-          return { ...s, index: e.index, positionMs: 0, signalPath: emptyPath, error: null };
+          return {
+            ...s,
+            index: e.index,
+            positionMs: 0,
+            bufferedMs: null,
+            seekTargetMs: null,
+            signalPath: emptyPath,
+            error: null,
+          };
+        case "buffered":
+          return { ...s, bufferedMs: e.ms };
         case "position":
-          return { ...s, positionMs: e.ms };
+          return {
+            ...s,
+            positionMs: e.ms,
+            seekTargetMs: e.ms === s.seekTargetMs ? null : s.seekTargetMs,
+          };
         case "signalPath":
           return { ...s, signalPath: safePath(e.path) };
         case "error":
-          return { ...s, error: e.message };
+          return { ...s, error: e.message, seekTargetMs: null };
         case "queueEnded":
-          return { ...s, positionMs: 0 };
+          return { ...s, positionMs: 0, bufferedMs: null, seekTargetMs: null };
         case "queue":
           return {
             ...s,
@@ -115,7 +145,14 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
             index: e.index,
           };
         case "output":
-          return { ...s, state: "stopped", positionMs: 0, signalPath: emptyPath };
+          return {
+            ...s,
+            state: "stopped",
+            positionMs: 0,
+            bufferedMs: null,
+            seekTargetMs: null,
+            signalPath: emptyPath,
+          };
       }
     }
   }
@@ -178,8 +215,9 @@ export function usePlayer(android: boolean) {
     next: () => run(player.command("next")),
     previous: () => run(player.command("previous")),
     seek: (sec: number) => {
-      dispatch({ type: "seek", ms: sec * 1000 });
-      run(player.seek(sec * 1000));
+      const ms = Math.max(0, Math.round(sec * 1000));
+      dispatch({ type: "seek", ms, waitForDecoder: android && s.state !== "stopped" });
+      run(player.seek(ms));
     },
     /** Plays these right after the current track (or starts them if nothing plays). */
     playNext: (tracks: Track[]) => {

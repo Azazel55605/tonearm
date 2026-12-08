@@ -141,6 +141,7 @@ export type PlayerEvent =
   | { type: "state"; state: "stopped" | "playing" | "paused" }
   | { type: "track"; index: number; id: string }
   | { type: "position"; ms: number }
+  | { type: "buffered"; ms: number }
   | { type: "signalPath"; path: unknown }
   | { type: "error"; index: number | null; message: string }
   | { type: "queueEnded" }
@@ -237,6 +238,7 @@ export const player = {
 };
 
 export interface AndroidSnapshot {
+  bufferedMs?: number | null;
   queue: Track[];
   index: number;
   state: "playing" | "paused" | "stopped";

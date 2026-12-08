@@ -127,6 +127,10 @@ pub enum Event {
     Position {
         ms: u64,
     },
+    /// Estimated buffered end in this track, based on contiguous downloaded bytes.
+    Buffered {
+        ms: u64,
+    },
     /// How the current track reaches the output.
     SignalPath(SignalPath),
     /// A track couldn't be played; the player moves on to the next one.
@@ -198,6 +202,8 @@ const RESTART_AFTER_MS: u64 = 3000;
 struct Current {
     decoder: Decoder,
     start_frame: u64,
+    buffer: Option<crate::BufferMonitor>,
+    last_buffered_ms: Option<u64>,
     /// Set once the track was reopened after a read error, so a second
     /// failure skips it instead of looping.
     reopened: bool,
@@ -470,14 +476,42 @@ impl Engine {
         let target = cur.start_frame + ms_to_frames(ms, rate);
         match cur.decoder.seek(target) {
             Ok(()) => {
+                cur.last_buffered_ms = None;
                 self.flush();
                 self.last_position_ms = None;
                 self.emit(Event::Position { ms });
+                self.report_buffer();
             }
             Err(e) => self.emit(Event::Error {
                 index: Some(self.index),
                 message: e.to_string(),
             }),
+        }
+    }
+
+    fn report_buffer(&mut self) {
+        let Some(cur) = &mut self.current else { return };
+        let Some((end, size)) = cur.buffer.as_ref().and_then(|read| read()) else {
+            return;
+        };
+        let info = cur.decoder.info();
+        let Some(total) = info.total_frames else {
+            return;
+        };
+        if size == 0 {
+            return;
+        }
+        // Byte-to-time mapping is approximate for variable bitrate recordings.
+        // Clip the estimate to the current track when a CUE shares one file.
+        let frame = u64::try_from(u128::from(total) * u128::from(end.min(size)) / u128::from(size))
+            .unwrap_or(total);
+        let frame = frame
+            .min(cur.decoder.end().unwrap_or(total))
+            .saturating_sub(cur.start_frame);
+        let ms = frame.saturating_mul(1000) / u64::from(info.format.sample_rate.max(1));
+        if cur.last_buffered_ms != Some(ms) {
+            cur.last_buffered_ms = Some(ms);
+            self.emit(Event::Buffered { ms });
         }
     }
 
@@ -670,6 +704,7 @@ impl Engine {
                 {
                     self.last_position_ms = Some(ms);
                     self.emit(Event::Position { ms });
+                    self.report_buffer();
                 }
             }
             Ok(None) => self.advance(),
@@ -740,10 +775,15 @@ fn moved_index(index: usize, from: usize, to: usize) -> usize {
 }
 
 fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
-    let mut decoder = match &spec.source {
-        TrackSource::File(path) => Decoder::open_file(path)?,
+    let (mut decoder, buffer) = match &spec.source {
+        TrackSource::File(path) => (Decoder::open_file(path)?, None),
         TrackSource::Stream(opener) => {
-            Decoder::open_stream(opener.open()?, opener.extension().as_deref())?
+            let reader = opener.open()?;
+            let buffer = reader.buffer_monitor();
+            (
+                Decoder::open_stream(reader, opener.extension().as_deref())?,
+                buffer,
+            )
         }
     };
     let rate = decoder.info().format.sample_rate;
@@ -755,6 +795,8 @@ fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     Ok(Current {
         decoder,
         start_frame,
+        buffer,
+        last_buffered_ms: None,
         reopened: false,
     })
 }

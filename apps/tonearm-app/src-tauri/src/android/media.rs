@@ -26,6 +26,7 @@ struct Session {
     index: usize,
     state: &'static str,
     position: u64,
+    buffered: Option<u64>,
     path: SignalPath,
     error: Option<String>,
 }
@@ -58,6 +59,7 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
         index: 0,
         state: "stopped",
         position: 0,
+        buffered: None,
         path: SignalPath::default(),
         error: None,
     })
@@ -145,6 +147,7 @@ pub fn reset() -> Option<Value> {
     s.ids.clear();
     s.index = 0;
     s.position = 0;
+    s.buffered = None;
     s.path = SignalPath::default();
     s.error = None;
     drop(s);
@@ -159,7 +162,7 @@ pub fn snapshot() -> Option<Value> {
     }
     Some(json!({
         "queue": s.ids.iter().filter_map(|id| s.tracks.get(id)).collect::<Vec<_>>(),
-        "index": s.index, "state": s.state, "positionMs": s.position, "signalPath": s.path, "error": s.error,
+        "index": s.index, "state": s.state, "positionMs": s.position, "bufferedMs": s.buffered, "signalPath": s.path, "error": s.error,
     }))
 }
 
@@ -213,6 +216,7 @@ pub fn event(generation: u64, event: &PlayerEvent) {
             s.index = *index;
             s.position = 0;
             s.path = SignalPath::default();
+            s.buffered = None;
             s.error = None;
             s.tracks.get(id).map(|t| json!({"type":"track", "title":t["title"],
                 "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"]}))
@@ -224,6 +228,7 @@ pub fn event(generation: u64, event: &PlayerEvent) {
                 "stopped" => {
                     s.active = false;
                     s.position = 0;
+                    s.buffered = None;
                 }
                 _ => {}
             }
@@ -232,6 +237,10 @@ pub fn event(generation: u64, event: &PlayerEvent) {
         PlayerEvent::Position { ms } => {
             s.position = *ms;
             Some(json!(event))
+        }
+        PlayerEvent::Buffered { ms } => {
+            s.buffered = Some(*ms);
+            None
         }
         PlayerEvent::SignalPath { path } => {
             s.path.clone_from(path);
@@ -244,6 +253,7 @@ pub fn event(generation: u64, event: &PlayerEvent) {
         }
         PlayerEvent::QueueEnded => {
             s.position = 0;
+            s.buffered = None;
             s.state = "stopped";
             s.active = false;
             Some(json!({"type":"state","state":"stopped"}))

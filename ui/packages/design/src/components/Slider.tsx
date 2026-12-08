@@ -1,7 +1,10 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, InputHTMLAttributes } from "react";
 import { cx } from "../util";
 
-export interface SliderProps {
+export interface SliderProps extends Pick<
+  InputHTMLAttributes<HTMLInputElement>,
+  "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture"
+> {
   /** Accessible name, e.g. "Seek" or "Volume". */
   label: string;
   value: number;
@@ -26,10 +29,12 @@ export function Slider({
   valueText,
   className,
   disabled,
+  ...pointerEvents
 }: SliderProps) {
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
     <input
+      {...pointerEvents}
       type="range"
       className={cx("ta-slider", className)}
       aria-label={label}

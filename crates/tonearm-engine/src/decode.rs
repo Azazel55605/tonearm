@@ -32,7 +32,14 @@ pub trait StreamReader: Read + Seek + Send + Sync {
     /// Total length in bytes, if known. Needed for formats with trailing
     /// metadata and for seeking in some containers.
     fn byte_len(&self) -> Option<u64>;
+
+    /// Optional observation of contiguous downloaded bytes (end offset, total size).
+    fn buffer_monitor(&self) -> Option<BufferMonitor> {
+        None
+    }
 }
+
+pub type BufferMonitor = Box<dyn Fn() -> Option<(u64, u64)> + Send + Sync>;
 
 /// Opens a [`StreamReader`] when a queued track starts.
 pub trait StreamOpener: Send + Sync {
