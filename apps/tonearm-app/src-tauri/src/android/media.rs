@@ -170,6 +170,21 @@ pub fn has_queue() -> bool {
     !session().ids.is_empty()
 }
 
+/// Called from the media service's artwork worker, including with the screen off.
+pub fn artwork(epoch: i64, id: i64) -> Option<Vec<u8>> {
+    let active = || {
+        let s = session();
+        u64::try_from(epoch).ok() == Some(s.connection_epoch)
+            && s.current().and_then(|t| t["artworkId"].as_i64()) == Some(id)
+    };
+    if !active() {
+        return None;
+    }
+    let state = APP.get()?.try_state::<AppState>()?;
+    let (bytes, _) = state.server.artwork(id, Some(384)).ok()?;
+    active().then_some(bytes)
+}
+
 pub fn control(command: &str, ms: i64) {
     let Some(state) = APP.get().and_then(Manager::try_state::<AppState>) else {
         return;
@@ -219,7 +234,8 @@ pub fn event(generation: u64, event: &PlayerEvent) {
             s.buffered = None;
             s.error = None;
             s.tracks.get(id).map(|t| json!({"type":"track", "title":t["title"],
-                "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"]}))
+                "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"],
+                "artworkId":t["artworkId"], "connectionEpoch":s.connection_epoch}))
         }
         PlayerEvent::State { state } => {
             s.state = state;

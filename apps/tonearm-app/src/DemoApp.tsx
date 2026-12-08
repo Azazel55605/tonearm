@@ -103,67 +103,65 @@ export function DemoApp() {
     return (
       <>
         <AmbientBackdrop src={p.track.artUrl} />
-        {mobilePlayer ? (
-          <div className="app-mobile-player">
-            <MobileNowPlaying
+        <div className="app-mobile-player">
+          <MobileNowPlaying
+            open={mobilePlayer}
+            track={p.track}
+            palette={palette}
+            playing={p.playing}
+            position={p.position}
+            signalPath={p.signalPath}
+            lyrics={p.lyrics}
+            details={p.details}
+            queue={queue}
+            onSeek={p.onSeek}
+            onPlayPause={p.onPlayPause}
+            onPrevious={p.onPrevious}
+            onNext={p.onNext}
+            onClose={() => setMobilePlayer(false)}
+            artTransitionName="now-art"
+          />
+        </div>
+        <div className="app-mobile" inert={mobilePlayer} aria-hidden={mobilePlayer}>
+          <main className="app-mobile__content">{content}</main>
+          <div className="app-mobile__dock">
+            <MiniPlayer
               track={p.track}
-              palette={palette}
               playing={p.playing}
               position={p.position}
-              signalPath={p.signalPath}
-              lyrics={p.lyrics}
-              details={p.details}
-              queue={queue}
-              onSeek={p.onSeek}
               onPlayPause={p.onPlayPause}
-              onPrevious={p.onPrevious}
-              onNext={p.onNext}
-              onClose={() => setMobilePlayer(false)}
+              onExpand={() => setMobilePlayer(true)}
+              signalPath={p.signalPath}
               artTransitionName="now-art"
             />
-          </div>
-        ) : (
-          <div className="app-mobile">
-            <main className="app-mobile__content">{content}</main>
-            <div className="app-mobile__dock">
-              <MiniPlayer
-                track={p.track}
-                playing={p.playing}
-                position={p.position}
-                onPlayPause={p.onPlayPause}
-                onExpand={() => setMobilePlayer(true)}
-                signalPath={p.signalPath}
-                artTransitionName="now-art"
+            <TabBar label="Main">
+              <TabItem
+                icon={<Library size={20} />}
+                label="Library"
+                active={screen === "albums" || screen === "nowPlaying"}
+                onSelect={() => setScreen("albums")}
               />
-              <TabBar label="Main">
-                <TabItem
-                  icon={<Library size={20} />}
-                  label="Library"
-                  active={screen === "albums" || screen === "nowPlaying"}
-                  onSelect={() => setScreen("albums")}
-                />
-                <TabItem
-                  icon={<Search size={20} />}
-                  label="Search"
-                  active={screen === "search"}
-                  onSelect={() => setScreen("search")}
-                />
-                <TabItem
-                  icon={<Speaker size={20} />}
-                  label="Devices"
-                  active={screen === "devices"}
-                  onSelect={() => setScreen("devices")}
-                />
-                <TabItem
-                  icon={<Activity size={20} />}
-                  label="Diagnostics"
-                  active={screen === "diagnostics"}
-                  onSelect={() => setScreen("diagnostics")}
-                />
-              </TabBar>
-            </div>
+              <TabItem
+                icon={<Search size={20} />}
+                label="Search"
+                active={screen === "search"}
+                onSelect={() => setScreen("search")}
+              />
+              <TabItem
+                icon={<Speaker size={20} />}
+                label="Devices"
+                active={screen === "devices"}
+                onSelect={() => setScreen("devices")}
+              />
+              <TabItem
+                icon={<Activity size={20} />}
+                label="Diagnostics"
+                active={screen === "diagnostics"}
+                onSelect={() => setScreen("diagnostics")}
+              />
+            </TabBar>
           </div>
-        )}
+        </div>
       </>
     );
   }

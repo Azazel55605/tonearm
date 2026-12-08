@@ -205,6 +205,16 @@ export function usePlayer(android: boolean) {
     [android, run],
   );
 
+  const enqueue = useCallback(
+    (tracks: Track[], where: "next" | "end") => {
+      if (s.queue.length === 0) return playTracks(tracks, 0);
+      const at = where === "next" ? s.index + 1 : s.queue.length;
+      dispatch({ type: "insert", tracks, at });
+      run(player.insert(tracks, at, android));
+    },
+    [s.queue.length, s.index, android, playTracks, run],
+  );
+
   return {
     ...s,
     ready,
@@ -219,18 +229,7 @@ export function usePlayer(android: boolean) {
       dispatch({ type: "seek", ms, waitForDecoder: android && s.state !== "stopped" });
       run(player.seek(ms));
     },
-    /** Plays these right after the current track (or starts them if nothing plays). */
-    playNext: (tracks: Track[]) => {
-      if (s.queue.length === 0) return playTracks(tracks, 0);
-      dispatch({ type: "insert", tracks, at: s.index + 1 });
-      run(player.insert(tracks, s.index + 1, android));
-    },
-    /** Adds these to the end of the queue. */
-    addToQueue: (tracks: Track[]) => {
-      if (s.queue.length === 0) return playTracks(tracks, 0);
-      dispatch({ type: "insert", tracks, at: s.queue.length });
-      run(player.insert(tracks, s.queue.length, android));
-    },
+    enqueue,
     removeAt: (i: number) => run(player.queue("remove", i)),
     move: (from: number, to: number) => run(player.queue("move", from, to)),
     jump: (i: number) => run(player.queue("jump", i)),

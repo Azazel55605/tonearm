@@ -106,6 +106,7 @@ export function ReorderableList({ items, label, onMove, onRemove, onPlay }: Reor
             <button
               type="button"
               className="ta-queue-row__handle"
+              data-no-swipe=""
               aria-label={`Move ${item.title}. Use the up and down arrow keys.`}
               onKeyDown={(e) => onHandleKey(e, i)}
               onPointerDown={(e) => onPointerDown(e, i)}

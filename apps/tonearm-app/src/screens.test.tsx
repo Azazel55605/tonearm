@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { BrowseCache, LibraryCache } from "./useLibraryData";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -7,7 +8,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string, scheme: string) => `${scheme}://localhost/${p}`,
 }));
 
-const { Connect, DevicesScreen, LibraryScreen, orderTracks } = await import("./screens");
+const { AlbumScreen, Connect, DevicesScreen, LibraryScreen, orderTracks } =
+  await import("./screens");
 
 afterEach(() => {
   cleanup();
@@ -179,6 +181,62 @@ const album = (id: number) => ({
 });
 
 describe("Library albums and search", () => {
+  it("shows a tapped album immediately and keeps late track lists with the right album", async () => {
+    const cache = new LibraryCache();
+    const replies = new Map<string, (data: unknown) => void>();
+    invoke.mockImplementation(
+      (_cmd: string, args: { path: string }) =>
+        new Promise((resolve) => replies.set(args.path, resolve)),
+    );
+    const view = (id: number) => (
+      <BrowseCache.Provider value={cache}>
+        <AlbumScreen
+          album={album(id)}
+          mobile
+          currentId={null}
+          onPlay={() => {}}
+          onBack={() => {}}
+        />
+      </BrowseCache.Provider>
+    );
+    const { rerender } = render(view(1));
+    expect(screen.getByRole("heading", { name: "Album 1" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Play album" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    rerender(view(2));
+    await act(async () =>
+      replies.get("albums/1")?.({ ...album(1), tracks: [track(1, "First song", "a.flac", 1)] }),
+    );
+    expect(screen.queryByText("First song")).toBeNull();
+    await act(async () =>
+      replies.get("albums/2")?.({ ...album(2), tracks: [track(2, "Second song", "b.flac", 1)] }),
+    );
+    expect(screen.getByText("Second song")).toBeTruthy();
+    await act(async () => rerender(view(1)));
+    expect(screen.getByText("First song")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares pending reads within a connection and retries failed or expired results", async () => {
+    const cache = new LibraryCache();
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce("old")
+      .mockResolvedValueOnce("new");
+    const first = cache.load("folder/1/test", fetch);
+    expect(cache.load("folder/1/test", fetch)).toBe(first);
+    await expect(first).rejects.toThrow("offline");
+    await expect(cache.load("folder/1/test", fetch)).resolves.toBe("old");
+    expect(new LibraryCache().peek("folder/1/test")).toBeUndefined();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
+      await expect(cache.load("folder/1/test", fetch)).resolves.toBe("new");
+    } finally {
+      clock.mockRestore();
+    }
+  });
   const base = {
     view: "albums" as const,
     onView: () => {},

@@ -49,6 +49,23 @@ pub fn control<'a>(
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
+#[jni_mangle("io.github.azazel55605.tonearm.AudioBridge")]
+pub fn load_artwork<'a>(
+    mut unowned: EnvUnowned<'a>,
+    _bridge: JObject<'a>,
+    epoch: i64,
+    id: i64,
+) -> jni::sys::jbyteArray {
+    unowned
+        .with_env(|env| -> JniResult<_> {
+            match media::artwork(epoch, id) {
+                Some(bytes) => Ok(env.byte_array_from_slice(&bytes)?.into_raw()),
+                None => Ok(std::ptr::null_mut()),
+            }
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 fn with_bridge<T>(call: impl FnOnce(&mut Env, &Object) -> JniResult<T>) -> Result<T> {
     let (vm, bridge) = BRIDGE
         .get()

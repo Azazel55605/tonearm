@@ -44,6 +44,7 @@ object AudioBridge {
     private external fun nativeInit(context: Context)
     private external fun outputsChanged()
     external fun control(command: String, positionMs: Long = 0)
+    external fun loadArtwork(connectionEpoch: Long, id: Long): ByteArray?
 
     private fun usbOutputs() = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter {
         it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||

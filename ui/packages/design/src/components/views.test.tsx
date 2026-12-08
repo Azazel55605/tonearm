@@ -9,6 +9,7 @@ import { describeDelivery } from "./NowStreaming";
 import { moveItem, ReorderableList } from "./Queue";
 import { Tabs } from "./Tabs";
 import { SeekBar } from "./Player";
+import { Dialog } from "./Dialog";
 
 describe("Mobile seek bar", () => {
   it("previews a touch drag through playback ticks and seeks once on release", () => {
@@ -36,6 +37,66 @@ describe("Mobile seek bar", () => {
 });
 
 describe("Touch navigation", () => {
+  it("activates a tapped browse link once even if WebView omits the click after a swipe", () => {
+    const open = vi.fn();
+    const back = vi.fn();
+    function Pane() {
+      return (
+        <section {...useSwipe({ right: back, tapSelector: "[data-browse-link]" })}>
+          <button data-browse-link="" onClick={open}>
+            Open folder
+          </button>
+        </section>
+      );
+    }
+    render(<Pane />);
+    const link = screen.getByRole("button", { name: "Open folder" });
+    const pointer = {
+      pointerId: 7,
+      isPrimary: true,
+      pointerType: "touch",
+      button: 0,
+      clientX: 20,
+      clientY: 15,
+    };
+    const touch = { identifier: 7, clientX: 20, clientY: 15 };
+    fireEvent.pointerDown(link, pointer);
+    fireEvent.touchStart(link, { touches: [touch] });
+    fireEvent.pointerUp(link, pointer);
+    fireEvent.touchEnd(link, { changedTouches: [touch] });
+    fireEvent.click(link, { detail: 1 });
+    expect(open).toHaveBeenCalledOnce();
+    fireEvent.pointerDown(link, pointer);
+    fireEvent.touchStart(link, { touches: [touch] });
+    fireEvent.pointerUp(link, { ...pointer, clientX: 100 });
+    fireEvent.touchEnd(link, { changedTouches: [{ ...touch, clientX: 100 }] });
+    expect(back).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
+  });
+  it("dismisses a sheet on a downward pull from the top and preserves scrolling inside it", () => {
+    const close = vi.fn();
+    const { container } = render(
+      <Dialog open title="Details" variant="sheet" swipeToClose onClose={close}>
+        <p>Track details</p>
+      </Dialog>,
+    );
+    const dialog = container.querySelector("dialog");
+    if (!dialog) throw new Error("Missing sheet");
+    const body = screen.getByText("Track details");
+    const point = (y: number) => [{ identifier: 7, clientX: 45, clientY: y }];
+    const swipe = (from: number, to: number) => {
+      fireEvent.touchStart(body, { touches: point(from) });
+      fireEvent.touchMove(body, { changedTouches: point(to) });
+      fireEvent.touchEnd(body, { changedTouches: point(to) });
+    };
+    dialog.scrollTop = 90;
+    swipe(40, 120);
+    dialog.scrollTop = 0;
+    swipe(120, 40);
+    expect(close).not.toHaveBeenCalled();
+    swipe(40, 120);
+    expect(close).toHaveBeenCalledOnce();
+  });
   it("recognises a flick on release and leaves cancelled drags and nested scrollers alone", () => {
     const back = vi.fn();
     const open = vi.fn();

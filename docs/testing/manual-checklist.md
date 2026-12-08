@@ -205,3 +205,19 @@ fetched audio there. Playback controls were reachable in landscape.
       left and right, then scroll through lyrics without closing the player.
 - [ ] Open a deep folder, switch between tiles and rows, and play the last
       track. Check the last row clears the floating player and navigation bar.
+
+On the Android 16 emulator, the visible part of the library matched pixel for
+pixel before, during and after a held downward drag on Now Playing. Opening an
+album, artist or folder showed the selected name on the next animation frame
+with the local fixture server. The emulator also exercised album sorting in
+Filters, cover and lyric transitions, downward dismissal of Queue and Details,
+and scrolling the parent-folder menu in a 20-level collection. Android's system
+media card displayed the matching cover on two albums and cleared it on the
+track without artwork.
+
+- [ ] On a phone, open a large album over Wi-Fi, drag Now Playing partway down,
+      pause your finger, and check that the same library content is visible.
+      Release, then tap a folder immediately after swiping to the Folders view.
+- [ ] In Android's media controls, play two albums with different covers and
+      then a track without artwork. Check the notification shade and lock screen
+      after each change.

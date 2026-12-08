@@ -1,6 +1,8 @@
 /** The app inside Tauri: a real server library played by the Rust engine. */
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -45,6 +47,7 @@ import {
   outputs,
   server,
   type Album,
+  type Artist,
   type ServerInfo,
   type Track,
 } from "./bridge";
@@ -62,10 +65,12 @@ import {
 } from "./screens";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
+import { BrowseCache, LibraryCache, folderKey } from "./useLibraryData";
+
 type Screen =
   | { kind: "library" }
-  | { kind: "album"; id: number }
-  | { kind: "artist"; id: number }
+  | { kind: "album"; album: Album }
+  | { kind: "artist"; artist: Artist }
   | { kind: "devices" }
   | { kind: "diagnostics" };
 
@@ -90,13 +95,17 @@ function remember(key: string, value: unknown) {
 /** State that survives screen changes and restarts. */
 function useRemembered<T>(key: string, fallback: T) {
   const [v, setV] = useState<T>(() => remembered(key, fallback));
-  const set = (next: T) => {
-    setV(next);
-    remember(key, next);
-  };
+  const set = useCallback(
+    (next: T) => {
+      setV(next);
+      remember(key, next);
+    },
+    [key],
+  );
   return [v, set] as const;
 }
 
+const browseViews = ["albums", "artists", "folders"] as const;
 const narrowQuery = "(max-width: 760px)";
 function useNarrow() {
   return useSyncExternalStore(
@@ -203,6 +212,8 @@ function Connected({
   // so Back returns to where you were. The library stays mounted underneath.
   const [stack, setStack] = useState<Screen[]>([{ kind: "library" }]);
   const screen = stack[stack.length - 1] ?? { kind: "library" };
+  const [browseCache] = useState(() => new LibraryCache());
+  const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
   const [folders, setFolders] = useRemembered<FolderPlace>("tonearm.library.folders", {
@@ -269,38 +280,88 @@ function Connected({
     };
   }, [screen.kind, outputVersion]);
 
-  const navigate = (change: () => void) => {
-    // The mobile pane already has an entrance animation. Keep the dock and
-    // touch targets live while the new content comes in.
-    if (narrow) change();
-    else withViewTransition(change);
-  };
+  const navigate = useCallback(
+    (change: () => void) => {
+      // The mobile pane already has an entrance animation. Keep the dock and
+      // touch targets live while the new content comes in.
+      if (narrow) change();
+      else withViewTransition(change);
+    },
+    [narrow],
+  );
   const root = (s: Screen) =>
     navigate(() => {
+      setDirection("back");
       setStack([s]);
       setNowOpen(false);
     });
-  const push = (s: Screen) =>
-    navigate(() => {
-      setStack((st) => [...st, s]);
-      setNowOpen(false);
-    });
-  const back = () => navigate(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)));
+  const push = useCallback(
+    (s: Screen) =>
+      navigate(() => {
+        setDirection("forward");
+        setStack((st) => [...st, s]);
+        setNowOpen(false);
+      }),
+    [navigate],
+  );
+  const back = useCallback(
+    () =>
+      navigate(() => {
+        setDirection("back");
+        setStack((st) => (st.length > 1 ? st.slice(0, -1) : st));
+      }),
+    [navigate],
+  );
   const toggleNow = (open: boolean) => navigate(() => setNowOpen(open));
-  const openAlbum = (a: Album) => push({ kind: "album", id: a.id });
-  const openArtist = (a: { id: number }) => push({ kind: "artist", id: a.id });
+  const openAlbum = useCallback(
+    (album: Album) => {
+      if (narrow)
+        void browseCache.load(`album/${album.id}`, () => library.album(album.id)).catch(() => {});
+      push({ kind: "album", album });
+    },
+    [narrow, browseCache, push],
+  );
+  const openArtist = useCallback(
+    (artist: Artist) => {
+      if (narrow)
+        void browseCache
+          .load(`artist/${artist.id}`, () => library.artist(artist.id))
+          .catch(() => {});
+      push({ kind: "artist", artist });
+    },
+    [narrow, browseCache, push],
+  );
+  const changeFolder = useCallback(
+    (next: FolderPlace) => {
+      if (folderKey(next.at) !== folderKey(folders.at)) {
+        const up =
+          !next.at ||
+          (next.at.rootId === folders.at?.rootId && next.at.path.length < folders.at.path.length);
+        setDirection(up ? "back" : "forward");
+        if (narrow)
+          void browseCache
+            .load(folderKey(next.at), () => library.folders(next.at ?? undefined))
+            .catch(() => {});
+      }
+      setFolders(next);
+    },
+    [folders.at, setFolders, browseCache, narrow],
+  );
   const currentId = p.current?.id ?? null;
-  const queue = (tracks: Track[], where: "next" | "end") =>
-    where === "next" ? p.playNext(tracks) : p.addToQueue(tracks);
+
   const positionSec = (p.seekTargetMs ?? p.positionMs) / 1000;
   // Albums and artists opened from the library still count as the library.
   const onLibrary = stack[0]?.kind === "library";
 
   const inFolder = view === "folders" && folders.at !== null;
-  const selectTool = (next: LibraryTool) => {
+  const selectTool = useCallback((next: LibraryTool) => {
     if (next !== "search") setQuery("");
     setTool(next);
-  };
+  }, []);
+  const mobileTools = useMemo(
+    () => (narrow ? { open: tool, select: selectTool } : undefined),
+    [narrow, tool, selectTool],
+  );
   const goBack = () => {
     const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (dialog) dialog.close();
@@ -311,7 +372,7 @@ function Connected({
     else if (inFolder && folders.at) {
       const { rootId, path } = folders.at;
       const parent = path.split("/").slice(0, -1).join("/");
-      setFolders({
+      changeFolder({
         ...folders,
         at: path ? { rootId, path: parent, name: parent.split("/").pop() ?? "" } : null,
       });
@@ -336,49 +397,57 @@ function Connected({
     };
   }, [interceptBack]);
 
-  const browseViews = ["albums", "artists", "folders"] as const;
   const viewIndex = browseViews.indexOf(view);
   const atBrowseRoot = screen.kind === "library" && !tool && !query && !inFolder;
+  const changeView = useCallback(
+    (next: LibraryView) => {
+      setDirection(browseViews.indexOf(next) < viewIndex ? "back" : "forward");
+      setView(next);
+    },
+    [setView, viewIndex],
+  );
   const previousView = browseViews[viewIndex - 1];
   const nextView = browseViews[viewIndex + 1];
   const librarySwipe = useSwipe({
+    tapSelector: "[data-browse-link]",
     right: !onLibrary
       ? undefined
       : !atBrowseRoot
         ? goBack
         : previousView
-          ? () => setView(previousView)
+          ? () => changeView(previousView)
           : undefined,
-    left: atBrowseRoot && nextView ? () => setView(nextView) : undefined,
+    left: atBrowseRoot && nextView ? () => changeView(nextView) : undefined,
   });
 
   const libraryEl = (
     <LibraryScreen
       view={view}
-      onView={setView}
+      onView={changeView}
       folders={folders}
-      onFolders={setFolders}
+      onFolders={changeFolder}
       onOpenAlbum={openAlbum}
       onOpenArtist={openArtist}
       query={query}
       onQuery={setQuery}
-      mobileTools={narrow ? { open: tool, select: selectTool } : undefined}
+      mobileTools={mobileTools}
       currentId={currentId}
       onPlay={p.playTracks}
-      onQueue={queue}
+      onQueue={p.enqueue}
     />
   );
   const other =
     screen.kind === "album" ? (
       <AlbumScreen
-        id={screen.id}
+        album={screen.album}
+        mobile={narrow}
         currentId={currentId}
         onPlay={p.playTracks}
-        onQueue={queue}
+        onQueue={p.enqueue}
         onBack={back}
       />
     ) : screen.kind === "artist" ? (
-      <ArtistScreen id={screen.id} onOpenAlbum={openAlbum} onBack={back} />
+      <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
       <DevicesScreen android={android} />
     ) : screen.kind === "diagnostics" ? (
@@ -425,32 +494,37 @@ function Connected({
     return (
       <>
         <AmbientBackdrop src={track.artUrl} />
-        {nowOpen && (
-          <div className="app-mobile-player">
-            <MobileNowPlaying
-              seeking={p.seekTargetMs !== null}
-              buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-              track={track}
-              palette={palette}
-              playing={p.playing}
-              position={positionSec}
-              signalPath={p.signalPath}
-              lyrics={currentLyrics}
-              details={details(p.current)}
-              queue={<QueueList p={p} />}
-              onSeek={p.seek}
-              onPlayPause={p.playPause}
-              onPrevious={p.previous}
-              onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
-              onNext={p.next}
-              onClose={() => toggleNow(false)}
-              artTransitionName="now-art"
-            />
-          </div>
-        )}
-        <div className="app-mobile" hidden={nowOpen}>
+        <div className="app-mobile-player">
+          <MobileNowPlaying
+            open={nowOpen}
+            queueIndex={p.index}
+            seeking={p.seekTargetMs !== null}
+            buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
+            track={track}
+            palette={palette}
+            playing={p.playing}
+            position={positionSec}
+            signalPath={p.signalPath}
+            lyrics={currentLyrics}
+            details={details(p.current)}
+            queue={<QueueList p={p} />}
+            onSeek={p.seek}
+            onPlayPause={p.playPause}
+            onPrevious={p.previous}
+            onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
+            onNext={p.next}
+            onClose={() => toggleNow(false)}
+            artTransitionName="now-art"
+          />
+        </div>
+        <div
+          className="app-mobile"
+          inert={nowOpen}
+          aria-hidden={nowOpen}
+          data-direction={direction}
+        >
           <main className="app-mobile__content app-mobile__content--panes" {...librarySwipe}>
-            {panes}
+            <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
           </main>
           <div className="app-mobile__dock" ref={dock}>
             {errorBanner}

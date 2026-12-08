@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { cx } from "../util";
 
 function hash(s: string): number {
@@ -50,8 +50,11 @@ export function Artwork({
   glow = false,
   transitionName,
 }: ArtworkProps) {
-  const [failed, setFailed] = useState(false);
-  const url = src && !failed ? src : generatedCover(seed);
+  const [failed, setFailed] = useState<string>();
+  const url = useMemo(
+    () => (src && failed !== src ? src : generatedCover(seed)),
+    [src, failed, seed],
+  );
   return (
     <span
       className={cx("ta-artwork", className)}
@@ -68,7 +71,7 @@ export function Artwork({
         alt={alt}
         loading="lazy"
         decoding="async"
-        onError={() => setFailed(true)}
+        onError={() => setFailed(src)}
       />
     </span>
   );

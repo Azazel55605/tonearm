@@ -1,11 +1,21 @@
 /** Screens of the app when connected to a server. */
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowLeft,
   ChevronRight,
   ListPlus,
   ListStart,
   Folder,
+  MoreHorizontal,
   LayoutGrid,
   List,
   Play,
@@ -22,6 +32,7 @@ import {
   Button,
   Checkbox,
   EmptyState,
+  Dialog,
   Glass,
   IconButton,
   SelectField,
@@ -38,9 +49,7 @@ import {
   outputs,
   server,
   type Album,
-  type AlbumDetail,
   type Artist,
-  type ArtistDetail,
   type Folder as FolderEntry,
   type FolderListing,
   type FolderRef,
@@ -50,29 +59,7 @@ import {
   type Track,
 } from "./bridge";
 
-/** Loads data for a screen; `null` while loading. */
-function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    load().then(
-      (d) => {
-        if (!live) return;
-        setData(d);
-        setError(null);
-      },
-      (e: unknown) => {
-        if (live) setError(errorText(e));
-      },
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return { data, error };
-}
+import { folderKey, useLibraryData } from "./useLibraryData";
 
 function Problem({ message }: { message: string }) {
   return (
@@ -250,7 +237,7 @@ interface PlayProps {
   onQueue?: ((tracks: Track[], where: "next" | "end") => void) | undefined;
 }
 
-export function LibraryScreen({
+export const LibraryScreen = memo(function LibraryScreen({
   view,
   onView,
   folders,
@@ -272,20 +259,81 @@ export function LibraryScreen({
   onQuery: (q: string) => void;
   mobileTools?: MobileLibraryTools | undefined;
 }) {
+  const compact = !!mobileTools;
   const searchOpen = !mobileTools || mobileTools.open === "search";
-  const filtersOpen = !mobileTools || mobileTools.open === "filters";
+  const filtersOpen = mobileTools?.open === "filters";
+  const [sort, setSort] = useState<AlbumSort>(() => {
+    try {
+      return (localStorage.getItem("tonearm.library.albumSort") as AlbumSort | null) ?? "added";
+    } catch {
+      return "added";
+    }
+  });
+  const chooseSort = (next: AlbumSort) => {
+    setSort(next);
+    try {
+      localStorage.setItem("tonearm.library.albumSort", next);
+    } catch {
+      /* Optional preference. */
+    }
+  };
+  const searchField = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const location = view === "folders" ? folderKey(folders.at) : view;
+  const searching = !!query.trim();
+  useLayoutEffect(() => {
+    const scroll = page.current?.closest<HTMLElement>(".app-scroll");
+    if (!scroll || !compact || searching) return;
+    scroll.scrollTop = scrollPositions.current.get(location) ?? 0;
+    const save = () => scrollPositions.current.set(location, scroll.scrollTop);
+    scroll.addEventListener("scroll", save, { passive: true });
+    return () => scroll.removeEventListener("scroll", save);
+  }, [compact, location, searching]);
+  useLayoutEffect(() => {
+    if (compact && searchOpen)
+      searchField.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [compact, searchOpen]);
+  const search = (
+    <TextField
+      label="Search the library"
+      type="search"
+      className="app-library-search"
+      placeholder="Artists, albums and tracks"
+      value={query}
+      onChange={(e) => onQuery(e.target.value)}
+    />
+  );
+  const tabs = [
+    {
+      id: "albums" as const,
+      label: "Albums",
+      content: (
+        <AlbumPages
+          key={sort}
+          sort={sort}
+          onSort={chooseSort}
+          onOpen={onOpenAlbum}
+          filtersOpen={!mobileTools}
+        />
+      ),
+    },
+    { id: "artists" as const, label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
+    {
+      id: "folders" as const,
+      label: "Folders",
+      content: (
+        <FoldersView place={folders} onPlace={onFolders} mobileTools={mobileTools} {...play} />
+      ),
+    },
+  ];
+  const selected = tabs.find((t) => t.id === view) ?? tabs[0];
   return (
     <>
       <div className="app-library-head">
         {mobileTools ? (
           <>
-            <Head
-              title={
-                query.trim()
-                  ? "Search"
-                  : { albums: "Albums", artists: "Artists", folders: "Folders" }[view]
-              }
-            />
+            <Head title={query.trim() ? "Search" : (selected?.label ?? "Albums")} />
             <div className="app-library-actions">
               <IconButton
                 label="Library filters"
@@ -300,20 +348,123 @@ export function LibraryScreen({
                 onClick={() => mobileTools.select(searchOpen ? null : "search")}
               />
             </div>
+            <div
+              className="app-tool-reveal"
+              data-open={searchOpen}
+              inert={!searchOpen}
+              aria-hidden={!searchOpen}
+              ref={searchField}
+            >
+              <div>{search}</div>
+            </div>
+            <div
+              className="app-tool-reveal"
+              data-open={filtersOpen}
+              inert={!filtersOpen}
+              aria-hidden={!filtersOpen}
+            >
+              <div>
+                <Glass
+                  level="thin"
+                  className="app-filter-panel"
+                  as="section"
+                  aria-label="Library filters"
+                  data-no-swipe=""
+                >
+                  <div className="app-filter-options" role="group" aria-label="Browse by">
+                    {tabs.map((t) => (
+                      <Button
+                        key={t.id}
+                        size="sm"
+                        variant="ghost"
+                        aria-pressed={t.id === view}
+                        onClick={() => onView(t.id)}
+                      >
+                        {t.label}
+                      </Button>
+                    ))}
+                  </div>
+                  {view === "albums" && (
+                    <div className="app-filter-setting">
+                      <span className="ta-label" id="app-album-sort">
+                        Sort by
+                      </span>
+                      <div
+                        className="app-filter-options"
+                        role="group"
+                        aria-labelledby="app-album-sort"
+                      >
+                        {albumSorts.map((o) => (
+                          <Button
+                            key={o.value}
+                            size="sm"
+                            variant="ghost"
+                            aria-pressed={o.value === sort}
+                            onClick={() => chooseSort(o.value)}
+                          >
+                            {o.label}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {view === "folders" && (
+                    <div className="app-filter-setting">
+                      <div className="app-filter-options" role="group" aria-label="Folder layout">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<LayoutGrid size={16} />}
+                          aria-pressed={folders.layout === "tiles"}
+                          onClick={() => onFolders({ ...folders, layout: "tiles" })}
+                        >
+                          Tiles
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<List size={16} />}
+                          aria-pressed={folders.layout === "list"}
+                          onClick={() => onFolders({ ...folders, layout: "list" })}
+                        >
+                          List
+                        </Button>
+                      </div>
+                      {folders.at && (
+                        <>
+                          <span className="ta-label" id="app-track-sort">
+                            Order tracks by
+                          </span>
+                          <div
+                            className="app-filter-options"
+                            role="group"
+                            aria-labelledby="app-track-sort"
+                          >
+                            {trackOrders.map((o) => (
+                              <Button
+                                key={o.value}
+                                size="sm"
+                                variant="ghost"
+                                aria-pressed={o.value === folders.order}
+                                onClick={() => onFolders({ ...folders, order: o.value })}
+                              >
+                                {o.label}
+                              </Button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </Glass>
+              </div>
+            </div>
           </>
         ) : (
-          <Head label="Server" title="Library" />
-        )}
-        {searchOpen && (
-          <TextField
-            label="Search the library"
-            type="search"
-            autoFocus={!!mobileTools}
-            className="app-library-search"
-            placeholder="Artists, albums and tracks"
-            value={query}
-            onChange={(e) => onQuery(e.target.value)}
-          />
+          <>
+            <Head label="Server" title="Library" />
+            {search}
+          </>
         )}
       </div>
       {query.trim() ? (
@@ -323,70 +474,36 @@ export function LibraryScreen({
           onOpenArtist={onOpenArtist}
           {...play}
         />
+      ) : mobileTools ? (
+        <div className="app-browse-page" key={location} ref={page}>
+          {selected?.content}
+        </div>
       ) : (
         <Tabs<LibraryView>
           label="Browse by"
-          className={
-            filtersOpen ? "app-library-tabs" : "app-library-tabs app-library-tabs--collapsed"
-          }
+          className="app-library-tabs"
           value={view}
           onChange={onView}
-          tabs={[
-            {
-              id: "albums",
-              label: "Albums",
-              content: <AlbumsView filtersOpen={filtersOpen} onOpen={onOpenAlbum} />,
-            },
-            { id: "artists", label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
-            {
-              id: "folders",
-              label: "Folders",
-              content: (
-                <FoldersView
-                  place={folders}
-                  onPlace={onFolders}
-                  mobileTools={mobileTools}
-                  {...play}
-                />
-              ),
-            },
-          ]}
+          tabs={tabs}
         />
       )}
     </>
   );
-}
+});
 
-type AlbumSort = "added" | "title" | "artist" | "year";
+const albumSorts = [
+  { value: "added", label: "Recently added" },
+  { value: "title", label: "Title" },
+  { value: "artist", label: "Artist" },
+  { value: "year", label: "Year" },
+] as const;
+const trackOrders = [
+  { value: "number", label: "Track number" },
+  { value: "title", label: "Title" },
+  { value: "file", label: "File name" },
+] as const;
+type AlbumSort = (typeof albumSorts)[number]["value"];
 const PAGE = 120;
-
-/** All albums with a sort order; changing the order starts the list afresh. */
-function AlbumsView({ onOpen, filtersOpen }: { onOpen: (a: Album) => void; filtersOpen: boolean }) {
-  const [sort, setSort] = useState<AlbumSort>(() => {
-    try {
-      return (localStorage.getItem("tonearm.library.albumSort") as AlbumSort | null) ?? "added";
-    } catch {
-      return "added";
-    }
-  });
-  const chooseSort = (s: AlbumSort) => {
-    setSort(s);
-    try {
-      localStorage.setItem("tonearm.library.albumSort", s);
-    } catch {
-      // Not remembered.
-    }
-  };
-  return (
-    <AlbumPages
-      key={sort}
-      sort={sort}
-      onSort={chooseSort}
-      onOpen={onOpen}
-      filtersOpen={filtersOpen}
-    />
-  );
-}
 
 /** Albums loaded a page at a time as the end of the grid comes into view. */
 function AlbumPages({
@@ -400,36 +517,32 @@ function AlbumPages({
   onSort: (s: AlbumSort) => void;
   onOpen: (a: Album) => void;
 }) {
-  const [albums, setAlbums] = useState<Album[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
+  const { data: first, error: firstError } = useLibraryData(`albums/${sort}`, () =>
+    library.albums(sort, 0, PAGE),
+  );
+  const [extra, setExtra] = useState<Album[]>([]);
+  const albums = first ? (extra.length ? [...first.items, ...extra] : first.items) : [];
+  const total = first?.total ?? null;
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const fetchPage = useCallback(
-    (from: number) =>
-      library.albums(sort, from, PAGE).then(
-        (page) => {
-          setAlbums((a) => (from === 0 ? page.items : [...a, ...page.items]));
-          setTotal(page.total);
-          setLoading(false);
-        },
-        (e: unknown) => {
-          setError(errorText(e));
-          setLoading(false);
-        },
-      ),
-    [sort],
-  );
+  const pending = useRef(false);
   const loadMore = useCallback(() => {
+    if (pending.current) return;
+    pending.current = true;
     setLoading(true);
-    void fetchPage(albums.length);
-  }, [fetchPage, albums.length]);
-
-  useEffect(() => {
-    void fetchPage(0);
-  }, [fetchPage]);
-
+    library
+      .albums(sort, albums.length, PAGE)
+      .then(
+        (page) => setExtra((items) => [...items, ...page.items]),
+        (e: unknown) => setError(errorText(e)),
+      )
+      .finally(() => {
+        pending.current = false;
+        setLoading(false);
+      });
+  }, [sort, albums.length]);
   const more = total !== null && albums.length < total;
   useEffect(() => {
     const el = sentinel.current;
@@ -444,7 +557,14 @@ function AlbumPages({
     return () => io.disconnect();
   }, [more, loading, loadMore]);
 
-  if (error) return <Problem message={error} />;
+  const problem = error ?? firstError;
+  if (problem) return <Problem message={problem} />;
+  if (!first)
+    return (
+      <p role="status" className="ta-secondary">
+        Loading albums…
+      </p>
+    );
   if (total === 0) {
     return (
       <EmptyState
@@ -470,12 +590,7 @@ function AlbumPages({
             className="app-order"
             value={sort}
             onChange={(e) => onSort(e.target.value as AlbumSort)}
-            options={[
-              { value: "added", label: "Recently added" },
-              { value: "title", label: "Title" },
-              { value: "artist", label: "Artist" },
-              { value: "year", label: "Year" },
-            ]}
+            options={[...albumSorts]}
           />
         )}
       </div>
@@ -507,9 +622,14 @@ function plural(n: number, one: string, many: string) {
 }
 
 function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
-  const { data, error } = useLoad(() => library.artists(), []);
+  const { data, error } = useLibraryData("artists", () => library.artists());
   if (error) return <Problem message={error} />;
-  if (!data) return null;
+  if (!data)
+    return (
+      <p role="status" className="ta-secondary">
+        Loading artists…
+      </p>
+    );
   if (data.items.length === 0) {
     return <EmptyState title="No artists yet" body="Scan a music folder on the server first." />;
   }
@@ -529,31 +649,36 @@ function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
 }
 
 /** One artist: their albums. */
-export function ArtistScreen({
-  id,
+export const ArtistScreen = memo(function ArtistScreen({
+  artist,
   onOpenAlbum,
   onBack,
 }: {
-  id: number;
+  artist: Artist;
   onOpenAlbum: (a: Album) => void;
   onBack: () => void;
 }) {
-  const { data, error } = useLoad<ArtistDetail>(() => library.artist(id), [id]);
-  if (error) return <Problem message={error} />;
-  if (!data) return null;
+  const { data, error } = useLibraryData(`artist/${artist.id}`, () => library.artist(artist.id));
+  const summary = data ?? artist;
   return (
     <>
       <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
         Back
       </Button>
-      <Head label="Artist" title={data.name}>
+      <Head label="Artist" title={summary.name}>
         <p className="ta-secondary">
-          {plural(data.albumCount, "album", "albums")} ·{" "}
-          {plural(data.trackCount, "track", "tracks")}
+          {plural(summary.albumCount, "album", "albums")} ·{" "}
+          {plural(summary.trackCount, "track", "tracks")}
         </p>
       </Head>
-      <AlbumGrid label={`Albums by ${data.name}`}>
-        {data.albums.map((a) => (
+      {error && <Problem message={error} />}
+      {!data && !error && (
+        <p role="status" className="ta-secondary">
+          Loading albums…
+        </p>
+      )}
+      <AlbumGrid label={`Albums by ${summary.name}`}>
+        {data?.albums.map((a) => (
           <AlbumCard
             key={a.id}
             title={a.title}
@@ -566,7 +691,7 @@ export function ArtistScreen({
       </AlbumGrid>
     </>
   );
-}
+});
 
 const byText = (a: string, b: string) =>
   a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
@@ -597,9 +722,84 @@ function FolderPath({
   mobile: boolean;
 }) {
   const nav = useRef<HTMLElement>(null);
-  useEffect(() => {
+  const [pathOpen, setPathOpen] = useState(false);
+  useLayoutEffect(() => {
     if (mobile && nav.current) nav.current.scrollLeft = nav.current.scrollWidth;
   }, [mobile, data.folder?.rootId, data.folder?.path]);
+  if (mobile) {
+    const parents = data.parents;
+    const current = data.folder?.name ?? "All folders";
+    return (
+      <>
+        <nav ref={nav} aria-label="Folder path" className="app-crumbs" data-no-swipe="">
+          <ol>
+            {data.folder && (
+              <li>
+                <button
+                  type="button"
+                  className="app-crumb-icon"
+                  aria-label="All folders"
+                  onClick={() => go(null)}
+                >
+                  <Folder size={17} />
+                </button>
+              </li>
+            )}
+            {parents.length > 1 && (
+              <li>
+                <button
+                  type="button"
+                  className="app-crumb-icon"
+                  aria-label="Show parent folders"
+                  aria-haspopup="dialog"
+                  onClick={() => setPathOpen(true)}
+                >
+                  <MoreHorizontal size={18} />
+                </button>
+              </li>
+            )}
+            {parents.slice(-1).map((parent) => (
+              <li key={parent.path}>
+                <button type="button" className="app-link" onClick={() => go(parent)}>
+                  {parent.name}
+                </button>
+                <ChevronRight size={14} aria-hidden="true" />
+              </li>
+            ))}
+            <li aria-current="page" className="app-crumbs__here" title={current}>
+              {!data.folder && <Folder size={16} />}
+              <span>{current}</span>
+            </li>
+          </ol>
+        </nav>
+        <Dialog
+          open={pathOpen}
+          title="Folder path"
+          variant="sheet"
+          swipeToClose
+          onClose={() => setPathOpen(false)}
+        >
+          <ol className="app-parent-folders" aria-label="Parent folders" data-no-swipe="">
+            {[null, ...parents].map((parent) => (
+              <li key={parent?.path ?? "/"}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPathOpen(false);
+                    go(parent);
+                  }}
+                >
+                  <Folder size={16} />
+                  {parent?.name ?? "All folders"}
+                </button>
+              </li>
+            ))}
+            <li aria-current="page">{current}</li>
+          </ol>
+        </Dialog>
+      </>
+    );
+  }
   return (
     <nav ref={nav} aria-label="Folder path" className="app-crumbs" data-no-swipe="">
       <ol>
@@ -612,7 +812,6 @@ function FolderPath({
                 onClick={() => go(c)}
                 title={c?.name ?? "All folders"}
               >
-                {mobile && !c && <Folder size={15} aria-hidden="true" />}
                 {c?.name ?? "All folders"}
               </button>
               <ChevronRight size={14} aria-hidden="true" />
@@ -638,13 +837,20 @@ function FoldersView({
   onPlace: (p: FolderPlace) => void;
   mobileTools?: MobileLibraryTools | undefined;
 }) {
-  const { data, error } = useLoad<FolderListing>(
-    () => library.folders(place.at ?? undefined),
-    [place.at?.rootId, place.at?.path],
+  const { data, error } = useLibraryData(folderKey(place.at), () =>
+    library.folders(place.at ?? undefined),
   );
   const go = (at: FolderRef | null) => onPlace({ ...place, at });
   if (error) return <Problem message={error} />;
-  if (!data) return null;
+  if (!data)
+    return (
+      <div>
+        <Head title={place.at?.name ?? "All folders"} />
+        <p role="status" className="ta-secondary">
+          Loading folder…
+        </p>
+      </div>
+    );
 
   const tracks = orderTracks(data.tracks, place.order);
   const trackTiles = !!mobileTools && place.layout === "tiles";
@@ -654,7 +860,7 @@ function FoldersView({
     <div className="app-folders-view">
       <div className="app-toolbar">
         <FolderPath data={data} go={go} mobile={!!mobileTools} />
-        {(!mobileTools || mobileTools.open === "filters") && (
+        {!mobileTools && (
           <div className="app-toolbar__tools" data-no-swipe="">
             {tracks.length > 1 && (
               <SelectField
@@ -662,18 +868,10 @@ function FoldersView({
                 className="app-order"
                 value={place.order}
                 onChange={(e) => onPlace({ ...place, order: e.target.value as TrackOrder })}
-                options={[
-                  { value: "number", label: "Track number" },
-                  { value: "title", label: "Title" },
-                  { value: "file", label: "File name" },
-                ]}
+                options={[...trackOrders]}
               />
             )}
-            <div
-              className="app-segmented"
-              role="group"
-              aria-label={mobileTools ? "Folder layout" : "Show folders as"}
-            >
+            <div className="app-segmented" role="group" aria-label="Show folders as">
               <IconButton
                 label="Tiles"
                 icon={<LayoutGrid size={16} />}
@@ -712,7 +910,12 @@ function FoldersView({
           <ul className="app-folders" aria-label="Folders">
             {data.folders.map((f) => (
               <li key={`${f.rootId}:${f.path}`}>
-                <button type="button" className="app-folder" onClick={() => open(f)}>
+                <button
+                  type="button"
+                  className="app-folder"
+                  data-browse-link=""
+                  onClick={() => open(f)}
+                >
                   {f.artworkId != null ? (
                     <img className="app-folder__art" src={artUrl(f.artworkId, 96)} alt="" />
                   ) : (
@@ -774,17 +977,17 @@ function FoldersView({
   );
 }
 
-export function AlbumScreen({
-  id,
+export const AlbumScreen = memo(function AlbumScreen({
+  album,
+  mobile,
   currentId,
   onPlay,
   onQueue,
   onBack,
-}: PlayProps & { id: number; onBack: () => void }) {
-  const { data, error } = useLoad<AlbumDetail>(() => library.album(id), [id]);
-  if (error) return <Problem message={error} />;
-  if (!data) return null;
-  const a = data;
+}: PlayProps & { album: Album; mobile: boolean; onBack: () => void }) {
+  const { data, error } = useLibraryData(`album/${album.id}`, () => library.album(album.id));
+  const a = data ?? album;
+  const tracks = data?.tracks ?? [];
   const minutes = Math.round(a.durationMs / 60000);
   const length = minutes < 1 ? "under a minute" : `${minutes} min`;
   return (
@@ -794,7 +997,7 @@ export function AlbumScreen({
       </Button>
       <header className="app-album">
         {a.artwork ? (
-          <img className="app-album__art" src={artUrl(a.artwork.id, 512)} alt="" />
+          <img className="app-album__art" src={artUrl(a.artwork.id, mobile ? 384 : 512)} alt="" />
         ) : (
           <div className="app-album__art" aria-hidden="true" />
         )}
@@ -810,8 +1013,8 @@ export function AlbumScreen({
             <Button
               variant="primary"
               icon={<Play size={16} />}
-              onClick={() => onPlay(data.tracks, 0)}
-              disabled={data.tracks.length === 0}
+              onClick={() => onPlay(tracks, 0)}
+              disabled={tracks.length === 0}
             >
               Play album
             </Button>
@@ -819,8 +1022,8 @@ export function AlbumScreen({
               <Button
                 variant="ghost"
                 icon={<ListPlus size={16} />}
-                onClick={() => onQueue(data.tracks, "end")}
-                disabled={data.tracks.length === 0}
+                onClick={() => onQueue(tracks, "end")}
+                disabled={tracks.length === 0}
               >
                 Add to queue
               </Button>
@@ -828,18 +1031,24 @@ export function AlbumScreen({
           </div>
         </div>
       </header>
+      {error && <Problem message={error} />}
+      {!data && !error && (
+        <p role="status" className="ta-secondary">
+          Loading tracks…
+        </p>
+      )}
       <TrackList label={`Tracks on ${a.title}`}>
         {trackRows(
-          data.tracks,
+          tracks,
           currentId,
-          (i) => onPlay(data.tracks, i),
+          (i) => onPlay(tracks, i),
           (t, i) => t.trackNumber ?? i + 1,
           onQueue,
         )}
       </TrackList>
     </>
   );
-}
+});
 
 // Search ---------------------------------------------------------------------
 

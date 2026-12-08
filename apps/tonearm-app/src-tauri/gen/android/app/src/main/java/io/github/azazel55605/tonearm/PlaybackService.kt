@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -22,6 +24,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** The session and its callbacks live outside the activity. The Rust player owns the clock and queue. */
 class PlaybackService : Service() {
@@ -38,6 +42,32 @@ class PlaybackService : Service() {
         private var album = ""
         private var duration = 0L
         private var position = 0L
+        private data class Cover(val connection: Long, val id: Long)
+        private val artworkLoader = Executors.newSingleThreadExecutor()
+        private var artworkJob: Future<*>? = null
+        private var cover: Cover? = null
+        private var bitmap: Bitmap? = null
+
+        private fun changeCover(next: Cover?) {
+            if (next == cover && (next == null || bitmap != null || artworkJob != null)) return
+            artworkJob?.cancel(false)
+            artworkJob = null
+            cover = next
+            bitmap = null
+            if (next == null) return
+            artworkJob = artworkLoader.submit {
+                val bytes = AudioBridge.loadArtwork(next.connection, next.id)
+                val image = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                main.post {
+                    if (cover == next) {
+                        artworkJob = null
+                        bitmap = image
+                        instance?.metadata()
+                        if (state != "stopped") instance?.notifyPlayer()
+                    }
+                }
+            }
+        }
 
         private fun start(context: Context) {
             if (instance != null || starting) return
@@ -70,11 +100,14 @@ class PlaybackService : Service() {
                         album = event.optString("album")
                         duration = event.optLong("durationMs")
                         position = 0L
+                        changeCover(if (event.isNull("artworkId")) null else
+                            Cover(event.getLong("connectionEpoch"), event.getLong("artworkId")))
                         instance?.metadata()
                         instance?.refresh()
                     }
                     "state" -> {
                         state = event.getString("state")
+                        if (state == "stopped") changeCover(null)
                         if (state == "playing") start(context)
                         instance?.refresh()
                     }
@@ -203,7 +236,8 @@ class PlaybackService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, duration).build())
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, duration)
+            .apply { bitmap?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }.build())
     }
 
     private fun publishPosition() {
@@ -238,6 +272,7 @@ class PlaybackService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         val playing = state == "playing" || state == "loading"
         return builder.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist)
+            .setLargeIcon(bitmap)
             .setContentIntent(openApp()).setOnlyAlertOnce(true).setOngoing(playing).setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(action("previous", android.R.drawable.ic_media_previous, "Previous"))

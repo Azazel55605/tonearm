@@ -14,7 +14,7 @@ export interface AlbumCardProps {
 export function AlbumCard({ title, artist, artUrl, badge, onOpen }: AlbumCardProps) {
   return (
     <div className="ta-album-card" role="listitem">
-      <button type="button" className="ta-album-card__hit" onClick={onOpen}>
+      <button type="button" className="ta-album-card__hit" data-browse-link="" onClick={onOpen}>
         <Artwork src={artUrl} seed={`${artist} — ${title}`} alt="" className="ta-album-card__art" />
         <span className="ta-album-card__title">{title}</span>
       </button>
