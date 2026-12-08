@@ -5,8 +5,9 @@
 //! server tracks exactly like local files. HTTPS uses rustls with the
 //! operating system's certificate store.
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 /// How much of a track each Range request fetches.
-const CHUNK: u64 = 512 * 1024;
+const CHUNK: u64 = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -313,22 +314,46 @@ impl Client {
     }
 }
 
-/// Reads a file from the server in chunks with HTTP Range requests.
-/// Sequential reads fetch the next chunk; seeks are free until the next read.
+/// Reads a file from the server with HTTP Range requests.
+///
+/// A background thread keeps up to [`AHEAD`] chunks fetched ahead of the read
+/// position, so playback doesn't wait on the network after the first chunk.
+/// A seek moves the read-ahead to the new position; chunks far behind it are
+/// dropped.
 pub struct RangeReader {
-    agent: Agent,
-    url: String,
-    auth: Option<String>,
+    shared: Arc<Shared>,
     len: u64,
     pos: u64,
-    buf: Vec<u8>,
-    buf_start: u64,
+}
+
+/// Chunks fetched ahead of the read position (with 256 KiB chunks, 16 MiB:
+/// over a minute of 24/192 FLAC).
+const AHEAD: u64 = 64;
+
+#[derive(Default)]
+struct State {
+    chunks: BTreeMap<u64, Arc<Vec<u8>>>,
+    /// The chunk the reader needs next.
+    want: u64,
+    /// A chunk that failed to download, with the reason.
+    error: Option<(u64, String)>,
+    closed: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl std::fmt::Debug for RangeReader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RangeReader")
-            .field("url", &self.url)
             .field("len", &self.len)
             .field("pos", &self.pos)
             .finish_non_exhaustive()
@@ -340,26 +365,140 @@ fn total_from_content_range(v: &str) -> Option<u64> {
     v.rsplit('/').next()?.trim().parse().ok()
 }
 
+/// What the background thread needs to fetch chunks.
+#[derive(Clone)]
+struct Fetcher {
+    agent: Agent,
+    url: String,
+    auth: Option<String>,
+}
+
+/// One response: the bytes, whether the server honoured the range, and the
+/// file's total length if it said.
+struct Fetched {
+    bytes: Vec<u8>,
+    partial: bool,
+    total: Option<u64>,
+}
+
+impl Fetcher {
+    fn fetch(&self, start: u64) -> Result<Fetched> {
+        let end = start + CHUNK - 1;
+        let mut req = self
+            .agent
+            .get(&self.url)
+            .header("Range", format!("bytes={start}-{end}"));
+        if let Some(a) = &self.auth {
+            req = req.header("Authorization", a);
+        }
+        let mut res = check(req.call().map_err(|e| network(&e))?)?;
+        let partial = res.status().as_u16() == 206;
+        let header = |name: &str| {
+            res.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let total = if partial {
+            header("content-range")
+                .as_deref()
+                .and_then(total_from_content_range)
+        } else {
+            header("content-length").and_then(|v| v.parse().ok())
+        };
+        let bytes = res
+            .body_mut()
+            .with_config()
+            .limit(if partial { CHUNK } else { u64::MAX })
+            .read_to_vec()
+            .map_err(|e| network(&e))?;
+        Ok(Fetched {
+            bytes,
+            partial,
+            total,
+        })
+    }
+}
+
+fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
+    loop {
+        let target = {
+            let mut st = shared.lock();
+            loop {
+                if st.closed {
+                    return;
+                }
+                let want = st.want;
+                let failed = st.error.as_ref().map(|(c, _)| *c);
+                let next = (want..(want + AHEAD).min(chunks))
+                    .find(|c| !st.chunks.contains_key(c) && Some(*c) != failed);
+                if let Some(t) = next {
+                    break t;
+                }
+                st = shared
+                    .changed
+                    .wait(st)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        // Two tries: a dropped keep-alive connection shouldn't stop playback.
+        let result = fetcher
+            .fetch(target * CHUNK)
+            .or_else(|_| fetcher.fetch(target * CHUNK));
+        let mut st = shared.lock();
+        match result {
+            Ok(f) => {
+                st.chunks.insert(target, Arc::new(f.bytes));
+                if st.error.as_ref().is_some_and(|(c, _)| *c == target) {
+                    st.error = None;
+                }
+                // Keep a little behind the reader for small backward seeks.
+                let (lo, hi) = (st.want.saturating_sub(2), st.want + AHEAD + 2);
+                st.chunks.retain(|c, _| (lo..=hi).contains(c));
+            }
+            Err(e) => st.error = Some((target, e.to_string())),
+        }
+        shared.changed.notify_all();
+    }
+}
+
 impl RangeReader {
     fn open(agent: Agent, url: String, auth: Option<String>) -> Result<Self> {
-        let mut r = Self {
-            agent,
-            url,
-            auth,
-            len: 0,
+        let fetcher = Fetcher { agent, url, auth };
+        // The first chunk also tells us the file's length and surfaces errors
+        // (missing track, no permission) right away.
+        let first = fetcher.fetch(0)?;
+        let len = first.total.unwrap_or(first.bytes.len() as u64);
+        let count = len.div_ceil(CHUNK);
+        let mut state = State::default();
+        if first.partial {
+            state.chunks.insert(0, Arc::new(first.bytes));
+        } else {
+            // A server that ignores Range sent the whole file: keep it all.
+            for (i, c) in first
+                .bytes
+                .chunks(usize::try_from(CHUNK).unwrap_or(usize::MAX))
+                .enumerate()
+            {
+                state.chunks.insert(i as u64, Arc::new(c.to_vec()));
+            }
+        }
+        let shared = Arc::new(Shared {
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+        });
+        if first.partial && count > 1 {
+            let (s, f) = (Arc::clone(&shared), fetcher);
+            std::thread::Builder::new()
+                .name("tonearm-read-ahead".into())
+                .spawn(move || worker(&s, &f, count))
+                .map_err(|e| ClientError::Network(e.to_string()))?;
+        }
+        Ok(Self {
+            shared,
+            len,
             pos: 0,
-            buf: Vec::new(),
-            buf_start: 0,
-        };
-        // The first chunk also tells us the file's length.
-        r.fetch(0).map_err(|e| match e.into_inner() {
-            Some(inner) => match inner.downcast::<ClientError>() {
-                Ok(c) => *c,
-                Err(other) => ClientError::Network(other.to_string()),
-            },
-            None => ClientError::Network("the stream failed".into()),
-        })?;
-        Ok(r)
+        })
     }
 
     /// The file's size in bytes.
@@ -374,45 +513,25 @@ impl RangeReader {
         self.len == 0
     }
 
-    fn fetch(&mut self, start: u64) -> io::Result<()> {
-        let end = start + CHUNK - 1;
-        let mut req = self
-            .agent
-            .get(&self.url)
-            .header("Range", format!("bytes={start}-{end}"));
-        if let Some(a) = &self.auth {
-            req = req.header("Authorization", a);
+    /// Bytes downloaded ahead of the read position, for diagnostics.
+    #[must_use]
+    pub fn buffered_ahead(&self) -> u64 {
+        let st = self.shared.lock();
+        let mut c = self.pos / CHUNK;
+        let mut n = 0;
+        while let Some(b) = st.chunks.get(&c) {
+            n += b.len() as u64;
+            c += 1;
         }
-        let res = req.call().map_err(|e| io::Error::other(network(&e)))?;
-        let mut res = check(res).map_err(io::Error::other)?;
-        let status = res.status().as_u16();
-        if status == 206 {
-            if let Some(total) = res
-                .headers()
-                .get("content-range")
-                .and_then(|v| v.to_str().ok())
-                .and_then(total_from_content_range)
-            {
-                self.len = total;
-            }
-        } else if let Some(n) = res
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.parse().ok())
-        {
-            // A server that ignores Range sends the whole file from the start.
-            self.len = n;
-        }
-        let bytes = res
-            .body_mut()
-            .with_config()
-            .limit(if status == 206 { CHUNK } else { u64::MAX })
-            .read_to_vec()
-            .map_err(|e| io::Error::other(network(&e)))?;
-        self.buf_start = if status == 206 { start } else { 0 };
-        self.buf = bytes;
-        Ok(())
+        n.saturating_sub(self.pos % CHUNK)
+    }
+}
+
+impl Drop for RangeReader {
+    fn drop(&mut self) {
+        // The thread notices and ends after its current request.
+        self.shared.lock().closed = true;
+        self.shared.changed.notify_all();
     }
 }
 
@@ -421,13 +540,35 @@ impl Read for RangeReader {
         if self.pos >= self.len || out.is_empty() {
             return Ok(0);
         }
-        let in_buf =
-            self.pos >= self.buf_start && self.pos < self.buf_start + self.buf.len() as u64;
-        if !in_buf {
-            self.fetch(self.pos)?;
-        }
-        let offset = usize::try_from(self.pos - self.buf_start).unwrap_or(usize::MAX);
-        let Some(available) = self.buf.get(offset..) else {
+        let chunk = self.pos / CHUNK;
+        let data = {
+            let mut st = self.shared.lock();
+            if st.want != chunk {
+                st.want = chunk;
+                self.shared.changed.notify_all();
+            }
+            loop {
+                if let Some(b) = st.chunks.get(&chunk) {
+                    break Arc::clone(b);
+                }
+                if let Some((c, e)) = &st.error
+                    && *c == chunk
+                {
+                    let e = e.clone();
+                    // Let a later read try again.
+                    st.error = None;
+                    self.shared.changed.notify_all();
+                    return Err(io::Error::other(e));
+                }
+                st = self
+                    .shared
+                    .changed
+                    .wait(st)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let offset = usize::try_from(self.pos - chunk * CHUNK).unwrap_or(usize::MAX);
+        let Some(available) = data.get(offset..) else {
             return Ok(0);
         };
         let n = available.len().min(out.len());

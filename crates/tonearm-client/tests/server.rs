@@ -116,12 +116,20 @@ fn signs_in_browses_and_streams_exactly() {
     let file = std::fs::read(server.music.join("Artist/Album/01.flac")).unwrap();
     let mut stream = client.stream(track_id).unwrap();
     assert_eq!(stream.len(), file.len() as u64);
+    // The read-ahead thread fetches while we wait.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(stream.buffered_ahead() > 256 * 1024, "nothing read ahead");
     let mut all = Vec::new();
     stream.read_to_end(&mut all).unwrap();
     assert!(all == file, "streamed bytes differ from the file");
+    // Jump back to the start after reading to the end.
+    stream.seek(SeekFrom::Start(3)).unwrap();
+    let mut head = [0u8; 8];
+    stream.read_exact(&mut head).unwrap();
+    assert_eq!(head, file[3..11]);
 
     // Seek across a chunk boundary and read a short run.
-    let at: usize = 512 * 1024 - 10;
+    let at: usize = 256 * 1024 - 10;
     stream.seek(SeekFrom::Start(at as u64)).unwrap();
     let mut part = [0u8; 40];
     stream.read_exact(&mut part).unwrap();

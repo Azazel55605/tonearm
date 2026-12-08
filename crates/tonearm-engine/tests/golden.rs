@@ -395,3 +395,69 @@ fn streams_play_bit_perfect_like_files() {
     assert_eq!(path.overall(), StageStatus::BitPerfect);
     assert!(path.stages[1].summary.starts_with("Streamed from memory"));
 }
+
+/// Opens a stream after a delay, recording when it was asked to.
+struct SlowOpener {
+    bytes: Vec<u8>,
+    delay: Duration,
+    opened: std::sync::Mutex<Vec<std::time::Instant>>,
+}
+
+impl tonearm_engine::StreamOpener for SlowOpener {
+    fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+        self.opened.lock().unwrap().push(std::time::Instant::now());
+        std::thread::sleep(self.delay);
+        Ok(Box::new(MemoryStream(std::io::Cursor::new(
+            self.bytes.clone(),
+        ))))
+    }
+    fn extension(&self) -> Option<String> {
+        Some("flac".into())
+    }
+    fn describe(&self) -> String {
+        "Slow stream".into()
+    }
+}
+
+#[test]
+fn next_track_opens_while_the_current_one_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (signal(48_000, 2, 16, 1), signal(4_800, 2, 16, 2));
+    let (pa, pb) = (dir.path().join("a.flac"), dir.path().join("b.flac"));
+    write_flac(&pa, 48_000, 16, 2, &a);
+    write_flac(&pb, 48_000, 16, 2, &b);
+    let slow = std::sync::Arc::new(SlowOpener {
+        bytes: std::fs::read(&pb).unwrap(),
+        delay: Duration::from_millis(300),
+        opened: std::sync::Mutex::new(Vec::new()),
+    });
+
+    // The silent output plays in real time: track A lasts one second.
+    let (player, events) = Player::spawn(Box::new(tonearm_engine::NullOutput));
+    let start = std::time::Instant::now();
+    player.send(Command::Load {
+        queue: vec![
+            spec("a", pa),
+            TrackSpec {
+                id: "b".into(),
+                source: TrackSource::Stream(slow.clone()),
+                start_ms: 0,
+                end_ms: None,
+            },
+        ],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    let opened = slow.opened.lock().unwrap()[0];
+    assert!(
+        opened.duration_since(start) < Duration::from_millis(500),
+        "track B was opened only after A ended"
+    );
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, Event::Track { index: 1, .. }))
+    );
+    assert_eq!(slow.opened.lock().unwrap().len(), 1, "opened twice");
+}

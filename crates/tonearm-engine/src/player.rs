@@ -186,6 +186,9 @@ struct Engine {
     session: Option<(AudioFormat, Box<dyn OutputSession>)>,
     state: PlaybackState,
     last_position_ms: Option<u64>,
+    /// The next track, being opened in the background so it's ready (with its
+    /// stream already buffering) when the current one ends.
+    prepared: Option<(usize, Receiver<tonearm_core::Result<Current>>)>,
 }
 
 fn ms_to_frames(ms: u64, rate: u32) -> u64 {
@@ -203,6 +206,7 @@ impl Engine {
             session: None,
             state: PlaybackState::Stopped,
             last_position_ms: None,
+            prepared: None,
         }
     }
 
@@ -249,6 +253,7 @@ impl Engine {
         match command {
             Command::Load { queue, start, play } => {
                 self.queue = queue;
+                self.prepared = None;
                 self.current = None;
                 if let Some((_, s)) = self.session.as_mut() {
                     let _ = s.flush();
@@ -281,6 +286,7 @@ impl Engine {
             }
             Command::Stop => {
                 self.current = None;
+                self.prepared = None;
                 if let Some((_, s)) = self.session.as_mut() {
                     let _ = s.flush();
                 }
@@ -342,7 +348,11 @@ impl Engine {
     fn open_current(&mut self) {
         while self.index < self.queue.len() {
             let spec = self.queue[self.index].clone();
-            match open_track(&spec) {
+            let opened = match self.prepared.take() {
+                Some((i, rx)) if i == self.index => rx.recv().unwrap_or_else(|_| open_track(&spec)),
+                _ => open_track(&spec),
+            };
+            match opened {
                 Ok(cur) => {
                     self.current = Some(cur);
                     self.last_position_ms = None;
@@ -351,6 +361,7 @@ impl Engine {
                         id: spec.id,
                     });
                     self.report();
+                    self.prepare_next();
                     return;
                 }
                 Err(e) => {
@@ -364,6 +375,23 @@ impl Engine {
         }
         self.current = None;
         self.finish_queue();
+    }
+
+    /// Starts opening the track after the current one.
+    fn prepare_next(&mut self) {
+        let next = self.index + 1;
+        let Some(spec) = self.queue.get(next).cloned() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("tonearm-prepare".into())
+            .spawn(move || {
+                let _ = tx.send(open_track(&spec));
+            });
+        if started.is_ok() {
+            self.prepared = Some((next, rx));
+        }
     }
 
     fn finish_queue(&mut self) {
