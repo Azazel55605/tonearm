@@ -4,7 +4,9 @@
 //! what it actually opened *and* what the OS or device reports, which becomes
 //! the Output stage of the Signal Path. Outputs never convert silently: if the
 //! device cannot take the requested format, `open` fails or returns a session
-//! whose accepted format differs, and the engine decides whether to resample.
+//! whose accepted format differs, and the engine decides what to do.
+
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tonearm_core::signal_path::{AudioFormat, Stage, StageKind, StageProperty, StageStatus};
 
@@ -17,16 +19,68 @@ pub struct OutputRequest {
     pub exclusive: bool,
 }
 
+/// Interleaved samples on their way to an output.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Samples<'a> {
+    /// Integer PCM, each sample in the low bits of an `i32` (sign-extended),
+    /// with the bit depth of the accepted format.
+    Int(&'a [i32]),
+    /// Float PCM in -1.0..=1.0, from lossy decoders.
+    Float(&'a [f32]),
+}
+
+impl Samples<'_> {
+    /// Number of samples (not frames).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Int(s) => s.len(),
+            Self::Float(s) => s.len(),
+        }
+    }
+
+    /// True when there are no samples.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// An opened output stream.
 pub trait OutputSession: Send {
     /// The format the output accepted. Samples must be delivered in this format.
     fn accepted_format(&self) -> AudioFormat;
 
-    /// Writes interleaved samples, each stored in the low bits of an `i32`.
+    /// Writes interleaved samples. Real devices block until there is room,
+    /// which paces playback.
     ///
     /// # Errors
     /// Returns an error if the device rejects the write.
-    fn write(&mut self, samples: &[i32]) -> tonearm_core::Result<()>;
+    fn write(&mut self, samples: Samples<'_>) -> tonearm_core::Result<()>;
+
+    /// Pauses or resumes the device without dropping buffered audio.
+    ///
+    /// # Errors
+    /// Returns an error if the device can't change state.
+    fn set_paused(&mut self, _paused: bool) -> tonearm_core::Result<()> {
+        Ok(())
+    }
+
+    /// Drops buffered audio, e.g. before a seek.
+    ///
+    /// # Errors
+    /// Returns an error if the device can't be reset.
+    fn flush(&mut self) -> tonearm_core::Result<()> {
+        Ok(())
+    }
+
+    /// Waits until everything written has been played.
+    ///
+    /// # Errors
+    /// Returns an error if the device fails while draining.
+    fn drain(&mut self) -> tonearm_core::Result<()> {
+        Ok(())
+    }
 
     /// Builds the Output stage of the Signal Path from configured and
     /// reported values.
@@ -34,37 +88,68 @@ pub trait OutputSession: Send {
 }
 
 /// A device the engine can play to.
-pub trait AudioOutput {
-    /// The session type this output produces.
-    type Session: OutputSession;
-
+pub trait AudioOutput: Send {
     /// Opens a stream.
     ///
     /// # Errors
     /// Returns an error if the device cannot be opened in any acceptable format.
-    fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Self::Session>;
+    fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>>;
 }
 
-/// An output that records every sample written. Used for bit-perfect tests.
-#[derive(Debug, Default)]
-pub struct MemoryOutput;
+/// Everything a [`MemoryOutput`] was asked to do.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MemoryLog {
+    /// Formats of every session opened, in order.
+    pub opened: Vec<AudioFormat>,
+    /// Every integer sample written.
+    pub int: Vec<i32>,
+    /// Every float sample written.
+    pub float: Vec<f32>,
+    /// How many times buffered audio was flushed.
+    pub flushes: usize,
+}
+
+/// An output that records every sample written. Used for bit-perfect tests
+/// and the self-test. Clones share the same log.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryOutput {
+    log: Arc<Mutex<MemoryLog>>,
+}
+
+impl MemoryOutput {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A copy of everything recorded so far.
+    #[must_use]
+    pub fn log(&self) -> MemoryLog {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
 
 /// Session produced by [`MemoryOutput`].
 #[derive(Debug)]
-pub struct MemorySession {
+struct MemorySession {
     request: OutputRequest,
-    /// Every sample written so far.
-    pub samples: Vec<i32>,
+    log: Arc<Mutex<MemoryLog>>,
 }
 
 impl AudioOutput for MemoryOutput {
-    type Session = MemorySession;
-
-    fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<MemorySession> {
-        Ok(MemorySession {
+    fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .opened
+            .push(request.format);
+        Ok(Box::new(MemorySession {
             request,
-            samples: Vec::new(),
-        })
+            log: Arc::clone(&self.log),
+        }))
     }
 }
 
@@ -73,20 +158,39 @@ impl OutputSession for MemorySession {
         self.request.format
     }
 
-    fn write(&mut self, samples: &[i32]) -> tonearm_core::Result<()> {
-        self.samples.extend_from_slice(samples);
+    fn write(&mut self, samples: Samples<'_>) -> tonearm_core::Result<()> {
+        let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        match samples {
+            Samples::Int(s) => log.int.extend_from_slice(s),
+            Samples::Float(s) => log.float.extend_from_slice(s),
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> tonearm_core::Result<()> {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .flushes += 1;
         Ok(())
     }
 
     fn signal_path_stage(&self) -> Stage {
-        let rate = self.request.format.sample_rate.to_string();
+        let f = self.request.format;
         let mut stage = Stage::new(StageKind::Output, StageStatus::BitPerfect, "Memory output");
-        stage.input = Some(self.request.format);
-        stage.output = Some(self.request.format);
+        stage.input = Some(f);
+        stage.output = Some(f);
+        let rate = f.sample_rate.to_string();
+        let bits = f.bit_depth.to_string();
         stage.properties.push(StageProperty::new(
             "sampleRate",
             Some(rate.clone()),
             Some(rate),
+        ));
+        stage.properties.push(StageProperty::new(
+            "bitDepth",
+            Some(bits.clone()),
+            Some(bits),
         ));
         stage
     }
@@ -105,15 +209,18 @@ mod tests {
             channels: 2,
             encoding: SampleEncoding::PcmInt,
         };
-        let mut session = MemoryOutput
+        let mut out = MemoryOutput::new();
+        let mut session = out
             .open(OutputRequest {
                 format,
                 exclusive: true,
             })
             .unwrap();
         let input: Vec<i32> = (0..1024).map(|i| (i * 7919) % (1 << 23)).collect();
-        session.write(&input).unwrap();
-        assert_eq!(session.samples, input);
+        session.write(Samples::Int(&input)).unwrap();
+        let log = out.log();
+        assert_eq!(log.int, input);
+        assert_eq!(log.opened, [format]);
         assert_eq!(session.accepted_format(), format);
         assert_eq!(
             session.signal_path_stage().effective_status(),

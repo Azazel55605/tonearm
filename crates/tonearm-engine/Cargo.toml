@@ -9,6 +9,18 @@ publish.workspace = true
 
 [dependencies]
 tonearm-core.workspace = true
+symphonia.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[features]
+# Test signals and exact WAV/FLAC writers for other crates' tests.
+testing = []
+
+[dev-dependencies]
+tempfile.workspace = true
+# Turns on the `testing` module for the golden tests.
+tonearm-engine = { path = ".", features = ["testing"] }
 
 [lints]
 workspace = true

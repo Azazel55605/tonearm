@@ -1,0 +1,328 @@
+//! Golden tests: generated signals go through the decoder and player into
+//! `MemoryOutput`, and the samples that come out must equal the samples that
+//! went in (ADR 0003).
+//!
+//! Real-encoder cases (LPC FLAC from `flac`, ALAC from `ffmpeg`, gapless MP3)
+//! run when those tools are installed. In CI (`CI` set) a missing tool fails
+//! the test instead of skipping it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command as Process;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use tonearm_core::signal_path::{SampleEncoding, StageStatus};
+use tonearm_engine::testing::{signal, write_flac, write_wav};
+use tonearm_engine::{
+    Command, Decoder, Event, MemoryOutput, PlaybackState, Player, TrackSource, TrackSpec,
+};
+
+fn decode_all(path: &Path) -> (Decoder, Vec<i32>) {
+    let mut d = Decoder::open_file(path).unwrap();
+    let mut out = Vec::new();
+    while let Some(b) = d.next_block().unwrap() {
+        match b {
+            tonearm_engine::Block::Int(s) => out.extend(s),
+            tonearm_engine::Block::Float(_) => panic!("integer source decoded as float"),
+        }
+    }
+    (d, out)
+}
+
+fn tool(name: &str) -> bool {
+    let found = Process::new(name)
+        .arg("--version")
+        .output()
+        .or_else(|_| Process::new(name).arg("-version").output())
+        .is_ok();
+    assert!(
+        found || std::env::var_os("CI").is_none(),
+        "{name} is required in CI"
+    );
+    if !found {
+        eprintln!("skipped: {name} is not installed");
+    }
+    found
+}
+
+fn run(cmd: &mut Process) {
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{cmd:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn wav_decodes_bit_perfect() {
+    let dir = tempfile::tempdir().unwrap();
+    for (bits, rate) in [(16, 44_100), (24, 96_000), (32, 192_000)] {
+        let input = signal(10_000, 2, bits, u32::from(bits));
+        let path = dir.path().join(format!("{bits}.wav"));
+        write_wav(&path, rate, bits, 2, &input);
+        let (d, out) = decode_all(&path);
+        assert_eq!(d.info().format.bit_depth, bits);
+        assert_eq!(d.info().format.sample_rate, rate);
+        assert_eq!(d.info().format.encoding, SampleEncoding::PcmInt);
+        assert!(out == input, "{bits}-bit WAV changed in decoding");
+    }
+}
+
+#[test]
+fn flac_decodes_bit_perfect() {
+    let dir = tempfile::tempdir().unwrap();
+    for (bits, rate, channels) in [
+        (16, 44_100, 2),
+        (24, 96_000, 2),
+        (24, 48_000, 1),
+        (16, 48_000, 6),
+    ] {
+        let input = signal(20_000, usize::from(channels), bits, 3);
+        let path = dir.path().join(format!("{bits}-{channels}.flac"));
+        write_flac(&path, rate, bits, channels, &input);
+        let (d, out) = decode_all(&path);
+        assert_eq!(d.info().codec, "flac");
+        assert_eq!(d.info().format.channels, channels);
+        assert_eq!(d.info().total_frames, Some(20_000));
+        assert!(
+            out == input,
+            "{bits}-bit {channels}-channel FLAC changed in decoding"
+        );
+    }
+}
+
+#[test]
+fn real_encoders_round_trip_bit_perfect() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = signal(100_000, 2, 24, 11);
+    let wav = dir.path().join("in.wav");
+    write_wav(&wav, 96_000, 24, 2, &input);
+
+    if tool("flac") {
+        let flac = dir.path().join("lpc.flac");
+        run(Process::new("flac")
+            .args(["--silent", "--best", "-o"])
+            .arg(&flac)
+            .arg(&wav));
+        let (_, out) = decode_all(&flac);
+        assert!(out == input, "LPC FLAC from the reference encoder changed");
+    }
+    if tool("ffmpeg") {
+        for (name, codec) in [("alac.m4a", "alac"), ("in.aiff", "pcm_s24be")] {
+            let path = dir.path().join(name);
+            run(Process::new("ffmpeg")
+                .args(["-loglevel", "error", "-i"])
+                .arg(&wav)
+                .args(["-c:a", codec])
+                .arg(&path));
+            let (_, out) = decode_all(&path);
+            assert!(out == input, "{codec} changed in decoding");
+        }
+    }
+}
+
+#[test]
+fn ranges_and_seeks_are_sample_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = signal(50_000, 2, 16, 5);
+    let path = dir.path().join("a.flac");
+    write_flac(&path, 44_100, 16, 2, &input);
+
+    // A CUE-style range across block boundaries.
+    let mut d = Decoder::open_file(&path).unwrap();
+    d.seek(4_000).unwrap();
+    d.set_end(Some(13_333));
+    let mut out = Vec::new();
+    while let Some(tonearm_engine::Block::Int(s)) = d.next_block().unwrap() {
+        out.extend(s);
+    }
+    assert!(out == input[4_000 * 2..13_333 * 2], "range is not exact");
+
+    // Seeking backwards and to the very end.
+    d.set_end(None);
+    d.seek(17).unwrap();
+    let Some(tonearm_engine::Block::Int(first)) = d.next_block().unwrap() else {
+        panic!("no audio after seeking");
+    };
+    assert_eq!(first[..10], input[17 * 2..17 * 2 + 10]);
+    d.seek(50_000).unwrap();
+    assert_eq!(d.next_block().unwrap(), None);
+}
+
+/// Collects events until the queue ends.
+fn until_ended(events: &Receiver<Event>) -> Vec<Event> {
+    let mut seen = Vec::new();
+    loop {
+        let e = events
+            .recv_timeout(Duration::from_secs(20))
+            .expect("player stopped reporting");
+        let end = e == Event::QueueEnded;
+        seen.push(e);
+        if end {
+            return seen;
+        }
+    }
+}
+
+fn spec(id: &str, path: PathBuf) -> TrackSpec {
+    TrackSpec::file(id, path)
+}
+
+#[test]
+fn player_joins_tracks_gaplessly_and_reports_bit_perfect() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = signal(30_001, 2, 24, 1);
+    let b = signal(12_345, 2, 24, 2);
+    let c = signal(5_000, 2, 16, 3);
+    let (pa, pb, pc) = (
+        dir.path().join("a.flac"),
+        dir.path().join("b.wav"),
+        dir.path().join("c.flac"),
+    );
+    write_flac(&pa, 96_000, 24, 2, &a);
+    write_wav(&pb, 96_000, 24, 2, &b);
+    write_flac(&pc, 44_100, 16, 2, &c);
+
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![spec("a", pa), spec("b", pb), spec("c", pc)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+
+    let log = output.log();
+    let expected: Vec<i32> = a.iter().chain(&b).chain(&c).copied().collect();
+    assert!(log.int == expected, "samples changed or gaps were inserted");
+    // A and B share a format and one session; C needs a new one.
+    assert_eq!(log.opened.len(), 2, "{:?}", log.opened);
+    assert_eq!(log.opened[1].sample_rate, 44_100);
+
+    let tracks: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            Event::Track { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tracks, ["a", "b", "c"]);
+    let paths: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            Event::SignalPath(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 3, "one report per track");
+    for p in paths {
+        assert!(p.is_well_ordered());
+        assert_eq!(p.overall(), StageStatus::BitPerfect, "{p:?}");
+    }
+    assert!(seen.contains(&Event::State(PlaybackState::Stopped)));
+}
+
+#[test]
+fn player_plays_cue_ranges_back_to_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = signal(44_100 * 3, 2, 16, 9);
+    let path = dir.path().join("image.flac");
+    write_flac(&path, 44_100, 16, 2, &image);
+    let part = |id: &str, start_ms, end_ms| TrackSpec {
+        id: id.into(),
+        source: TrackSource::File(path.clone()),
+        start_ms,
+        end_ms,
+    };
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![
+            part("1", 0, Some(1_013)),
+            part("2", 1_013, Some(2_500)),
+            part("3", 2_500, None),
+        ],
+        start: 0,
+        play: true,
+    });
+    until_ended(&events);
+    drop(player);
+    let log = output.log();
+    assert!(
+        log.int == image,
+        "CUE tracks don't join into the original image"
+    );
+    assert_eq!(log.opened.len(), 1);
+}
+
+#[test]
+fn player_skips_unreadable_tracks_and_reports_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = signal(1_000, 2, 16, 4);
+    let ok = dir.path().join("ok.wav");
+    write_wav(&ok, 44_100, 16, 2, &good);
+    let bad = dir.path().join("bad.flac");
+    std::fs::write(&bad, b"not audio").unwrap();
+
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![spec("bad", bad), spec("ok", ok)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, Event::Error { index: Some(0), .. }))
+    );
+    assert_eq!(output.log().int, good);
+}
+
+#[test]
+fn lossy_tracks_are_trimmed_and_reported_as_modified() {
+    if !tool("ffmpeg") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("in.wav");
+    let frames = 44_100 * 2 + 123;
+    write_wav(&wav, 44_100, 16, 2, &signal(frames, 2, 16, 8));
+    let mp3 = dir.path().join("out.mp3");
+    run(Process::new("ffmpeg")
+        .args(["-loglevel", "error", "-i"])
+        .arg(&wav)
+        .args(["-c:a", "libmp3lame", "-b:a", "320k"])
+        .arg(&mp3));
+
+    let mut d = Decoder::open_file(&mp3).unwrap();
+    assert!(!d.info().lossless);
+    assert_eq!(d.info().format.encoding, SampleEncoding::PcmFloat);
+    let mut n = 0;
+    while let Some(b) = d.next_block().unwrap() {
+        n += b.len();
+    }
+    // Encoder delay and padding are removed: the decoded length matches the
+    // source to the frame.
+    assert_eq!(n / 2, frames);
+
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![spec("mp3", mp3)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    let path = seen
+        .iter()
+        .find_map(|e| match e {
+            Event::SignalPath(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(path.overall(), StageStatus::Modified);
+}

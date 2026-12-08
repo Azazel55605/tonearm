@@ -2,9 +2,15 @@
 //! Signal Path reporting.
 //!
 //! Platform audio APIs live behind [`AudioOutput`] so the engine can be tested
-//! against an in-memory output. Decoding and real outputs arrive in Phase 2;
-//! see ADR 0003 for the design.
+//! against an in-memory output. See ADR 0003 for the design.
 
+pub mod decode;
 pub mod output;
+pub mod player;
+pub mod report;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
-pub use output::{AudioOutput, MemoryOutput, OutputRequest, OutputSession};
+pub use decode::{Block, Decoder, SourceInfo};
+pub use output::{AudioOutput, MemoryLog, MemoryOutput, OutputRequest, OutputSession, Samples};
+pub use player::{Command, Event, PlaybackState, Player, TrackSource, TrackSpec};

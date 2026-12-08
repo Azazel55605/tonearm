@@ -8,7 +8,7 @@ use serde::Serialize;
 use tonearm_core::signal_path::{
     AudioFormat, SampleEncoding, SignalPath, Stage, StageKind, StageStatus,
 };
-use tonearm_engine::{AudioOutput, MemoryOutput, OutputRequest, OutputSession};
+use tonearm_engine::{AudioOutput, MemoryOutput, OutputRequest, Samples};
 
 /// Facts about the running build, shown on the Diagnostics screen.
 #[derive(Debug, Serialize)]
@@ -45,15 +45,18 @@ fn engine_self_test() -> Result<SignalPath, String> {
         channels: 2,
         encoding: SampleEncoding::PcmInt,
     };
-    let mut session = MemoryOutput
+    let mut output = MemoryOutput::new();
+    let mut session = output
         .open(OutputRequest {
             format,
             exclusive: true,
         })
         .map_err(|e| e.to_string())?;
     let input: Vec<i32> = (0..4096).map(|i| (i * 7919) % (1 << 23)).collect();
-    session.write(&input).map_err(|e| e.to_string())?;
-    let identical = session.samples == input;
+    session
+        .write(Samples::Int(&input))
+        .map_err(|e| e.to_string())?;
+    let identical = output.log().int == input;
 
     let mut source = Stage::new(
         StageKind::Source,

@@ -41,9 +41,31 @@ samples. A webview cannot deliver bit-perfect output.
 - Platform outputs (ALSA `hw:`, PipeWire, WASAPI exclusive, CoreAudio,
   AAudio) implement this trait. `MemoryOutput` records samples for tests.
 
+**Decoding** (`tonearm_engine::decode`) uses symphonia (MPL-2.0, pure Rust):
+FLAC, ALAC, WAV, AIFF, CAF, MP3, AAC, Vorbis, Matroska/MP4/Ogg containers.
+Integer sources come out as stored: symphonia widens samples to 32 bits by
+shifting left and the engine shifts back, which is lossless. The bit depth is
+taken from the decoder, not the container (MP4 often claims 16-bit for 24-bit
+ALAC). Lossy codecs decode to float and their Source stage is `Modified`.
+Decoders remove encoder delay and padding themselves; the engine only maps
+packet timestamps to frames. Opus is not supported yet (no symphonia decoder
+in the default set).
+
+**Player** (`tonearm_engine::player`): a queue on a dedicated thread, driven by
+commands and reporting events (state, track, position, Signal Path, errors).
+Consecutive tracks in the same format are written to the same output session,
+so albums and CUE splits play without gaps; a format change drains the session
+and opens a new one. A track can be limited to a frame range (CUE sheets);
+seeks are sample-exact (seek, then decode and drop up to the target). Until
+the processing stage exists, a device that can't take the source format is
+an error, never a silent conversion.
+
 **Testing.** Golden-file tests decode generated signals through the full
 chain into `MemoryOutput` and assert samples out == samples in when no
-processing is enabled.
+processing is enabled. Signals cover the full range of each bit depth
+(including the extremes). WAV and verbatim FLAC are written by the tests;
+LPC FLAC, ALAC, AIFF and MP3 are produced by `flac` and `ffmpeg`, which CI
+installs.
 
 ## Consequences
 

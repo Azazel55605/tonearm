@@ -16,4 +16,10 @@ pub enum Error {
     /// The audio format is not supported by this build or device.
     #[error("unsupported format: {0}")]
     UnsupportedFormat(String),
+    /// A file or stream could not be read or decoded.
+    #[error("couldn't read the audio: {0}")]
+    Decode(String),
+    /// The audio device failed or went away.
+    #[error("audio device: {0}")]
+    Device(String),
 }
