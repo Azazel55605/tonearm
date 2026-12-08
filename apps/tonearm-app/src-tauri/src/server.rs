@@ -19,6 +19,8 @@ pub struct ServerInfo {
     pub url: String,
     pub username: String,
     pub role: String,
+    /// False when HTTPS certificates aren't checked (self-signed servers).
+    pub check_certificate: bool,
 }
 
 /// Saved between runs.
@@ -27,6 +29,12 @@ struct Saved {
     url: String,
     token: String,
     user: User,
+    #[serde(default = "yes")]
+    check_certificate: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone)]
@@ -55,7 +63,9 @@ impl Server {
             .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
             .and_then(|s| {
                 Some(Connection {
-                    client: Client::new(&s.url).ok()?.with_token(s.token),
+                    client: Client::with_options(&s.url, s.check_certificate)
+                        .ok()?
+                        .with_token(s.token),
                     user: s.user,
                 })
             });
@@ -83,12 +93,19 @@ impl Server {
             url: c.client.base_url().to_owned(),
             username: c.user.username,
             role: c.user.role,
+            check_certificate: c.client.checks_certificate(),
         })
     }
 
     /// Checks the address, signs in and saves the session.
-    pub fn connect(&self, url: &str, username: &str, password: &str) -> Result<ServerInfo, String> {
-        let mut client = Client::new(url).map_err(|e| e.to_string())?;
+    pub fn connect(
+        &self,
+        url: &str,
+        username: &str,
+        password: &str,
+        check_certificate: bool,
+    ) -> Result<ServerInfo, String> {
+        let mut client = Client::with_options(url, check_certificate).map_err(|e| e.to_string())?;
         client.health().map_err(|e| e.to_string())?;
         let user = client
             .login(username.trim(), password)
@@ -97,6 +114,7 @@ impl Server {
             url: client.base_url().to_owned(),
             token: client.token().unwrap_or_default().to_owned(),
             user: user.clone(),
+            check_certificate,
         };
         if let Some(dir) = self.file.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -275,8 +293,10 @@ mod tests {
 
         let app_dir = dir.path().join("app");
         let server = Server::load(&app_dir);
-        assert!(server.connect(&url, "admin", "wrong").is_err());
-        let info = server.connect(&url, "admin", "correct horse").unwrap();
+        assert!(server.connect(&url, "admin", "wrong", true).is_err());
+        let info = server
+            .connect(&url, "admin", "correct horse", true)
+            .unwrap();
         assert_eq!(info.username, "admin");
         // The saved session is picked up by the next run.
         assert_eq!(Server::load(&app_dir).info(), Some(info));

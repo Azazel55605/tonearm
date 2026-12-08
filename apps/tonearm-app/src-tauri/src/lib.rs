@@ -120,8 +120,13 @@ async fn server_connect(
     url: String,
     username: String,
     password: String,
+    check_certificate: bool,
 ) -> Result<server::ServerInfo, String> {
-    blocking(app, move |s| s.server.connect(&url, &username, &password)).await
+    blocking(app, move |s| {
+        s.server
+            .connect(&url, &username, &password, check_certificate)
+    })
+    .await
 }
 
 #[tauri::command]

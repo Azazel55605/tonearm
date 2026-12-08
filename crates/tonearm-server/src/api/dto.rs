@@ -252,6 +252,9 @@ pub struct Folder {
     pub name: String,
     /// Tracks in this folder and every folder inside it.
     pub track_count: i64,
+    /// A cover from the music inside: the folder's own album, or the first
+    /// one below it. Fetch it from `/artwork/{id}`.
+    pub artwork_id: Option<i64>,
 }
 
 /// A folder named in breadcrumbs.

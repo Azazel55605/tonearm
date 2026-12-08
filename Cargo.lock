@@ -4873,9 +4873,6 @@ dependencies = [
 [[package]]
 name = "tonearm-cast"
 version = "0.1.0"
-dependencies = [
- "tonearm-core",
-]
 
 [[package]]
 name = "tonearm-client"

@@ -72,7 +72,7 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn agent() -> Agent {
+fn agent(check_certificate: bool) -> Agent {
     Agent::config_builder()
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(5)))
@@ -82,6 +82,7 @@ fn agent() -> Agent {
             TlsConfig::builder()
                 .root_certs(RootCerts::PlatformVerifier)
                 .unversioned_rustls_crypto_provider(crypto_provider())
+                .disable_verification(!check_certificate)
                 .build(),
         )
         .build()
@@ -134,6 +135,7 @@ pub struct Client {
     agent: Agent,
     base: String,
     token: Option<String>,
+    check_certificate: bool,
 }
 
 impl std::fmt::Debug for Client {
@@ -141,6 +143,7 @@ impl std::fmt::Debug for Client {
         f.debug_struct("Client")
             .field("base", &self.base)
             .field("signed_in", &self.token.is_some())
+            .field("check_certificate", &self.check_certificate)
             .finish_non_exhaustive()
     }
 }
@@ -151,11 +154,28 @@ impl Client {
     /// # Errors
     /// Fails if the address isn't usable.
     pub fn new(base_url: &str) -> Result<Self> {
+        Self::with_options(base_url, true)
+    }
+
+    /// Like [`Client::new`]; with `check_certificate` false, HTTPS accepts any
+    /// certificate, e.g. a self-signed one on a home server. The connection is
+    /// still encrypted, but nothing proves it reaches the right server.
+    ///
+    /// # Errors
+    /// Fails if the address isn't usable.
+    pub fn with_options(base_url: &str, check_certificate: bool) -> Result<Self> {
         Ok(Self {
-            agent: agent(),
+            agent: agent(check_certificate),
             base: normalize_base_url(base_url)?,
             token: None,
+            check_certificate,
         })
+    }
+
+    /// False when HTTPS certificates aren't checked.
+    #[must_use]
+    pub fn checks_certificate(&self) -> bool {
+        self.check_certificate
     }
 
     /// Uses a token from an earlier sign-in.

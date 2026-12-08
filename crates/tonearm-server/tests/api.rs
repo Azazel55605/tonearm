@@ -1015,6 +1015,15 @@ async fn folders_can_be_browsed_and_excluded() {
         subfolders,
         [("Kito & Rhee", 3), ("Lena Osk", 2), ("Marta Vell", 1)]
     );
+    // Covers come from the music inside: Lena Osk's album has a cover.png,
+    // Marta Vell's WAV an embedded one, Kito & Rhee none.
+    let covers: Vec<_> = root["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["artworkId"].is_i64())
+        .collect();
+    assert_eq!(covers, [false, true, true]);
     assert_eq!(root["tracks"].as_array().unwrap().len(), 0);
 
     let album = s

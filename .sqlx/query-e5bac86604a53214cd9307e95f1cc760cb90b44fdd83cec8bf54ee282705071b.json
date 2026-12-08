@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT f.dir AS \"dir!: String\", COUNT(t.id) AS \"n!: i64\",\n             MIN(al.artwork_id) AS \"artwork: i64\"\n           FROM files f\n             JOIN tracks t ON t.file_id = f.id\n             JOIN albums al ON al.id = t.album_id\n           WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ?\n           GROUP BY f.dir ORDER BY f.dir",
+  "describe": {
+    "columns": [
+      {
+        "name": "dir!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "dir"
+          }
+        }
+      },
+      {
+        "name": "n!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "artwork: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "e5bac86604a53214cd9307e95f1cc760cb90b44fdd83cec8bf54ee282705071b"
+}

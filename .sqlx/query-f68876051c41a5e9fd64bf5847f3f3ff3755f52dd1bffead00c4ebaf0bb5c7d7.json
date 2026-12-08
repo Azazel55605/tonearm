@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT r.id AS \"id!\", r.path,\n             (SELECT COUNT(*) FROM tracks t JOIN files f ON f.id = t.file_id\n              WHERE f.root_id = r.id) AS \"tracks!: i64\",\n             (SELECT al.artwork_id FROM files f\n                JOIN tracks t ON t.file_id = f.id\n                JOIN albums al ON al.id = t.album_id\n              WHERE f.root_id = r.id AND al.artwork_id IS NOT NULL\n              ORDER BY f.dir LIMIT 1) AS \"artwork: i64\"\n           FROM library_roots r ORDER BY r.path",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "library_roots",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "library_roots",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "tracks!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "artwork: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "artwork_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f68876051c41a5e9fd64bf5847f3f3ff3755f52dd1bffead00c4ebaf0bb5c7d7"
+}

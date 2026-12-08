@@ -68,20 +68,50 @@ fn last_name(path: &str) -> String {
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-/// Adds up track counts per direct child of `prefix`, given track counts per
-/// folder anywhere below it.
-fn child_counts(prefix: &str, dirs: &[(String, i64)]) -> (i64, BTreeMap<String, i64>) {
-    let mut total = 0;
-    let mut children: BTreeMap<String, i64> = BTreeMap::new();
-    for (dir, n) in dirs {
-        total += n;
-        if let Some(rest) = dir.strip_prefix(prefix)
+/// Tracks and a cover for one folder that holds tracks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DirStat {
+    dir: String,
+    tracks: i64,
+    artwork: Option<i64>,
+}
+
+/// Totals for a folder or one of its children.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Rollup {
+    tracks: i64,
+    /// The cover of the first folder inside (in path order) that has one.
+    artwork: Option<i64>,
+}
+
+impl Rollup {
+    fn add(&mut self, d: &DirStat) {
+        self.tracks += d.tracks;
+        self.artwork = self.artwork.or(d.artwork);
+    }
+}
+
+/// Rolls folder stats up to `prefix` itself and to each of its direct
+/// children. `dirs` must be in path order, so covers come from the nearest
+/// album folder: the folder's own cover first, then the first one below.
+fn rollup(prefix: &str, dirs: &[DirStat]) -> (Rollup, BTreeMap<String, Rollup>) {
+    let mut here = Rollup {
+        tracks: 0,
+        artwork: dirs
+            .iter()
+            .find(|d| d.dir == prefix)
+            .and_then(|d| d.artwork),
+    };
+    let mut children: BTreeMap<String, Rollup> = BTreeMap::new();
+    for d in dirs {
+        here.add(d);
+        if let Some(rest) = d.dir.strip_prefix(prefix)
             && let Some(child) = rest.split('/').next().filter(|c| !c.is_empty())
         {
-            *children.entry(child.to_owned()).or_default() += n;
+            children.entry(child.to_owned()).or_default().add(d);
         }
     }
-    (total, children)
+    (here, children)
 }
 
 /// The top of the folder view: one entry per library folder.
@@ -89,7 +119,12 @@ async fn top_level(state: &AppState) -> ApiResult<FolderListing> {
     let roots = sqlx::query!(
         r#"SELECT r.id AS "id!", r.path,
              (SELECT COUNT(*) FROM tracks t JOIN files f ON f.id = t.file_id
-              WHERE f.root_id = r.id) AS "tracks!: i64"
+              WHERE f.root_id = r.id) AS "tracks!: i64",
+             (SELECT al.artwork_id FROM files f
+                JOIN tracks t ON t.file_id = f.id
+                JOIN albums al ON al.id = t.album_id
+              WHERE f.root_id = r.id AND al.artwork_id IS NOT NULL
+              ORDER BY f.dir LIMIT 1) AS "artwork: i64"
            FROM library_roots r ORDER BY r.path"#
     )
     .fetch_all(&state.db)
@@ -104,10 +139,32 @@ async fn top_level(state: &AppState) -> ApiResult<FolderListing> {
                 path: String::new(),
                 name: last_name(&r.path),
                 track_count: r.tracks,
+                artwork_id: r.artwork,
             })
             .collect(),
         tracks: Vec::new(),
     })
+}
+
+/// The folders above `parts` (a path inside the library folder), outermost
+/// first; empty at the library folder itself.
+fn breadcrumbs(root_id: i64, root_path: &str, parts: &[&str]) -> Vec<FolderRef> {
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![FolderRef {
+        root_id,
+        path: String::new(),
+        name: last_name(root_path),
+    }];
+    for i in 1..parts.len() {
+        out.push(FolderRef {
+            root_id,
+            path: parts[..i].join("/"),
+            name: parts[i - 1].to_owned(),
+        });
+    }
+    out
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -148,11 +205,14 @@ pub async fn list_folders(
     };
     let end = subtree_end(&prefix);
 
-    let dirs: Vec<(String, i64)> = sqlx::query!(
-        r#"SELECT f.dir AS "dir!: String", COUNT(t.id) AS "n!: i64"
-           FROM files f JOIN tracks t ON t.file_id = f.id
+    let dirs: Vec<DirStat> = sqlx::query!(
+        r#"SELECT f.dir AS "dir!: String", COUNT(t.id) AS "n!: i64",
+             MIN(al.artwork_id) AS "artwork: i64"
+           FROM files f
+             JOIN tracks t ON t.file_id = f.id
+             JOIN albums al ON al.id = t.album_id
            WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ?
-           GROUP BY f.dir"#,
+           GROUP BY f.dir ORDER BY f.dir"#,
         root_id,
         prefix,
         end
@@ -160,16 +220,21 @@ pub async fn list_folders(
     .fetch_all(&state.db)
     .await?
     .into_iter()
-    .map(|r| (r.dir, r.n))
+    .map(|r| DirStat {
+        dir: r.dir,
+        tracks: r.n,
+        artwork: r.artwork,
+    })
     .collect();
-    let (total, children) = child_counts(&prefix, &dirs);
+    let (here, children) = rollup(&prefix, &dirs);
+    let total = here.tracks;
     if total == 0 && !rel.is_empty() {
         return Err(ApiError::NotFound("folder"));
     }
 
     let mut folders: Vec<Folder> = children
         .into_iter()
-        .map(|(name, track_count)| Folder {
+        .map(|(name, r)| Folder {
             root_id,
             path: if rel.is_empty() {
                 name.clone()
@@ -177,40 +242,32 @@ pub async fn list_folders(
                 format!("{rel}/{name}")
             },
             name,
-            track_count,
+            track_count: r.tracks,
+            artwork_id: r.artwork,
         })
         .collect();
     folders.sort_by_key(|f| f.name.to_lowercase());
 
     let rows: Vec<TrackRow> = sqlx::query_as(
         "SELECT td.* FROM track_details td JOIN files f ON f.id = td.file_id
-         WHERE f.dir = ? ORDER BY td.path, td.start_ms",
+         WHERE f.dir = ?
+         ORDER BY td.album_title COLLATE NOCASE, td.album_id, COALESCE(td.disc_number, 1),
+                  COALESCE(td.track_number, 1000000), td.start_ms, td.path",
     )
     .bind(&prefix)
     .fetch_all(&state.db)
     .await?;
     let admin = p.role == Role::Admin;
 
-    let mut parents = vec![FolderRef {
-        root_id,
-        path: String::new(),
-        name: last_name(&root_path),
-    }];
     let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
-    for i in 1..parts.len() {
-        parents.push(FolderRef {
-            root_id,
-            path: parts[..i].join("/"),
-            name: parts[i - 1].to_owned(),
-        });
-    }
+    let parents = breadcrumbs(root_id, &root_path, &parts);
     let folder = if rel.is_empty() {
-        parents.clear();
         Folder {
             root_id,
             path: String::new(),
             name: last_name(&root_path),
             track_count: total,
+            artwork_id: here.artwork,
         }
     } else {
         Folder {
@@ -218,6 +275,7 @@ pub async fn list_folders(
             name: parts.last().copied().unwrap_or_default().to_owned(),
             path: rel,
             track_count: total,
+            artwork_id: here.artwork,
         }
     };
     Ok(Json(FolderListing {
@@ -446,18 +504,48 @@ mod tests {
     }
 
     #[test]
-    fn counts_roll_up_to_direct_children() {
+    fn counts_and_covers_roll_up_to_direct_children() {
+        let d = |dir: &str, tracks, artwork| DirStat {
+            dir: dir.to_owned(),
+            tracks,
+            artwork,
+        };
         let dirs = [
-            ("/m/".to_owned(), 1),
-            ("/m/A/".to_owned(), 2),
-            ("/m/A/x/".to_owned(), 3),
-            ("/m/B/".to_owned(), 4),
+            d("/m/", 1, None),
+            d("/m/A/", 2, None),
+            d("/m/A/x/", 3, Some(7)),
+            d("/m/A/y/", 1, Some(8)),
+            d("/m/B/", 4, Some(9)),
         ];
-        let (total, children) = child_counts("/m/", &dirs);
-        assert_eq!(total, 10);
+        let (here, children) = rollup("/m/", &dirs);
+        assert_eq!(
+            here,
+            Rollup {
+                tracks: 11,
+                artwork: Some(7)
+            }
+        );
         assert_eq!(
             children.into_iter().collect::<Vec<_>>(),
-            [("A".to_owned(), 5), ("B".to_owned(), 4)]
+            [
+                (
+                    "A".to_owned(),
+                    Rollup {
+                        tracks: 6,
+                        artwork: Some(7)
+                    }
+                ),
+                (
+                    "B".to_owned(),
+                    Rollup {
+                        tracks: 4,
+                        artwork: Some(9)
+                    }
+                ),
+            ]
         );
+        // A folder's own cover beats one further down.
+        let (here, _) = rollup("/m/A/", &[d("/m/A/", 1, Some(3)), d("/m/A/x/", 1, Some(1))]);
+        assert_eq!(here.artwork, Some(3));
     }
 }
