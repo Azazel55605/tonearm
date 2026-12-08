@@ -24,6 +24,10 @@ tauri = { version = "2.13.0", features = [] }
 serde.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+rustls-platform-verifier.workspace = true
+
 # The same version Tauri uses, to set webview options it doesn't expose.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.1.0"

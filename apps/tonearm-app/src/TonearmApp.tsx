@@ -1,9 +1,11 @@
 /** The app inside Tauri: a real server library played by the Rust engine. */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import { Activity, Disc3, Library, LogOut, ShieldAlert, Speaker } from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
+  Button,
   Dialog,
   EmptyState,
   Glass,
@@ -28,6 +30,7 @@ import {
   type TrackDetailsData,
 } from "@tonearm/design";
 import {
+  appInfo,
   artUrl,
   errorText,
   library,
@@ -171,8 +174,16 @@ function QueueList({ p }: { p: Player }) {
   );
 }
 
-function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () => void }) {
-  const p = usePlayer();
+function Connected({
+  info,
+  android,
+  onDisconnect,
+}: {
+  info: ServerInfo;
+  android: boolean;
+  onDisconnect: () => void;
+}) {
+  const p = usePlayer(android);
   const track = nowPlaying(p.current);
   const palette = useArtPalette(track.artUrl);
   useDocumentArtPalette(palette);
@@ -213,8 +224,8 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     };
   }, [trackId]);
   const currentLyrics = lyrics && lyrics.id === trackId ? lyrics.value : null;
-  useServerReports(p, outputName);
-  useResume(p);
+  useServerReports(p, outputName, !android);
+  useResume(p, android ? `tonearm.resume.${JSON.stringify([info.url, info.username])}` : undefined);
 
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {
@@ -254,6 +265,34 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   // Albums and artists opened from the library still count as the library.
   const onLibrary = stack[0]?.kind === "library";
 
+  const inFolder = view === "folders" && folders.at !== null;
+  const handleBack = useEffectEvent(() => {
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    if (dialog) dialog.close();
+    else if (nowOpen) toggleNow(false);
+    else if (stack.length > 1) back();
+    else if (!onLibrary) root({ kind: "library" });
+    else if (query) setQuery("");
+    else if (inFolder && folders.at) {
+      const { rootId, path } = folders.at;
+      const parent = path.split("/").slice(0, -1).join("/");
+      setFolders({
+        ...folders,
+        at: path ? { rootId, path: parent, name: parent.split("/").pop() ?? "" } : null,
+      });
+    }
+  });
+  const interceptBack =
+    android &&
+    (nowOpen || outputOpen || signalOpen || stack.length > 1 || !onLibrary || !!query || inFolder);
+  useEffect(() => {
+    if (!interceptBack) return;
+    const listener = onBackButtonPress(() => handleBack());
+    return () => {
+      void listener.then((l) => l.unregister());
+    };
+  }, [interceptBack]);
+
   const libraryEl = (
     <LibraryScreen
       view={view}
@@ -281,9 +320,24 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     ) : screen.kind === "artist" ? (
       <ArtistScreen id={screen.id} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <DevicesScreen />
+      <DevicesScreen android={android} />
     ) : screen.kind === "diagnostics" ? (
-      <Diagnostics />
+      <>
+        <Diagnostics />
+        {narrow && (
+          <section className="app-account" aria-label="Server connection">
+            <span>
+              {info.username} · {info.url}
+            </span>
+            {!info.checkCertificate && (
+              <span className="app-account__warning">Certificate not checked</span>
+            )}
+            <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
+              Disconnect
+            </Button>
+          </section>
+        )}
+      </>
     ) : null;
 
   // The library stays mounted while hidden, so its scroll position, folder
@@ -483,6 +537,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
       >
         {outputOpen && (
           <OutputList
+            android={android}
             onChosen={() => {
               setOutputVersion((v) => v + 1);
               setOutputOpen(false);
@@ -497,9 +552,16 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
 export function TonearmApp() {
   const [info, setInfo] = useState<ServerInfo | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [android, setAndroid] = useState(false);
 
   useEffect(() => {
-    server.status().then(setInfo, (e: unknown) => setError(errorText(e)));
+    Promise.all([appInfo(), server.status()]).then(
+      ([app, connection]) => {
+        setAndroid(app?.os === "android");
+        setInfo(connection);
+      },
+      (e: unknown) => setError(errorText(e)),
+    );
   }, []);
 
   if (error) {
@@ -514,6 +576,7 @@ export function TonearmApp() {
   return (
     <Connected
       info={info}
+      android={android}
       onDisconnect={() => {
         void server.disconnect().finally(() => setInfo(null));
       }}

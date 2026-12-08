@@ -197,32 +197,35 @@ export function artUrl(id: number | null | undefined, size = 512): string | unde
 }
 
 export const outputs = {
+  onAndroidChange: (refresh: () => void) => listen("android-outputs", refresh),
   list: () => invoke<{ devices: OutputDevice[]; selected: string }>("output_devices"),
   select: (id: string) => invoke<undefined>("output_select", { id }),
 };
 
+/** Android keeps display metadata with the native queue for lock-screen controls. */
+function queueTracks(tracks: Track[], withMetadata: boolean) {
+  return withMetadata
+    ? tracks
+    : tracks.map(({ id, fileName, startMs, endMs }) => ({ id, fileName, startMs, endMs }));
+}
+
 export const player = {
-  load: (tracks: Track[], start: number, opts: { play?: boolean; positionMs?: number } = {}) =>
+  androidSnapshot: () => invoke<AndroidSnapshot | null>("android_player_snapshot"),
+  load: (
+    tracks: Track[],
+    start: number,
+    opts: { play?: boolean; positionMs?: number; withMetadata?: boolean } = {},
+  ) =>
     invoke<undefined>("player_load", {
-      queue: tracks.map((t) => ({
-        id: t.id,
-        fileName: t.fileName,
-        startMs: t.startMs,
-        endMs: t.endMs,
-      })),
+      queue: queueTracks(tracks, opts.withMetadata ?? false),
       start,
       play: opts.play ?? true,
       positionMs: Math.round(opts.positionMs ?? 0),
     }),
   /** Puts tracks into the queue before position `at`. */
-  insert: (tracks: Track[], at: number) =>
+  insert: (tracks: Track[], at: number, withMetadata = false) =>
     invoke<undefined>("player_insert", {
-      queue: tracks.map((t) => ({
-        id: t.id,
-        fileName: t.fileName,
-        startMs: t.startMs,
-        endMs: t.endMs,
-      })),
+      queue: queueTracks(tracks, withMetadata),
       at,
     }),
   queue: (action: "remove" | "move" | "jump" | "clearUpcoming", index?: number, to?: number) =>
@@ -232,6 +235,15 @@ export const player = {
   seek: (ms: number) => invoke<undefined>("player_seek", { ms: Math.max(0, Math.round(ms)) }),
   listen: (cb: (e: PlayerEvent) => void) => listen<PlayerEvent>("player", (e) => cb(e.payload)),
 };
+
+export interface AndroidSnapshot {
+  queue: Track[];
+  index: number;
+  state: "playing" | "paused" | "stopped";
+  positionMs: number;
+  signalPath: unknown;
+  error: string | null;
+}
 
 /** `24/96` for hi-res integer formats, otherwise the codec. */
 export function formatBadge(

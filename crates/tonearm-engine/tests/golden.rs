@@ -29,6 +29,55 @@ fn decode_all(path: &Path) -> (Decoder, Vec<i32>) {
     (d, out)
 }
 
+#[test]
+fn releases_a_device_that_holds_mixer_preferences_when_the_queue_ends() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tonearm_core::signal_path::{AudioFormat, Stage, StageKind};
+    use tonearm_engine::{AudioOutput, OutputRequest, OutputSession, Samples};
+
+    struct Output(Arc<AtomicBool>);
+    struct Session(AudioFormat, Arc<AtomicBool>);
+    impl AudioOutput for Output {
+        fn open(&mut self, r: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(Box::new(Session(r.format, self.0.clone())))
+        }
+    }
+    impl OutputSession for Session {
+        fn accepted_format(&self) -> AudioFormat {
+            self.0
+        }
+        fn release_on_stop(&self) -> bool {
+            true
+        }
+        fn write(&mut self, _: Samples<'_>) -> tonearm_core::Result<()> {
+            Ok(())
+        }
+        fn signal_path_stage(&self) -> Stage {
+            Stage::new(StageKind::Output, StageStatus::Unknown, "Test device")
+        }
+    }
+    impl Drop for Session {
+        fn drop(&mut self) {
+            self.1.store(false, Ordering::SeqCst);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.wav");
+    write_wav(&path, 44_100, 16, 2, &signal(2048, 2, 16, 1));
+    let open = Arc::new(AtomicBool::new(false));
+    let (player, events) = Player::spawn(Box::new(Output(open.clone())));
+    player.send(Command::Load {
+        queue: vec![spec("test", path)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    assert!(seen.iter().any(|e| matches!(e, Event::SignalPath(_))));
+    assert!(!open.load(Ordering::SeqCst));
+}
+
 fn tool(name: &str) -> bool {
     let found = Process::new(name)
         .arg("--version")

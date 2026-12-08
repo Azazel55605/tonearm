@@ -52,8 +52,8 @@ features are supported, and the frame rate while scrolling the album grid.
       and the engine bridge works.
 - [ ] Android: content sits clear of the status bar, notch and gesture bar; Now
       Playing's background reaches the screen edges.
-- [ ] Android: swipe down on the top of Now Playing closes it; the system back
-      gesture behaves sensibly (currently it leaves the app; to be designed).
+- [ ] Android: swipe down on the top of Now Playing closes it. The system back
+      gesture closes the open sheet before returning to the album or library.
 - [ ] Android: note fps for the album grid and Now Playing on a mid-range phone; if
       blur is slow, try "Reduce transparency" and note the difference.
 - [ ] Android: rotating the phone and using split screen keep the layout usable.
@@ -160,3 +160,31 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
 - [ ] An HTTPS server with a self-signed certificate is refused with a
       certificate message, and connects with "Accept a self-signed
       certificate" ticked; the sidebar then shows "Certificate not checked".
+
+## Phase 3
+
+### Android
+
+Verified on the Android 16 x86-64 emulator with a separate Tonearm server and
+two generated FLAC tracks. Sign-in rejected an untrusted HTTPS certificate and
+succeeded with the connection-specific exception. Album artwork, library
+browsing, search, lyrics, details, queue and Android Back worked in the APK.
+Android reported an active 44.1 kHz AudioTrack and switched to 96 kHz on skip.
+With the screen off, media keys and server Pause/Stop controlled the native
+player. Reloading the WebView kept playback running. A cold launch restored
+the second track paused at its saved position. The optimized APK also passed
+the screen-off playback and server transport checks.
+
+- [ ] On a phone, connect to the server over Wi-Fi and play through the speaker,
+      wired headphones and Bluetooth. Unplug headphones and check that playback pauses.
+- [ ] On Android 17+, grant nearby devices access and connect to a LAN server.
+- [ ] Lock the phone for several tracks. Check the title, position, seek,
+      play/pause and skip controls on the lock screen and a Bluetooth headset.
+      An incoming call or another app taking audio focus should pause Tonearm.
+- [ ] On Android 14+, select a USB DAC in Output. Play 16/44.1 and 24/96
+      lossless tracks. Check the DAC's rate display, listen across a gapless
+      boundary and compare the reported mixer, rate and PCM container in Signal path.
+- [ ] Try a DAC without bit-perfect mixer support and a pre-14 phone.
+      Check that playback works through the shared mixer and reports Modified.
+- [ ] Disconnect the DAC during playback, select Android system output, and
+      resume. Reconnect the DAC and check that it reappears in Output.

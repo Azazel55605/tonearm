@@ -43,6 +43,26 @@ const path = {
 };
 
 describe("player state", () => {
+  it("reattaches to the native Android queue after the WebView returns", () => {
+    const state = reduce(initialPlayer, {
+      type: "snapshot",
+      snapshot: {
+        queue: [track(1), track(2)],
+        index: 1,
+        positionMs: 12500,
+        state: "playing",
+        signalPath: path,
+        error: null,
+      },
+    });
+    expect(state.state).toBe("playing");
+    expect(state.queue[state.index]?.title).toBe("Track 2");
+    expect(state.positionMs).toBe(12500);
+    expect(state.signalPath.stages).toHaveLength(1);
+    expect(
+      reduce(state, { type: "event", event: { type: "queue", ids: ["2"], index: 0 } }).queue,
+    ).toEqual([track(2)]);
+  });
   it("follows engine events through a queue", () => {
     let s = reduce(initialPlayer, { type: "load", queue: [track(1), track(2)], index: 0 });
     s = reduce(s, { type: "event", event: { type: "state", state: "playing" } });

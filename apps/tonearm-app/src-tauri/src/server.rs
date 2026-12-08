@@ -204,6 +204,12 @@ fn app_name() -> String {
 }
 
 /// This computer's name, so listeners can tell their devices apart.
+#[cfg(target_os = "android")]
+fn device_name() -> String {
+    crate::android::device_name()
+}
+
+#[cfg(not(target_os = "android"))]
 fn device_name() -> String {
     let from_file = || {
         ["/etc/hostname", "/proc/sys/kernel/hostname"]

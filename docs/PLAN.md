@@ -189,8 +189,12 @@ library; Windows client. macOS output is deferred (no test hardware).
   Windows.
 
 ### Phase 3 — Mobile
-Android first (USB DAC path, background playback, media session), then iOS
-(CarPlay later).
+Android uses the shared library, search, queue, lyrics and Now Playing views.
+The Rust engine streams to Android system audio or a selected USB DAC.
+A foreground service provides media-session controls during background playback.
+Android 14+ USB bit-perfect output still needs acceptance on a physical DAC.
+See the [Android checklist](testing/manual-checklist.md#phase-3). iOS follows
+when test hardware is available (CarPlay later).
 
 ### Phase 4 — Casting
 UPnP/DLNA, then Chromecast, then server-hosted cast sessions.

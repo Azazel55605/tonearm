@@ -69,7 +69,21 @@ rust {
     rootDirRel = "../../../"
 }
 
+// The JVM verifier must match the companion crate selected by Cargo.
+val cargoLock = providers.fileContents(layout.projectDirectory.file("../../../../../../Cargo.lock")).asText
+val verifierVersion = Regex("""name = "rustls-platform-verifier-android"\s+version = "([^"]+)"""")
+    .find(cargoLock.get())?.groupValues?.get(1) ?: error("Android verifier missing from Cargo.lock")
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven { url = uri("https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/") }
+        }
+        filter { includeModule("org.rustls", "rustls-platform-verifier") }
+    }
+}
+
 dependencies {
+    implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

@@ -13,7 +13,7 @@ use tonearm_engine::{
 pub const SILENT: &str = "silent";
 
 /// An output device the user can choose.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputDevice {
     pub id: String,
@@ -25,6 +25,8 @@ pub struct OutputDevice {
 /// Lists outputs: hardware first, then shared system devices, then silent.
 pub fn devices() -> Vec<OutputDevice> {
     let mut out = Vec::new();
+    #[cfg(target_os = "android")]
+    out.extend(crate::android::devices());
     #[cfg(target_os = "linux")]
     out.extend(
         tonearm_engine::alsa::devices()
@@ -48,6 +50,11 @@ pub fn devices() -> Vec<OutputDevice> {
 /// The output to use when nothing was chosen: the system default, which
 /// shares the device with other apps.
 pub fn default_device() -> String {
+    #[cfg(target_os = "android")]
+    {
+        crate::android::SYSTEM.into()
+    }
+    #[cfg(not(target_os = "android"))]
     if cfg!(target_os = "linux") {
         "default".into()
     } else {
@@ -56,6 +63,10 @@ pub fn default_device() -> String {
 }
 
 fn open_output(id: &str) -> Box<dyn AudioOutput> {
+    #[cfg(target_os = "android")]
+    if id != SILENT {
+        return Box::new(crate::android::AndroidOutput(id.to_owned()));
+    }
     #[cfg(target_os = "linux")]
     if id != SILENT {
         return Box::new(tonearm_engine::alsa::AlsaOutput::new(id));
@@ -65,7 +76,7 @@ fn open_output(id: &str) -> Box<dyn AudioOutput> {
 }
 
 /// What the UI sends to start playback: server track ids with CUE offsets.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueTrack {
     pub id: i64,
@@ -73,6 +84,10 @@ pub struct QueueTrack {
     #[serde(default)]
     pub start_ms: u64,
     pub end_ms: Option<u64>,
+    /// Full library metadata for Android's media session and `WebView` recreation.
+    #[cfg(target_os = "android")]
+    #[serde(flatten)]
+    pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A server track with the opener the engine streams it through.
@@ -357,6 +372,8 @@ mod tests {
                     file_name: name.into(),
                     start_ms: 0,
                     end_ms: None,
+                    #[cfg(target_os = "android")]
+                    metadata: serde_json::Map::new(),
                 },
                 opener,
             ));

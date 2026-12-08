@@ -8,6 +8,10 @@
 // Tauri commands receive `State`, `AppHandle` and arguments by value.
 #![allow(clippy::needless_pass_by_value)]
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(test, target_os = "android"))]
+mod android_pcm;
 mod playback;
 mod server;
 
@@ -132,6 +136,13 @@ async fn server_connect(
 #[tauri::command]
 async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
     blocking(app, |s| {
+        #[cfg(target_os = "android")]
+        {
+            s.playback().load(Vec::new(), 0, false, 0);
+            if let Some(report) = android::reset() {
+                let _ = s.server.report(report);
+            }
+        }
         s.playback().send(tonearm_engine::Command::Stop);
         s.server.disconnect();
         Ok(())
@@ -199,6 +210,13 @@ fn player_load(
     position_ms: Option<u64>,
 ) -> Result<(), String> {
     let items = openers(&state, queue)?;
+    #[cfg(target_os = "android")]
+    {
+        if play.unwrap_or(true) && !items.is_empty() {
+            android::prepare()?;
+        }
+        android::remember(items.iter().map(|(track, _)| track), true);
+    }
     state
         .playback()
         .load(items, start, play.unwrap_or(true), position_ms.unwrap_or(0));
@@ -226,6 +244,8 @@ fn player_insert(
     at: usize,
 ) -> Result<(), String> {
     let items = openers(&state, queue)?;
+    #[cfg(target_os = "android")]
+    android::remember(items.iter().map(|(track, _)| track), false);
     state.playback().insert(at, items);
     Ok(())
 }
@@ -262,6 +282,10 @@ fn player_command(state: tauri::State<'_, AppState>, command: String) -> Result<
         "stop" => Command::Stop,
         other => return Err(format!("unknown player command {other:?}")),
     };
+    #[cfg(target_os = "android")]
+    if c == Command::Play && android::has_queue() {
+        android::prepare()?;
+    }
     state.playback().send(c);
     Ok(())
 }
@@ -273,9 +297,19 @@ fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
 
 fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
     let handle = app.clone();
+    #[cfg(target_os = "android")]
+    let generation = android::output(output);
     playback::Playback::start(output, move |e| {
+        #[cfg(target_os = "android")]
+        android::event(generation, &e);
         let _ = handle.emit("player", e);
     })
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn android_player_snapshot() -> Option<serde_json::Value> {
+    android::snapshot()
 }
 
 /// Parses `art:` URLs: `art://localhost/<id>/<size>` (or `http://art.localhost/…`
@@ -339,6 +373,15 @@ pub fn run() {
                 .ok()
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(playback::default_device);
+            #[cfg(target_os = "android")]
+            let output = {
+                android::initialize(app.handle());
+                if playback::devices().iter().any(|d| d.id == output.trim()) {
+                    output
+                } else {
+                    playback::default_device()
+                }
+            };
             let playback = start_playback(app.handle(), output.trim());
             app.manage(AppState {
                 server: server::Server::load(&config_dir),
@@ -355,6 +398,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             engine_self_test,
+            #[cfg(target_os = "android")]
+            android_player_snapshot,
             server_status,
             server_connect,
             server_disconnect,

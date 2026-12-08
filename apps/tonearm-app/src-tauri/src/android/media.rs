@@ -1,0 +1,271 @@
+//! Native playback state outlives a backgrounded or recreated `WebView`. Both the
+//! Android media session and the server's Now streaming page follow engine events.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+
+use jni::{jni_sig, jni_str};
+use serde_json::{Value, json};
+use tauri::{Emitter, Manager};
+use tonearm_core::signal_path::SignalPath;
+use tonearm_engine::Command;
+
+use crate::AppState;
+use crate::playback::{PlayerEvent, QueueTrack};
+
+struct Session {
+    generation: u64,
+    connection_epoch: u64,
+    active: bool,
+    last_track_id: Option<i64>,
+    output: String,
+    tracks: HashMap<String, Value>,
+    ids: Vec<String>,
+    index: usize,
+    state: &'static str,
+    position: u64,
+    path: SignalPath,
+    error: Option<String>,
+}
+
+impl Session {
+    fn current(&self) -> Option<&Value> {
+        self.tracks.get(self.ids.get(self.index)?)
+    }
+    fn report(&self) -> Option<Value> {
+        let track_id = self
+            .current()
+            .and_then(|t| t["id"].as_i64())
+            .or(self.last_track_id)?;
+        Some(json!({
+            "trackId": track_id, "positionMs": self.position, "state": self.state,
+            "output": self.output, "signalPath": (!self.path.stages.is_empty()).then(|| self.path.overall()),
+        }))
+    }
+}
+
+static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
+    Mutex::new(Session {
+        generation: 0,
+        connection_epoch: 0,
+        active: false,
+        last_track_id: None,
+        output: String::new(),
+        tracks: HashMap::new(),
+        ids: Vec::new(),
+        index: 0,
+        state: "stopped",
+        position: 0,
+        path: SignalPath::default(),
+        error: None,
+    })
+});
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+static REPORT: OnceLock<SyncSender<()>> = OnceLock::new();
+
+fn session() -> MutexGuard<'static, Session> {
+    SESSION.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn initialize(app: &tauri::AppHandle) {
+    if APP.set(app.clone()).is_err() {
+        return;
+    }
+    let app = app.clone();
+    let (tx, rx) = mpsc::sync_channel(1);
+    let _ = REPORT.set(tx);
+    std::thread::spawn(move || {
+        loop {
+            // Sleep until an engine event when there is no active media session.
+            let active = session().active;
+            if active {
+                if rx.recv_timeout(Duration::from_secs(5)) == Err(RecvTimeoutError::Disconnected) {
+                    return;
+                }
+            } else if rx.recv().is_err() {
+                return;
+            }
+            let (report, connection_epoch) = {
+                let s = session();
+                (s.report(), s.connection_epoch)
+            };
+            let Some(report) = report else {
+                continue;
+            };
+            let Some(state) = app.try_state::<AppState>() else {
+                continue;
+            };
+            let Ok(Some(cmd)) = state.server.report(report) else {
+                continue;
+            };
+            let current_epoch = session().connection_epoch;
+            if current_epoch == connection_epoch && matches!(cmd.as_str(), "pause" | "stop") {
+                control(&cmd, 0);
+            }
+        }
+    });
+}
+
+pub fn output(id: &str) -> u64 {
+    let name = super::devices()
+        .into_iter()
+        .find(|d| d.id == id)
+        .map_or_else(|| id.into(), |d| d.name);
+    let mut s = session();
+    s.output = name;
+    s.generation += 1;
+    s.generation
+}
+
+pub fn remember<'a>(tracks: impl Iterator<Item = &'a QueueTrack>, replace: bool) {
+    let mut s = session();
+    if replace {
+        s.tracks.clear();
+        s.ids.clear();
+    }
+    for t in tracks {
+        let id = t.id.to_string();
+        if replace {
+            s.ids.push(id.clone());
+        }
+        s.tracks.insert(id, json!(t));
+    }
+}
+
+pub fn reset() -> Option<Value> {
+    let mut s = session();
+    s.state = "stopped";
+    let report = s.report();
+    s.connection_epoch += 1;
+    s.active = false;
+    s.last_track_id = None;
+    s.tracks.clear();
+    s.ids.clear();
+    s.index = 0;
+    s.position = 0;
+    s.path = SignalPath::default();
+    s.error = None;
+    drop(s);
+    publish(&json!({"type":"state","state":"stopped"}));
+    report
+}
+
+pub fn snapshot() -> Option<Value> {
+    let s = session();
+    if s.ids.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "queue": s.ids.iter().filter_map(|id| s.tracks.get(id)).collect::<Vec<_>>(),
+        "index": s.index, "state": s.state, "positionMs": s.position, "signalPath": s.path, "error": s.error,
+    }))
+}
+
+pub fn has_queue() -> bool {
+    !session().ids.is_empty()
+}
+
+pub fn control(command: &str, ms: i64) {
+    let Some(state) = APP.get().and_then(Manager::try_state::<AppState>) else {
+        return;
+    };
+    let command = match command {
+        "play" => Command::Play,
+        "pause" => Command::Pause,
+        "stop" => Command::Stop,
+        "next" => Command::Next,
+        "previous" => Command::Previous,
+        "seek" => Command::Seek(u64::try_from(ms).unwrap_or_default()),
+        _ => return,
+    };
+    state.playback().send(command);
+}
+
+fn publish(event: &Value) {
+    let _ = super::with_bridge(|env, bridge| {
+        let json = env.new_string(event.to_string())?;
+        env.call_method(
+            bridge,
+            jni_str!("mediaEvent"),
+            jni_sig!((JString) -> void),
+            &[(&json).into()],
+        )?
+        .v()
+    });
+}
+
+pub fn outputs_changed() {
+    if let Some(app) = APP.get() {
+        let _ = app.emit("android-outputs", ());
+    }
+}
+
+pub fn event(generation: u64, event: &PlayerEvent) {
+    let mut s = session();
+    if generation != s.generation || (s.ids.is_empty() && s.last_track_id.is_none()) {
+        return;
+    }
+    let notification = match event {
+        PlayerEvent::Track { index, id } => {
+            s.last_track_id = id.parse().ok();
+            s.index = *index;
+            s.position = 0;
+            s.path = SignalPath::default();
+            s.error = None;
+            s.tracks.get(id).map(|t| json!({"type":"track", "title":t["title"],
+                "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"]}))
+        }
+        PlayerEvent::State { state } => {
+            s.state = state;
+            match *state {
+                "playing" => s.active = true,
+                "stopped" => {
+                    s.active = false;
+                    s.position = 0;
+                }
+                _ => {}
+            }
+            Some(json!(event))
+        }
+        PlayerEvent::Position { ms } => {
+            s.position = *ms;
+            Some(json!(event))
+        }
+        PlayerEvent::SignalPath { path } => {
+            s.path.clone_from(path);
+            None
+        }
+        PlayerEvent::Queue { ids, index } => {
+            s.ids.clone_from(ids);
+            s.index = *index;
+            None
+        }
+        PlayerEvent::QueueEnded => {
+            s.position = 0;
+            s.state = "stopped";
+            s.active = false;
+            Some(json!({"type":"state","state":"stopped"}))
+        }
+        PlayerEvent::Error { message, .. } => {
+            s.error = Some(message.clone());
+            None
+        }
+        PlayerEvent::Output { .. } => None,
+    };
+    drop(s);
+    if let Some(n) = notification {
+        publish(&n);
+    }
+    if matches!(
+        event,
+        PlayerEvent::Track { .. }
+            | PlayerEvent::State { .. }
+            | PlayerEvent::SignalPath { .. }
+            | PlayerEvent::QueueEnded
+    ) && let Some(tx) = REPORT.get()
+    {
+        let _ = tx.try_send(());
+    }
+}

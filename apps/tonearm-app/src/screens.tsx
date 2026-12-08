@@ -830,23 +830,45 @@ export function SearchResults({
 
 // Devices --------------------------------------------------------------------
 
-export function DevicesScreen() {
+export function DevicesScreen({ android = false }: { android?: boolean }) {
   return (
     <>
       <Head label="Playback" title="Output device" />
-      <OutputList />
+      <OutputList android={android} />
     </>
   );
 }
 
 /** The output devices to choose from; `onChosen` runs after a switch. */
-export function OutputList({ onChosen }: { onChosen?: (id: string) => void }) {
+export function OutputList({
+  onChosen,
+  android = false,
+}: {
+  onChosen?: (id: string) => void;
+  android?: boolean;
+}) {
   const [list, setList] = useState<{ devices: OutputDevice[]; selected: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    outputs.list().then(setList, (e: unknown) => setError(errorText(e)));
-  }, []);
+    let active = true;
+    const refresh = () => {
+      void outputs.list().then(
+        (result) => {
+          if (active) setList(result);
+        },
+        (e: unknown) => {
+          if (active) setError(errorText(e));
+        },
+      );
+    };
+    const listener = android ? outputs.onAndroidChange(refresh) : null;
+    refresh();
+    return () => {
+      active = false;
+      void listener?.then((off) => off());
+    };
+  }, [android]);
 
   const choose = async (id: string) => {
     try {
@@ -861,9 +883,15 @@ export function OutputList({ onChosen }: { onChosen?: (id: string) => void }) {
   return (
     <>
       <p className="ta-secondary app-measure">
-        Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but other
-        apps can&apos;t play sound through them while Tonearm uses them. Shared devices go through
-        the system mixer. Playback carries on where it was on the new device.
+        {android ? (
+          "System output follows your phone’s audio route. Select a connected USB DAC to request bit-perfect playback on Android 14 or later. Signal path shows the mode used for each track."
+        ) : (
+          <>
+            Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but
+            other apps can&apos;t play sound through them while Tonearm uses them. Shared devices go
+            through the system mixer. Playback carries on where it was on the new device.
+          </>
+        )}
       </p>
       {error && <Problem message={error} />}
       {list && (

@@ -1,7 +1,14 @@
 /** Player state, driven by events from the Rust engine. */
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { overallStatus, parseSignalPath, type SignalPath } from "@tonearm/design";
-import { errorText, player, server, type PlayerEvent, type Track } from "./bridge";
+import {
+  errorText,
+  player,
+  server,
+  type AndroidSnapshot,
+  type PlayerEvent,
+  type Track,
+} from "./bridge";
 
 export type PlaybackState = "stopped" | "playing" | "paused";
 
@@ -36,6 +43,7 @@ function remember(known: Record<string, Track>, tracks: Track[]): Record<string,
 }
 
 type Action =
+  | { type: "snapshot"; snapshot: AndroidSnapshot }
   | { type: "event"; event: PlayerEvent }
   | { type: "load"; queue: Track[]; index: number }
   | { type: "insert"; tracks: Track[]; at: number }
@@ -52,6 +60,12 @@ function safePath(raw: unknown): SignalPath {
 
 export function reduce(s: PlayerState, a: Action): PlayerState {
   switch (a.type) {
+    case "snapshot":
+      return {
+        ...a.snapshot,
+        signalPath: safePath(a.snapshot.signalPath),
+        known: remember({}, a.snapshot.queue),
+      };
     case "load":
       return {
         ...s,
@@ -108,23 +122,39 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
   return s;
 }
 
-export function usePlayer() {
+export function usePlayer(android: boolean) {
   const [s, dispatch] = useReducer(reduce, initialPlayer);
+  const [ready, markReady] = useReducer(() => true, !android);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
     let live = true;
+    const sync = async () => {
+      if (!android || document.hidden) return;
+      try {
+        const snapshot = await player.androidSnapshot();
+        if (live && snapshot) dispatch({ type: "snapshot", snapshot });
+      } catch (e) {
+        if (live) dispatch({ type: "error", message: errorText(e) });
+      } finally {
+        if (live) markReady();
+      }
+    };
     void player
       .listen((event) => dispatch({ type: "event", event }))
       .then((unlisten) => {
-        if (live) stop = unlisten;
-        else unlisten();
+        if (live) {
+          stop = unlisten;
+          void sync();
+        } else unlisten();
       });
+    document.addEventListener("visibilitychange", sync);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", sync);
       stop?.();
     };
-  }, []);
+  }, [android]);
 
   const run = useCallback((p: Promise<unknown>) => {
     p.catch((e: unknown) => dispatch({ type: "error", message: errorText(e) }));
@@ -133,13 +163,14 @@ export function usePlayer() {
   const playTracks = useCallback(
     (tracks: Track[], start: number) => {
       dispatch({ type: "load", queue: tracks, index: start });
-      run(player.load(tracks, start));
+      run(player.load(tracks, start, { withMetadata: android }));
     },
-    [run],
+    [android, run],
   );
 
   return {
     ...s,
+    ready,
     current: s.queue[s.index] ?? null,
     playing: s.state === "playing",
     playTracks,
@@ -154,13 +185,13 @@ export function usePlayer() {
     playNext: (tracks: Track[]) => {
       if (s.queue.length === 0) return playTracks(tracks, 0);
       dispatch({ type: "insert", tracks, at: s.index + 1 });
-      run(player.insert(tracks, s.index + 1));
+      run(player.insert(tracks, s.index + 1, android));
     },
     /** Adds these to the end of the queue. */
     addToQueue: (tracks: Track[]) => {
       if (s.queue.length === 0) return playTracks(tracks, 0);
       dispatch({ type: "insert", tracks, at: s.queue.length });
-      run(player.insert(tracks, s.queue.length));
+      run(player.insert(tracks, s.queue.length, android));
     },
     removeAt: (i: number) => run(player.queue("remove", i)),
     move: (from: number, to: number) => run(player.queue("move", from, to)),
@@ -170,7 +201,7 @@ export function usePlayer() {
     restore: (tracks: Track[], index: number, positionMs: number) => {
       dispatch({ type: "load", queue: tracks, index });
       dispatch({ type: "seek", ms: positionMs });
-      run(player.load(tracks, index, { play: false, positionMs }));
+      run(player.load(tracks, index, { play: false, positionMs, withMetadata: android }));
     },
   };
 }
@@ -187,7 +218,11 @@ const REPORT_EVERY_MS = 5_000;
  * Pause or Stop from there. Failures are ignored; the
  * server simply stops listing the stream.
  */
-export function useServerReports(p: PlayerState & { current: Track | null }, output: string) {
+export function useServerReports(
+  p: PlayerState & { current: Track | null },
+  output: string,
+  enabled = true,
+) {
   const latest = useRef({ ...p, output });
   useEffect(() => {
     latest.current = { ...p, output };
@@ -213,11 +248,12 @@ export function useServerReports(p: PlayerState & { current: Track | null }, out
   const trackId = p.current?.id;
   const pathKnown = p.signalPath.stages.length > 0;
   useEffect(() => {
+    if (!enabled) return;
     send();
     if (p.state !== "playing") return;
     const id = setInterval(send, REPORT_EVERY_MS);
     return () => clearInterval(id);
-  }, [send, trackId, p.state, pathKnown, output]);
+  }, [send, trackId, p.state, pathKnown, output, enabled]);
 }
 
 /** Where playback was, saved so the next start can carry on. */
@@ -229,9 +265,9 @@ interface Saved {
 
 const RESUME_KEY = "tonearm.resume";
 
-export function loadSaved(): Saved | null {
+export function loadSaved(key = RESUME_KEY): Saved | null {
   try {
-    const raw = localStorage.getItem(RESUME_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const s = JSON.parse(raw) as Saved;
     return Array.isArray(s.tracks) && s.tracks.length > 0 ? s : null;
@@ -244,16 +280,16 @@ export function loadSaved(): Saved | null {
  * Saves the queue and position as they change, and on start loads the last
  * ones, paused, so pressing play carries on where the app left off.
  */
-export function useResume(p: Player) {
+export function useResume(p: Player, key = RESUME_KEY) {
   const restored = useRef(false);
   useEffect(() => {
-    if (restored.current) return;
+    if (restored.current || !p.ready) return;
     restored.current = true;
-    const saved = loadSaved();
+    const saved = loadSaved(key);
     if (!saved || p.queue.length > 0) return;
     const index = Math.min(saved.index, saved.tracks.length - 1);
     p.restore(saved.tracks, index, saved.positionMs);
-  }, [p]);
+  }, [p, key]);
 
   const { queue, index, positionMs, state } = p;
   // Position is saved on a coarse grid so this doesn't write every tick.
@@ -262,9 +298,9 @@ export function useResume(p: Player) {
     if (!restored.current || queue.length === 0) return;
     try {
       const saved: Saved = { tracks: queue, index, positionMs: coarse * 5000 };
-      localStorage.setItem(RESUME_KEY, JSON.stringify(saved));
+      localStorage.setItem(key, JSON.stringify(saved));
     } catch {
       // Not saved; the next start begins with an empty queue.
     }
-  }, [queue, index, coarse, state]);
+  }, [queue, index, coarse, state, key]);
 }

@@ -7,7 +7,9 @@ files, stream from the server, and send audio to network renderers.
 > **Status:** Phase 1 (server) complete: the server scans a library (tags,
 > CUE sheets, artwork), serves a documented REST API with search and
 > byte-exact streaming, and has a web admin for folders, scans and users.
-> There is no player app yet; the desktop and mobile apps are skeletons.
+> The Linux and Android players browse the server library and stream original
+> tracks through the Rust engine. Android also supports background playback
+> and media controls on the lock screen.
 > See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
 
 ![Desktop app concept: glass sidebar, album grid and player bar](docs/design/images/desktop.png)
@@ -32,7 +34,7 @@ and the mobile app. See the [design language](docs/design/design-language.md).
 ## Development
 
 Requirements: Rust (stable), Node 24+, pnpm, Docker. Full build and test
-instructions, including the Linux and Android app skeletons and testing
+instructions, including building the Linux app and Android APK and testing
 components on a phone, are in
 [`docs/development.md`](docs/development.md).
 
@@ -40,7 +42,7 @@ components on a phone, are in
 cargo test --workspace
 pnpm install && pnpm test
 pnpm --filter @tonearm/design dev   # design gallery
-cd apps/tonearm-app && pnpm tauri dev   # app skeleton (Linux); see docs for Android
+cd apps/tonearm-app && pnpm tauri dev   # Linux player; see docs for Android
 docker build -t tonearm . && docker run -p 8350:8350 -v "$PWD/config:/config" \
   -v /path/to/music:/music:ro tonearm   # then open http://localhost:8350
 ```
@@ -49,7 +51,7 @@ docker build -t tonearm . && docker run -p 8350:8350 -v "$PWD/config:/config" \
 
 ```
 crates/   Rust workspace: core, library, engine, client, cast, server
-apps/     desktop + mobile app (Tauri 2 skeleton, sample data, no audio yet)
+apps/     desktop + mobile player (Tauri 2, native audio, shared React UI)
 ui/       design tokens, shared components, admin UI
 docker/   container build
 docs/     plan, architecture decision records, design guide, test checklists

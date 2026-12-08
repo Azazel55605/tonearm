@@ -52,6 +52,12 @@ impl Samples<'_> {
 
 /// An opened output stream.
 pub trait OutputSession: Send {
+    /// Release this session when playback stops. Some devices hold a system-wide
+    /// mixer preference for the lifetime of the stream. Pausing keeps the session.
+    fn release_on_stop(&self) -> bool {
+        false
+    }
+
     /// The format the output accepted. Samples must be delivered in this format.
     fn accepted_format(&self) -> AudioFormat;
 

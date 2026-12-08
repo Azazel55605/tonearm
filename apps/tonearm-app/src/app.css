@@ -153,9 +153,12 @@ body {
 
 .app-connect {
   display: grid;
-  place-items: center;
-  min-block-size: 100%;
+  place-items: safe center;
+  block-size: 100%;
+  overflow: auto;
   padding: var(--ta-space-5);
+  padding-block: max(env(safe-area-inset-top), var(--ta-space-5))
+    max(env(safe-area-inset-bottom), var(--ta-space-5));
 }
 
 .app-connect__card {

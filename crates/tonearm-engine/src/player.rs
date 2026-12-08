@@ -288,7 +288,14 @@ impl Engine {
     fn set_state(&mut self, s: PlaybackState) {
         if self.state != s {
             self.state = s;
-            if let Some(k) = self.sink.as_mut() {
+            if s == PlaybackState::Stopped
+                && self
+                    .sink
+                    .as_ref()
+                    .is_some_and(|k| k.session.release_on_stop())
+            {
+                self.sink.take();
+            } else if let Some(k) = self.sink.as_mut() {
                 let _ = k.session.set_paused(s == PlaybackState::Paused);
             }
             self.emit(Event::State(s));

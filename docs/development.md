@@ -3,11 +3,8 @@
 What you can build and run today, and how to test the UI components on
 desktop browsers and phones.
 
-> **The apps are skeletons.** `apps/tonearm-app` is a Tauri 2 app for Linux
-> and Android (Windows, macOS and iOS later) that runs the real interface on
-> a simulated sample library. It has **no audio yet**: it is for testing the
-> design, the webviews and the bridge to the Rust crates on real devices.
-> Tauri is provisional until the app-shell spike ([ADR 0002](adr/0002-app-shell.md)).
+`apps/tonearm-app` streams a Tonearm server library through the Rust engine
+on Linux and Android. The standalone browser preview uses a sample library.
 
 ## Prerequisites
 
@@ -94,7 +91,8 @@ library through the Rust engine:
 - **Output device** lists ALSA hardware devices (`hw:`, direct and exclusive),
   the system default (shared, through PipeWire or PulseAudio) and a **silent
   output** that plays at normal speed without sound. The choice is saved as
-  `output.txt` next to `server.json`. Windows, macOS and Android have only the
+  `output.txt` next to `server.json`. Android offers its system route and
+  connected USB DACs. Windows and macOS have only the
   silent output for now.
 - The player bar's Signal Path button shows every stage as the engine
   reports it. There is no software volume: bit-perfect output leaves the level
@@ -183,9 +181,8 @@ export NDK_HOME="$ANDROID_HOME/ndk/<version>"
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk   # wherever your JDK lives
 ```
 
-The Android project in `src-tauri/gen/android` is generated and committed.
-If you change the app identifier, delete it and run
-`pnpm tauri android init` again.
+The Android project in `src-tauri/gen/android` is committed. It contains the
+native audio output, media session and foreground service.
 
 **On a phone** (USB debugging on, `adb devices` lists it):
 
@@ -214,6 +211,19 @@ signing key ([Tauri: Android signing](https://v2.tauri.app/distribute/sign/andro
 **Emulator:** create a device in Android Studio's Device Manager (an x86_64
 image with Google APIs), start it, then `pnpm tauri android dev` or install
 the x86_64 APK with `adb install`.
+
+In the installed app, enter the server's LAN address and your Tonearm account.
+An emulator can reach a server on the development computer at `10.0.2.2:8350`.
+On Android 17 or later, grant the nearby devices permission to reach a LAN server.
+**Diagnostics** shows the connected account and lets you disconnect.
+
+Play an album and open **Output** to choose the phone's system route or a
+connected USB DAC. On Android 14 or later the app requests a bit-perfect USB
+mixer when a matching format is available. The Output stage shows what Android
+reported for the route. Shared playback is marked **Modified**. The media
+notification and lock screen control the same queue when the app is in the
+background. See the [manual checklist](testing/manual-checklist.md#phase-3)
+and [Android USB mixer documentation](https://developer.android.com/media/platform/improve-audio-playback).
 
 Logs from the app: `adb logcat | grep -iE "tonearm|chromium|RustStdout"`.
 

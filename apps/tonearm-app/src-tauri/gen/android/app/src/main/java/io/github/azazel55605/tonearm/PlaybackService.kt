@@ -1,0 +1,268 @@
+package io.github.azazel55605.tonearm
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+
+/** The session and its callbacks live outside the activity. The Rust player owns the clock and queue. */
+class PlaybackService : Service() {
+    companion object {
+        private const val CHANNEL = "playback"
+        private const val NOTIFICATION = 1
+        private val main = Handler(Looper.getMainLooper())
+        // All of this state is confined to the main looper, including service lifecycle callbacks.
+        private var instance: PlaybackService? = null
+        private var starting = false
+        private var state = "stopped"
+        private var title = "Tonearm"
+        private var artist = ""
+        private var album = ""
+        private var duration = 0L
+        private var position = 0L
+
+        private fun start(context: Context) {
+            if (instance != null || starting) return
+            starting = true
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
+            } catch (e: IllegalStateException) {
+                starting = false
+                AudioBridge.control("pause")
+                android.util.Log.w("Tonearm", "Android refused background playback", e)
+            }
+        }
+
+        // Called on a user play request, before the network stream has to open.
+        fun prepare(context: Context) {
+            main.post {
+                if (state == "playing" && instance != null) return@post
+                state = "loading"
+                start(context)
+                instance?.refresh()
+            }
+        }
+
+        fun update(context: Context, event: JSONObject) {
+            main.post {
+                when (event.getString("type")) {
+                    "track" -> {
+                        title = event.optString("title", "Tonearm")
+                        artist = event.optString("artist")
+                        album = event.optString("album")
+                        duration = event.optLong("durationMs")
+                        position = 0L
+                        instance?.metadata()
+                        instance?.refresh()
+                    }
+                    "state" -> {
+                        state = event.getString("state")
+                        if (state == "playing") start(context)
+                        instance?.refresh()
+                    }
+                    "position" -> {
+                        position = event.getLong("ms")
+                        instance?.publishPosition()
+                    }
+                }
+            }
+        }
+    }
+
+    private lateinit var session: MediaSession
+    private lateinit var wake: PowerManager.WakeLock
+    private val manager get() = getSystemService(AudioManager::class.java)
+    private var focused = false
+    private var foreground = false
+    private val loss = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change < 0) AudioBridge.control("pause")
+    }
+    private val focusRequest by lazy {
+        if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioBridge.attributes).setOnAudioFocusChangeListener(loss)
+            .setWillPauseWhenDucked(true).build() else null
+    }
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) AudioBridge.control("pause")
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        wake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Tonearm:playback").apply { setReferenceCounted(false) }
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
+        session = MediaSession(this, "Tonearm").apply {
+            setSessionActivity(openApp())
+            setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = transport("play")
+                override fun onPause() = transport("pause")
+                override fun onStop() = transport("stop")
+                override fun onSkipToNext() = transport("next")
+                override fun onSkipToPrevious() = transport("previous")
+                override fun onSeekTo(pos: Long) = AudioBridge.control("seek", pos)
+            })
+            isActive = true
+        }
+        ContextCompat.registerReceiver(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        metadata()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        starting = false
+        // Even a Stop racing with startup must fulfil the foreground-service contract.
+        promote()
+        if (state != "stopped") intent?.action?.let { transport(it) }
+        refresh()
+        return START_NOT_STICKY
+    }
+
+    private fun transport(command: String) {
+        if (command == "play" && state != "playing") {
+            state = "loading"
+            promote()
+        }
+        AudioBridge.control(command)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun takeFocus(): Boolean {
+        if (!focused) {
+            val result = if (Build.VERSION.SDK_INT >= 26) manager.requestAudioFocus(focusRequest!!)
+                else manager.requestAudioFocus(loss, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            focused = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        return focused
+    }
+
+    @Suppress("DEPRECATION")
+    private fun releaseFocus() {
+        if (wake.isHeld) wake.release()
+        if (!focused) return
+        if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(focusRequest!!)
+        else manager.abandonAudioFocus(loss)
+        focused = false
+    }
+
+    private fun promote() {
+        startForeground(NOTIFICATION, notification())
+        foreground = true
+    }
+
+    private fun refresh() {
+        publishPosition()
+        when (state) {
+            "playing", "loading" -> {
+                if (!foreground) promote() else notifyPlayer()
+                if (state == "playing") {
+                    if (takeFocus()) {
+                        if (!wake.isHeld) wake.acquire()
+                    } else AudioBridge.control("pause")
+                }
+            }
+            "paused" -> {
+                releaseFocus()
+                if (foreground) stopForeground(STOP_FOREGROUND_DETACH)
+                foreground = false
+                notifyPlayer()
+            }
+            else -> {
+                releaseFocus()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+                foreground = false
+                stopSelf()
+            }
+        }
+    }
+
+    private fun metadata() {
+        session.setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, duration).build())
+    }
+
+    private fun publishPosition() {
+        val mode = when (state) {
+            "playing" -> PlaybackState.STATE_PLAYING
+            "loading" -> PlaybackState.STATE_BUFFERING
+            "paused" -> PlaybackState.STATE_PAUSED
+            else -> PlaybackState.STATE_STOPPED
+        }
+        session.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
+            .setState(mode, position, if (mode == PlaybackState.STATE_PLAYING) 1f else 0f, SystemClock.elapsedRealtime())
+            .build())
+    }
+
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(this, 0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun action(command: String, icon: Int, label: String): Notification.Action {
+        val intent = Intent(this, PlaybackService::class.java).setAction(command)
+        val pending = if (command == "play" && Build.VERSION.SDK_INT >= 26)
+            PendingIntent.getForegroundService(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        else PendingIntent.getService(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, pending).build()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun notification(): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+        val playing = state == "playing" || state == "loading"
+        return builder.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist)
+            .setContentIntent(openApp()).setOnlyAlertOnce(true).setOngoing(playing).setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(action("previous", android.R.drawable.ic_media_previous, "Previous"))
+            .addAction(if (playing) action("pause", android.R.drawable.ic_media_pause, "Pause")
+                else action("play", android.R.drawable.ic_media_play, "Play"))
+            .addAction(action("next", android.R.drawable.ic_media_next, "Next"))
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .build()
+    }
+
+    private fun notifyPlayer() = getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (state == "paused") { AudioBridge.control("stop"); stopSelf() }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        instance = null
+        releaseFocus()
+        unregisterReceiver(noisy)
+        session.release()
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}

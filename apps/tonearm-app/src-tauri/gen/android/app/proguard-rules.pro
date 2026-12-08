@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# These methods are called by the Rust player through JNI.
+-keep class io.github.azazel55605.tonearm.AudioBridge { *; }
+-keep class io.github.azazel55605.tonearm.PcmStream { *; }
+-keep class org.rustls.platformverifier.** { *; }

@@ -1,11 +1,30 @@
 package io.github.azazel55605.tonearm
 
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : TauriActivity() {
+  private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (!granted) Toast.makeText(this, "To connect to a LAN server, allow Nearby devices in Tonearm’s app settings.", Toast.LENGTH_LONG).show()
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
+    AudioBridge.attach(applicationContext)
+    volumeControlStream = AudioManager.STREAM_MUSIC
+    // The shared player interface uses a dark surface in both Android themes.
+    val darkSurface = SystemBarStyle.dark(Color.TRANSPARENT)
+    enableEdgeToEdge(statusBarStyle = darkSurface, navigationBarStyle = darkSurface)
     super.onCreate(savedInstanceState)
+    if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
+        checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+      localNetwork.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
   }
 }

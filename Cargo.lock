@@ -4954,6 +4954,8 @@ name = "tonearm-app"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jni 0.22.4",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tauri",
