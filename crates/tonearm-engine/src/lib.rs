@@ -4,6 +4,8 @@
 //! Platform audio APIs live behind [`AudioOutput`] so the engine can be tested
 //! against an in-memory output. See ADR 0003 for the design.
 
+#[cfg(target_os = "linux")]
+pub mod alsa;
 pub mod decode;
 pub mod output;
 pub mod player;

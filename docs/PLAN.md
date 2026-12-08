@@ -150,7 +150,10 @@ folders); then Windows and macOS outputs.
 **Progress:** engine core done: symphonia decoding, a player thread with a
 gapless queue, CUE ranges, sample-exact seeks and a Signal Path per track,
 with golden tests for WAV, FLAC, ALAC, AIFF and MP3 (`crates/tonearm-engine/tests`).
-Next: ALSA `hw:` output, then PipeWire, then the app shell wiring.
+ALSA output: `hw:` devices listed per card, bit-exact container formats
+(S16, S32, S24_3), no plugin resampling, reported rate/format in the Signal
+Path; tested against ALSA's `null` device in CI, opening real hardware checked
+on one machine (no playback yet). Next: PipeWire, then the app shell wiring.
 
 ### Phase 3 — Mobile
 Android first (USB DAC path, background playback, media session), then iOS

@@ -13,6 +13,9 @@ symphonia.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa.workspace = true
+
 [features]
 # Test signals and exact WAV/FLAC writers for other crates' tests.
 testing = []

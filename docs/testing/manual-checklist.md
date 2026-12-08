@@ -105,3 +105,26 @@ in Firefox. Safari, network shares and mDNS are still to check.
 - [ ] The Folders tab matches the layout on disk for a large library, including
       folder names with non-ASCII characters, and opens deep folders quickly.
 - [ ] Folders on a network share can be excluded and browsed.
+
+## Phase 2
+
+### Engine: ALSA output on Linux
+
+`cargo run -p tonearm-engine --example alsa-devices` lists devices; with a
+device, rate and bit depth it opens the device and prints what the driver
+accepted, without playing anything.
+
+- [ ] Every sound card's `hw:` devices are listed, with names matching `aplay -l`.
+- [ ] A USB DAC opens at 44.1, 48, 88.2, 96, 176.4 and 192 kHz in 16 and
+      24 bits; the reported rate and format match what was asked for.
+- [ ] Opening a `hw:` device that PipeWire or PulseAudio holds fails with a
+      message saying the device is in use, not a crash.
+- [ ] Playing a 24/96 FLAC album through the player to a `hw:` device: the
+      DAC's display (if it has one) shows 96 kHz, tracks join without clicks
+      or gaps, and switching to a 44.1 kHz album changes the DAC's rate.
+- [ ] Pausing and resuming doesn't skip or repeat audio; seeking is immediate.
+- [ ] Unplugging the DAC mid-track reports a device error and stops cleanly.
+
+Checked so far (development machine): the onboard ALC256 opens as
+`hw:CARD=Generic,DEV=0` at 96 kHz/24-bit (S32_LE) and 44.1 kHz/16-bit
+(S16_LE) with matching reported values; no audio was played.

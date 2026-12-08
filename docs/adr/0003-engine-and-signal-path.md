@@ -60,6 +60,12 @@ seeks are sample-exact (seek, then decode and drop up to the target). Until
 the processing stage exists, a device that can't take the source format is
 an error, never a silent conversion.
 
+**ALSA** (`tonearm_engine::alsa`, Linux): `hw:` devices get the samples in a
+container that holds them unchanged (16-bit in S16_LE; 24-bit in S32_LE,
+S24_3LE or S24_LE; 32-bit in S32_LE), with plugin resampling disabled. The
+rate the driver reports must equal the requested one or opening fails. Only
+`hw:` devices may report `BitPerfect`; other ALSA devices report `Unknown`.
+
 **Testing.** Golden-file tests decode generated signals through the full
 chain into `MemoryOutput` and assert samples out == samples in when no
 processing is enabled. Signals cover the full range of each bit depth
