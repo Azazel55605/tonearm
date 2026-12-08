@@ -175,6 +175,12 @@ export const library = {
   artists: (offset = 0, limit = 500) =>
     server.get<Page<Artist>>(`artists?offset=${offset}&limit=${limit}`),
   artist: (id: number) => server.get<ArtistDetail>(`artists/${id}`),
+  lyrics: (trackId: number) =>
+    server.get<{
+      lines: { timeMs: number | null; text: string }[];
+      source: string;
+      synced: boolean;
+    }>(`tracks/${trackId}/lyrics`),
   search: (q: string) => server.get<SearchResults>(`search?q=${encodeURIComponent(q)}`),
   folders: (at?: FolderRef) =>
     server.get<FolderListing>(

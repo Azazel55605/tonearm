@@ -22,6 +22,7 @@ import {
   useArtPalette,
   useDocumentArtPalette,
   withViewTransition,
+  type Lyrics,
   type NowPlayingTab,
   type NowPlayingTrack,
   type TrackDetailsData,
@@ -30,6 +31,7 @@ import {
   artUrl,
   errorText,
   formatBadge,
+  library,
   outputs,
   server,
   type Album,
@@ -184,6 +186,25 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   const [outputVersion, setOutputVersion] = useState(0);
   const [signalOpen, setSignalOpen] = useState(false);
   const [outputName, setOutputName] = useState("…");
+  const [lyrics, setLyrics] = useState<{ id: number; value: Lyrics | null } | null>(null);
+  const trackId = p.current?.id;
+  // Lyrics for the current track, from its tags or a .lrc file on the server.
+  useEffect(() => {
+    if (trackId === undefined) return;
+    let live = true;
+    library.lyrics(trackId).then(
+      (l) => {
+        if (live) setLyrics({ id: trackId, value: { lines: l.lines, source: l.source } });
+      },
+      () => {
+        if (live) setLyrics({ id: trackId, value: null });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [trackId]);
+  const currentLyrics = lyrics && lyrics.id === trackId ? lyrics.value : null;
   useServerReports(p, outputName);
 
   // Re-read on every screen change: the Output device screen may have changed it.
@@ -280,7 +301,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
               playing={p.playing}
               position={positionSec}
               signalPath={p.signalPath}
-              lyrics={null}
+              lyrics={currentLyrics}
               details={details(p.current)}
               queue={<QueueList p={p} />}
               onSeek={p.seek}
@@ -413,7 +434,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
             playing={p.playing}
             position={positionSec}
             signalPath={p.signalPath}
-            lyrics={null}
+            lyrics={currentLyrics}
             details={details(p.current)}
             queue={<QueueList p={p} />}
             onSeek={p.seek}
