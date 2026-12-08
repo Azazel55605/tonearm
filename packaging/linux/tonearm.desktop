@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tonearm
+GenericName=Music Player
+Comment=Bit-perfect music player for your Tonearm server
+Exec=tonearm %U
+Icon=tonearm
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=music;player;audio;bit-perfect;hi-res;flac;
+StartupWMClass=tonearm-app

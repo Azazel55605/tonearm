@@ -1,0 +1,52 @@
+# Maintainer: The Tonearm contributors
+# The Tonearm desktop app built from the latest commit on main.
+pkgname=tonearm-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Bit-perfect music player for a Tonearm server (development version)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Azazel55605/tonearm'
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'hicolor-icon-theme')
+makedepends=('git' 'rustup' 'nodejs' 'pnpm')
+provides=('tonearm')
+conflicts=('tonearm')
+options=('!lto')
+source=("tonearm::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd tonearm
+  # 0.1.0.r42.gabc1234 once releases are tagged; before that, the
+  # workspace version plus the commit count.
+  if git describe --long --tags --abbrev=7 >/dev/null 2>&1; then
+    git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    printf '%s.r%s.g%s' \
+      "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+      "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
+prepare() {
+  cd tonearm
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd tonearm
+  export RUSTUP_TOOLCHAIN=stable
+  packaging/linux/build.sh "$PWD"
+}
+
+check() {
+  cd tonearm
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --locked --release -p tonearm-engine -p tonearm-client --lib
+}
+
+package() {
+  cd tonearm
+  packaging/linux/install.sh "$PWD" "$pkgdir"
+}

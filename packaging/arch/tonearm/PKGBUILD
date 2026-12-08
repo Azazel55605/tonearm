@@ -1,0 +1,38 @@
+# Maintainer: The Tonearm contributors
+# Release build of the Tonearm desktop app. Update pkgver for a new release
+# tag and run `updpkgsums`.
+pkgname=tonearm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Bit-perfect music player for a Tonearm server'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Azazel55605/tonearm'
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'hicolor-icon-theme')
+makedepends=('rustup' 'nodejs' 'pnpm')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "tonearm-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "tonearm-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  packaging/linux/build.sh "$PWD"
+}
+
+check() {
+  cd "tonearm-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --locked --release -p tonearm-engine -p tonearm-client --lib
+}
+
+package() {
+  cd "tonearm-$pkgver"
+  packaging/linux/install.sh "$PWD" "$pkgdir"
+}
