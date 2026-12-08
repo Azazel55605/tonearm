@@ -153,7 +153,10 @@ with golden tests for WAV, FLAC, ALAC, AIFF and MP3 (`crates/tonearm-engine/test
 ALSA output: `hw:` devices listed per card, bit-exact container formats
 (S16, S32, S24_3), no plugin resampling, reported rate/format in the Signal
 Path; tested against ALSA's `null` device in CI, opening real hardware checked
-on one machine (no playback yet). Next: PipeWire, then the app shell wiring.
+on one machine (no playback yet). Desktop app wired up: connect to a server,
+browse albums, folders and search, stream original files to the engine
+(Range requests, bit-perfect end-to-end test), choose the output device, live
+Signal Path. Next: PipeWire output, then Windows and macOS outputs.
 
 ### Phase 3 — Mobile
 Android first (USB DAC path, background playback, media session), then iOS

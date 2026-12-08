@@ -234,6 +234,107 @@ mod tests {
         assert_eq!(host_of("http://nas.local:8350"), "nas.local:8350");
     }
 
+    /// A real server on a local port; the app signs in, saves the session,
+    /// and the engine plays a server track through the app's stream source.
+    #[test]
+    fn plays_server_tracks_bit_perfect() {
+        use tonearm_server::config::{Config, InitialAdmin, Paths, Settings};
+
+        let dir = tempfile::tempdir().unwrap();
+        let album = dir.path().join("music/Artist/Album");
+        std::fs::create_dir_all(&album).unwrap();
+        let samples = tonearm_engine::testing::signal(150_000, 2, 24, 3);
+        tonearm_engine::testing::write_flac(&album.join("01.flac"), 96_000, 24, 2, &samples);
+        let config_dir = dir.path().join("config");
+        std::fs::create_dir_all(config_dir.join("cache")).unwrap();
+        let mut config = Config::default();
+        config.mdns.enabled = false;
+        config.library.roots = vec![dir.path().join("music")];
+        let settings = Settings {
+            config,
+            paths: Paths {
+                database: config_dir.join("tonearm.db"),
+                cache_dir: config_dir.join("cache"),
+                config_dir,
+            },
+            initial_admin: Some(InitialAdmin {
+                username: "admin".into(),
+                password: "correct horse".into(),
+            }),
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let url = rt.block_on(async {
+            let state = tonearm_server::AppState::start(settings).await.unwrap();
+            state.scanner.start(false, None).await.unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let app = tonearm_server::router(state);
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            format!("http://{addr}")
+        });
+
+        let app_dir = dir.path().join("app");
+        let server = Server::load(&app_dir);
+        assert!(server.connect(&url, "admin", "wrong").is_err());
+        let info = server.connect(&url, "admin", "correct horse").unwrap();
+        assert_eq!(info.username, "admin");
+        // The saved session is picked up by the next run.
+        assert_eq!(Server::load(&app_dir).info(), Some(info));
+
+        let mut track = serde_json::Value::Null;
+        for _ in 0..200 {
+            let albums = server.get("albums").unwrap();
+            if let Some(id) = albums["items"][0]["id"].as_i64() {
+                track = server.get(&format!("albums/{id}")).unwrap()["tracks"][0].clone();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let id = track["id"].as_i64().expect("scanned track");
+        let opener = server
+            .track(id, track["fileName"].as_str().unwrap())
+            .unwrap();
+        assert!(
+            tonearm_engine::StreamOpener::describe(&opener).starts_with("Streamed from 127.0.0.1")
+        );
+
+        let output = tonearm_engine::MemoryOutput::new();
+        let (player, events) = tonearm_engine::Player::spawn(Box::new(output.clone()));
+        player.send(tonearm_engine::Command::Load {
+            queue: vec![tonearm_engine::TrackSpec {
+                id: id.to_string(),
+                source: tonearm_engine::TrackSource::Stream(std::sync::Arc::new(opener)),
+                start_ms: 0,
+                end_ms: None,
+            }],
+            start: 0,
+            play: true,
+        });
+        let mut overall = None;
+        loop {
+            match events
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .unwrap()
+            {
+                tonearm_engine::Event::SignalPath(p) => overall = Some(p.overall()),
+                tonearm_engine::Event::Error { message, .. } => panic!("{message}"),
+                tonearm_engine::Event::QueueEnded => break,
+                _ => {}
+            }
+        }
+        drop(player);
+        assert!(
+            output.log().int == samples,
+            "server stream changed the samples"
+        );
+        assert_eq!(
+            overall,
+            Some(tonearm_core::signal_path::StageStatus::BitPerfect)
+        );
+        server.disconnect();
+        assert_eq!(Server::load(&app_dir).info(), None);
+    }
+
     #[test]
     fn missing_session_file_means_not_connected() {
         let dir = tempfile::tempdir().unwrap();

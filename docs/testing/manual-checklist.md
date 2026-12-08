@@ -128,3 +128,25 @@ accepted, without playing anything.
 Checked so far (development machine): the onboard ALC256 opens as
 `hw:CARD=Generic,DEV=0` at 96 kHz/24-bit (S32_LE) and 44.1 kHz/16-bit
 (S16_LE) with matching reported values; no audio was played.
+
+### Desktop app with a server
+
+Run a server (`cargo run -p tonearm-server`, or the container), then
+`pnpm tauri dev` in `apps/tonearm-app`.
+
+- [ ] Connecting with a wrong password shows the server's message; the right
+      one opens the library, and the app stays signed in after a restart.
+- [ ] Albums show their covers; Folders matches the server's layout; Search
+      finds artists, albums and tracks as you type.
+- [ ] Playing an album on the **silent output** advances through every track
+      with the position moving, and Next/Previous/seek work.
+- [ ] Playing a 24/96 FLAC album to a `hw:` device: the Signal Path shows
+      every stage bit-perfect, the DAC runs at 96 kHz, tracks join without gaps.
+- [ ] Playing to **Default** (PipeWire): sound comes out, other apps keep
+      sound, and the Output stage says Unknown with a note.
+- [ ] Choosing a `hw:` device while PipeWire holds it shows the "in use"
+      message instead of failing silently.
+- [ ] A CUE-split album plays each track from the right point.
+- [ ] Stopping the server mid-track shows an error and the app recovers when
+      the server is back.
+- [ ] Disconnect forgets the session (no `server.json` left).

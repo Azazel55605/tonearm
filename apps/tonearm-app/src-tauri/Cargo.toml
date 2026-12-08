@@ -26,6 +26,10 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio.workspace = true
+axum.workspace = true
+tonearm-server = { path = "../../../crates/tonearm-server" }
+tonearm-engine = { path = "../../../crates/tonearm-engine", features = ["testing"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { emptyPath, initialPlayer, reduce } from "./usePlayer";
+import type { Track } from "./bridge";
+
+const track = (id: number): Track => ({
+  id,
+  title: `Track ${id}`,
+  artist: { id: 1, name: "Lena Osk" },
+  album: { id: 1, name: "Quiet Machinery" },
+  albumArtist: { id: 1, name: "Lena Osk" },
+  trackNumber: id,
+  discNumber: null,
+  year: 2024,
+  genre: null,
+  durationMs: 194_000,
+  startMs: 0,
+  endMs: null,
+  format: {
+    codec: "flac",
+    sampleRate: 96_000,
+    bitDepth: 24,
+    channels: 2,
+    bitrateKbps: null,
+    lossless: true,
+  },
+  fileSize: 1,
+  fileName: `0${id}.flac`,
+  artworkId: null,
+});
+
+const path = {
+  stages: [
+    {
+      kind: "source",
+      status: "bitPerfect",
+      summary: "FLAC · 24-bit / 96 kHz",
+      input: null,
+      output: { sampleRate: 96000, bitDepth: 24, channels: 2, encoding: "pcmInt" },
+      properties: [],
+      notes: [],
+    },
+  ],
+};
+
+describe("player state", () => {
+  it("follows engine events through a queue", () => {
+    let s = reduce(initialPlayer, { type: "load", queue: [track(1), track(2)], index: 0 });
+    s = reduce(s, { type: "event", event: { type: "state", state: "playing" } });
+    s = reduce(s, { type: "event", event: { type: "signalPath", path } });
+    s = reduce(s, { type: "event", event: { type: "position", ms: 1500 } });
+    expect(s.state).toBe("playing");
+    expect(s.positionMs).toBe(1500);
+    expect(s.signalPath.stages).toHaveLength(1);
+
+    // The next track starts from zero, and its Signal Path is awaited afresh.
+    s = reduce(s, { type: "event", event: { type: "track", index: 1, id: "2" } });
+    expect(s.index).toBe(1);
+    expect(s.positionMs).toBe(0);
+    expect(s.signalPath).toBe(emptyPath);
+  });
+
+  it("keeps engine errors until playback moves on", () => {
+    let s = reduce(initialPlayer, {
+      type: "event",
+      event: { type: "error", index: 0, message: "hw:1,0: Device or resource busy." },
+    });
+    expect(s.error).toContain("busy");
+    s = reduce(s, { type: "event", event: { type: "track", index: 1, id: "2" } });
+    expect(s.error).toBeNull();
+  });
+
+  it("ignores a malformed Signal Path instead of crashing", () => {
+    const s = reduce(initialPlayer, {
+      type: "event",
+      event: { type: "signalPath", path: { nonsense: true } },
+    });
+    expect(s.signalPath).toBe(emptyPath);
+  });
+
+  it("stops when the output changes", () => {
+    let s = reduce(initialPlayer, { type: "event", event: { type: "state", state: "playing" } });
+    s = reduce(s, { type: "event", event: { type: "output", id: "hw:CARD=DAC,DEV=0" } });
+    expect(s.state).toBe("stopped");
+  });
+});

@@ -1,5 +1,6 @@
 /** Calls into the Rust side when running inside Tauri; reports that it isn't otherwise. */
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { parseSignalPath, type SignalPath } from "@tonearm/design";
 
 export const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -20,4 +21,179 @@ export async function appInfo(): Promise<AppInfo | null> {
 /** A Signal Path produced by the Rust engine crates (test signal through the in-memory output). */
 export async function engineSelfTest(): Promise<SignalPath | null> {
   return inTauri() ? parseSignalPath(await invoke("engine_self_test")) : null;
+}
+
+// Server, library and playback ----------------------------------------------
+
+export interface ServerInfo {
+  url: string;
+  username: string;
+  role: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface Artwork {
+  id: number;
+  dominant: string | null;
+  vibrant: string | null;
+}
+
+export interface Album {
+  id: number;
+  title: string;
+  artist: { id: number; name: string };
+  year: number | null;
+  trackCount: number;
+  durationMs: number;
+  format: {
+    codec: string;
+    sampleRate: number | null;
+    bitDepth: number | null;
+    lossless: boolean;
+  } | null;
+  artwork: Artwork | null;
+}
+
+export interface Track {
+  id: number;
+  title: string;
+  artist: { id: number; name: string };
+  album: { id: number; name: string };
+  albumArtist: { id: number; name: string };
+  trackNumber: number | null;
+  discNumber: number | null;
+  year: number | null;
+  genre: string | null;
+  durationMs: number;
+  startMs: number;
+  endMs: number | null;
+  format: {
+    codec: string;
+    sampleRate: number | null;
+    bitDepth: number | null;
+    channels: number | null;
+    bitrateKbps: number | null;
+    lossless: boolean;
+  };
+  fileSize: number;
+  fileName: string;
+  artworkId: number | null;
+}
+
+/** An album with its tracks; the server sends the album's fields at the top level. */
+export interface AlbumDetail extends Album {
+  tracks: Track[];
+}
+
+export interface Artist {
+  id: number;
+  name: string;
+  albumCount: number;
+  trackCount: number;
+}
+
+export interface SearchResults {
+  artists: Artist[];
+  albums: Album[];
+  tracks: Track[];
+}
+
+export interface FolderRef {
+  rootId: number;
+  path: string;
+  name: string;
+}
+
+export interface Folder extends FolderRef {
+  trackCount: number;
+}
+
+export interface FolderListing {
+  folder: Folder | null;
+  parents: FolderRef[];
+  folders: Folder[];
+  tracks: Track[];
+}
+
+export interface OutputDevice {
+  id: string;
+  name: string;
+  direct: boolean;
+}
+
+export type PlayerEvent =
+  | { type: "state"; state: "stopped" | "playing" | "paused" }
+  | { type: "track"; index: number; id: string }
+  | { type: "position"; ms: number }
+  | { type: "signalPath"; path: unknown }
+  | { type: "error"; index: number | null; message: string }
+  | { type: "queueEnded" }
+  | { type: "output"; id: string };
+
+/** Errors from commands arrive as plain strings. */
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.";
+}
+
+export const server = {
+  status: () => invoke<ServerInfo | null>("server_status"),
+  connect: (url: string, username: string, password: string) =>
+    invoke<ServerInfo>("server_connect", { url, username, password }),
+  disconnect: () => invoke<undefined>("server_disconnect"),
+  get: <T>(path: string) => invoke<T>("api_get", { path }),
+};
+
+export const library = {
+  albums: (sort = "added", offset = 0, limit = 200) =>
+    server.get<Page<Album>>(`albums?sort=${sort}&offset=${offset}&limit=${limit}`),
+  album: (id: number) => server.get<AlbumDetail>(`albums/${id}`),
+  search: (q: string) => server.get<SearchResults>(`search?q=${encodeURIComponent(q)}`),
+  folders: (at?: FolderRef) =>
+    server.get<FolderListing>(
+      at
+        ? `library/folders?${new URLSearchParams({ root: String(at.rootId), path: at.path }).toString()}`
+        : "library/folders",
+    ),
+};
+
+/** Artwork through the app's `art:` scheme, which adds the session on the Rust side. */
+export function artUrl(id: number | null | undefined, size = 512): string | undefined {
+  return id == null ? undefined : convertFileSrc(`${id}/${size}`, "art");
+}
+
+export const outputs = {
+  list: () => invoke<{ devices: OutputDevice[]; selected: string }>("output_devices"),
+  select: (id: string) => invoke<undefined>("output_select", { id }),
+};
+
+export const player = {
+  load: (tracks: Track[], start: number) =>
+    invoke<undefined>("player_load", {
+      queue: tracks.map((t) => ({
+        id: t.id,
+        fileName: t.fileName,
+        startMs: t.startMs,
+        endMs: t.endMs,
+      })),
+      start,
+    }),
+  command: (command: "play" | "pause" | "next" | "previous" | "stop") =>
+    invoke<undefined>("player_command", { command }),
+  seek: (ms: number) => invoke<undefined>("player_seek", { ms: Math.max(0, Math.round(ms)) }),
+  listen: (cb: (e: PlayerEvent) => void) => listen<PlayerEvent>("player", (e) => cb(e.payload)),
+};
+
+/** `24/96` for hi-res integer formats, otherwise the codec. */
+export function formatBadge(
+  f: { codec: string; sampleRate: number | null; bitDepth: number | null } | null,
+) {
+  if (!f) return undefined;
+  if (f.bitDepth && f.sampleRate) return `${f.bitDepth}/${Math.round(f.sampleRate / 100) / 10}`;
+  return f.codec.toUpperCase();
 }

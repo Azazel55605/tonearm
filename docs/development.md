@@ -68,13 +68,34 @@ pnpm --filter @tonearm/design exec vite preview --host
 - **Keyboard:** everything should work with Tab, Shift+Tab, Enter, Space,
   arrow keys on sliders and Escape on dialogs.
 
-## Desktop and mobile app (skeleton)
+## Desktop and mobile app
 
-The app in `apps/tonearm-app` has a desktop layout (sidebar, album grid,
-player bar, Now Playing with lyrics, queue, details and Signal Path) and,
-below 760 px wide or on phones, the mobile layout (tab bar, mini player,
-full-screen Now Playing). Playback is simulated with the sample data from
-`@tonearm/design/demo`.
+The app in `apps/tonearm-app` connects to a Tonearm server and plays its
+library through the Rust engine:
+
+- **Connect** with the server address and an account. The session token is
+  kept on the Rust side, saved owner-only as `server.json` in the app's config
+  folder (on Linux `~/.config/io.github.azazel55605.tonearm/`); the web UI
+  never sees it. Artwork reaches the webview through the `art:` URL scheme.
+- **Albums, Folders, Search** browse the server; playing a track queues the
+  album, folder or results from that track on.
+- Tracks stream as the **original file** with HTTP Range requests and decode
+  in the engine, so playback is bit-perfect up to the output.
+- **Output device** lists ALSA hardware devices (`hw:`, direct and exclusive),
+  the system default (shared, through PipeWire or PulseAudio) and a **silent
+  output** that plays at normal speed without sound. The choice is saved as
+  `output.txt` next to `server.json`. Windows, macOS and Android have only the
+  silent output for now.
+- The player bar's Signal Path button shows every stage as the engine
+  reports it. There is no software volume: bit-perfect output leaves the level
+  to the DAC or amplifier.
+
+Layouts: desktop (sidebar, player bar, Now Playing with queue, details and
+Signal Path) and, below 760 px wide or on phones, mobile (tab bar, mini
+player, full-screen Now Playing).
+
+Outside Tauri (`pnpm --filter @tonearm/app dev` in a browser) the app shows
+the earlier sample library with simulated playback, for UI work without Rust.
 
 **Diagnostics** (in the sidebar or tab bar) shows:
 
@@ -93,7 +114,8 @@ Please note results per device in
 
 ### Preview in a browser
 
-No Rust needed; Diagnostics then says there is no backend.
+No Rust needed: the sample library with simulated playback. Diagnostics then
+says there is no backend.
 
 ```sh
 pnpm --filter @tonearm/app dev          # http://localhost:1420

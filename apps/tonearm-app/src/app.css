@@ -148,3 +148,170 @@ body {
 .diag-hint {
   font-size: var(--ta-font-size-small);
 }
+
+/* Connect --------------------------------------------------------------- */
+
+.app-connect {
+  display: grid;
+  place-items: center;
+  min-block-size: 100%;
+  padding: var(--ta-space-5);
+}
+
+.app-connect__card {
+  display: grid;
+  gap: var(--ta-space-3);
+  inline-size: min(28rem, 100%);
+  padding: var(--ta-space-6);
+  border-radius: var(--ta-radius-lg);
+}
+
+.app-form {
+  display: grid;
+  gap: var(--ta-space-4);
+  margin-block-start: var(--ta-space-2);
+}
+
+.app-error {
+  color: var(--ta-color-text-primary);
+  border-inline-start: 3px solid var(--ta-color-status-problem);
+  padding-inline-start: var(--ta-space-3);
+  margin: 0 0 var(--ta-space-4);
+}
+
+.app-account {
+  display: grid;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ta-font-size-small);
+}
+
+/* Library ---------------------------------------------------------------- */
+
+.app-section {
+  display: grid;
+  gap: var(--ta-space-3);
+  margin-block-start: var(--ta-space-6);
+}
+
+.app-measure {
+  max-inline-size: 60ch;
+  margin-block-end: var(--ta-space-5);
+}
+
+.app-album {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-5);
+  margin-block-end: var(--ta-space-6);
+}
+
+.app-album__art {
+  inline-size: min(220px, 100%);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-line-hairline);
+}
+
+.app-album__text {
+  display: grid;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+  flex: 1 1 16rem;
+}
+
+.app-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-crumbs li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  color: var(--ta-color-text-tertiary);
+}
+
+.app-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ta-color-text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.app-folders,
+.app-devices {
+  display: grid;
+  margin: 0 0 var(--ta-space-5);
+  padding: 0;
+  list-style: none;
+}
+
+.app-folder,
+.app-device {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding: var(--ta-space-2) var(--ta-space-3);
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.app-folder:hover,
+.app-device:hover {
+  background: var(--ta-color-line-hairline);
+}
+
+.app-folder:focus-visible,
+.app-device:focus-visible,
+.app-link:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: -2px;
+}
+
+.app-folder svg,
+.app-device svg {
+  flex: none;
+  color: var(--ta-color-text-secondary);
+}
+
+.app-folder__name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-device__text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-device[aria-pressed="true"] {
+  background: var(--ta-color-line-hairline);
+}
+
+.app-device__selected {
+  color: var(--ta-color-accent-default);
+  font-size: var(--ta-font-size-small);
+}
