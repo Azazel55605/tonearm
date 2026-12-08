@@ -262,7 +262,7 @@ fn art_response(
     }
 }
 
-/// Asks WebKitGTK to composite on the GPU at all times: the glass blur,
+/// Asks `WebKitGTK` to composite on the GPU at all times: the glass blur,
 /// ambient light and transitions are far smoother than with software or
 /// on-demand compositing.
 #[cfg(target_os = "linux")]
