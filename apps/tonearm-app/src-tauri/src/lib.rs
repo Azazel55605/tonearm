@@ -262,6 +262,22 @@ fn art_response(
     }
 }
 
+/// Asks WebKitGTK to composite on the GPU at all times: the glass blur,
+/// ambient light and transitions are far smoother than with software or
+/// on-demand compositing.
+#[cfg(target_os = "linux")]
+fn tune_webview(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+        if let Some(settings) = webview.inner().settings() {
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tune_webview(_window: &tauri::WebviewWindow) {}
+
 /// Entry point shared by the desktop binary and the mobile libraries.
 ///
 /// # Panics
@@ -270,6 +286,9 @@ fn art_response(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                tune_webview(&window);
+            }
             let config_dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&config_dir)?;
             let output = std::fs::read_to_string(config_dir.join("output.txt"))

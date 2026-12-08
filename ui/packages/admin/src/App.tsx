@@ -211,16 +211,18 @@ export function App() {
           <span className="ta-label">Server</span>
           <h1 className="ta-headline">{current?.label}</h1>
         </header>
-        {page === "overview" && <Overview onGo={setPage} />}
-        {page === "library" && <Library onScan={() => setPage("scans")} />}
-        {page === "scans" && (
-          <div className="admin-stack">
-            <LibraryFolders />
-            <Scans />
-          </div>
-        )}
-        {page === "users" && <Users me={me} />}
-        {page === "streaming" && <LiveStreams />}
+        <div key={page} className="ta-enter admin-page">
+          {page === "overview" && <Overview onGo={setPage} />}
+          {page === "library" && <Library onScan={() => setPage("scans")} />}
+          {page === "scans" && (
+            <div className="admin-stack">
+              <LibraryFolders />
+              <Scans />
+            </div>
+          )}
+          {page === "users" && <Users me={me} />}
+          {page === "streaming" && <LiveStreams />}
+        </div>
       </AppShell>
     </>
   );

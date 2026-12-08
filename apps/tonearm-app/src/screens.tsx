@@ -15,6 +15,7 @@ import {
   AlbumCard,
   AlbumGrid,
   Button,
+  Checkbox,
   EmptyState,
   Glass,
   IconButton,
@@ -168,20 +169,12 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
             autoComplete="current-password"
             required
           />
-          <label className="app-check">
-            <input
-              type="checkbox"
-              checked={skipCheck}
-              onChange={(e) => setSkipCheck(e.target.checked)}
-            />
-            <span>
-              <span>Accept a self-signed certificate</span>
-              <span className="ta-tertiary app-check__hint">
-                For HTTPS servers with a certificate you made yourself. The connection stays
-                encrypted, but the app can&apos;t confirm it reaches your server.
-              </span>
-            </span>
-          </label>
+          <Checkbox
+            checked={skipCheck}
+            onChange={(e) => setSkipCheck(e.target.checked)}
+            label="Accept a self-signed certificate"
+            hint="For HTTPS servers with a certificate you made yourself. The connection stays encrypted, but the app can't confirm it reaches your server."
+          />
           {error && <Problem message={error} />}
           <Button
             type="submit"

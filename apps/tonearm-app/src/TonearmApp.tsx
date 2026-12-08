@@ -251,11 +251,11 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   // and search survive opening an album or Now playing.
   const panes = (
     <>
-      <div className="app-scroll" hidden={screen.kind !== "library"}>
+      <div className="app-scroll ta-enter" hidden={screen.kind !== "library"}>
         {libraryEl}
       </div>
       {other && (
-        <div className="app-scroll" key={stack.length}>
+        <div className="app-scroll ta-enter" key={stack.length}>
           {other}
         </div>
       )}

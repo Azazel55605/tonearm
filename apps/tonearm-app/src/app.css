@@ -394,29 +394,6 @@ body {
   background: var(--ta-color-line-hairline);
 }
 
-.app-check {
-  display: flex;
-  align-items: start;
-  gap: var(--ta-space-3);
-  cursor: pointer;
-}
-
-.app-check input {
-  margin-block-start: 0.2em;
-  inline-size: 1.1em;
-  block-size: 1.1em;
-  accent-color: var(--ta-color-accent-default);
-}
-
-.app-check > span {
-  display: grid;
-  gap: var(--ta-space-1);
-}
-
-.app-check__hint {
-  font-size: var(--ta-font-size-small);
-}
-
 .app-account__warning {
   display: inline-flex;
   align-items: center;

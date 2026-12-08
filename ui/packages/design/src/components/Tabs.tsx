@@ -1,4 +1,11 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { cx } from "../util";
 
 export interface TabDefinition<T extends string> {
@@ -44,9 +51,40 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, className
     refs.current.get(tab.id)?.focus();
   };
   const current = tabs.find((t) => t.id === value);
+
+  // A pill slides under the selected tab instead of jumping between tabs.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = refs.current.get(value);
+      if (el) setPill({ x: el.offsetLeft, w: el.offsetWidth });
+    };
+    measure();
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [value, tabs.length]);
+
   return (
     <div className={cx("ta-tabs", className)}>
-      <div role="tablist" aria-label={label} className="ta-tabs__list" onKeyDown={onKeyDown}>
+      <div
+        ref={listRef}
+        role="tablist"
+        aria-label={label}
+        className="ta-tabs__list"
+        data-indicator={pill ? "" : undefined}
+        onKeyDown={onKeyDown}
+      >
+        {pill && (
+          <span
+            className="ta-tabs__indicator"
+            aria-hidden="true"
+            style={{ transform: `translateX(${pill.x}px)`, inlineSize: `${pill.w}px` }}
+          />
+        )}
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -74,7 +112,9 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, className
         className="ta-tabs__panel"
         tabIndex={0}
       >
-        {current?.content}
+        <div key={value} className="ta-tabs__content">
+          {current?.content}
+        </div>
       </div>
     </div>
   );

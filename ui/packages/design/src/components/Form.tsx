@@ -1,4 +1,13 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type InputHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Check, ChevronDown } from "lucide-react";
 import { cx } from "../util";
 
 interface FieldFrameProps {
@@ -56,32 +65,191 @@ export function TextField({ label, hint, error, className, ...rest }: TextFieldP
   );
 }
 
-export interface SelectFieldProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "id"> {
+export interface SelectOption {
+  value: string;
+  label: string;
+}
+
+export interface SelectFieldProps {
   label: string;
   hint?: ReactNode;
   error?: string | null | undefined;
-  options: { value: string; label: string }[];
+  options: SelectOption[];
+  value?: string | undefined;
+  defaultValue?: string | undefined;
+  /** Called with the chosen value, shaped like a change event. */
+  onChange?: ((e: { target: { value: string } }) => void) | undefined;
+  disabled?: boolean | undefined;
+  className?: string | undefined;
 }
 
-/** A labelled native select. */
-export function SelectField({ label, hint, error, options, className, ...rest }: SelectFieldProps) {
+/**
+ * A labelled select drawn in the design language: a button that opens a glass
+ * list. Keyboard: arrows, Home/End and typing a letter move; Enter or Space
+ * choose; Escape closes. Follows the ARIA "select-only combobox" pattern.
+ */
+export function SelectField({
+  label,
+  hint,
+  error,
+  options,
+  value,
+  defaultValue,
+  onChange,
+  disabled,
+  className,
+}: SelectFieldProps) {
   const id = useId();
+  const listId = `${id}-list`;
+  const [own, setOwn] = useState(defaultValue ?? options[0]?.value ?? "");
+  const current = value ?? own;
+  const selected = Math.max(
+    0,
+    options.findIndex((o) => o.value === current),
+  );
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(selected);
+  const root = useRef<HTMLDivElement>(null);
+  const typed = useRef({ text: "", at: 0 });
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+
+  const show = () => {
+    setActive(selected);
+    setOpen(true);
+  };
+  const choose = (i: number) => {
+    const o = options[i];
+    setOpen(false);
+    if (!o) return;
+    if (value === undefined) setOwn(o.value);
+    if (o.value !== current) onChange?.({ target: { value: o.value } });
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const last = options.length - 1;
+    const move = (i: number) => {
+      e.preventDefault();
+      if (open) setActive(Math.min(last, Math.max(0, i)));
+      else show();
+    };
+    switch (e.key) {
+      case "ArrowDown":
+        return move(active + 1);
+      case "ArrowUp":
+        return move(active - 1);
+      case "Home":
+        return move(0);
+      case "End":
+        return move(last);
+      case "Enter":
+      case " ":
+        e.preventDefault();
+        if (open) choose(active);
+        else show();
+        return;
+      case "Escape":
+        if (open) {
+          e.preventDefault();
+          setOpen(false);
+        }
+        return;
+      case "Tab":
+        if (open) choose(active);
+        return;
+      default:
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          // Type-ahead: jump to the first option starting with what was typed.
+          const now = Date.now();
+          const t = typed.current;
+          t.text = now - t.at > 700 ? e.key.toLowerCase() : t.text + e.key.toLowerCase();
+          t.at = now;
+          const hit = options.findIndex((o) => o.label.toLowerCase().startsWith(t.text));
+          if (hit >= 0) {
+            if (open) setActive(hit);
+            else choose(hit);
+          }
+        }
+    }
+  };
+
   return (
     <FieldFrame label={label} hint={hint} error={error} id={id} className={className}>
-      <select
-        id={id}
-        className="ta-input ta-select"
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error || hint ? `${id}-msg` : undefined}
-        {...rest}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <div className="ta-select" ref={root} data-open={open ? "" : undefined}>
+        <button
+          id={id}
+          type="button"
+          role="combobox"
+          className="ta-input ta-select__button"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-activedescendant={open ? `${id}-opt-${active}` : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error || hint ? `${id}-msg` : undefined}
+          disabled={disabled}
+          onClick={() => (open ? setOpen(false) : show())}
+          onKeyDown={onKeyDown}
+        >
+          <span className="ta-select__value">{options[selected]?.label}</span>
+          <ChevronDown size={16} aria-hidden="true" className="ta-select__chevron" />
+        </button>
+        <ul
+          id={listId}
+          role="listbox"
+          aria-labelledby={id}
+          className="ta-select__list ta-glass"
+          data-level="thick"
+          hidden={!open}
+        >
+          {options.map((o, i) => (
+            <li
+              key={o.value}
+              id={`${id}-opt-${i}`}
+              role="option"
+              aria-selected={i === selected}
+              data-active={i === active ? "" : undefined}
+              className="ta-select__option"
+              onPointerEnter={() => setActive(i)}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => choose(i)}
+            >
+              <span>{o.label}</span>
+              {i === selected && <Check size={14} aria-hidden="true" />}
+            </li>
+          ))}
+        </ul>
+      </div>
     </FieldFrame>
+  );
+}
+
+export interface CheckboxProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
+  label: ReactNode;
+  /** A sentence under the label. */
+  hint?: ReactNode;
+}
+
+/** A checkbox drawn in the design language, with a label and optional hint. */
+export function Checkbox({ label, hint, className, ...rest }: CheckboxProps) {
+  return (
+    <label className={cx("ta-check", className)}>
+      <input type="checkbox" className="ta-check__input" {...rest} />
+      <span className="ta-check__box" aria-hidden="true">
+        <Check size={14} />
+      </span>
+      <span className="ta-check__text">
+        <span>{label}</span>
+        {hint && <span className="ta-check__hint">{hint}</span>}
+      </span>
+    </label>
   );
 }
 

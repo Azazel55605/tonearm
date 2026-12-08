@@ -346,3 +346,8 @@
 .admin-row--center {
   justify-content: center;
 }
+
+.admin-page {
+  display: grid;
+  min-inline-size: 0;
+}
