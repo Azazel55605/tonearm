@@ -142,6 +142,8 @@ describe("Library", () => {
       onFolders,
       onOpenAlbum: () => {},
       onOpenArtist: () => {},
+      query: "",
+      onQuery: () => {},
       currentId: null,
       onPlay: () => {},
     };
@@ -162,5 +164,55 @@ describe("Library", () => {
       layout: "list",
       order: "number",
     });
+  });
+});
+
+const album = (id: number) => ({
+  id,
+  title: `Album ${id}`,
+  artist: { id: 1, name: "Lena Osk" },
+  year: null,
+  trackCount: 1,
+  durationMs: 1000,
+  format: null,
+  artwork: null,
+});
+
+describe("Library albums and search", () => {
+  const base = {
+    view: "albums" as const,
+    onView: () => {},
+    folders: { at: null, layout: "tiles" as const, order: "number" as const },
+    onFolders: () => {},
+    onOpenAlbum: () => {},
+    onOpenArtist: () => {},
+    onQuery: () => {},
+    currentId: null,
+    onPlay: () => {},
+  };
+
+  it("loads more albums than one page", async () => {
+    invoke.mockImplementation((_cmd: string, args: { path: string }) => {
+      const offset = Number(new URLSearchParams(args.path.split("?")[1]).get("offset"));
+      const items = offset === 0 ? [album(1), album(2)] : [album(3)];
+      return Promise.resolve({ items, total: 3, offset, limit: 2 });
+    });
+    render(<LibraryScreen {...base} query="" />);
+    expect(await screen.findByText("Album 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Show more \(1 left\)/ }));
+    expect(await screen.findByText("Album 3")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+  });
+
+  it("shows search results in place of the views while a query is typed", async () => {
+    invoke.mockResolvedValue({
+      artists: [{ id: 7, name: "Lena Osk", albumCount: 2, trackCount: 9, artworkId: null }],
+      albums: [],
+      tracks: [],
+    });
+    render(<LibraryScreen {...base} query="lena" />);
+    expect(await screen.findByRole("heading", { name: "Artists" })).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(invoke).toHaveBeenCalledWith("api_get", { path: "search?q=lena" });
   });
 });

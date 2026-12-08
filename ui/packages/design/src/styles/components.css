@@ -446,11 +446,27 @@
 .ta-album-card__art {
   inline-size: 100%;
   border-radius: var(--ta-radius-md);
-  transition: transform var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid);
+  transition:
+    transform var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid),
+    box-shadow var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid),
+    filter var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid);
 }
 
-.ta-album-card__hit:hover .ta-album-card__art {
-  transform: translateY(-4px) scale(1.015);
+/* Hover and keyboard focus lift the cover towards the viewer. */
+.ta-album-card__hit:is(:hover, :focus-visible) .ta-album-card__art {
+  transform: translateY(-6px) scale(1.03);
+  box-shadow: var(--ta-glass-shadow);
+  filter: brightness(1.06) saturate(1.05);
+}
+
+.ta-album-card__hit:active .ta-album-card__art {
+  transform: translateY(-2px) scale(1.01);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-album-card__hit:is(:hover, :focus-visible) .ta-album-card__art {
+    transform: none;
+  }
 }
 
 .ta-album-card__title {
@@ -588,6 +604,7 @@
 }
 
 .ta-player-bar {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(320px, 1.4fr) minmax(0, 1fr);
   align-items: center;
@@ -644,6 +661,34 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+button.ta-player-bar__output {
+  min-inline-size: 0;
+  padding: var(--ta-space-1) var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+  color: inherit;
+  text-align: end;
+}
+
+button.ta-player-bar__output:hover {
+  background: var(--ta-color-line-hairline);
+  color: var(--ta-color-text-primary);
+}
+
+/* Between the phone layout and a wide window the end column runs out of
+   room: drop the output name first, then the format text (the trace and the
+   Signal Path sheet still show it), so nothing spills over the time. */
+@container (max-width: 1120px) {
+  .ta-player-bar__output {
+    display: none;
+  }
+}
+
+@container (max-width: 960px) {
+  .ta-player-bar__end .ta-signal-button > .ta-data {
+    display: none;
+  }
 }
 
 .ta-player-bar__volume {

@@ -1,5 +1,5 @@
 /** Screens of the app when connected to a server. */
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   ChevronRight,
@@ -222,6 +222,8 @@ export function LibraryScreen({
   onFolders,
   onOpenAlbum,
   onOpenArtist,
+  query,
+  onQuery,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -230,34 +232,129 @@ export function LibraryScreen({
   onFolders: (f: FolderPlace) => void;
   onOpenAlbum: (a: Album) => void;
   onOpenArtist: (a: Artist) => void;
+  query: string;
+  onQuery: (q: string) => void;
 }) {
   return (
     <>
-      <Head label="Server" title="Library" />
-      <Tabs<LibraryView>
-        label="Browse by"
-        className="app-library-tabs"
-        value={view}
-        onChange={onView}
-        tabs={[
-          { id: "albums", label: "Albums", content: <AlbumsView onOpen={onOpenAlbum} /> },
-          { id: "artists", label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
-          {
-            id: "folders",
-            label: "Folders",
-            content: <FoldersView place={folders} onPlace={onFolders} {...play} />,
-          },
-        ]}
-      />
+      <div className="app-library-head">
+        <Head label="Server" title="Library" />
+        <TextField
+          label="Search the library"
+          type="search"
+          className="app-library-search"
+          placeholder="Artists, albums and tracks"
+          value={query}
+          onChange={(e) => onQuery(e.target.value)}
+        />
+      </div>
+      {query.trim() ? (
+        <SearchResults
+          query={query}
+          onOpenAlbum={onOpenAlbum}
+          onOpenArtist={onOpenArtist}
+          {...play}
+        />
+      ) : (
+        <Tabs<LibraryView>
+          label="Browse by"
+          className="app-library-tabs"
+          value={view}
+          onChange={onView}
+          tabs={[
+            { id: "albums", label: "Albums", content: <AlbumsView onOpen={onOpenAlbum} /> },
+            { id: "artists", label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
+            {
+              id: "folders",
+              label: "Folders",
+              content: <FoldersView place={folders} onPlace={onFolders} {...play} />,
+            },
+          ]}
+        />
+      )}
     </>
   );
 }
 
+type AlbumSort = "added" | "title" | "artist" | "year";
+const PAGE = 120;
+
+/** All albums with a sort order; changing the order starts the list afresh. */
 function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
-  const { data, error } = useLoad(() => library.albums("added"), []);
+  const [sort, setSort] = useState<AlbumSort>(() => {
+    try {
+      return (localStorage.getItem("tonearm.library.albumSort") as AlbumSort | null) ?? "added";
+    } catch {
+      return "added";
+    }
+  });
+  const chooseSort = (s: AlbumSort) => {
+    setSort(s);
+    try {
+      localStorage.setItem("tonearm.library.albumSort", s);
+    } catch {
+      // Not remembered.
+    }
+  };
+  return <AlbumPages key={sort} sort={sort} onSort={chooseSort} onOpen={onOpen} />;
+}
+
+/** Albums loaded a page at a time as the end of the grid comes into view. */
+function AlbumPages({
+  sort,
+  onSort,
+  onOpen,
+}: {
+  sort: AlbumSort;
+  onSort: (s: AlbumSort) => void;
+  onOpen: (a: Album) => void;
+}) {
+  const [albums, setAlbums] = useState<Album[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const sentinel = useRef<HTMLDivElement>(null);
+
+  const fetchPage = useCallback(
+    (from: number) =>
+      library.albums(sort, from, PAGE).then(
+        (page) => {
+          setAlbums((a) => (from === 0 ? page.items : [...a, ...page.items]));
+          setTotal(page.total);
+          setLoading(false);
+        },
+        (e: unknown) => {
+          setError(errorText(e));
+          setLoading(false);
+        },
+      ),
+    [sort],
+  );
+  const loadMore = useCallback(() => {
+    setLoading(true);
+    void fetchPage(albums.length);
+  }, [fetchPage, albums.length]);
+
+  useEffect(() => {
+    void fetchPage(0);
+  }, [fetchPage]);
+
+  const more = total !== null && albums.length < total;
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !more || loading || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMore();
+      },
+      { rootMargin: "800px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, loading, loadMore]);
+
   if (error) return <Problem message={error} />;
-  if (!data) return null;
-  if (data.items.length === 0) {
+  if (total === 0) {
     return (
       <EmptyState
         title="No albums yet"
@@ -267,8 +364,29 @@ function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
   }
   return (
     <>
+      <div className="app-toolbar">
+        <p className="ta-secondary">
+          {total !== null && (
+            <>
+              <span className="ta-data">{total.toLocaleString()}</span> albums
+            </>
+          )}
+        </p>
+        <SelectField
+          label="Sort by"
+          className="app-order"
+          value={sort}
+          onChange={(e) => onSort(e.target.value as AlbumSort)}
+          options={[
+            { value: "added", label: "Recently added" },
+            { value: "title", label: "Title" },
+            { value: "artist", label: "Artist" },
+            { value: "year", label: "Year" },
+          ]}
+        />
+      </div>
       <AlbumGrid label="Albums">
-        {data.items.map((a) => (
+        {albums.map((a) => (
           <AlbumCard
             key={a.id}
             title={a.title}
@@ -279,11 +397,12 @@ function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
           />
         ))}
       </AlbumGrid>
-      {data.total > data.items.length && (
-        <p className="ta-secondary">
-          Showing the {data.items.length} most recently added of {data.total.toLocaleString()}{" "}
-          albums. Search finds the rest.
-        </p>
+      {more && (
+        <div ref={sentinel} className="app-more">
+          <Button variant="ghost" disabled={loading} onClick={loadMore}>
+            {loading ? "Loading…" : `Show more (${(total - albums.length).toLocaleString()} left)`}
+          </Button>
+        </div>
       )}
     </>
   );
@@ -577,25 +696,27 @@ export function AlbumScreen({
 
 // Search ---------------------------------------------------------------------
 
-export function SearchScreen({
+/** Results for a query typed in the Library's search field. */
+export function SearchResults({
+  query,
   currentId,
   onPlay,
   onOpenAlbum,
-}: {
-  currentId: number | null;
-  onPlay: (tracks: Track[], start: number) => void;
+  onOpenArtist,
+}: PlayProps & {
+  query: string;
   onOpenAlbum: (a: Album) => void;
+  onOpenArtist: (a: Artist) => void;
 }) {
-  const [q, setQ] = useState("");
   const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const query = q.trim();
-    if (!query) return;
+    const q = query.trim();
+    if (!q) return;
     let live = true;
     const t = setTimeout(() => {
-      library.search(query).then(
+      library.search(q).then(
         (r) => {
           if (!live) return;
           setResults(r);
@@ -610,32 +731,42 @@ export function SearchScreen({
       live = false;
       clearTimeout(t);
     };
-  }, [q]);
+  }, [query]);
 
-  const shown = q.trim() ? results : null;
-  return (
-    <>
-      <Head label="Library" title="Search" />
-      <TextField
-        label="Search"
-        placeholder="Artists, albums and tracks"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        autoFocus
+  if (error) return <Problem message={error} />;
+  if (!results) return null;
+  if (results.artists.length + results.albums.length + results.tracks.length === 0) {
+    return (
+      <EmptyState
+        icon={<SearchIcon size={22} />}
+        title="Nothing found"
+        body="Try fewer words, or part of a name."
       />
-      {error && <Problem message={error} />}
-      {shown && shown.albums.length + shown.tracks.length === 0 && (
-        <EmptyState
-          icon={<SearchIcon size={22} />}
-          title="Nothing found"
-          body="Try fewer words, or part of a name."
-        />
+    );
+  }
+  return (
+    <div className="app-results">
+      {results.artists.length > 0 && (
+        <section className="app-section" aria-label="Artists">
+          <h2 className="ta-title">Artists</h2>
+          <AlbumGrid label="Artists found">
+            {results.artists.map((a) => (
+              <AlbumCard
+                key={a.id}
+                title={a.name}
+                artist={plural(a.albumCount, "album", "albums")}
+                artUrl={artUrl(a.artworkId, 384)}
+                onOpen={() => onOpenArtist(a)}
+              />
+            ))}
+          </AlbumGrid>
+        </section>
       )}
-      {shown && shown.albums.length > 0 && (
+      {results.albums.length > 0 && (
         <section className="app-section" aria-label="Albums">
           <h2 className="ta-title">Albums</h2>
           <AlbumGrid label="Albums found">
-            {shown.albums.map((a) => (
+            {results.albums.map((a) => (
               <AlbumCard
                 key={a.id}
                 title={a.title}
@@ -648,26 +779,36 @@ export function SearchScreen({
           </AlbumGrid>
         </section>
       )}
-      {shown && shown.tracks.length > 0 && (
+      {results.tracks.length > 0 && (
         <section className="app-section" aria-label="Tracks">
           <h2 className="ta-title">Tracks</h2>
           <TrackList label="Tracks found">
             {trackRows(
-              shown.tracks,
+              results.tracks,
               currentId,
-              (i) => onPlay(shown.tracks, i),
+              (i) => onPlay(results.tracks, i),
               (_, i) => i + 1,
             )}
           </TrackList>
         </section>
       )}
-    </>
+    </div>
   );
 }
 
 // Devices --------------------------------------------------------------------
 
 export function DevicesScreen() {
+  return (
+    <>
+      <Head label="Playback" title="Output device" />
+      <OutputList />
+    </>
+  );
+}
+
+/** The output devices to choose from; `onChosen` runs after a switch. */
+export function OutputList({ onChosen }: { onChosen?: (id: string) => void }) {
   const [list, setList] = useState<{ devices: OutputDevice[]; selected: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -679,6 +820,7 @@ export function DevicesScreen() {
     try {
       await outputs.select(id);
       setList((l) => (l ? { ...l, selected: id } : l));
+      onChosen?.(id);
     } catch (e) {
       setError(errorText(e));
     }
@@ -686,11 +828,10 @@ export function DevicesScreen() {
 
   return (
     <>
-      <Head label="Playback" title="Output device" />
       <p className="ta-secondary app-measure">
         Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but other
         apps can&apos;t play sound through them while Tonearm uses them. Shared devices go through
-        the system mixer. Changing the device stops playback.
+        the system mixer. Playback carries on where it was on the new device.
       </p>
       {error && <Problem message={error} />}
       {list && (

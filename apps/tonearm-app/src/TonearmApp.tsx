@@ -1,6 +1,6 @@
 /** The app inside Tauri: a real server library played by the Rust engine. */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Activity, Disc3, Library, LogOut, Search, ShieldAlert, Speaker } from "lucide-react";
+import { Activity, Disc3, Library, LogOut, ShieldAlert, Speaker } from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
@@ -43,7 +43,7 @@ import {
   Connect,
   DevicesScreen,
   LibraryScreen,
-  SearchScreen,
+  OutputList,
   type FolderPlace,
   type LibraryView,
 } from "./screens";
@@ -53,7 +53,6 @@ type Screen =
   | { kind: "library" }
   | { kind: "album"; id: number }
   | { kind: "artist"; id: number }
-  | { kind: "search" }
   | { kind: "devices" }
   | { kind: "diagnostics" };
 
@@ -180,6 +179,9 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     order: "number",
   });
   const [tab, setTab] = useState<NowPlayingTab>("queue");
+  const [query, setQuery] = useState("");
+  const [outputOpen, setOutputOpen] = useState(false);
+  const [outputVersion, setOutputVersion] = useState(0);
   const [signalOpen, setSignalOpen] = useState(false);
   const [outputName, setOutputName] = useState("…");
   useServerReports(p, outputName);
@@ -198,7 +200,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     return () => {
       live = false;
     };
-  }, [screen.kind]);
+  }, [screen.kind, outputVersion]);
 
   const root = (s: Screen) =>
     withViewTransition(() => {
@@ -228,6 +230,8 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
       onFolders={setFolders}
       onOpenAlbum={openAlbum}
       onOpenArtist={openArtist}
+      query={query}
+      onQuery={setQuery}
       currentId={currentId}
       onPlay={p.playTracks}
     />
@@ -243,19 +247,13 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
       <Diagnostics />
     ) : null;
 
-  // The library and the search screen stay mounted while hidden, so their
-  // scroll position, folder and query survive opening an album or Now playing.
-  const keepSearch = stack.some((s) => s.kind === "search");
+  // The library stays mounted while hidden, so its scroll position, folder
+  // and search survive opening an album or Now playing.
   const panes = (
     <>
       <div className="app-scroll" hidden={screen.kind !== "library"}>
         {libraryEl}
       </div>
-      {keepSearch && (
-        <div className="app-scroll" hidden={screen.kind !== "search"}>
-          <SearchScreen currentId={currentId} onPlay={p.playTracks} onOpenAlbum={openAlbum} />
-        </div>
-      )}
       {other && (
         <div className="app-scroll" key={stack.length}>
           {other}
@@ -322,12 +320,6 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
                 onSelect={() => root({ kind: "library" })}
               />
               <TabItem
-                icon={<Search size={20} />}
-                label="Search"
-                active={screen.kind === "search"}
-                onSelect={() => root({ kind: "search" })}
-              />
-              <TabItem
                 icon={<Speaker size={20} />}
                 label="Output"
                 active={screen.kind === "devices"}
@@ -375,12 +367,6 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
               onSelect={() => root({ kind: "library" })}
             />
             <NavItem
-              icon={<Search size={18} />}
-              label="Search"
-              active={!nowOpen && (screen.kind === "search" || stack[0]?.kind === "search")}
-              onSelect={() => root({ kind: "search" })}
-            />
-            <NavItem
               icon={<Disc3 size={18} />}
               label="Now playing"
               active={nowOpen}
@@ -414,6 +400,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
             signalPath={p.signalPath}
             onOpenSignalPath={() => setSignalOpen(true)}
             outputName={outputName}
+            onOpenOutput={() => setOutputOpen(true)}
             onOpenNowPlaying={() => toggleNow(!nowOpen)}
             artTransitionName={nowOpen ? undefined : "now-art"}
           />
@@ -448,6 +435,21 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
         variant="sheet"
       >
         <SignalPathPanel path={p.signalPath} hideLabel />
+      </Dialog>
+      <Dialog
+        open={outputOpen}
+        onClose={() => setOutputOpen(false)}
+        title="Output device"
+        variant="sheet"
+      >
+        {outputOpen && (
+          <OutputList
+            onChosen={() => {
+              setOutputVersion((v) => v + 1);
+              setOutputOpen(false);
+            }}
+          />
+        )}
       </Dialog>
     </>
   );

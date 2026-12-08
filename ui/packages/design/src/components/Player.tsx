@@ -109,6 +109,8 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   onOpenSignalPath?: () => void;
   /** Name of the output device, e.g. "USB DAC" or "Living room (UPnP)". */
   outputName: string;
+  /** Makes the output name a button, e.g. to choose another device. */
+  onOpenOutput?: (() => void) | undefined;
   className?: string;
   /** Opens the dedicated Now Playing view. */
   onOpenNowPlaying?: () => void;
@@ -151,7 +153,22 @@ export function PlayerBar(props: PlayerBarProps) {
       </div>
       <div className="ta-player-bar__end">
         <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
-        <span className="ta-player-bar__output ta-secondary">{outputName}</span>
+        {props.onOpenOutput ? (
+          <button
+            type="button"
+            className="ta-player-bar__output ta-secondary"
+            onClick={props.onOpenOutput}
+            aria-haspopup="dialog"
+            aria-label={`Output: ${outputName}. Choose another`}
+            title={outputName}
+          >
+            {outputName}
+          </button>
+        ) : (
+          <span className="ta-player-bar__output ta-secondary" title={outputName}>
+            {outputName}
+          </span>
+        )}
         {onVolume && volume !== undefined && (
           <span className="ta-player-bar__volume">
             <Volume2 size={18} aria-hidden="true" className="ta-tertiary" />

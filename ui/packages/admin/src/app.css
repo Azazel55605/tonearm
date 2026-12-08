@@ -342,3 +342,7 @@
   flex: 1 1 14rem;
   min-inline-size: 0;
 }
+
+.admin-row--center {
+  justify-content: center;
+}

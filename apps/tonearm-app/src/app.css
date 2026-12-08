@@ -427,3 +427,31 @@ body {
 .app-album--folder .app-album__art {
   inline-size: min(180px, 100%);
 }
+
+.app-library-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--ta-space-4);
+}
+
+.app-library-head > .app-head {
+  margin-block-end: 0;
+}
+
+.app-library-search {
+  flex: 0 1 22rem;
+  min-inline-size: min(100%, 14rem);
+}
+
+.app-library-head + .app-library-tabs,
+.app-library-head + .app-results {
+  margin-block-start: var(--ta-space-4);
+}
+
+.app-more {
+  display: grid;
+  place-items: center;
+  padding-block: var(--ta-space-5);
+}
