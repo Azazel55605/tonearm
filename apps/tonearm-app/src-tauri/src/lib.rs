@@ -196,13 +196,53 @@ fn player_load(
     queue: Vec<playback::QueueTrack>,
     start: usize,
 ) -> Result<(), String> {
+    let items = openers(&state, queue)?;
+    state.playback().load(items, start);
+    Ok(())
+}
+
+fn openers(
+    state: &AppState,
+    queue: Vec<playback::QueueTrack>,
+) -> Result<Vec<playback::QueueItem>, String> {
     let mut items = Vec::with_capacity(queue.len());
     for t in queue {
         let opener: Arc<dyn tonearm_engine::StreamOpener> =
             Arc::new(state.server.track(t.id, &t.file_name)?);
         items.push((t, opener));
     }
-    state.playback().load(items, start);
+    Ok(items)
+}
+
+/// Puts tracks into the queue before position `at` ("play next" or "add to queue").
+#[tauri::command]
+fn player_insert(
+    state: tauri::State<'_, AppState>,
+    queue: Vec<playback::QueueTrack>,
+    at: usize,
+) -> Result<(), String> {
+    let items = openers(&state, queue)?;
+    state.playback().insert(at, items);
+    Ok(())
+}
+
+/// Edits the queue: `remove` (index), `move` (from, to), `jump` (index) or
+/// `clearUpcoming`.
+#[tauri::command]
+fn player_queue(
+    state: tauri::State<'_, AppState>,
+    action: String,
+    index: Option<usize>,
+    to: Option<usize>,
+) -> Result<(), String> {
+    let mut p = state.playback();
+    match (action.as_str(), index, to) {
+        ("remove", Some(i), _) => p.remove(i),
+        ("move", Some(from), Some(to)) => p.move_track(from, to),
+        ("jump", Some(i), _) => p.send(tonearm_engine::Command::Jump(i)),
+        ("clearUpcoming", _, _) => p.clear_upcoming(),
+        _ => return Err(format!("unknown queue action {action:?}")),
+    }
     Ok(())
 }
 
@@ -319,6 +359,8 @@ pub fn run() {
             output_devices,
             output_select,
             player_load,
+            player_insert,
+            player_queue,
             player_command,
             player_seek
         ])

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import {
   ArrowLeft,
   ChevronRight,
+  ListPlus,
+  ListStart,
   Folder,
   LayoutGrid,
   List,
@@ -92,6 +94,7 @@ function trackRows(
   currentId: number | null,
   onPlay: (index: number) => void,
   numbered: (t: Track, i: number) => number,
+  onQueue?: PlayProps["onQueue"],
 ) {
   return tracks.map((t, i) => (
     <TrackRow
@@ -103,6 +106,24 @@ function trackRows(
       format={formatBadge(t.format)}
       current={t.id === currentId}
       onPlay={() => onPlay(i)}
+      trailing={
+        onQueue && (
+          <span className="app-row-actions">
+            <IconButton
+              size="sm"
+              label={`Play ${t.title} next`}
+              icon={<ListStart size={16} />}
+              onClick={() => onQueue([t], "next")}
+            />
+            <IconButton
+              size="sm"
+              label={`Add ${t.title} to the queue`}
+              icon={<ListPlus size={16} />}
+              onClick={() => onQueue([t], "end")}
+            />
+          </span>
+        )
+      }
     />
   ));
 }
@@ -206,6 +227,8 @@ export interface FolderPlace {
 interface PlayProps {
   currentId: number | null;
   onPlay: (tracks: Track[], start: number) => void;
+  /** Queue tracks after the current one (`next`) or at the end (`end`). */
+  onQueue?: ((tracks: Track[], where: "next" | "end") => void) | undefined;
 }
 
 export function LibraryScreen({
@@ -491,6 +514,7 @@ function FoldersView({
   onPlace,
   currentId,
   onPlay,
+  onQueue,
 }: PlayProps & { place: FolderPlace; onPlace: (p: FolderPlace) => void }) {
   const { data, error } = useLoad<FolderListing>(
     () => library.folders(place.at ?? undefined),
@@ -624,6 +648,7 @@ function FoldersView({
               currentId,
               (i) => onPlay(tracks, i),
               (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
+              onQueue,
             )}
           </TrackList>
         </section>
@@ -636,6 +661,7 @@ export function AlbumScreen({
   id,
   currentId,
   onPlay,
+  onQueue,
   onBack,
 }: PlayProps & { id: number; onBack: () => void }) {
   const { data, error } = useLoad<AlbumDetail>(() => library.album(id), [id]);
@@ -672,6 +698,16 @@ export function AlbumScreen({
             >
               Play album
             </Button>
+            {onQueue && (
+              <Button
+                variant="ghost"
+                icon={<ListPlus size={16} />}
+                onClick={() => onQueue(data.tracks, "end")}
+                disabled={data.tracks.length === 0}
+              >
+                Add to queue
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -681,6 +717,7 @@ export function AlbumScreen({
           currentId,
           (i) => onPlay(data.tracks, i),
           (t, i) => t.trackNumber ?? i + 1,
+          onQueue,
         )}
       </TrackList>
     </>
@@ -694,6 +731,7 @@ export function SearchResults({
   query,
   currentId,
   onPlay,
+  onQueue,
   onOpenAlbum,
   onOpenArtist,
 }: PlayProps & {
@@ -781,6 +819,7 @@ export function SearchResults({
               currentId,
               (i) => onPlay(results.tracks, i),
               (_, i) => i + 1,
+              onQueue,
             )}
           </TrackList>
         </section>

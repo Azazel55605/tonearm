@@ -643,3 +643,63 @@ fn a_read_error_mid_track_resumes_where_it_stopped() {
         "audio was lost or repeated around the error"
     );
 }
+
+/// Editing the queue while playing: insert after the current track, move,
+/// remove and jump; the output gets exactly the tracks in the edited order.
+#[test]
+fn queue_edits_change_what_plays_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut specs = Vec::new();
+    let mut audio = std::collections::HashMap::new();
+    for (i, name) in [(0u32, "a"), (1, "b"), (2, "c"), (3, "d")] {
+        let samples = signal(4_800, 2, 16, 40 + i);
+        let path = dir.path().join(format!("{name}.flac"));
+        write_flac(&path, 48_000, 16, 2, &samples);
+        audio.insert(name, samples);
+        specs.push(spec(name, path));
+    }
+    // The silent output paces playback so the edits land while "a" plays.
+    let (player, events) = Player::spawn(Box::new(tonearm_engine::NullOutput));
+    let (a, b, c, d) = (
+        specs[0].clone(),
+        specs[1].clone(),
+        specs[2].clone(),
+        specs[3].clone(),
+    );
+    player.send(Command::Load {
+        queue: vec![a, b],
+        start: 0,
+        play: true,
+    });
+    // a b → a d b (play next) → a d b c (add to the end) → a b c d (move d
+    // to the end) → a c d (remove b).
+    player.send(Command::Insert {
+        at: 1,
+        tracks: vec![d],
+    });
+    player.send(Command::Insert {
+        at: 99,
+        tracks: vec![c],
+    });
+    player.send(Command::Move { from: 1, to: 3 });
+    player.send(Command::Remove(1));
+    let seen = until_ended(&events);
+    drop(player);
+    let order: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            Event::Track { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["a", "c", "d"]);
+    let last_queue = seen
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::Queue { ids, .. } => Some(ids.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(last_queue, ["a", "c", "d"]);
+}

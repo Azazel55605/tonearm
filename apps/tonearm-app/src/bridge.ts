@@ -144,6 +144,7 @@ export type PlayerEvent =
   | { type: "signalPath"; path: unknown }
   | { type: "error"; index: number | null; message: string }
   | { type: "queueEnded" }
+  | { type: "queue"; ids: string[]; index: number }
   | { type: "output"; id: string };
 
 /** Errors from commands arrive as plain strings. */
@@ -211,6 +212,19 @@ export const player = {
       })),
       start,
     }),
+  /** Puts tracks into the queue before position `at`. */
+  insert: (tracks: Track[], at: number) =>
+    invoke<undefined>("player_insert", {
+      queue: tracks.map((t) => ({
+        id: t.id,
+        fileName: t.fileName,
+        startMs: t.startMs,
+        endMs: t.endMs,
+      })),
+      at,
+    }),
+  queue: (action: "remove" | "move" | "jump" | "clearUpcoming", index?: number, to?: number) =>
+    invoke<undefined>("player_queue", { action, index, to }),
   command: (command: "play" | "pause" | "next" | "previous" | "stop") =>
     invoke<undefined>("player_command", { command }),
   seek: (ms: number) => invoke<undefined>("player_seek", { ms: Math.max(0, Math.round(ms)) }),

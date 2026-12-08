@@ -13,6 +13,8 @@ export interface PlayerState {
   signalPath: SignalPath;
   /** The last problem the engine reported, shown until playback moves on. */
   error: string | null;
+  /** Every track the queue has held, by id, to rebuild it from queue events. */
+  known: Record<string, Track>;
 }
 
 export const emptyPath: SignalPath = { stages: [] };
@@ -24,11 +26,19 @@ export const initialPlayer: PlayerState = {
   positionMs: 0,
   signalPath: emptyPath,
   error: null,
+  known: {},
 };
+
+function remember(known: Record<string, Track>, tracks: Track[]): Record<string, Track> {
+  const next = { ...known };
+  for (const t of tracks) next[String(t.id)] = t;
+  return next;
+}
 
 type Action =
   | { type: "event"; event: PlayerEvent }
   | { type: "load"; queue: Track[]; index: number }
+  | { type: "insert"; tracks: Track[]; at: number }
   | { type: "seek"; ms: number }
   | { type: "error"; message: string };
 
@@ -50,7 +60,18 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         positionMs: 0,
         signalPath: emptyPath,
         error: null,
+        known: remember(s.known, a.queue),
       };
+    case "insert": {
+      // Shown at once; the engine's queue event confirms the order.
+      const at = Math.min(a.at, s.queue.length);
+      return {
+        ...s,
+        queue: [...s.queue.slice(0, at), ...a.tracks, ...s.queue.slice(at)],
+        index: at <= s.index && s.queue.length > 0 ? s.index + a.tracks.length : s.index,
+        known: remember(s.known, a.tracks),
+      };
+    }
     case "seek":
       return { ...s, positionMs: a.ms };
     case "error":
@@ -70,6 +91,15 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
           return { ...s, error: e.message };
         case "queueEnded":
           return { ...s, positionMs: 0 };
+        case "queue":
+          return {
+            ...s,
+            queue: e.ids.flatMap((id) => {
+              const t = s.known[id];
+              return t ? [t] : [];
+            }),
+            index: e.index,
+          };
         case "output":
           return { ...s, state: "stopped", positionMs: 0, signalPath: emptyPath };
       }
@@ -120,6 +150,22 @@ export function usePlayer() {
       dispatch({ type: "seek", ms: sec * 1000 });
       run(player.seek(sec * 1000));
     },
+    /** Plays these right after the current track (or starts them if nothing plays). */
+    playNext: (tracks: Track[]) => {
+      if (s.queue.length === 0) return playTracks(tracks, 0);
+      dispatch({ type: "insert", tracks, at: s.index + 1 });
+      run(player.insert(tracks, s.index + 1));
+    },
+    /** Adds these to the end of the queue. */
+    addToQueue: (tracks: Track[]) => {
+      if (s.queue.length === 0) return playTracks(tracks, 0);
+      dispatch({ type: "insert", tracks, at: s.queue.length });
+      run(player.insert(tracks, s.queue.length));
+    },
+    removeAt: (i: number) => run(player.queue("remove", i)),
+    move: (from: number, to: number) => run(player.queue("move", from, to)),
+    jump: (i: number) => run(player.queue("jump", i)),
+    clearUpcoming: () => run(player.queue("clearUpcoming")),
   };
 }
 

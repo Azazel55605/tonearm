@@ -432,3 +432,21 @@ body {
   place-items: center;
   padding-block: var(--ta-space-5);
 }
+
+.app-row-actions {
+  display: inline-flex;
+  gap: var(--ta-space-1);
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+
+/* Shown on hover and keyboard focus; always on touch screens. */
+.ta-track-row:is(:hover, :focus-within) .app-row-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .app-row-actions {
+    opacity: 1;
+  }
+}

@@ -75,6 +75,9 @@ pub struct QueueTrack {
     pub end_ms: Option<u64>,
 }
 
+/// A server track with the opener the engine streams it through.
+pub type QueueItem = (QueueTrack, Arc<dyn tonearm_engine::StreamOpener>);
+
 /// Player events as the UI receives them on the `player` channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -97,6 +100,10 @@ pub enum PlayerEvent {
         message: String,
     },
     QueueEnded,
+    Queue {
+        ids: Vec<String>,
+        index: usize,
+    },
     Output {
         id: String,
     },
@@ -117,6 +124,7 @@ impl From<Event> for PlayerEvent {
             Event::SignalPath(path) => Self::SignalPath { path },
             Event::Error { index, message } => Self::Error { index, message },
             Event::QueueEnded => Self::QueueEnded,
+            Event::Queue { ids, index } => Self::Queue { ids, index },
         }
     }
 }
@@ -200,21 +208,42 @@ impl Playback {
         self.player.send(c);
     }
 
+    /// Puts server tracks into the queue before `at`.
+    pub fn insert(&mut self, at: usize, items: Vec<QueueItem>) {
+        let specs = to_specs(items);
+        let at = at.min(self.queue.len());
+        self.queue.splice(at..at, specs.clone());
+        self.player.send(Command::Insert { at, tracks: specs });
+    }
+
+    pub fn remove(&mut self, index: usize) {
+        if index < self.queue.len() {
+            self.queue.remove(index);
+        }
+        self.player.send(Command::Remove(index));
+    }
+
+    pub fn move_track(&mut self, from: usize, to: usize) {
+        if from < self.queue.len() && to < self.queue.len() {
+            let t = self.queue.remove(from);
+            self.queue.insert(to, t);
+        }
+        self.player.send(Command::Move { from, to });
+    }
+
+    pub fn clear_upcoming(&mut self) {
+        let index = self
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .index;
+        self.queue.truncate(index + 1);
+        self.player.send(Command::ClearUpcoming);
+    }
+
     /// Replaces the queue with server tracks.
-    pub fn load(
-        &mut self,
-        queue: Vec<(QueueTrack, Arc<dyn tonearm_engine::StreamOpener>)>,
-        start: usize,
-    ) {
-        let specs: Vec<TrackSpec> = queue
-            .into_iter()
-            .map(|(t, opener)| TrackSpec {
-                id: t.id.to_string(),
-                source: TrackSource::Stream(opener),
-                start_ms: t.start_ms,
-                end_ms: t.end_ms,
-            })
-            .collect();
+    pub fn load(&mut self, queue: Vec<QueueItem>, start: usize) {
+        let specs = to_specs(queue);
         self.queue.clone_from(&specs);
         self.player.send(Command::Load {
             queue: specs,
@@ -222,6 +251,18 @@ impl Playback {
             play: true,
         });
     }
+}
+
+fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
+    items
+        .into_iter()
+        .map(|(t, opener)| TrackSpec {
+            id: t.id.to_string(),
+            source: TrackSource::Stream(opener),
+            start_ms: t.start_ms,
+            end_ms: t.end_ms,
+        })
+        .collect()
 }
 
 fn spawn_forwarder(
@@ -245,6 +286,7 @@ fn spawn_forwarder(
                         Event::Position { ms } => s.position_ms = *ms,
                         Event::State(st) => s.playing = *st == PlaybackState::Playing,
                         Event::QueueEnded => s.ended = true,
+                        Event::Queue { index, .. } => s.index = *index,
                         _ => {}
                     }
                 }

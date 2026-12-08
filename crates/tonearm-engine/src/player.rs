@@ -95,6 +95,23 @@ pub enum Command {
     Next,
     /// Restarts the current track, or goes to the previous one near its start.
     Previous,
+    /// Plays the track at this position in the queue.
+    Jump(usize),
+    /// Puts tracks into the queue before position `at` (the end if past it).
+    Insert {
+        at: usize,
+        tracks: Vec<TrackSpec>,
+    },
+    /// Takes the track at this position out of the queue. Removing the
+    /// current track moves on to the next one.
+    Remove(usize),
+    /// Moves a queued track from one position to another.
+    Move {
+        from: usize,
+        to: usize,
+    },
+    /// Removes everything after the current track.
+    ClearUpcoming,
 }
 
 /// What the player reports.
@@ -119,6 +136,11 @@ pub enum Event {
     },
     /// The last track in the queue finished.
     QueueEnded,
+    /// The queue was edited: the track ids in order and where playback is.
+    Queue {
+        ids: Vec<String>,
+        index: usize,
+    },
 }
 
 /// Handle to the player thread. Dropping it stops playback.
@@ -345,6 +367,39 @@ impl Engine {
                     self.open_current();
                 }
             }
+            Command::Jump(i) => {
+                if i < self.queue.len() {
+                    self.flush();
+                    self.index = i;
+                    self.prepared = None;
+                    self.open_current();
+                    if self.state != PlaybackState::Playing {
+                        self.set_state(PlaybackState::Playing);
+                    }
+                }
+            }
+            Command::Insert { at, tracks } => {
+                let at = at.min(self.queue.len());
+                let n = tracks.len();
+                self.queue.splice(at..at, tracks);
+                if self.current.is_some() && at <= self.index {
+                    self.index += n;
+                }
+                self.queue_changed();
+            }
+            Command::Remove(i) => self.remove(i),
+            Command::Move { from, to } => {
+                if from < self.queue.len() && to < self.queue.len() && from != to {
+                    let t = self.queue.remove(from);
+                    self.queue.insert(to, t);
+                    self.index = moved_index(self.index, from, to);
+                    self.queue_changed();
+                }
+            }
+            Command::ClearUpcoming => {
+                self.queue.truncate(self.index + 1);
+                self.queue_changed();
+            }
             Command::Previous => {
                 if self.position_ms() > RESTART_AFTER_MS || self.index == 0 {
                     self.seek(0);
@@ -354,6 +409,43 @@ impl Engine {
                     self.open_current();
                 }
             }
+        }
+    }
+
+    /// After an edit: tell the UI, and open the new next track early.
+    fn queue_changed(&mut self) {
+        self.prepared = None;
+        if self.current.is_some() {
+            self.prepare_next();
+        }
+        self.emit(Event::Queue {
+            ids: self.queue.iter().map(|t| t.id.clone()).collect(),
+            index: self.index,
+        });
+    }
+
+    fn remove(&mut self, i: usize) {
+        if i >= self.queue.len() {
+            return;
+        }
+        self.queue.remove(i);
+        if i < self.index {
+            self.index -= 1;
+            self.queue_changed();
+        } else if i == self.index && self.current.is_some() {
+            // The current track went: play what now sits in its place.
+            self.flush();
+            self.prepared = None;
+            self.current = None;
+            self.queue_changed();
+            if self.index < self.queue.len() {
+                self.open_current();
+            } else {
+                self.index = self.queue.len().saturating_sub(1);
+                self.finish_queue();
+            }
+        } else {
+            self.queue_changed();
         }
     }
 
@@ -627,6 +719,19 @@ impl Engine {
     }
 }
 
+/// Where the track at `index` ends up after moving `from` to `to`.
+fn moved_index(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < index && to >= index {
+        index - 1
+    } else if from > index && to <= index {
+        index + 1
+    } else {
+        index
+    }
+}
+
 fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     let mut decoder = match &spec.source {
         TrackSource::File(path) => Decoder::open_file(path)?,
@@ -645,4 +750,18 @@ fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
         start_frame,
         reopened: false,
     })
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::moved_index;
+
+    #[test]
+    fn moving_keeps_track_of_the_current_track() {
+        // Queue a b C d e, C current at 2.
+        assert_eq!(moved_index(2, 2, 4), 4); // C itself moves
+        assert_eq!(moved_index(2, 0, 3), 1); // a moves past C
+        assert_eq!(moved_index(2, 4, 0), 3); // e moves before C
+        assert_eq!(moved_index(2, 3, 4), 2); // d and e swap after C
+    }
 }

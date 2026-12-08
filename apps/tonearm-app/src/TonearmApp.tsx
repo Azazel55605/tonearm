@@ -13,24 +13,23 @@ import {
   NavSection,
   NowPlayingView,
   PlayerBar,
+  QueueView,
   SignalPathPanel,
   Sidebar,
   TabBar,
   TabItem,
-  TrackList,
-  TrackRow,
   useArtPalette,
   useDocumentArtPalette,
   withViewTransition,
   type Lyrics,
   type NowPlayingTab,
+  type QueueItem,
   type NowPlayingTrack,
   type TrackDetailsData,
 } from "@tonearm/design";
 import {
   artUrl,
   errorText,
-  formatBadge,
   library,
   outputs,
   server,
@@ -140,26 +139,35 @@ function details(t: Track | null): TrackDetailsData {
   };
 }
 
-/** The queue as a plain list: playing a row jumps there. */
+/** The queue: played tracks, the current one, and what comes next, which can be
+ * reordered, removed or cleared. Entry ids are queue positions. */
 function QueueList({ p }: { p: Player }) {
   if (p.queue.length === 0) {
     return <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />;
   }
+  const item = (t: Track, i: number): QueueItem => ({
+    id: `q${i}`,
+    title: t.title,
+    artist: t.artist.name,
+    album: t.album.name,
+    artUrl: artUrl(t.artworkId, 96),
+    durationSec: t.durationMs / 1000,
+  });
+  const at = (id: string) => Number(id.slice(1));
+  const upcoming = p.queue.slice(p.index + 1).map((t, k) => item(t, p.index + 1 + k));
   return (
-    <TrackList label="Queue">
-      {p.queue.map((t, i) => (
-        <TrackRow
-          key={`${t.id}-${i}`}
-          index={i + 1}
-          title={t.title}
-          artist={t.artist.name}
-          durationSec={t.durationMs / 1000}
-          format={formatBadge(t.format)}
-          current={i === p.index}
-          onPlay={() => p.playTracks(p.queue, i)}
-        />
-      ))}
-    </TrackList>
+    <QueueView
+      queue={{
+        history: p.queue.slice(0, p.index).map(item),
+        upNext: [],
+        context: { label: "your queue", items: upcoming },
+      }}
+      onMoveUpNext={() => {}}
+      onMoveContext={(from, to) => p.move(p.index + 1 + from, p.index + 1 + to)}
+      onRemove={(id) => p.removeAt(at(id))}
+      onPlay={(id) => p.jump(at(id))}
+      onClear={p.clearUpcoming}
+    />
   );
 }
 
@@ -239,6 +247,8 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   const openAlbum = (a: Album) => push({ kind: "album", id: a.id });
   const openArtist = (a: { id: number }) => push({ kind: "artist", id: a.id });
   const currentId = p.current?.id ?? null;
+  const queue = (tracks: Track[], where: "next" | "end") =>
+    where === "next" ? p.playNext(tracks) : p.addToQueue(tracks);
   const positionSec = p.positionMs / 1000;
   // Albums and artists opened from the library still count as the library.
   const onLibrary = stack[0]?.kind === "library";
@@ -255,11 +265,18 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
       onQuery={setQuery}
       currentId={currentId}
       onPlay={p.playTracks}
+      onQueue={queue}
     />
   );
   const other =
     screen.kind === "album" ? (
-      <AlbumScreen id={screen.id} currentId={currentId} onPlay={p.playTracks} onBack={back} />
+      <AlbumScreen
+        id={screen.id}
+        currentId={currentId}
+        onPlay={p.playTracks}
+        onQueue={queue}
+        onBack={back}
+      />
     ) : screen.kind === "artist" ? (
       <ArtistScreen id={screen.id} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (

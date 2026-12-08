@@ -83,3 +83,21 @@ describe("player state", () => {
     expect(s.state).toBe("stopped");
   });
 });
+
+describe("queue edits", () => {
+  it("shows inserted tracks at once and follows the engine's order", () => {
+    let s = reduce(initialPlayer, { type: "load", queue: [track(1), track(2)], index: 0 });
+    s = reduce(s, { type: "insert", tracks: [track(3)], at: 1 });
+    expect(s.queue.map((t) => t.id)).toEqual([1, 3, 2]);
+    expect(s.index).toBe(0);
+    // The engine moved 3 to the end and removed 2.
+    s = reduce(s, { type: "event", event: { type: "queue", ids: ["1", "3"], index: 0 } });
+    expect(s.queue.map((t) => t.id)).toEqual([1, 3]);
+  });
+
+  it("keeps the current track when inserting before it", () => {
+    let s = reduce(initialPlayer, { type: "load", queue: [track(1), track(2)], index: 1 });
+    s = reduce(s, { type: "insert", tracks: [track(5)], at: 0 });
+    expect(s.queue[s.index]?.id).toBe(2);
+  });
+});
