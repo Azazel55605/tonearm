@@ -7,13 +7,13 @@ calling a phase done, and note the device, OS and version you used.
 
 ### Container on a NAS or Linux host
 
-- [ ] `docker compose up -d` with `docker-compose.example.yml` (paths and ids adjusted).
-- [ ] `docker ps` shows the container as `healthy` within a minute.
-- [ ] `curl http://<host>:8350/healthz` returns `{"status":"ok",…}`.
+- [X] `docker compose up -d` with `docker-compose.example.yml` (paths and ids adjusted).
+- [X] `docker ps` shows the container as `healthy` within a minute.
+- [X] `curl http://<host>:8350/healthz` returns `{"status":"ok",…}`.
 - [ ] Files created in `./config` are owned by the configured `PUID:PGID`.
 - [ ] `docker exec tonearm ps` shows `tonearm-server` running as that user, not root.
 - [ ] `docker stop tonearm` finishes in under 2 seconds (clean SIGTERM handling).
-- [ ] The `/music` mount is read-only: `docker exec tonearm touch /music/x` fails.
+- [X] The `/music` mount is read-only: `docker exec tonearm touch /music/x` fails.
 - [ ] On an arm64 NAS, the image pulls and starts without emulation warnings.
 
 ### Design language in target browsers and webviews
@@ -21,17 +21,17 @@ calling a phase done, and note the device, OS and version you used.
 Open the gallery (`pnpm --filter @tonearm/design build`, then serve
 `ui/packages/design/dist`) and check:
 
-- [ ] Glass blur is visible (not plain dark boxes) in Chromium, Firefox and Safari.
+- [X] Glass blur is visible (not plain dark boxes) in Chromium, Firefox and Safari.
 - [ ] Scrolling the album grid stays smooth with glass panels on screen.
 - [ ] With the OS "reduce transparency" setting on (macOS/iOS), glass turns opaque
       and the ambient light disappears.
 - [ ] With "reduce motion" on, sheets and dialogs appear without sliding.
 - [ ] Tab through the desktop frame: every control shows a focus ring, order is logical.
-- [ ] Open the Signal Path sheet from the player bar: focus moves into it, Escape closes it,
+- [X] Open the Signal Path sheet from the player bar: focus moves into it, Escape closes it,
       focus returns to the button.
 - [ ] VoiceOver / TalkBack / Orca reads the trace as "Signal path, Bit-perfect…".
 
-- [ ] Now Playing: the cover morphs from the player into place (Chromium-based
+- [X] Now Playing: the cover morphs from the player into place (Chromium-based
       engines; elsewhere the view switches instantly), the background drifts only
       while playing, and lyrics follow the song and pause following when scrolled.
 - [ ] Changing track crossfades the ambient light and the glass tint over about 0.7 s.
@@ -44,7 +44,7 @@ Build as described in [development.md](../development.md#desktop-and-mobile-app-
 open **Diagnostics** and record, per device: OS version, webview version, which
 features are supported, and the frame rate while scrolling the album grid.
 
-- [ ] Linux (WebKitGTK): the window opens, Diagnostics shows `linux · desktop` and
+- [X] Linux (WebKitGTK): the window opens, Diagnostics shows `linux · desktop` and
       the engine bridge shows a bit-perfect Signal Path.
 - [ ] Linux: glass blur renders; the app stays smooth (note fps) on integrated graphics.
 - [ ] Linux, X11 and Wayland sessions both work.
@@ -70,9 +70,9 @@ System WebView on older phones.
 
 ### Server on a NAS or Linux host
 
-- [ ] With a real library (thousands of albums), the first scan finishes and
+- [X] With a real library (thousands of albums), the first scan finishes and
       the admin shows the expected album and track counts. Note the time.
-- [ ] A second scan with no changes finishes in seconds and reports no changes.
+- [X] A second scan with no changes finishes in seconds and reports no changes.
 - [ ] Retag one album with a tag editor, scan: only that album updates and its
       track ids (and any app queue) stay valid.
 - [ ] Albums with CUE sheets show one track per CUE entry with correct starts.
@@ -80,11 +80,11 @@ System WebView on older phones.
       right format, or counted as unreadable without stopping the scan.
 - [ ] A music folder on a network share (SMB/NFS) scans; a share that goes
       away is reported as "Not found" rather than emptying the library.
-- [ ] Streaming a hi-res track to a browser or `curl` with seeking (Range)
+- [X] Streaming a hi-res track to a browser or `curl` with seeking (Range)
       plays and matches the file (`cmp`).
 - [ ] Apps or `avahi-browse -r _tonearm._tcp` see the server on the LAN with
       `network_mode: host`.
-- [ ] Admin UI in Firefox, Chrome and Safari: setup, sign-in, add folder,
+- [X] Admin UI in Firefox, Chrome and Safari: setup, sign-in, add folder,
       scan with live progress, add/delete users, sign out.
 - [ ] Ten wrong passwords lock that username for 15 minutes; others can still
       sign in.
@@ -95,14 +95,14 @@ in Firefox. Safari, network shares and mDNS are still to check.
 
 ### Library folders, exclusions and the folder view
 
-- [ ] Two or more library folders (in Docker: separate mounts added with
+- [X] Two or more library folders (in Docker: separate mounts added with
       Choose…) scan together; each shows its own track count.
-- [ ] Choose… opens folders on the server (the container's view in Docker)
+- [X] Choose… opens folders on the server (the container's view in Docker)
       and adds the chosen one; hidden folders are not listed.
 - [ ] Excluding a subfolder (from the folder table or the Folders tab)
       removes its albums at once; a full rescan keeps them out.
 - [ ] Include again, then scan: the music returns with the same album artwork.
-- [ ] The Folders tab matches the layout on disk for a large library, including
+- [X] The Folders tab matches the layout on disk for a large library, including
       folder names with non-ASCII characters, and opens deep folders quickly.
 - [ ] Folders on a network share can be excluded and browsed.
 
@@ -114,7 +114,7 @@ in Firefox. Safari, network shares and mDNS are still to check.
 device, rate and bit depth it opens the device and prints what the driver
 accepted, without playing anything.
 
-- [ ] Every sound card's `hw:` devices are listed, with names matching `aplay -l`.
+- [X] Every sound card's `hw:` devices are listed, with names matching `aplay -l`.
 - [ ] A USB DAC opens at 44.1, 48, 88.2, 96, 176.4 and 192 kHz in 16 and
       24 bits; the reported rate and format match what was asked for.
 - [ ] Opening a `hw:` device that PipeWire or PulseAudio holds fails with a
@@ -122,7 +122,7 @@ accepted, without playing anything.
 - [ ] Playing a 24/96 FLAC album through the player to a `hw:` device: the
       DAC's display (if it has one) shows 96 kHz, tracks join without clicks
       or gaps, and switching to a 44.1 kHz album changes the DAC's rate.
-- [ ] Pausing and resuming doesn't skip or repeat audio; seeking is immediate.
+- [X] Pausing and resuming doesn't skip or repeat audio; seeking is immediate.
 - [ ] Unplugging the DAC mid-track reports a device error and stops cleanly.
 
 Checked so far (development machine): the onboard ALC256 opens as
@@ -134,13 +134,13 @@ Checked so far (development machine): the onboard ALC256 opens as
 Run a server (`cargo run -p tonearm-server`, or the container), then
 `pnpm tauri dev` in `apps/tonearm-app`.
 
-- [ ] Connecting with a wrong password shows the server's message; the right
+- [X] Connecting with a wrong password shows the server's message; the right
       one opens the library, and the app stays signed in after a restart.
-- [ ] Albums show their covers; Folders matches the server's layout; Search
+- [X] Albums show their covers; Folders matches the server's layout; Search
       finds artists, albums and tracks as you type.
-- [ ] Playing an album on the **silent output** advances through every track
+- [X] Playing an album on the **silent output** advances through every track
       with the position moving, and Next/Previous/seek work.
-- [ ] Playing a 24/96 FLAC album to a `hw:` device: the Signal Path shows
+- [X] Playing a 24/96 FLAC album to a `hw:` device: the Signal Path shows
       every stage bit-perfect, the DAC runs at 96 kHz, tracks join without gaps.
 - [ ] Playing to **Default** (PipeWire): sound comes out, other apps keep
       sound, and the Output stage says Unknown with a note.
@@ -150,12 +150,12 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
 - [ ] Stopping the server mid-track shows an error and the app recovers when
       the server is back.
 - [ ] Disconnect forgets the session (no `server.json` left).
-- [ ] Library → Folders: tiles show each folder's cover (its own album's, or
+- [X] Library → Folders: tiles show each folder's cover (its own album's, or
       one from inside); the list view shows small covers; the choice, the
       folder and the track order are remembered after a restart.
-- [ ] In a folder with several albums, tracks follow album and track number;
+- [X] In a folder with several albums, tracks follow album and track number;
       "Title" and "File name" reorder them.
-- [ ] Closing Now playing, or Back from an album, returns to the same folder
+- [X] Closing Now playing, or Back from an album, returns to the same folder
       and scroll position.
 - [ ] An HTTPS server with a self-signed certificate is refused with a
       certificate message, and connects with "Accept a self-signed

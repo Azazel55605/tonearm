@@ -1,7 +1,7 @@
 //! The engine's player, the chosen output device, and events for the UI.
 
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tonearm_core::signal_path::SignalPath;
@@ -125,6 +125,25 @@ impl From<Event> for PlayerEvent {
 pub struct Playback {
     player: Player,
     output: String,
+    /// The last queue loaded, so switching outputs can carry on with it.
+    queue: Vec<TrackSpec>,
+    status: Arc<Mutex<Status>>,
+}
+
+/// Where playback is, as the engine last reported it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Status {
+    index: usize,
+    position_ms: u64,
+    playing: bool,
+    ended: bool,
+}
+
+/// What to pick up on a new output.
+#[derive(Debug, Clone)]
+pub struct Resume {
+    queue: Vec<TrackSpec>,
+    status: Status,
 }
 
 impl std::fmt::Debug for Playback {
@@ -139,10 +158,37 @@ impl Playback {
     /// Starts a player on `output`; `forward` receives every event.
     pub fn start(output: &str, forward: impl Fn(PlayerEvent) + Send + 'static) -> Self {
         let (player, events) = Player::spawn(open_output(output));
-        spawn_forwarder(events, forward);
+        let status = Arc::new(Mutex::new(Status::default()));
+        spawn_forwarder(events, Arc::clone(&status), forward);
         Self {
             player,
             output: output.to_owned(),
+            queue: Vec::new(),
+            status,
+        }
+    }
+
+    /// The queue and position to carry over to another output.
+    pub fn resume_point(&self) -> Option<Resume> {
+        let status = *self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        (!self.queue.is_empty() && !status.ended).then(|| Resume {
+            queue: self.queue.clone(),
+            status,
+        })
+    }
+
+    /// Loads `r` and continues where it was: playing if it was, at the same
+    /// position.
+    pub fn resume(&mut self, r: Resume) {
+        let start = r.status.index.min(r.queue.len().saturating_sub(1));
+        self.queue.clone_from(&r.queue);
+        self.player.send(Command::Load {
+            queue: r.queue,
+            start,
+            play: r.status.playing,
+        });
+        if r.status.position_ms > 0 {
+            self.player.send(Command::Seek(r.status.position_ms));
         }
     }
 
@@ -156,11 +202,11 @@ impl Playback {
 
     /// Replaces the queue with server tracks.
     pub fn load(
-        &self,
+        &mut self,
         queue: Vec<(QueueTrack, Arc<dyn tonearm_engine::StreamOpener>)>,
         start: usize,
     ) {
-        let specs = queue
+        let specs: Vec<TrackSpec> = queue
             .into_iter()
             .map(|(t, opener)| TrackSpec {
                 id: t.id.to_string(),
@@ -169,6 +215,7 @@ impl Playback {
                 end_ms: t.end_ms,
             })
             .collect();
+        self.queue.clone_from(&specs);
         self.player.send(Command::Load {
             queue: specs,
             start,
@@ -177,12 +224,30 @@ impl Playback {
     }
 }
 
-fn spawn_forwarder(events: Receiver<Event>, forward: impl Fn(PlayerEvent) + Send + 'static) {
+fn spawn_forwarder(
+    events: Receiver<Event>,
+    status: Arc<Mutex<Status>>,
+    forward: impl Fn(PlayerEvent) + Send + 'static,
+) {
     std::thread::Builder::new()
         .name("tonearm-events".into())
         .spawn(move || {
             // Ends when the player (and so its sender) is dropped.
             for e in events {
+                {
+                    let mut s = status.lock().unwrap_or_else(PoisonError::into_inner);
+                    match &e {
+                        Event::Track { index, .. } => {
+                            s.index = *index;
+                            s.position_ms = 0;
+                            s.ended = false;
+                        }
+                        Event::Position { ms } => s.position_ms = *ms,
+                        Event::State(st) => s.playing = *st == PlaybackState::Playing,
+                        Event::QueueEnded => s.ended = true,
+                        _ => {}
+                    }
+                }
                 forward(e.into());
             }
         })
@@ -192,6 +257,105 @@ fn spawn_forwarder(events: Receiver<Event>, forward: impl Fn(PlayerEvent) + Send
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FileOpener(std::path::PathBuf);
+
+    struct FileStream(std::fs::File, u64);
+
+    impl std::io::Read for FileStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl std::io::Seek for FileStream {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    impl tonearm_engine::StreamReader for FileStream {
+        fn byte_len(&self) -> Option<u64> {
+            Some(self.1)
+        }
+    }
+
+    impl tonearm_engine::StreamOpener for FileOpener {
+        fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+            let f = std::fs::File::open(&self.0)
+                .map_err(|e| tonearm_core::Error::Decode(e.to_string()))?;
+            let len = f.metadata().map_or(0, |m| m.len());
+            Ok(Box::new(FileStream(f, len)))
+        }
+        fn extension(&self) -> Option<String> {
+            Some("flac".into())
+        }
+        fn describe(&self) -> String {
+            "Local test file".into()
+        }
+    }
+
+    /// Switching outputs carries on with the same track near the same place.
+    #[test]
+    fn switching_outputs_resumes_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut queue = Vec::new();
+        for (i, name) in [(0u32, "a.flac"), (1, "b.flac")] {
+            let path = dir.path().join(name);
+            let samples = tonearm_engine::testing::signal(44_100 * 3, 2, 16, i);
+            tonearm_engine::testing::write_flac(&path, 44_100, 16, 2, &samples);
+            let opener: Arc<dyn tonearm_engine::StreamOpener> = Arc::new(FileOpener(path));
+            queue.push((
+                QueueTrack {
+                    id: i64::from(i) + 1,
+                    file_name: name.into(),
+                    start_ms: 0,
+                    end_ms: None,
+                },
+                opener,
+            ));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut first = Playback::start(SILENT, move |e| {
+            let _ = tx.send(e);
+        });
+        first.load(queue, 1);
+        // Wait until the second track has played a little.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if let Ok(PlayerEvent::Position { ms }) =
+                rx.recv_timeout(std::time::Duration::from_secs(2))
+                && ms >= 500
+            {
+                break;
+            }
+        }
+        let resume = first.resume_point().expect("something to resume");
+        drop(first);
+
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        let mut second = Playback::start(SILENT, move |e| {
+            let _ = tx2.send(e);
+        });
+        second.resume(resume);
+        let mut track = None;
+        let mut position = None;
+        let mut playing = false;
+        while let Ok(e) = rx2.recv_timeout(std::time::Duration::from_secs(5)) {
+            match e {
+                PlayerEvent::Track { index, .. } => track = Some(index),
+                PlayerEvent::State { state } => playing |= state == "playing",
+                PlayerEvent::Position { ms } if ms > 0 => {
+                    position = Some(ms);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(track, Some(1), "the same track");
+        assert!(playing, "still playing");
+        assert!(position.is_some_and(|ms| ms >= 400), "{position:?}");
+    }
 
     #[test]
     fn silent_output_is_always_offered() {

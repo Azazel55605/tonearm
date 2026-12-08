@@ -319,6 +319,12 @@ impl Decoder {
         self.skip_to.unwrap_or(self.position)
     }
 
+    /// Where the track stops, if it has an end (CUE ranges).
+    #[must_use]
+    pub fn end(&self) -> Option<u64> {
+        self.end
+    }
+
     /// Stops delivering frames at `end` (exclusive), e.g. the next CUE track's start.
     pub fn set_end(&mut self, end: Option<u64>) {
         self.end = end;

@@ -176,6 +176,9 @@ const RESTART_AFTER_MS: u64 = 3000;
 struct Current {
     decoder: Decoder,
     start_frame: u64,
+    /// Set once the track was reopened after a read error, so a second
+    /// failure skips it instead of looping.
+    reopened: bool,
 }
 
 /// An open output and, if the device needs it, the conversion in front of it.
@@ -391,8 +394,23 @@ impl Engine {
         while self.index < self.queue.len() {
             let spec = self.queue[self.index].clone();
             let opened = match self.prepared.take() {
-                Some((i, rx)) if i == self.index => rx.recv().unwrap_or_else(|_| open_track(&spec)),
+                // An early open that failed (say the server was busy) gets a
+                // second chance now.
+                Some((i, rx)) if i == self.index => rx
+                    .recv()
+                    .ok()
+                    .and_then(Result::ok)
+                    .map_or_else(|| open_track(&spec), Ok),
                 _ => open_track(&spec),
+            };
+            // Streams get one more try: a busy server or a dropped connection
+            // shouldn't skip the track.
+            let opened = match opened {
+                Err(_) if matches!(spec.source, TrackSource::Stream(_)) => {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    open_track(&spec)
+                }
+                other => other,
             };
             match opened {
                 Ok(cur) => {
@@ -557,6 +575,10 @@ impl Engine {
             }
             Ok(None) => self.advance(),
             Err(e) => {
+                if self.reopen() {
+                    tracing::warn!(error = %e, "read error, reopened the track where it was");
+                    return;
+                }
                 self.emit(Event::Error {
                     index: Some(self.index),
                     message: e.to_string(),
@@ -564,6 +586,32 @@ impl Engine {
                 self.advance();
             }
         }
+    }
+
+    /// After a read error, opens the current track again and continues from
+    /// the same frame. Once per track.
+    fn reopen(&mut self) -> bool {
+        let Some(cur) = self.current.as_ref() else {
+            return false;
+        };
+        if cur.reopened {
+            return false;
+        }
+        let at = cur.decoder.position();
+        let end = cur.decoder.end();
+        let start_frame = cur.start_frame;
+        let spec = self.queue[self.index].clone();
+        let Ok(mut fresh) = open_track(&spec) else {
+            return false;
+        };
+        if fresh.decoder.seek(at).is_err() {
+            return false;
+        }
+        fresh.decoder.set_end(end);
+        fresh.start_frame = start_frame;
+        fresh.reopened = true;
+        self.current = Some(fresh);
+        true
     }
 
     /// Moves to the next track without touching the output, so the join is
@@ -595,5 +643,6 @@ fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     Ok(Current {
         decoder,
         start_frame,
+        reopened: false,
     })
 }

@@ -433,6 +433,36 @@ impl Fetcher {
     }
 }
 
+/// Waits between attempts at a chunk: about 15 s in all, so a server that is
+/// briefly busy (a big scan, a NAS waking its disks) doesn't stop playback.
+const RETRY_DELAYS_MS: &[u64] = &[0, 250, 750, 1500, 3000, 4500, 5000];
+
+fn fetch_with_retries(shared: &Arc<Shared>, fetcher: &Fetcher, chunk: u64) -> Result<Fetched> {
+    let mut last = None;
+    for delay in RETRY_DELAYS_MS {
+        if *delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(*delay));
+        }
+        if shared.lock().closed {
+            break;
+        }
+        match fetcher.fetch(chunk * CHUNK) {
+            Ok(f) => return Ok(f),
+            // A missing track or lost permission won't fix itself.
+            Err(
+                e @ (ClientError::Unauthorized
+                | ClientError::Server {
+                    status: 400..=499, ..
+                }),
+            ) => {
+                return Err(e);
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| ClientError::Network("stopped".into())))
+}
+
 fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
     loop {
         let target = {
@@ -454,10 +484,7 @@ fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        // Two tries: a dropped keep-alive connection shouldn't stop playback.
-        let result = fetcher
-            .fetch(target * CHUNK)
-            .or_else(|_| fetcher.fetch(target * CHUNK));
+        let result = fetch_with_retries(shared, fetcher, target);
         let mut st = shared.lock();
         match result {
             Ok(f) => {

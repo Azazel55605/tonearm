@@ -173,11 +173,18 @@ fn output_select(app: tauri::AppHandle, state: tauri::State<'_, AppState>, id: S
     if guard.output() == id {
         return;
     }
-    // Outputs open the device on the first write, so the new player can start
-    // before the old one (dropped here) releases it.
-    *guard = start_playback(&app, &id);
+    let resume = guard.resume_point();
+    let old = std::mem::replace(&mut *guard, start_playback(&app, &id));
+    drop(guard);
+    // Stop the old player and release its device (outside the lock, since
+    // that waits for its buffer) before the new one starts writing.
+    drop(old);
     let _ = std::fs::write(state.config_dir.join("output.txt"), &id);
     let _ = app.emit("player", playback::PlayerEvent::Output { id });
+    // Carry on with the same queue, track and position on the new output.
+    if let Some(r) = resume {
+        state.playback().resume(r);
+    }
 }
 
 #[tauri::command]

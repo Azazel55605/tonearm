@@ -551,3 +551,95 @@ fn no_processing_when_the_device_takes_the_format() {
         .unwrap();
     assert_eq!(path.overall(), StageStatus::BitPerfect);
 }
+
+/// Fails one read in the middle of the stream, like a dropped connection.
+struct FlakyStream {
+    inner: std::io::Cursor<Vec<u8>>,
+    /// Reads before the error: past opening, into playback.
+    reads_left: u32,
+    failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::io::Read for FlakyStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::sync::atomic::Ordering;
+        if self.reads_left == 0 && !self.failed.swap(true, Ordering::SeqCst) {
+            return Err(std::io::Error::other("connection reset"));
+        }
+        self.reads_left = self.reads_left.saturating_sub(1);
+        self.inner.read(buf)
+    }
+}
+
+impl std::io::Seek for FlakyStream {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+impl tonearm_engine::StreamReader for FlakyStream {
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.inner.get_ref().len() as u64)
+    }
+}
+
+struct FlakyOpener {
+    bytes: Vec<u8>,
+    failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl tonearm_engine::StreamOpener for FlakyOpener {
+    fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+        Ok(Box::new(FlakyStream {
+            inner: std::io::Cursor::new(self.bytes.clone()),
+            // Opening takes a few reads; the whole file about fourteen.
+            reads_left: 9,
+            failed: self.failed.clone(),
+        }))
+    }
+    fn extension(&self) -> Option<String> {
+        Some("flac".into())
+    }
+    fn describe(&self) -> String {
+        "Flaky stream".into()
+    }
+}
+
+#[test]
+fn a_read_error_mid_track_resumes_where_it_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = signal(60_000, 2, 16, 13);
+    let path = dir.path().join("f.flac");
+    write_flac(&path, 44_100, 16, 2, &input);
+    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opener = std::sync::Arc::new(FlakyOpener {
+        bytes: std::fs::read(&path).unwrap(),
+        failed: failed.clone(),
+    });
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![TrackSpec {
+            id: "f".into(),
+            source: TrackSource::Stream(opener),
+            start_ms: 0,
+            end_ms: None,
+        }],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    assert!(
+        failed.load(std::sync::atomic::Ordering::SeqCst),
+        "the error never happened"
+    );
+    assert!(
+        !seen.iter().any(|e| matches!(e, Event::Error { .. })),
+        "{seen:?}"
+    );
+    assert!(
+        output.log().int == input,
+        "audio was lost or repeated around the error"
+    );
+}
