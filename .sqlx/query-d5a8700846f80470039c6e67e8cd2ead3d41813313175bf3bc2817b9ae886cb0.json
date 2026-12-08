@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT f.dir AS \"dir!: String\", COUNT(t.id) AS \"n!: i64\"\n           FROM files f JOIN tracks t ON t.file_id = f.id\n           WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ?\n           GROUP BY f.dir",
+  "describe": {
+    "columns": [
+      {
+        "name": "dir!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "dir"
+          }
+        }
+      },
+      {
+        "name": "n!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d5a8700846f80470039c6e67e8cd2ead3d41813313175bf3bc2817b9ae886cb0"
+}

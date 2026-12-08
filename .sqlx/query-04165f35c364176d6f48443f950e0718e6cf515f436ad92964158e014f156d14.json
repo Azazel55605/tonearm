@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM files WHERE root_id = ? AND dir >= ? AND dir < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "04165f35c364176d6f48443f950e0718e6cf515f436ad92964158e014f156d14"
+}

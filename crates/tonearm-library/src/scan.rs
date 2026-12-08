@@ -58,17 +58,22 @@ pub struct KnownFile {
 }
 
 /// Lists audio, CUE and image files under `root`, following no symlinks
-/// out of it and skipping hidden files and folders. Unreadable entries are
-/// returned as errors alongside the files that could be read.
+/// out of it and skipping hidden files and folders, and the folders in
+/// `exclude` with everything inside them. Unreadable entries are returned as
+/// errors alongside the files that could be read.
 #[must_use]
-pub fn walk(root: &Path) -> (Vec<FoundFile>, Vec<String>) {
+pub fn walk(root: &Path, exclude: &[PathBuf]) -> (Vec<FoundFile>, Vec<String>) {
     let mut files = Vec::new();
     let mut errors = Vec::new();
     let entries = WalkDir::new(root)
         .follow_links(false)
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+        .filter_entry(|e| {
+            e.depth() == 0
+                || !(e.file_name().to_string_lossy().starts_with('.')
+                    || (e.file_type().is_dir() && exclude.iter().any(|x| x == e.path())))
+        });
     for entry in entries {
         let entry = match entry {
             Ok(e) => e,
@@ -179,7 +184,7 @@ mod tests {
             fs::write(album.join(name), b"x").unwrap();
         }
         fs::write(dir.path().join(".trash/x.flac"), b"x").unwrap();
-        let (files, errors) = walk(dir.path());
+        let (files, errors) = walk(dir.path(), &[]);
         assert_eq!(errors, Vec::<String>::new());
         let names: Vec<_> = files
             .iter()
@@ -192,6 +197,28 @@ mod tests {
                 ("02.MP3", FileKind::Audio),
                 ("album.cue", FileKind::Cue),
                 ("cover.jpg", FileKind::Image),
+            ]
+        );
+    }
+
+    #[test]
+    fn walk_skips_excluded_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["Keep", "Skip/Inner", "Skipped"] {
+            fs::create_dir_all(dir.path().join(sub)).unwrap();
+            fs::write(dir.path().join(sub).join("a.flac"), b"x").unwrap();
+        }
+        // "Skipped" shares a prefix with "Skip" but isn't inside it.
+        let (files, _) = walk(dir.path(), &[dir.path().join("Skip")]);
+        let rel: Vec<_> = files
+            .iter()
+            .map(|f| f.path.strip_prefix(dir.path()).unwrap().to_path_buf())
+            .collect();
+        assert_eq!(
+            rel,
+            [
+                PathBuf::from("Keep/a.flac"),
+                PathBuf::from("Skipped/a.flac")
             ]
         );
     }

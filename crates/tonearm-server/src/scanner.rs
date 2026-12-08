@@ -208,9 +208,19 @@ impl Scanner {
         let mut plans = Vec::new();
         for root in roots {
             let path = PathBuf::from(&root.path);
-            let (found, walk_errors) = tokio::task::spawn_blocking(move || scan::walk(&path))
-                .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+            let exclude: Vec<PathBuf> = sqlx::query_scalar!(
+                "SELECT path FROM library_excludes WHERE root_id = ?",
+                root.id
+            )
+            .fetch_all(&self.db)
+            .await?
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+            let (found, walk_errors) =
+                tokio::task::spawn_blocking(move || scan::walk(&path, &exclude))
+                    .await
+                    .map_err(|e| ApiError::Internal(e.to_string()))?;
             if !Path::new(&root.path).is_dir() {
                 progress.errors += 1;
                 progress.message = Some(format!("Library folder not found: {}", root.path));

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM library_excludes WHERE root_id = ? AND path >= ? AND path < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "3f9238e53d315e23b7eb31e2fe62f9f21828a9fd37c1b2e872e3b30129e7a4b8"
+}

@@ -222,12 +222,76 @@ pub struct LibraryRoot {
     pub available: bool,
     pub track_count: i64,
     pub created_at: i64,
+    /// Subfolders that scans skip.
+    pub excludes: Vec<LibraryExclude>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NewRoot {
     pub path: String,
+}
+
+/// A subfolder of a library folder that scans skip.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryExclude {
+    pub id: i64,
+    pub root_id: i64,
+    pub path: String,
+    pub created_at: i64,
+}
+
+/// A folder in the library, addressed by its library folder and a path
+/// relative to it (`""` for the library folder itself).
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub root_id: i64,
+    pub path: String,
+    pub name: String,
+    /// Tracks in this folder and every folder inside it.
+    pub track_count: i64,
+}
+
+/// A folder named in breadcrumbs.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRef {
+    pub root_id: i64,
+    pub path: String,
+    pub name: String,
+}
+
+/// One level of the folder view.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderListing {
+    /// The folder shown, or none at the top level, which lists library folders.
+    pub folder: Option<Folder>,
+    /// The folders above this one, outermost first, for breadcrumbs.
+    pub parents: Vec<FolderRef>,
+    pub folders: Vec<Folder>,
+    /// Tracks directly in this folder, in file order.
+    pub tracks: Vec<Track>,
+}
+
+/// A folder on the server's disk, for choosing library folders.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerDir {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerDirListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub dirs: Vec<ServerDir>,
+    /// True when the list was cut short.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

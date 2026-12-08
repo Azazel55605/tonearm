@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod dto;
+pub mod folders;
 pub mod library;
 pub mod media;
 pub mod scans;
@@ -85,6 +86,10 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(library::stats))
         .routes(routes!(library::list_roots, library::add_root))
         .routes(routes!(library::delete_root))
+        .routes(routes!(folders::add_exclude))
+        .routes(routes!(folders::delete_exclude))
+        .routes(routes!(folders::list_folders))
+        .routes(routes!(folders::browse_server))
         .routes(routes!(library::list_artists))
         .routes(routes!(library::get_artist))
         .routes(routes!(library::list_albums))

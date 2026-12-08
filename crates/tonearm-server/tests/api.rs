@@ -907,3 +907,244 @@ async fn removing_a_library_folder_removes_its_music() {
         "files on disk are untouched"
     );
 }
+
+async fn track_count(s: &Server, token: &str) -> i64 {
+    s.get("/api/v1/library/stats", token).await.json()["tracks"]
+        .as_i64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn folders_can_be_browsed_and_excluded() {
+    let s = Server::new().await;
+    build_library(&s.music);
+    // A second library folder next to the first.
+    let more = s.music.with_file_name("more");
+    let extra = more.join("Singles");
+    std::fs::create_dir_all(&extra).unwrap();
+    testing::write_flac(
+        &extra.join("one.flac"),
+        &tags("Single", "Lena Osk", "Singles", 1),
+        44_100,
+        16,
+        44_100,
+        None,
+    );
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username": "admin", "password": "correct horse"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut root_ids = Vec::new();
+    for dir in [&s.music, &more] {
+        let res = s
+            .call(
+                "POST",
+                "/api/v1/library/roots",
+                Some(&admin),
+                Some(json!({"path": dir.to_str().unwrap()})),
+                &[],
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED);
+        root_ids.push(res.json()["id"].as_i64().unwrap());
+    }
+    let music_id = root_ids[0];
+    s.scan(&admin).await;
+    assert_eq!(track_count(&s, &admin).await, 7);
+
+    // The server's folders can be listed to choose from.
+    let parent = s.music.parent().unwrap().canonicalize().unwrap();
+    let listing = s
+        .get(
+            &format!("/api/v1/server/folders?path={}", parent.display()),
+            &admin,
+        )
+        .await
+        .json();
+    let names: Vec<_> = listing["dirs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"music") && names.contains(&"more"),
+        "{listing}"
+    );
+
+    // Top level: one entry per library folder.
+    let top = s.get("/api/v1/library/folders", &admin).await.json();
+    let top: Vec<_> = top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                f["trackCount"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(top, [("more", 1), ("music", 6)]);
+
+    let root = s
+        .get(&format!("/api/v1/library/folders?root={music_id}"), &admin)
+        .await
+        .json();
+    let subfolders: Vec<_> = root["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["path"].as_str().unwrap(),
+                f["trackCount"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        subfolders,
+        [("Kito & Rhee", 3), ("Lena Osk", 2), ("Marta Vell", 1)]
+    );
+    assert_eq!(root["tracks"].as_array().unwrap().len(), 0);
+
+    let album = s
+        .get(
+            &format!(
+                "/api/v1/library/folders?root={music_id}&path=Kito%20%26%20Rhee/Slow%20Signal"
+            ),
+            &admin,
+        )
+        .await
+        .json();
+    let titles: Vec<_> = album["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Sidebands", "Café Carrier", "Low Orbit"]);
+    let crumbs: Vec<_> = album["parents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(crumbs, ["music", "Kito & Rhee"]);
+    assert_eq!(album["folder"]["name"], "Slow Signal");
+
+    let bad = s
+        .get(
+            &format!("/api/v1/library/folders?root={music_id}&path=../more"),
+            &admin,
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    // Excluding a subfolder removes its music now and keeps it out of scans.
+    let ex = s
+        .call(
+            "POST",
+            &format!("/api/v1/library/roots/{music_id}/excludes"),
+            Some(&admin),
+            Some(json!({"path": "Lena Osk"})),
+            &[],
+        )
+        .await;
+    assert_eq!(
+        ex.status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&ex.body)
+    );
+    let ex = ex.json();
+    assert_eq!(track_count(&s, &admin).await, 5);
+    s.scan(&admin).await;
+    assert_eq!(track_count(&s, &admin).await, 5);
+    let inner = s
+        .call(
+            "POST",
+            &format!("/api/v1/library/roots/{music_id}/excludes"),
+            Some(&admin),
+            Some(json!({"path": "Lena Osk/Quiet Machinery"})),
+            &[],
+        )
+        .await;
+    assert_eq!(inner.status, StatusCode::CONFLICT);
+    let outside = s
+        .call(
+            "POST",
+            &format!("/api/v1/library/roots/{music_id}/excludes"),
+            Some(&admin),
+            Some(json!({"path": more.to_str().unwrap()})),
+            &[],
+        )
+        .await;
+    assert_eq!(outside.status, StatusCode::BAD_REQUEST);
+    let roots = s.get("/api/v1/library/roots", &admin).await.json();
+    let music_root = roots
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == music_id)
+        .unwrap();
+    assert_eq!(music_root["excludes"].as_array().unwrap().len(), 1);
+
+    // Including it again brings the music back on the next scan.
+    let del = s
+        .call(
+            "DELETE",
+            &format!("/api/v1/library/excludes/{}", ex["id"]),
+            Some(&admin),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    s.scan(&admin).await;
+    assert_eq!(track_count(&s, &admin).await, 7);
+
+    // Listeners can browse folders but don't see server paths or choose folders.
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username": "listener", "password": "listen closely", "role": "user"})),
+        &[],
+    )
+    .await;
+    let listener = s
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"username": "listener", "password": "listen closely"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let album = s
+        .get(
+            &format!(
+                "/api/v1/library/folders?root={music_id}&path=Marta%20Vell/Field%20Recordings"
+            ),
+            &listener,
+        )
+        .await
+        .json();
+    assert!(album["tracks"][0]["path"].is_null(), "{album}");
+    let browse = s.get("/api/v1/server/folders", &listener).await;
+    assert_eq!(browse.status, StatusCode::FORBIDDEN);
+}

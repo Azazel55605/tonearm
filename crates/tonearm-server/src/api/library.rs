@@ -4,6 +4,7 @@
 //! built at runtime (filters and sort orders vary); they are covered by the
 //! API integration tests. Writes use compile-time-checked queries.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use axum::Json;
@@ -14,8 +15,8 @@ use sqlx::{FromRow, QueryBuilder, Sqlite};
 use utoipa::IntoParams;
 
 use super::dto::{
-    Album, AlbumDetail, Artist, ArtistDetail, Artwork, AudioFormat, FormatSummary, LibraryRoot,
-    LibraryStats, NameRef, NewRoot, Page, Paging, ReplayGain, SearchResults, Track,
+    Album, AlbumDetail, Artist, ArtistDetail, Artwork, AudioFormat, FormatSummary, LibraryExclude,
+    LibraryRoot, LibraryStats, NameRef, NewRoot, Page, Paging, ReplayGain, SearchResults, Track,
 };
 use crate::AppState;
 use crate::auth::{Principal, Role, Scope};
@@ -218,8 +219,7 @@ async fn albums_by_ids(state: &AppState, ids: &[i64]) -> ApiResult<Vec<Album>> {
     q.push(")");
     let rows: Vec<AlbumRow> = q.build_query_as().fetch_all(&state.db).await?;
     // Keep the caller's order (search relevance).
-    let mut by_id: std::collections::HashMap<i64, Album> =
-        rows.into_iter().map(|r| (r.id, Album::from(r))).collect();
+    let mut by_id: HashMap<i64, Album> = rows.into_iter().map(|r| (r.id, Album::from(r))).collect();
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 
@@ -511,10 +511,21 @@ pub async fn list_roots(
     )
     .fetch_all(&state.db)
     .await?;
+    let mut excludes: HashMap<i64, Vec<LibraryExclude>> = HashMap::new();
+    for e in sqlx::query_as!(
+        LibraryExclude,
+        r#"SELECT id AS "id!", root_id, path, created_at FROM library_excludes ORDER BY path"#
+    )
+    .fetch_all(&state.db)
+    .await?
+    {
+        excludes.entry(e.root_id).or_default().push(e);
+    }
     Ok(Json(
         rows.into_iter()
             .map(|r| LibraryRoot {
                 available: std::fs::read_dir(&r.path).is_ok(),
+                excludes: excludes.remove(&r.id).unwrap_or_default(),
                 id: r.id,
                 path: r.path,
                 track_count: r.tracks,
@@ -600,6 +611,7 @@ pub async fn add_root_path(state: &AppState, path: &str) -> ApiResult<LibraryRoo
         available: true,
         track_count: 0,
         created_at: now,
+        excludes: Vec::new(),
     })
 }
 
