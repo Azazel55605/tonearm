@@ -145,8 +145,7 @@ App-shell spike and ADR; engine core (decode, gapless, mock output, golden-file
 tests proving samples out == samples in when no processing is enabled); Linux
 bit-perfect output (ALSA `hw:`, then PipeWire); Signal Path report and UI;
 output-device selection; browsing the server library (albums, artists and
-folders); then Windows and macOS
-outputs.
+folders); then Windows and macOS outputs.
 
 ### Phase 3 — Mobile
 Android first (USB DAC path, background playback, media session), then iOS
