@@ -9,7 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,30 @@ struct Entry {
     output: Option<String>,
     signal_path: Option<String>,
     at: Instant,
+    /// What an admin asked this app to do, delivered with its next report.
+    pending: Option<RemoteCommand>,
+}
+
+/// Something an admin asks a listening app to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteCommand {
+    Pause,
+    Stop,
+}
+
+/// The server's answer to a report.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportReply {
+    /// Do this now, if set.
+    pub command: Option<RemoteCommand>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamCommand {
+    pub command: RemoteCommand,
 }
 
 /// Reports by app instance (user and device).
@@ -156,9 +180,10 @@ fn clip(s: Option<String>, max: usize) -> Option<String> {
 }
 
 /// Reports what this app is playing. Send it when the track or state changes
-/// and every 15 seconds or so while playing; `stopped` removes the entry.
+/// and every few seconds while playing; `stopped` removes the entry. The
+/// reply carries a command when an admin stopped or paused this stream.
 #[utoipa::path(post, path = "/playback", tag = "playback", request_body = PlaybackReport,
-    responses((status = 204), (status = 404, body = ErrorBody)),
+    responses((status = 200, body = ReportReply), (status = 404, body = ErrorBody)),
     security(("bearer" = ["stream"]), ("cookie" = [])))]
 pub async fn report(
     State(state): State<AppState>,
@@ -166,7 +191,7 @@ pub async fn report(
     connect: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<PlaybackReport>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Json<ReportReply>> {
     p.require(Scope::Stream)?;
     // Unknown tracks are refused so the list only shows real music.
     track_row(&state, body.track_id).await?;
@@ -181,7 +206,8 @@ pub async fn report(
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if body.state == PlayState::Stopped {
+    let command = map.get_mut(&key).and_then(|e| e.pending.take());
+    if body.state == PlayState::Stopped || command == Some(RemoteCommand::Stop) {
         map.remove(&key);
     } else {
         map.insert(
@@ -199,10 +225,37 @@ pub async fn report(
                 output: clip(body.output, 120),
                 signal_path: clip(body.signal_path, 20),
                 at: Instant::now(),
+                pending: None,
             },
         );
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(ReportReply { command }))
+}
+
+/// Asks the app playing this stream to pause or stop. It happens with the
+/// app's next report, within a few seconds.
+#[utoipa::path(post, path = "/streams/{id}/command", tag = "playback",
+    params(("id" = String, Path)), request_body = StreamCommand,
+    responses((status = 202), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["admin"]), ("cookie" = [])))]
+pub async fn command(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    Json(body): Json<StreamCommand>,
+) -> ApiResult<StatusCode> {
+    p.require(Scope::Admin)?;
+    let mut map = state
+        .streams
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = map.get_mut(&id).ok_or(ApiError::NotFound("stream"))?;
+    entry.pending = Some(body.command);
+    if body.command == RemoteCommand::Pause {
+        entry.state = PlayState::Paused;
+    }
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Everyone listening right now, with what and how.

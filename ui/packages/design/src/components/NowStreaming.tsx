@@ -19,6 +19,8 @@ export interface StreamSessionCardProps {
   session: StreamSession;
   /** Admin actions. Omit for read-only views. */
   onStop?: ((id: string) => void) | undefined;
+  /** Pauses a playing stream. */
+  onPause?: ((id: string) => void) | undefined;
   onShowSignalPath?: ((id: string) => void) | undefined;
 }
 
@@ -26,6 +28,7 @@ export interface StreamSessionCardProps {
 export function StreamSessionCard({
   session: s,
   onStop,
+  onPause,
   onShowSignalPath,
 }: StreamSessionCardProps) {
   const pct = s.track.durationSec ? (s.positionSec / s.track.durationSec) * 100 : 0;
@@ -99,11 +102,21 @@ export function StreamSessionCard({
           </dd>
         </div>
       </dl>
-      {(onStop ?? onShowSignalPath) && (
+      {(onStop ?? onPause ?? onShowSignalPath) && (
         <footer className="ta-session__actions">
           {onShowSignalPath && (
             <Button size="sm" variant="ghost" onClick={() => onShowSignalPath(s.id)}>
               Signal path
+            </Button>
+          )}
+          {onPause && s.state === "playing" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Pause size={14} />}
+              onClick={() => onPause(s.id)}
+            >
+              Pause
             </Button>
           )}
           {onStop && (
@@ -125,11 +138,12 @@ export function StreamSessionCard({
 export interface NowStreamingProps {
   sessions: StreamSession[];
   onStop?: (id: string) => void;
+  onPause?: (id: string) => void;
   onShowSignalPath?: (id: string) => void;
 }
 
 /** Server: every active stream, with a summary of total bandwidth. */
-export function NowStreaming({ sessions, onStop, onShowSignalPath }: NowStreamingProps) {
+export function NowStreaming({ sessions, onStop, onPause, onShowSignalPath }: NowStreamingProps) {
   const total = sessions.reduce(
     (sum, s) => sum + (s.state === "playing" ? s.delivery.bitrateKbps : 0),
     0,
@@ -157,6 +171,7 @@ export function NowStreaming({ sessions, onStop, onShowSignalPath }: NowStreamin
             key={s.id}
             session={s}
             onStop={onStop}
+            onPause={onPause}
             onShowSignalPath={onShowSignalPath}
           />
         ))}

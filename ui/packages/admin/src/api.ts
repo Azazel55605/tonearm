@@ -278,6 +278,8 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     artist: (id: number) => request<ArtistDetail>("GET", `/artists/${id}`),
     album: (id: number) => request<AlbumDetail>("GET", `/albums/${id}`),
     streams: () => request<StreamSessionDto[]>("GET", "/streams"),
+    streamCommand: (id: string, command: "pause" | "stop") =>
+      request<undefined>("POST", `/streams/${encodeURIComponent(id)}/command`, { command }),
 
     scans: () => request<ScanJob[]>("GET", "/scans"),
     startScan: (full = false) => request<ScanJob>("POST", "/scans", { full }),

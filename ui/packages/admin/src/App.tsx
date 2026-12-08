@@ -39,6 +39,17 @@ const PAGES: PageInfo[] = [
 function LiveStreams() {
   const [sessions, setSessions] = useState<StreamSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const send = (id: string, command: "pause" | "stop") => {
+    api.streamCommand(id, command).then(
+      () =>
+        setSessions((list) =>
+          (list ?? []).map((s) =>
+            s.id === id && command === "pause" ? { ...s, state: "paused" as const } : s,
+          ),
+        ),
+      (e: unknown) => setError(e instanceof ApiError ? e.message : String(e)),
+    );
+  };
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -53,7 +64,7 @@ function LiveStreams() {
         },
       );
     void load();
-    const id = setInterval(() => void load(), 5000);
+    const id = setInterval(() => void load(), 3000);
     return () => {
       live = false;
       clearInterval(id);
@@ -66,7 +77,20 @@ function LiveStreams() {
           {error}
         </p>
       )}
-      {sessions && <NowStreaming sessions={sessions} />}
+      {sessions && (
+        <>
+          <NowStreaming
+            sessions={sessions}
+            onPause={(id) => send(id, "pause")}
+            onStop={(id) => send(id, "stop")}
+          />
+          {sessions.length > 0 && (
+            <p className="admin-note">
+              Pause and Stop reach the app within a few seconds, with its next report.
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }

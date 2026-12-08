@@ -1210,7 +1210,8 @@ async fn apps_report_playback_and_admins_see_streams() {
             &[],
         )
         .await;
-    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.json()["command"], Value::Null);
     let streams = s.get("/api/v1/streams", &admin).await.json();
     let st = &streams[0];
     assert_eq!(st["user"], "admin");
@@ -1258,6 +1259,42 @@ async fn apps_report_playback_and_admins_see_streams() {
         s.get("/api/v1/streams", &listener).await.status,
         StatusCode::FORBIDDEN
     );
+
+    // An admin pauses it: the app hears about it with its next report.
+    let id = st["id"].as_str().unwrap().to_owned();
+    let paused = s
+        .call(
+            "POST",
+            &format!("/api/v1/streams/{}/command", id.replace(':', "%3A")),
+            Some(&admin),
+            Some(json!({"command": "pause"})),
+            &[],
+        )
+        .await;
+    assert_eq!(paused.status, StatusCode::ACCEPTED);
+    let reply = s
+        .call(
+            "POST",
+            "/api/v1/playback",
+            Some(&admin),
+            Some(report("playing", 31_000)),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(reply["command"], "pause");
+    // Delivered once.
+    let reply = s
+        .call(
+            "POST",
+            "/api/v1/playback",
+            Some(&admin),
+            Some(report("paused", 31_000)),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(reply["command"], Value::Null);
 
     // Stopping removes the stream.
     s.call(

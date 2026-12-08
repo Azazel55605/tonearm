@@ -154,14 +154,17 @@ impl Server {
 
     /// Tells the server what this app is playing, for its Now streaming page.
     /// The app's name and this device's name are added here.
-    pub fn report(&self, mut report: serde_json::Value) -> Result<(), String> {
+    /// Returns what an admin asked this app to do (`pause` or `stop`), if anything.
+    pub fn report(&self, mut report: serde_json::Value) -> Result<Option<String>, String> {
         if let Some(obj) = report.as_object_mut() {
             obj.insert("app".into(), app_name().into());
             obj.insert("device".into(), device_name().into());
         }
-        self.client()?
+        let reply = self
+            .client()?
             .post_json("playback", &report)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(reply["command"].as_str().map(str::to_owned))
     }
 
     /// Fetches artwork bytes and their content type.

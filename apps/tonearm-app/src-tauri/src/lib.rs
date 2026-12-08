@@ -147,7 +147,10 @@ async fn api_get(app: tauri::AppHandle, path: String) -> Result<serde_json::Valu
 
 /// Reports playback to the server (best effort; failures are only logged).
 #[tauri::command]
-async fn report_playback(app: tauri::AppHandle, report: serde_json::Value) -> Result<(), String> {
+async fn report_playback(
+    app: tauri::AppHandle,
+    report: serde_json::Value,
+) -> Result<Option<String>, String> {
     blocking(app, move |s| s.server.report(report)).await
 }
 

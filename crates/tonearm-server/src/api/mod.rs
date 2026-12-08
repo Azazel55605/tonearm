@@ -102,6 +102,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(media::artwork))
         .routes(routes!(playback::report))
         .routes(routes!(playback::list))
+        .routes(routes!(playback::command))
         .routes(routes!(scans::list, scans::start))
         .routes(routes!(scans::cancel))
         .routes(routes!(scans::events))

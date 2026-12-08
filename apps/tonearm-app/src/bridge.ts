@@ -164,7 +164,8 @@ export const server = {
     state: "playing" | "paused" | "stopped";
     output: string;
     signalPath: string | null;
-  }) => invoke<undefined>("report_playback", { report }),
+    /** Returns what an admin asked this app to do, if anything. */
+  }) => invoke<"pause" | "stop" | null>("report_playback", { report }),
 };
 
 export const library = {

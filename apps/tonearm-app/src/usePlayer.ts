@@ -125,12 +125,14 @@ export function usePlayer() {
 
 export type Player = ReturnType<typeof usePlayer>;
 
-/** How often to tell the server we're still playing. */
-const REPORT_EVERY_MS = 15_000;
+/** How often to tell the server we're still playing; also how quickly an
+ * admin's Stop or Pause on the server reaches this app. */
+const REPORT_EVERY_MS = 5_000;
 
 /**
  * Keeps the server's Now streaming page current: reports on every track or
- * state change and every 15 seconds while playing. Failures are ignored; the
+ * state change and every 5 seconds while playing, and follows an admin's
+ * Pause or Stop from there. Failures are ignored; the
  * server simply stops listing the stream.
  */
 export function useServerReports(p: PlayerState & { current: Track | null }, output: string) {
@@ -148,6 +150,11 @@ export function useServerReports(p: PlayerState & { current: Track | null }, out
         state: s.state,
         output: s.output,
         signalPath: s.signalPath.stages.length ? overallStatus(s.signalPath) : null,
+      })
+      .then((command) => {
+        // An admin paused or stopped this stream on the server.
+        if (command === "pause") void player.command("pause");
+        if (command === "stop") void player.command("stop");
       })
       .catch(() => {});
   }, []);

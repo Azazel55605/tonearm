@@ -276,17 +276,25 @@ impl Client {
             .map_err(|e| ClientError::Decode(e.to_string()))
     }
 
-    /// POSTs JSON to an API path, expecting no content back.
+    /// POSTs JSON to an API path and returns the JSON reply (`null` for an
+    /// empty one).
     ///
     /// # Errors
     /// Fails on network errors or error responses.
-    pub fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<()> {
+    pub fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
         let mut req = self.agent.post(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("Authorization", a);
         }
-        check(req.send_json(body).map_err(|e| network(&e))?)?;
-        Ok(())
+        let mut res = check(req.send_json(body).map_err(|e| network(&e))?)?;
+        if res.status().as_u16() == 204 {
+            return Ok(serde_json::Value::Null);
+        }
+        let text = res.body_mut().read_to_string().map_err(|e| network(&e))?;
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text).map_err(|e| ClientError::Decode(e.to_string()))
     }
 
     /// GETs an API path as bytes, with its content type (e.g. artwork).
