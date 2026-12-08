@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { FolderPlus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { FolderMinus, FolderPlus, FolderSearch, Trash2, Undo2 } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -9,11 +9,18 @@ import {
   Glass,
   IconButton,
   SelectField,
+  Tabs,
   TextField,
 } from "@tonearm/design";
 import { ApiError, api, type Album, type LibraryRoot } from "../api";
+import { FolderPicker } from "./FolderPicker";
+import { Folders } from "./Folders";
 
 type Sort = "title" | "artist" | "year" | "added";
+type View = "albums" | "folders";
+
+/** What the folder picker is choosing, if it's open. */
+type Picking = { kind: "root" } | { kind: "exclude"; root: LibraryRoot } | null;
 
 function formatBadge(a: Album): string | undefined {
   const f = a.format;
@@ -33,6 +40,10 @@ export function Library({ onScan }: { onScan: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<LibraryRoot | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [picking, setPicking] = useState<Picking>(null);
+  const [view, setView] = useState<View>("albums");
+  const [foldersVersion, setFoldersVersion] = useState(0);
+  const rootPaths = useMemo(() => new Map((roots ?? []).map((r) => [r.id, r.path])), [roots]);
 
   const load = useCallback(async () => {
     const [r, a] = await fetchLibrary(sort);
@@ -64,11 +75,31 @@ export function Library({ onScan }: { onScan: () => void }) {
     }
   };
 
+  const chooseFolder = async (chosen: string) => {
+    if (!picking) return;
+    if (picking.kind === "root") await api.addRoot(chosen);
+    else await api.addExclude(picking.root.id, chosen);
+    setPicking(null);
+    setFoldersVersion((v) => v + 1);
+    await load();
+  };
+
+  const include = async (id: number) => {
+    setError(null);
+    try {
+      await api.deleteExclude(id);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "The folder couldn't be included again.");
+    }
+  };
+
   const remove = async () => {
     if (!removing) return;
     try {
       await api.deleteRoot(removing.id);
       setRemoving(null);
+      setFoldersVersion((v) => v + 1);
       await load();
     } catch (err) {
       setRemoveError(err instanceof ApiError ? err.message : "The folder couldn't be removed.");
@@ -82,8 +113,8 @@ export function Library({ onScan }: { onScan: () => void }) {
           Library folders
         </h2>
         <p className="ta-secondary">
-          Folders on the server that hold music. Tonearm only reads them; it never changes your
-          files.
+          Folders on the server that hold music. Add as many as you like, and exclude subfolders you
+          don&apos;t want scanned. Tonearm only reads them; it never changes your files.
         </p>
         {roots && roots.length > 0 && (
           <table className="ta-table">
@@ -104,9 +135,38 @@ export function Library({ onScan }: { onScan: () => void }) {
                   <td>
                     <span className="ta-data admin-path">{r.path}</span>
                     {!r.available && <span className="admin-note"> · Not found on the server</span>}
+                    {r.available && r.trackCount === 0 && (
+                      <span className="admin-note"> · Scan to add its music</span>
+                    )}
+                    {r.excludes.length > 0 && (
+                      <ul className="admin-excludes" aria-label={`Excluded from ${r.path}`}>
+                        {r.excludes.map((x) => (
+                          <li key={x.id}>
+                            <span className="ta-secondary">Excluded </span>
+                            <span className="ta-data admin-path">
+                              {x.path.startsWith(`${r.path}/`)
+                                ? x.path.slice(r.path.length + 1)
+                                : x.path}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              icon={<Undo2 size={14} />}
+                              onClick={() => void include(x.id)}
+                            >
+                              Include again
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </td>
                   <td data-numeric>{r.trackCount.toLocaleString()}</td>
                   <td className="admin-actions">
+                    <IconButton
+                      label={`Exclude a subfolder of ${r.path}`}
+                      icon={<FolderMinus size={16} />}
+                      onClick={() => setPicking({ kind: "exclude", root: r })}
+                    />
                     <IconButton
                       label={`Remove ${r.path}`}
                       icon={<Trash2 size={16} />}
@@ -134,64 +194,107 @@ export function Library({ onScan }: { onScan: () => void }) {
           <Button type="submit" icon={<FolderPlus size={16} />} disabled={!path.trim()}>
             Add folder
           </Button>
+          <Button
+            variant="ghost"
+            icon={<FolderSearch size={16} />}
+            onClick={() => setPicking({ kind: "root" })}
+          >
+            Choose…
+          </Button>
         </form>
       </Glass>
 
-      <section className="admin-stack" aria-labelledby="albums-title">
-        <div className="admin-row">
-          <h2 id="albums-title" className="ta-title">
-            Albums <span className="ta-data ta-tertiary">{total.toLocaleString()}</span>
-          </h2>
-          <SelectField
-            label="Sort by"
-            className="admin-sort"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
-            options={[
-              { value: "added", label: "Recently added" },
-              { value: "title", label: "Title" },
-              { value: "artist", label: "Artist" },
-              { value: "year", label: "Year" },
-            ]}
-          />
-        </div>
-        {albums && albums.length === 0 ? (
-          <EmptyState
-            title="No albums yet"
-            body={
-              roots?.length
-                ? "Scan the library to find the music in your folders."
-                : "Add a library folder above, then scan it."
-            }
-            action={
-              roots?.length ? (
-                <Button variant="primary" onClick={onScan}>
-                  Go to scans
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : (
-          albums && (
-            <AlbumGrid label="Albums">
-              {albums.map((a) => (
-                <AlbumCard
-                  key={a.id}
-                  title={a.title}
-                  artist={a.artist.name}
-                  artUrl={a.artwork ? `${a.artwork.url}?size=256` : undefined}
-                  badge={formatBadge(a)}
+      <section aria-label="Browse the library">
+        <Tabs<View>
+          label="Browse by"
+          value={view}
+          onChange={setView}
+          tabs={[
+            {
+              id: "albums",
+              label: "Albums",
+              content: (
+                <div className="admin-stack">
+                  <div className="admin-row">
+                    <p className="ta-secondary">
+                      <span className="ta-data">{total.toLocaleString()}</span> albums
+                    </p>
+                    <SelectField
+                      label="Sort by"
+                      className="admin-sort"
+                      value={sort}
+                      onChange={(e) => setSort(e.target.value as Sort)}
+                      options={[
+                        { value: "added", label: "Recently added" },
+                        { value: "title", label: "Title" },
+                        { value: "artist", label: "Artist" },
+                        { value: "year", label: "Year" },
+                      ]}
+                    />
+                  </div>
+                  {albums && albums.length === 0 ? (
+                    <EmptyState
+                      title="No albums yet"
+                      body={
+                        roots?.length
+                          ? "Scan the library to find the music in your folders."
+                          : "Add a library folder above, then scan it."
+                      }
+                      action={
+                        roots?.length ? (
+                          <Button variant="primary" onClick={onScan}>
+                            Go to scans
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ) : (
+                    albums && (
+                      <AlbumGrid label="Albums">
+                        {albums.map((a) => (
+                          <AlbumCard
+                            key={a.id}
+                            title={a.title}
+                            artist={a.artist.name}
+                            artUrl={a.artwork ? `${a.artwork.url}?size=256` : undefined}
+                            badge={formatBadge(a)}
+                          />
+                        ))}
+                      </AlbumGrid>
+                    )
+                  )}
+                  {albums && total > albums.length && (
+                    <p className="ta-secondary">
+                      Showing the first {albums.length} of {total.toLocaleString()} albums.
+                    </p>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: "folders",
+              label: "Folders",
+              content: (
+                <Folders
+                  key={foldersVersion}
+                  rootPaths={rootPaths}
+                  onExcluded={() => void load()}
                 />
-              ))}
-            </AlbumGrid>
-          )
-        )}
-        {albums && total > albums.length && (
-          <p className="ta-secondary">
-            Showing the first {albums.length} of {total.toLocaleString()} albums.
-          </p>
-        )}
+              ),
+            },
+          ]}
+        />
       </section>
+
+      <FolderPicker
+        open={picking !== null}
+        title={picking?.kind === "exclude" ? "Exclude a subfolder" : "Choose a library folder"}
+        start={picking?.kind === "exclude" ? picking.root.path : undefined}
+        within={picking?.kind === "exclude" ? picking.root.path : undefined}
+        actionLabel={picking?.kind === "exclude" ? "Exclude this folder" : "Add this folder"}
+        onChoose={chooseFolder}
+        onClose={() => setPicking(null)}
+      />
 
       <Dialog
         open={removing !== null}

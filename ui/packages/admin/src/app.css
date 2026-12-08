@@ -76,7 +76,7 @@
 
 .admin-inline-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: start;
   gap: var(--ta-space-3);
 }
@@ -88,12 +88,17 @@
 
 @media (max-width: 720px) {
   .admin-inline-form {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .admin-inline-form > .ta-field {
+    flex: 1 1 100%;
+    min-inline-size: 0;
   }
 
   .admin-inline-form > .ta-button {
     margin-block-start: 0;
-    justify-self: start;
   }
 }
 
@@ -118,6 +123,19 @@
 .admin-actions {
   text-align: end;
   white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  /* Let row actions stack instead of pushing the table wider than the screen. */
+  .admin-actions {
+    white-space: normal;
+    inline-size: 44px;
+  }
+
+  .ta-table td,
+  .ta-table th {
+    padding-inline: var(--ta-space-2);
+  }
 }
 
 .admin-note {
@@ -177,5 +195,108 @@
 }
 
 .admin-path {
+  overflow-wrap: anywhere;
+}
+
+/* Folders ------------------------------------------------------------------ */
+
+.admin-excludes {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: var(--ta-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-excludes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+
+.admin-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-crumbs li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-crumbs svg {
+  color: var(--ta-color-text-tertiary);
+}
+
+.admin-folder-list,
+.admin-picker__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-picker__list {
+  max-block-size: min(50vh, 24rem);
+  overflow-y: auto;
+}
+
+.admin-picker {
+  display: grid;
+  gap: var(--ta-space-3);
+  min-inline-size: min(32rem, 80vw);
+}
+
+.admin-folder-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+}
+
+.admin-folder-item:hover,
+.admin-picker__list li:hover {
+  background: var(--ta-color-line-hairline);
+}
+
+.admin-folder-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0 var(--ta-space-3);
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.admin-folder-row:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: -2px;
+}
+
+.admin-folder-row svg {
+  flex: none;
+  color: var(--ta-color-text-secondary);
+}
+
+.admin-folder-row__name {
+  flex: 1;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }

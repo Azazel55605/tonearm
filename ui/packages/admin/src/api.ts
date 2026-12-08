@@ -57,12 +57,64 @@ export interface LibraryStats {
   filesWithErrors: number;
 }
 
+export interface LibraryExclude {
+  id: number;
+  rootId: number;
+  path: string;
+  createdAt: number;
+}
+
 export interface LibraryRoot {
   id: number;
   path: string;
   available: boolean;
   trackCount: number;
   createdAt: number;
+  excludes: LibraryExclude[];
+}
+
+export interface Track {
+  id: number;
+  title: string;
+  artist: { id: number; name: string };
+  album: { id: number; name: string };
+  trackNumber: number | null;
+  discNumber: number | null;
+  durationMs: number;
+  format: {
+    codec: string;
+    sampleRate: number | null;
+    bitDepth: number | null;
+    channels: number | null;
+    lossless: boolean;
+  };
+  fileName: string;
+  /** Only shown to admins. */
+  path: string | null;
+}
+
+export interface FolderRef {
+  rootId: number;
+  path: string;
+  name: string;
+}
+
+export interface Folder extends FolderRef {
+  trackCount: number;
+}
+
+export interface FolderListing {
+  folder: Folder | null;
+  parents: FolderRef[];
+  folders: Folder[];
+  tracks: Track[];
+}
+
+export interface ServerDirListing {
+  path: string;
+  parent: string | null;
+  dirs: { name: string; path: string }[];
+  truncated: boolean;
 }
 
 export type ScanStatus = "running" | "completed" | "failed" | "cancelled";
@@ -181,6 +233,21 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     roots: () => request<LibraryRoot[]>("GET", "/library/roots"),
     addRoot: (path: string) => request<LibraryRoot>("POST", "/library/roots", { path }),
     deleteRoot: (id: number) => request<undefined>("DELETE", `/library/roots/${id}`),
+    addExclude: (rootId: number, path: string) =>
+      request<LibraryExclude>("POST", `/library/roots/${rootId}/excludes`, { path }),
+    deleteExclude: (id: number) => request<undefined>("DELETE", `/library/excludes/${id}`),
+    folders: (at?: { rootId: number; path: string }) =>
+      request<FolderListing>(
+        "GET",
+        at
+          ? `/library/folders?${new URLSearchParams({ root: String(at.rootId), path: at.path }).toString()}`
+          : "/library/folders",
+      ),
+    serverFolders: (path?: string) =>
+      request<ServerDirListing>(
+        "GET",
+        path ? `/server/folders?${new URLSearchParams({ path }).toString()}` : "/server/folders",
+      ),
     albums: (sort: "title" | "artist" | "year" | "added", offset = 0, limit = 100) =>
       request<Page<Album>>("GET", `/albums?sort=${sort}&offset=${offset}&limit=${limit}`),
 
