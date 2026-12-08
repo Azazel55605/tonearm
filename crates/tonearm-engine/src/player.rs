@@ -6,25 +6,47 @@
 //! drains the session, opens a new one and reports a new Signal Path.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
 use tonearm_core::signal_path::{AudioFormat, SignalPath};
 
-use crate::decode::Decoder;
+use crate::decode::{Decoder, StreamOpener};
 use crate::output::{AudioOutput, OutputRequest, OutputSession};
 use crate::report;
 
 /// Where a track's audio comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub enum TrackSource {
     /// A file on this device.
     File(PathBuf),
+    /// A seekable stream, e.g. a file on a Tonearm server read with Range requests.
+    Stream(Arc<dyn StreamOpener>),
+}
+
+impl std::fmt::Debug for TrackSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(p) => f.debug_tuple("File").field(p).finish(),
+            Self::Stream(s) => f.debug_tuple("Stream").field(&s.describe()).finish(),
+        }
+    }
+}
+
+impl PartialEq for TrackSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File(a), Self::File(b)) => a == b,
+            (Self::Stream(a), Self::Stream(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// One entry in the queue.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrackSpec {
     /// The caller's id for the track, echoed in events.
     pub id: String,
@@ -56,7 +78,7 @@ pub enum PlaybackState {
 }
 
 /// Something for the player to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Replaces the queue and moves to `start`.
     Load {
@@ -453,6 +475,9 @@ impl Engine {
 fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     let mut decoder = match &spec.source {
         TrackSource::File(path) => Decoder::open_file(path)?,
+        TrackSource::Stream(opener) => {
+            Decoder::open_stream(opener.open()?, opener.extension().as_deref())?
+        }
     };
     let rate = decoder.info().format.sample_rate;
     let start_frame = ms_to_frames(spec.start_ms, rate);

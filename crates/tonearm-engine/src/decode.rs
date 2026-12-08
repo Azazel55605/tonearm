@@ -8,6 +8,7 @@
 //! range for CUE sheets.
 
 use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use symphonia::core::audio::GenericAudioBufferRef;
@@ -24,6 +25,51 @@ use tonearm_core::signal_path::{AudioFormat, SampleEncoding};
 
 /// Codecs whose output only approximates the original recording.
 const LOSSY: &[&str] = &["mp1", "mp2", "mp3", "aac", "vorbis", "opus"];
+
+/// A seekable byte stream the decoder can read, such as a server file read
+/// with HTTP Range requests.
+pub trait StreamReader: Read + Seek + Send + Sync {
+    /// Total length in bytes, if known. Needed for formats with trailing
+    /// metadata and for seeking in some containers.
+    fn byte_len(&self) -> Option<u64>;
+}
+
+/// Opens a [`StreamReader`] when a queued track starts.
+pub trait StreamOpener: Send + Sync {
+    /// Opens the stream.
+    ///
+    /// # Errors
+    /// Fails if the source can't be reached.
+    fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>>;
+    /// File extension hint, e.g. `flac`.
+    fn extension(&self) -> Option<String>;
+    /// Transport stage summary, e.g. `Streamed from nas.local · original file`.
+    fn describe(&self) -> String;
+}
+
+struct StreamSource(Box<dyn StreamReader>);
+
+impl Read for StreamSource {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Seek for StreamSource {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
+impl MediaSource for StreamSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.0.byte_len()
+    }
+}
 
 /// What a source is, as far as the decoder can tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +188,17 @@ impl Decoder {
             File::open(path).map_err(|e| Error::Decode(format!("{}: {e}", path.display())))?;
         let ext = path.extension().and_then(|e| e.to_str());
         Self::open(Box::new(file), ext)
+    }
+
+    /// Opens a [`StreamReader`].
+    ///
+    /// # Errors
+    /// Fails if the stream holds no supported audio track.
+    pub fn open_stream(
+        reader: Box<dyn StreamReader>,
+        extension: Option<&str>,
+    ) -> tonearm_core::Result<Self> {
+        Self::open(Box::new(StreamSource(reader)), extension)
     }
 
     /// Opens any seekable or streaming source. `extension` helps pick the

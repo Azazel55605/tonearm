@@ -1,6 +1,8 @@
 //! Builds the Signal Path for a track from what the engine knows.
 
-use tonearm_core::signal_path::{AudioFormat, SignalPath, Stage, StageKind, StageStatus};
+use tonearm_core::signal_path::{
+    AudioFormat, SignalPath, Stage, StageKind, StageProperty, StageStatus,
+};
 
 use crate::decode::SourceInfo;
 use crate::output::OutputSession;
@@ -58,6 +60,21 @@ pub fn build(source: &TrackSource, info: &SourceInfo, session: &dyn OutputSessio
     let transport = match source {
         TrackSource::File(_) => {
             Stage::new(StageKind::Transport, StageStatus::BitPerfect, "Local file")
+        }
+        TrackSource::Stream(opener) => {
+            let mut t = Stage::new(
+                StageKind::Transport,
+                StageStatus::BitPerfect,
+                opener.describe(),
+            );
+            // The app asks for the original file; the server doesn't report
+            // transcoding yet, so the reported value stays empty.
+            t.properties.push(StageProperty::new(
+                "transcoding",
+                Some("off"),
+                None::<String>,
+            ));
+            t
         }
     };
 

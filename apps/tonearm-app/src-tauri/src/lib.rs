@@ -1,10 +1,20 @@
-//! Tonearm app shell (skeleton).
+//! Tonearm app shell.
 //!
-//! Hosts the shared web UI and exposes a few commands that prove the bridge
-//! between the UI and the Rust crates works on each platform. No audio yet:
-//! the engine and platform outputs arrive in Phase 2 (see ADR 0002).
+//! Hosts the shared web UI. The Rust side owns the server connection (and its
+//! token), the audio engine and the output device; the UI calls commands and
+//! listens to `player` events. Artwork is served to the webview through the
+//! `art:` URL scheme so image requests carry the session without exposing it.
+
+// Tauri commands receive `State`, `AppHandle` and arguments by value.
+#![allow(clippy::needless_pass_by_value)]
+
+mod playback;
+mod server;
+
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
+use tauri::{Emitter, Manager};
 use tonearm_core::signal_path::{
     AudioFormat, SampleEncoding, SignalPath, Stage, StageKind, StageStatus,
 };
@@ -76,6 +86,161 @@ fn engine_self_test() -> Result<SignalPath, String> {
     })
 }
 
+/// Everything the commands share.
+struct AppState {
+    server: server::Server,
+    playback: Mutex<playback::Playback>,
+    config_dir: std::path::PathBuf,
+}
+
+impl AppState {
+    fn playback(&self) -> std::sync::MutexGuard<'_, playback::Playback> {
+        self.playback.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[tauri::command]
+fn server_status(state: tauri::State<'_, AppState>) -> Option<server::ServerInfo> {
+    state.server.info()
+}
+
+/// Runs blocking network work off the async runtime's threads.
+async fn blocking<T: Send + 'static>(
+    app: tauri::AppHandle,
+    f: impl FnOnce(&AppState) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<AppState>()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn server_connect(
+    app: tauri::AppHandle,
+    url: String,
+    username: String,
+    password: String,
+) -> Result<server::ServerInfo, String> {
+    blocking(app, move |s| s.server.connect(&url, &username, &password)).await
+}
+
+#[tauri::command]
+async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(app, |s| {
+        s.playback().send(tonearm_engine::Command::Stop);
+        s.server.disconnect();
+        Ok(())
+    })
+    .await
+}
+
+/// Reads the server API (`albums`, `albums/12`, `search?q=…`, …).
+#[tauri::command]
+async fn api_get(app: tauri::AppHandle, path: String) -> Result<serde_json::Value, String> {
+    blocking(app, move |s| s.server.get(&path)).await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Outputs {
+    devices: Vec<playback::OutputDevice>,
+    selected: String,
+}
+
+#[tauri::command]
+fn output_devices(state: tauri::State<'_, AppState>) -> Outputs {
+    Outputs {
+        devices: playback::devices(),
+        selected: state.playback().output().to_owned(),
+    }
+}
+
+/// Switches the output. Playback stops; the queue is started again by the UI.
+#[tauri::command]
+fn output_select(app: tauri::AppHandle, state: tauri::State<'_, AppState>, id: String) {
+    let mut guard = state.playback();
+    if guard.output() == id {
+        return;
+    }
+    // Outputs open the device on the first write, so the new player can start
+    // before the old one (dropped here) releases it.
+    *guard = start_playback(&app, &id);
+    let _ = std::fs::write(state.config_dir.join("output.txt"), &id);
+    let _ = app.emit("player", playback::PlayerEvent::Output { id });
+}
+
+#[tauri::command]
+fn player_load(
+    state: tauri::State<'_, AppState>,
+    queue: Vec<playback::QueueTrack>,
+    start: usize,
+) -> Result<(), String> {
+    let mut items = Vec::with_capacity(queue.len());
+    for t in queue {
+        let opener: Arc<dyn tonearm_engine::StreamOpener> =
+            Arc::new(state.server.track(t.id, &t.file_name)?);
+        items.push((t, opener));
+    }
+    state.playback().load(items, start);
+    Ok(())
+}
+
+/// `play`, `pause`, `next`, `previous` or `stop`.
+#[tauri::command]
+fn player_command(state: tauri::State<'_, AppState>, command: String) -> Result<(), String> {
+    use tonearm_engine::Command;
+    let c = match command.as_str() {
+        "play" => Command::Play,
+        "pause" => Command::Pause,
+        "next" => Command::Next,
+        "previous" => Command::Previous,
+        "stop" => Command::Stop,
+        other => return Err(format!("unknown player command {other:?}")),
+    };
+    state.playback().send(c);
+    Ok(())
+}
+
+#[tauri::command]
+fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
+    state.playback().send(tonearm_engine::Command::Seek(ms));
+}
+
+fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
+    let handle = app.clone();
+    playback::Playback::start(output, move |e| {
+        let _ = handle.emit("player", e);
+    })
+}
+
+/// Parses `art:` URLs: `art://localhost/<id>/<size>` (or `http://art.localhost/…`
+/// on Windows and Android), with the path possibly percent-encoded.
+fn parse_art_path(path: &str) -> Option<(i64, Option<u32>)> {
+    let decoded = path.replace("%2F", "/").replace("%2f", "/");
+    let mut parts = decoded.trim_start_matches('/').split('/');
+    let id = parts.next()?.parse().ok()?;
+    let size = parts.next().and_then(|s| s.parse().ok());
+    Some((id, size))
+}
+
+fn art_response(
+    app: &tauri::AppHandle,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let builder = tauri::http::Response::builder();
+    let Some((id, size)) = parse_art_path(request.uri().path()) else {
+        return builder.status(400).body(Vec::new()).expect("response");
+    };
+    match app.state::<AppState>().server.artwork(id, size) {
+        Ok((bytes, mime)) => builder
+            .header("Content-Type", mime.unwrap_or_else(|| "image/jpeg".into()))
+            .header("Cache-Control", "max-age=86400")
+            .body(bytes)
+            .expect("response"),
+        Err(_) => builder.status(404).body(Vec::new()).expect("response"),
+    }
+}
+
 /// Entry point shared by the desktop binary and the mobile libraries.
 ///
 /// # Panics
@@ -83,7 +248,39 @@ fn engine_self_test() -> Result<SignalPath, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_info, engine_self_test])
+        .setup(|app| {
+            let config_dir = app.path().app_config_dir()?;
+            std::fs::create_dir_all(&config_dir)?;
+            let output = std::fs::read_to_string(config_dir.join("output.txt"))
+                .ok()
+                .filter(|id| !id.trim().is_empty())
+                .unwrap_or_else(playback::default_device);
+            let playback = start_playback(app.handle(), output.trim());
+            app.manage(AppState {
+                server: server::Server::load(&config_dir),
+                playback: Mutex::new(playback),
+                config_dir,
+            });
+            Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            // Network fetches stay off the webview's thread.
+            std::thread::spawn(move || responder.respond(art_response(&app, &request)));
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            engine_self_test,
+            server_status,
+            server_connect,
+            server_disconnect,
+            api_get,
+            output_devices,
+            output_select,
+            player_load,
+            player_command,
+            player_seek
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tonearm app");
 }
@@ -97,6 +294,14 @@ mod tests {
         let path = engine_self_test().expect("self-test runs");
         assert!(path.is_well_ordered());
         assert_eq!(path.overall(), StageStatus::BitPerfect);
+    }
+
+    #[test]
+    fn parses_art_paths() {
+        assert_eq!(parse_art_path("/12/256"), Some((12, Some(256))));
+        assert_eq!(parse_art_path("/12%2F256"), Some((12, Some(256))));
+        assert_eq!(parse_art_path("/7"), Some((7, None)));
+        assert_eq!(parse_art_path("/x"), None);
     }
 
     #[test]

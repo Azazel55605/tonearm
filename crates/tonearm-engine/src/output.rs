@@ -196,6 +196,73 @@ impl OutputSession for MemorySession {
     }
 }
 
+/// An output that discards audio at the speed it would play, so the player
+/// behaves as with a real device. For trying the app without sound and on
+/// platforms that don't have a real output yet.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullOutput;
+
+#[derive(Debug)]
+struct NullSession {
+    request: OutputRequest,
+    /// When the audio written so far will have finished playing.
+    until: Option<std::time::Instant>,
+}
+
+impl AudioOutput for NullOutput {
+    fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
+        Ok(Box::new(NullSession {
+            request,
+            until: None,
+        }))
+    }
+}
+
+impl OutputSession for NullSession {
+    fn accepted_format(&self) -> AudioFormat {
+        self.request.format
+    }
+
+    fn write(&mut self, samples: Samples<'_>) -> tonearm_core::Result<()> {
+        let f = self.request.format;
+        let frames = samples.len() as u64 / u64::from(f.channels.max(1));
+        let secs = std::time::Duration::from_nanos(
+            frames * 1_000_000_000 / u64::from(f.sample_rate.max(1)),
+        );
+        let now = std::time::Instant::now();
+        let until = self.until.filter(|u| *u > now).unwrap_or(now) + secs;
+        self.until = Some(until);
+        // Keep about a quarter of a second "buffered", like a device would.
+        let ahead = until.saturating_duration_since(now);
+        if let Some(wait) = ahead.checked_sub(std::time::Duration::from_millis(250)) {
+            std::thread::sleep(wait);
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> tonearm_core::Result<()> {
+        self.until = None;
+        Ok(())
+    }
+
+    fn set_paused(&mut self, paused: bool) -> tonearm_core::Result<()> {
+        if paused {
+            self.until = None;
+        }
+        Ok(())
+    }
+
+    fn signal_path_stage(&self) -> Stage {
+        let f = self.request.format;
+        let mut stage = Stage::new(StageKind::Output, StageStatus::Unknown, "Silent output");
+        stage.input = Some(f);
+        stage
+            .notes
+            .push("Audio is discarded. Choose a real output to hear it.".into());
+        stage
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +293,27 @@ mod tests {
             session.signal_path_stage().effective_status(),
             StageStatus::BitPerfect
         );
+    }
+
+    #[test]
+    fn null_output_paces_like_a_device() {
+        let format = AudioFormat {
+            sample_rate: 1000,
+            bit_depth: 16,
+            channels: 1,
+            encoding: SampleEncoding::PcmInt,
+        };
+        let mut session = NullOutput
+            .open(OutputRequest {
+                format,
+                exclusive: false,
+            })
+            .unwrap();
+        let start = std::time::Instant::now();
+        // 0.6 s of audio: the write returns once 0.25 s remains "buffered".
+        session.write(Samples::Int(&[0; 600])).unwrap();
+        let took = start.elapsed();
+        assert!(took >= std::time::Duration::from_millis(300), "{took:?}");
+        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
     }
 }

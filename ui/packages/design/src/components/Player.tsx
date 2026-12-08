@@ -102,8 +102,9 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   track: NowPlayingTrack;
   position: number;
   onSeek: (sec: number) => void;
-  volume: number;
-  onVolume: (v: number) => void;
+  /** Software volume. Leave out for bit-perfect playback, where the DAC or amplifier sets the level. */
+  volume?: number | undefined;
+  onVolume?: ((v: number) => void) | undefined;
   signalPath: SignalPath;
   onOpenSignalPath?: () => void;
   /** Name of the output device, e.g. "USB DAC" or "Living room (UPnP)". */
@@ -151,16 +152,18 @@ export function PlayerBar(props: PlayerBarProps) {
       <div className="ta-player-bar__end">
         <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
         <span className="ta-player-bar__output ta-secondary">{outputName}</span>
-        <span className="ta-player-bar__volume">
-          <Volume2 size={18} aria-hidden="true" className="ta-tertiary" />
-          <Slider
-            label="Volume"
-            value={volume}
-            max={100}
-            onChange={onVolume}
-            valueText={`${volume} percent`}
-          />
-        </span>
+        {onVolume && volume !== undefined && (
+          <span className="ta-player-bar__volume">
+            <Volume2 size={18} aria-hidden="true" className="ta-tertiary" />
+            <Slider
+              label="Volume"
+              value={volume}
+              max={100}
+              onChange={onVolume}
+              valueText={`${volume} percent`}
+            />
+          </span>
+        )}
       </div>
     </Glass>
   );

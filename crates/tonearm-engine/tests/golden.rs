@@ -326,3 +326,72 @@ fn lossy_tracks_are_trimmed_and_reported_as_modified() {
         .unwrap();
     assert_eq!(path.overall(), StageStatus::Modified);
 }
+
+/// A stream over bytes in memory, standing in for a server stream.
+struct MemoryStream(std::io::Cursor<Vec<u8>>);
+
+impl std::io::Read for MemoryStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Seek for MemoryStream {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
+impl tonearm_engine::StreamReader for MemoryStream {
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.0.get_ref().len() as u64)
+    }
+}
+
+struct MemoryOpener(Vec<u8>);
+
+impl tonearm_engine::StreamOpener for MemoryOpener {
+    fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+        Ok(Box::new(MemoryStream(std::io::Cursor::new(self.0.clone()))))
+    }
+    fn extension(&self) -> Option<String> {
+        Some("flac".into())
+    }
+    fn describe(&self) -> String {
+        "Streamed from memory · original file".into()
+    }
+}
+
+#[test]
+fn streams_play_bit_perfect_like_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = signal(20_000, 2, 24, 21);
+    let path = dir.path().join("s.flac");
+    write_flac(&path, 48_000, 24, 2, &input);
+    let opener = std::sync::Arc::new(MemoryOpener(std::fs::read(&path).unwrap()));
+
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![TrackSpec {
+            id: "s".into(),
+            source: TrackSource::Stream(opener),
+            start_ms: 0,
+            end_ms: None,
+        }],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    assert!(output.log().int == input, "streamed samples changed");
+    let path = seen
+        .iter()
+        .find_map(|e| match e {
+            Event::SignalPath(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(path.overall(), StageStatus::BitPerfect);
+    assert!(path.stages[1].summary.starts_with("Streamed from memory"));
+}

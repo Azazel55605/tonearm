@@ -13,6 +13,8 @@ pub mod report;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use decode::{Block, Decoder, SourceInfo};
-pub use output::{AudioOutput, MemoryLog, MemoryOutput, OutputRequest, OutputSession, Samples};
+pub use decode::{Block, Decoder, SourceInfo, StreamOpener, StreamReader};
+pub use output::{
+    AudioOutput, MemoryLog, MemoryOutput, NullOutput, OutputRequest, OutputSession, Samples,
+};
 pub use player::{Command, Event, PlaybackState, Player, TrackSource, TrackSpec};
