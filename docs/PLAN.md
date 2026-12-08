@@ -135,11 +135,17 @@ overrides; mDNS announcement; Dockerfile and compose example; minimal admin UI
 - `docker compose up` yields a healthy container whose `/config` files are
   owned by the configured PUID/PGID.
 
+**Added after Phase 1:** browsing the library by folder (`/library/folders`,
+the admin Folders tab); excluded subfolders per library folder; a folder picker
+over the server's disk (`/server/folders`) so several library folders can be
+added without typing paths. Manual checks are in the checklist.
+
 ### Phase 2 — Engine + desktop app
 App-shell spike and ADR; engine core (decode, gapless, mock output, golden-file
 tests proving samples out == samples in when no processing is enabled); Linux
 bit-perfect output (ALSA `hw:`, then PipeWire); Signal Path report and UI;
-output-device selection; browsing the server library; then Windows and macOS
+output-device selection; browsing the server library (albums, artists and
+folders); then Windows and macOS
 outputs.
 
 ### Phase 3 — Mobile

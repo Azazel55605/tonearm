@@ -22,3 +22,8 @@ services:
     volumes:
       - ./config:/config # database, artwork cache, settings
       - /path/to/music:/music:ro # read-only: Tonearm never changes your files
+      # More music folders: mount each one somewhere else in the container,
+      # then add it in the admin UI (Library → Choose…). Folders mounted
+      # inside /music are already part of the /music library folder.
+      # - /path/to/more-music:/library/more:ro
+      # - /path/to/audiobooks:/library/audiobooks:ro

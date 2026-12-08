@@ -88,3 +88,20 @@ System WebView on older phones.
       scan with live progress, add/delete users, sign out.
 - [ ] Ten wrong passwords lock that username for 15 minutes; others can still
       sign in.
+
+Reported so far: the container installs and starts from the compose example,
+the first scan of a real library finishes and lists it, and the admin UI works
+in Firefox. Safari, network shares and mDNS are still to check.
+
+### Library folders, exclusions and the folder view
+
+- [ ] Two or more library folders (in Docker: separate mounts added with
+      Choose…) scan together; each shows its own track count.
+- [ ] Choose… opens folders on the server (the container's view in Docker)
+      and adds the chosen one; hidden folders are not listed.
+- [ ] Excluding a subfolder (from the folder table or the Folders tab)
+      removes its albums at once; a full rescan keeps them out.
+- [ ] Include again, then scan: the music returns with the same album artwork.
+- [ ] The Folders tab matches the layout on disk for a large library, including
+      folder names with non-ASCII characters, and opens deep folders quickly.
+- [ ] Folders on a network share can be excluded and browsed.
