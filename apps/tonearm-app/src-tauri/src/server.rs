@@ -152,6 +152,18 @@ impl Server {
         self.client()?.get_json(path).map_err(|e| e.to_string())
     }
 
+    /// Tells the server what this app is playing, for its Now streaming page.
+    /// The app's name and this device's name are added here.
+    pub fn report(&self, mut report: serde_json::Value) -> Result<(), String> {
+        if let Some(obj) = report.as_object_mut() {
+            obj.insert("app".into(), app_name().into());
+            obj.insert("device".into(), device_name().into());
+        }
+        self.client()?
+            .post_json("playback", &report)
+            .map_err(|e| e.to_string())
+    }
+
     /// Fetches artwork bytes and their content type.
     pub fn artwork(&self, id: i64, size: Option<u32>) -> Result<(Vec<u8>, Option<String>), String> {
         let path = match size {
@@ -174,6 +186,34 @@ impl Server {
                 .map(str::to_ascii_lowercase),
         })
     }
+}
+
+fn app_name() -> String {
+    let os = match std::env::consts::OS {
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "android" => "Android",
+        "ios" => "iOS",
+        other => other,
+    };
+    format!("Tonearm for {os}")
+}
+
+/// This computer's name, so listeners can tell their devices apart.
+fn device_name() -> String {
+    let from_file = || {
+        ["/etc/hostname", "/proc/sys/kernel/hostname"]
+            .iter()
+            .find_map(|p| std::fs::read_to_string(p).ok())
+    };
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(from_file)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "This device".into())
 }
 
 /// Writes a file readable only by the current user where the OS supports it:

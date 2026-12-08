@@ -33,6 +33,8 @@ pub struct AppState {
     pub limiter: Arc<LoginLimiter>,
     /// Hash checked for unknown usernames, so login timing is the same.
     pub dummy_hash: String,
+    /// What apps report they are playing.
+    pub streams: Arc<api::playback::Streams>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +69,7 @@ impl AppState {
             artwork,
             limiter: Arc::new(LoginLimiter::default()),
             dummy_hash,
+            streams: Arc::default(),
         };
         state.seed().await?;
         Ok(state)
@@ -152,9 +155,13 @@ pub async fn run(settings: Settings) -> Result<(), StartError> {
         }
     }
 
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // Connection info gives Now streaming the listener's address.
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

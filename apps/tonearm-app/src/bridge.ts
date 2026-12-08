@@ -151,6 +151,14 @@ export const server = {
     invoke<ServerInfo>("server_connect", { url, username, password, checkCertificate }),
   disconnect: () => invoke<undefined>("server_disconnect"),
   get: <T>(path: string) => invoke<T>("api_get", { path }),
+  /** What this app is playing, for the server's Now streaming page. */
+  report: (report: {
+    trackId: number;
+    positionMs: number;
+    state: "playing" | "paused" | "stopped";
+    output: string;
+    signalPath: string | null;
+  }) => invoke<undefined>("report_playback", { report }),
 };
 
 export const library = {

@@ -46,7 +46,7 @@ import {
   type FolderPlace,
   type LibraryView,
 } from "./screens";
-import { usePlayer, type Player } from "./usePlayer";
+import { usePlayer, useServerReports, type Player } from "./usePlayer";
 
 type Screen =
   | { kind: "library" }
@@ -180,6 +180,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   const [tab, setTab] = useState<NowPlayingTab>("queue");
   const [signalOpen, setSignalOpen] = useState(false);
   const [outputName, setOutputName] = useState("…");
+  useServerReports(p, outputName);
 
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {

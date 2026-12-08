@@ -96,6 +96,8 @@ pub struct Artist {
     pub name: String,
     pub album_count: i64,
     pub track_count: i64,
+    /// A cover from one of the artist's albums, for tiles.
+    pub artwork_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

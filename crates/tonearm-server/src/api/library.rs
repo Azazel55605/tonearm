@@ -31,6 +31,7 @@ struct ArtistRow {
     name: String,
     album_count: i64,
     track_count: i64,
+    artwork_id: Option<i64>,
 }
 
 impl From<ArtistRow> for Artist {
@@ -40,6 +41,7 @@ impl From<ArtistRow> for Artist {
             name: r.name,
             album_count: r.album_count,
             track_count: r.track_count,
+            artwork_id: r.artwork_id,
         }
     }
 }

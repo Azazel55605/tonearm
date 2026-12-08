@@ -443,6 +443,8 @@ async fn library_end_to_end() {
         .iter()
         .find(|a| a["name"] == "Lena Osk")
         .unwrap();
+    // Artists borrow a cover from their albums.
+    assert!(lena["artworkId"].is_i64(), "{lena}");
     let lena_detail = s
         .get(&format!("/api/v1/artists/{}", lena["id"]), &admin)
         .await
@@ -1156,4 +1158,115 @@ async fn folders_can_be_browsed_and_excluded() {
     assert!(album["tracks"][0]["path"].is_null(), "{album}");
     let browse = s.get("/api/v1/server/folders", &listener).await;
     assert_eq!(browse.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn apps_report_playback_and_admins_see_streams() {
+    let s = Server::new().await;
+    build_library(&s.music);
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username": "admin", "password": "correct horse"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path": s.music.to_str().unwrap()})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let tracks = s.get("/api/v1/search?q=copper", &admin).await.json();
+    let track_id = tracks["tracks"][0]["id"].as_i64().unwrap();
+
+    assert_eq!(s.get("/api/v1/streams", &admin).await.json(), json!([]));
+    let report = |state: &str, position: u64| {
+        json!({
+            "trackId": track_id,
+            "positionMs": position,
+            "state": state,
+            "app": "Tonearm for Linux",
+            "device": "desk",
+            "output": "USB DAC (direct)",
+            "signalPath": "bitPerfect",
+        })
+    };
+    let res = s
+        .call(
+            "POST",
+            "/api/v1/playback",
+            Some(&admin),
+            Some(report("playing", 30_000)),
+            &[],
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    let streams = s.get("/api/v1/streams", &admin).await.json();
+    let st = &streams[0];
+    assert_eq!(st["user"], "admin");
+    assert_eq!(st["client"]["device"], "desk");
+    assert_eq!(st["track"]["title"], "Copper Wire");
+    assert_eq!(st["delivery"]["kind"], "original");
+    assert_eq!(st["delivery"]["format"], "FLAC 24/96");
+    assert_eq!(st["state"], "playing");
+    assert_eq!(st["output"], "USB DAC (direct)");
+    assert!(st["positionSec"].as_f64().unwrap() >= 30.0);
+
+    // Unknown tracks are refused; listeners can't see others' streams.
+    let bad = s
+        .call(
+            "POST",
+            "/api/v1/playback",
+            Some(&admin),
+            Some(json!({"trackId": 999_999, "positionMs": 0, "state": "playing"})),
+            &[],
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::NOT_FOUND);
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username": "listener", "password": "listen closely", "role": "user"})),
+        &[],
+    )
+    .await;
+    let listener = s
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"username": "listener", "password": "listen closely"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        s.get("/api/v1/streams", &listener).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    // Stopping removes the stream.
+    s.call(
+        "POST",
+        "/api/v1/playback",
+        Some(&admin),
+        Some(report("stopped", 0)),
+        &[],
+    )
+    .await;
+    assert_eq!(s.get("/api/v1/streams", &admin).await.json(), json!([]));
 }

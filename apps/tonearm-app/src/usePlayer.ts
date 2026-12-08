@@ -1,7 +1,7 @@
 /** Player state, driven by events from the Rust engine. */
-import { useCallback, useEffect, useReducer } from "react";
-import { parseSignalPath, type SignalPath } from "@tonearm/design";
-import { errorText, player, type PlayerEvent, type Track } from "./bridge";
+import { useCallback, useEffect, useReducer, useRef } from "react";
+import { overallStatus, parseSignalPath, type SignalPath } from "@tonearm/design";
+import { errorText, player, server, type PlayerEvent, type Track } from "./bridge";
 
 export type PlaybackState = "stopped" | "playing" | "paused";
 
@@ -124,3 +124,39 @@ export function usePlayer() {
 }
 
 export type Player = ReturnType<typeof usePlayer>;
+
+/** How often to tell the server we're still playing. */
+const REPORT_EVERY_MS = 15_000;
+
+/**
+ * Keeps the server's Now streaming page current: reports on every track or
+ * state change and every 15 seconds while playing. Failures are ignored; the
+ * server simply stops listing the stream.
+ */
+export function useServerReports(p: PlayerState & { current: Track | null }, output: string) {
+  const latest = useRef({ ...p, output });
+  useEffect(() => {
+    latest.current = { ...p, output };
+  });
+  const send = useCallback(() => {
+    const s = latest.current;
+    if (!s.current) return;
+    void server
+      .report({
+        trackId: s.current.id,
+        positionMs: Math.round(s.positionMs),
+        state: s.state,
+        output: s.output,
+        signalPath: s.signalPath.stages.length ? overallStatus(s.signalPath) : null,
+      })
+      .catch(() => {});
+  }, []);
+  const trackId = p.current?.id;
+  const pathKnown = p.signalPath.stages.length > 0;
+  useEffect(() => {
+    send();
+    if (p.state !== "playing") return;
+    const id = setInterval(send, REPORT_EVERY_MS);
+    return () => clearInterval(id);
+  }, [send, trackId, p.state, pathKnown, output]);
+}

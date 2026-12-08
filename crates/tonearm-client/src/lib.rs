@@ -276,6 +276,19 @@ impl Client {
             .map_err(|e| ClientError::Decode(e.to_string()))
     }
 
+    /// POSTs JSON to an API path, expecting no content back.
+    ///
+    /// # Errors
+    /// Fails on network errors or error responses.
+    pub fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<()> {
+        let mut req = self.agent.post(self.url(path));
+        if let Some(a) = self.auth() {
+            req = req.header("Authorization", a);
+        }
+        check(req.send_json(body).map_err(|e| network(&e))?)?;
+        Ok(())
+    }
+
     /// GETs an API path as bytes, with its content type (e.g. artwork).
     ///
     /// # Errors

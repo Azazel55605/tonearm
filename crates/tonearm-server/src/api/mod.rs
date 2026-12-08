@@ -10,6 +10,7 @@ pub mod dto;
 pub mod folders;
 pub mod library;
 pub mod media;
+pub mod playback;
 pub mod scans;
 pub mod users;
 
@@ -98,6 +99,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(library::search))
         .routes(routes!(media::stream))
         .routes(routes!(media::artwork))
+        .routes(routes!(playback::report))
+        .routes(routes!(playback::list))
         .routes(routes!(scans::list, scans::start))
         .routes(routes!(scans::cancel))
         .routes(routes!(scans::events))
