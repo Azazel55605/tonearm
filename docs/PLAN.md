@@ -141,22 +141,50 @@ over the server's disk (`/server/folders`) so several library folders can be
 added without typing paths. Manual checks are in the checklist.
 
 ### Phase 2 — Engine + desktop app
-App-shell spike and ADR; engine core (decode, gapless, mock output, golden-file
-tests proving samples out == samples in when no processing is enabled); Linux
-bit-perfect output (ALSA `hw:`, then PipeWire); Signal Path report and UI;
-output-device selection; browsing the server library (albums, artists and
-folders); then Windows and macOS outputs.
+App shell decided (ADR 0002, Tauri 2 accepted); engine core (decode, gapless,
+mock output, golden-file tests proving samples out == samples in when no
+processing is enabled); Linux bit-perfect output (ALSA `hw:`, then PipeWire);
+Signal Path report and UI; output-device selection; browsing the server
+library; Windows client. macOS output is deferred (no test hardware).
 
-**Progress:** engine core done: symphonia decoding, a player thread with a
-gapless queue, CUE ranges, sample-exact seeks and a Signal Path per track,
-with golden tests for WAV, FLAC, ALAC, AIFF and MP3 (`crates/tonearm-engine/tests`).
-ALSA output: `hw:` devices listed per card, bit-exact container formats
-(S16, S32, S24_3), no plugin resampling, reported rate/format in the Signal
-Path; tested against ALSA's `null` device in CI, opening real hardware checked
-on one machine (no playback yet). Desktop app wired up: connect to a server,
-browse albums, folders and search, stream original files to the engine
-(Range requests, bit-perfect end-to-end test), choose the output device, live
-Signal Path. Next: PipeWire output, then Windows and macOS outputs.
+**Done so far**
+- ✅ Engine core: symphonia decoding, player thread with a gapless queue, CUE
+  ranges, sample-exact seeks, a Signal Path per track; golden tests for WAV,
+  FLAC, ALAC, AIFF and MP3.
+- ✅ ALSA output: `hw:` devices per card, bit-exact container formats, no
+  plugin resampling, reported rate/format in the Signal Path (CI: `null`
+  device; opening real hardware checked, playback not yet heard).
+- ✅ Desktop app: connect (optionally accepting self-signed HTTPS), Library
+  with Albums and Folders views (tiles/list, covers, track order), Search,
+  streaming of original files, output-device choice, live Signal Path.
+
+**To do, in order**
+1. Stream buffering: read-ahead in a background thread and the next track
+   opened before the current one ends.
+2. Packaging: Arch `PKGBUILD` and `PKGBUILD` for the git version; later CI
+   pipelines for `.deb`, `.rpm`, `.tar.xz`, Windows `.exe` and `.msi`.
+3. Rate fallback: when a device can't take the source rate, resample to the
+   best rate it supports, reported as `Modified` in a Processing stage.
+4. Server: the admin **Now streaming** view shows real streams; the admin
+   library gets the same Albums / Folders / Artists views as the app.
+5. Desktop basics: media keys and MPRIS, queue editing (play next, reorder,
+   remove), resume after restart, Artists view, lyrics from the server.
+6. Animations across the apps (screen changes, lists, player, Now Playing),
+   respecting reduced motion.
+7. Native PipeWire output: reports the real graph rate and asks for the
+   source rate per track without taking the device exclusively.
+8. Windows client: WASAPI exclusive output, installers (`.exe`, `.msi`).
+
+**Acceptance criteria (proposed, open)**
+- Golden tests pass (samples out == samples in) for every supported format.
+- A 24/96 album plays bit-perfect through `hw:` to a USB DAC, gapless, with
+  the DAC switching rate between albums (manual, on real hardware).
+- PipeWire output plays without exclusive access and reports what PipeWire
+  does to the audio.
+- Media keys and the desktop media controls work on Linux and Windows.
+- The Windows client plays through WASAPI exclusive mode to a USB DAC.
+- Arch packages build and install; installers exist for Debian/Fedora and
+  Windows.
 
 ### Phase 3 — Mobile
 Android first (USB DAC path, background playback, media session), then iOS
@@ -166,7 +194,9 @@ Android first (USB DAC path, background playback, media session), then iOS
 UPnP/DLNA, then Chromecast, then server-hosted cast sessions.
 
 ### Phase 5 — Extras
-OpenSubsonic layer, DSD/DoP, EQ, offline downloads, lyrics, handoff, AirPlay.
+OpenSubsonic layer, DSD/DoP, EQ, offline downloads (albums, folders or the
+whole library kept on the device and played without the server), lyrics,
+handoff, AirPlay. macOS and iOS clients when test hardware is available.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),

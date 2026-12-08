@@ -1,6 +1,6 @@
 # 0002. App shell for desktop and mobile
 
-- **Status:** Proposed (Tauri 2, provisional; decided by a spike at the start of Phase 2)
+- **Status:** Accepted (Tauri 2), 2026-12-08
 - **Date:** 2026-12-07
 
 ## Context
@@ -46,3 +46,11 @@ the admin UI (tokens would still be shared via the generated Rust constants).
   WKWebView (macOS, iOS) and Android System WebView. Glass effects rely on
   `backdrop-filter`; support and performance on each must be checked during
   the spike (see ADR 0008 for the fallback).
+
+## Outcome
+
+Accepted on 2026-12-08. The desktop app was built on Tauri 2 with the Rust
+engine in-process: streaming, gapless playback, device choice and the Signal
+Path work on Linux. The mobile parts of the spike (foreground service,
+Android 14 bit-perfect USB) move to the start of Phase 3 and are verified on
+devices there; macOS and iOS are deferred until test hardware is available.
