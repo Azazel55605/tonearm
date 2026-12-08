@@ -1270,3 +1270,54 @@ async fn apps_report_playback_and_admins_see_streams() {
     .await;
     assert_eq!(s.get("/api/v1/streams", &admin).await.json(), json!([]));
 }
+
+#[tokio::test]
+async fn lyrics_come_from_a_sidecar_lrc_file() {
+    let s = Server::new().await;
+    build_library(&s.music);
+    std::fs::write(
+        s.music.join("Lena Osk/Quiet Machinery/01.lrc"),
+        "[00:01.00]Needle down\n[00:03.50]Groove\n",
+    )
+    .unwrap();
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username": "admin", "password": "correct horse"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path": s.music.to_str().unwrap()})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let found = s.get("/api/v1/search?q=needle", &admin).await.json();
+    let with = found["tracks"][0]["id"].as_i64().unwrap();
+    let lyrics = s
+        .get(&format!("/api/v1/tracks/{with}/lyrics"), &admin)
+        .await
+        .json();
+    assert_eq!(lyrics["source"], "01.lrc");
+    assert_eq!(lyrics["synced"], true);
+    assert_eq!(lyrics["lines"][1]["timeMs"], 3500);
+    assert_eq!(lyrics["lines"][1]["text"], "Groove");
+
+    let other = s.get("/api/v1/search?q=copper", &admin).await.json()["tracks"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let none = s
+        .get(&format!("/api/v1/tracks/{other}/lyrics"), &admin)
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+}

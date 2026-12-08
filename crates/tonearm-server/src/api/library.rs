@@ -16,7 +16,8 @@ use utoipa::IntoParams;
 
 use super::dto::{
     Album, AlbumDetail, Artist, ArtistDetail, Artwork, AudioFormat, FormatSummary, LibraryExclude,
-    LibraryRoot, LibraryStats, NameRef, NewRoot, Page, Paging, ReplayGain, SearchResults, Track,
+    LibraryRoot, LibraryStats, LyricLine, Lyrics, NameRef, NewRoot, Page, Paging, ReplayGain,
+    SearchResults, Track,
 };
 use crate::AppState;
 use crate::auth::{Principal, Role, Scope};
@@ -136,7 +137,7 @@ pub(crate) struct TrackRow {
     replaygain_track_peak: Option<f64>,
     replaygain_album_gain: Option<f64>,
     replaygain_album_peak: Option<f64>,
-    lyrics: Option<String>,
+    pub(crate) lyrics: Option<String>,
     artwork_id: Option<i64>,
     pub path: String,
     file_size: i64,
@@ -389,6 +390,102 @@ pub async fn get_track(
         track_row(&state, id).await?,
         p.role == Role::Admin,
     )))
+}
+
+/// Splits LRC text into timed lines. Lines with several timestamps appear
+/// once per timestamp; tags like `[ar:…]` are skipped. Text without any
+/// timestamps comes back as untimed lines.
+#[must_use]
+pub fn parse_lyrics(text: &str) -> Vec<LyricLine> {
+    fn stamp(tag: &str) -> Option<u64> {
+        let (m, rest) = tag.split_once(':')?;
+        let m: u64 = m.trim().parse().ok()?;
+        let (sec, frac) = rest.split_once(['.', ':']).unwrap_or((rest, "0"));
+        let sec: u64 = sec.trim().parse().ok()?;
+        let digits: String = frac.chars().take(3).collect();
+        let frac_ms = match digits.len() {
+            0 => 0,
+            1 => digits.parse::<u64>().ok()? * 100,
+            2 => digits.parse::<u64>().ok()? * 10,
+            _ => digits.parse::<u64>().ok()?,
+        };
+        Some(m * 60_000 + sec * 1000 + frac_ms)
+    }
+    let mut timed = Vec::new();
+    let mut plain = Vec::new();
+    for raw in text.lines() {
+        let mut line = raw.trim();
+        let mut stamps = Vec::new();
+        let mut tag_only = false;
+        while let Some(rest) = line.strip_prefix('[') {
+            let Some((tag, after)) = rest.split_once(']') else {
+                break;
+            };
+            match stamp(tag) {
+                Some(t) => stamps.push(t),
+                None => tag_only = true,
+            }
+            line = after.trim_start();
+        }
+        if stamps.is_empty() {
+            if !tag_only && !line.is_empty() {
+                plain.push(line.to_owned());
+            }
+            continue;
+        }
+        for t in stamps {
+            timed.push(LyricLine {
+                time_ms: Some(t),
+                text: line.to_owned(),
+            });
+        }
+    }
+    if timed.is_empty() {
+        return plain
+            .into_iter()
+            .map(|text| LyricLine {
+                time_ms: None,
+                text,
+            })
+            .collect();
+    }
+    timed.sort_by_key(|l| l.time_ms);
+    timed
+}
+
+/// A track's lyrics: embedded in the file, or from a `.lrc` file next to it.
+#[utoipa::path(get, path = "/tracks/{id}/lyrics", tag = "library", params(("id" = i64, Path)),
+    responses((status = 200, body = Lyrics), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn get_lyrics(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Lyrics>> {
+    p.require(Scope::Read)?;
+    let row = track_row(&state, id).await?;
+    let (text, source) = if let Some(t) = row.lyrics.clone().filter(|t| !t.trim().is_empty()) {
+        (t, "Embedded in file".to_owned())
+    } else {
+        let lrc = std::path::Path::new(&row.path).with_extension("lrc");
+        let text = tokio::fs::read_to_string(&lrc)
+            .await
+            .map_err(|_| ApiError::NotFound("lyrics"))?;
+        let name = lrc
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        (text, name)
+    };
+    let lines = parse_lyrics(&text);
+    if lines.is_empty() {
+        return Err(ApiError::NotFound("lyrics"));
+    }
+    Ok(Json(Lyrics {
+        synced: lines.iter().any(|l| l.time_ms.is_some()),
+        lines,
+        source,
+    }))
 }
 
 // Search ----------------------------------------------------------------------
@@ -648,6 +745,25 @@ pub async fn delete_root(
 #[cfg(test)]
 mod tests {
     use super::fts_query;
+
+    #[test]
+    fn parses_synced_and_plain_lyrics() {
+        let lrc = "[ar:Lena Osk]\n[00:12.50]First line\n[01:02.3][00:05.00]Chorus\n\n[00:20]Last";
+        let lines = super::parse_lyrics(lrc);
+        let got: Vec<_> = lines.iter().map(|l| (l.time_ms, l.text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (Some(5_000), "Chorus"),
+                (Some(12_500), "First line"),
+                (Some(20_000), "Last"),
+                (Some(62_300), "Chorus"),
+            ]
+        );
+        let plain = super::parse_lyrics("One\n\nTwo");
+        assert_eq!(plain.len(), 2);
+        assert_eq!(plain[0].time_ms, None);
+    }
 
     #[test]
     fn builds_prefix_queries_safely() {

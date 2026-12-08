@@ -389,3 +389,22 @@ pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
 }
+
+/// One line of lyrics.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricLine {
+    /// When the line starts, for synced lyrics.
+    pub time_ms: Option<u64>,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Lyrics {
+    pub lines: Vec<LyricLine>,
+    /// Where they came from, e.g. `Embedded in file` or `01 Track.lrc`.
+    pub source: String,
+    /// True when lines have times.
+    pub synced: bool,
+}
