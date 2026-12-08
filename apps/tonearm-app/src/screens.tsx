@@ -1,12 +1,25 @@
 /** Screens of the app when connected to a server. */
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronRight, Folder, Play, Search as SearchIcon, Server, Speaker } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Folder,
+  LayoutGrid,
+  List,
+  Play,
+  Search as SearchIcon,
+  Server,
+  Speaker,
+} from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
   Button,
   EmptyState,
   Glass,
+  IconButton,
+  SelectField,
+  Tabs,
   TextField,
   TrackList,
   TrackRow,
@@ -20,6 +33,7 @@ import {
   server,
   type Album,
   type AlbumDetail,
+  type Folder as FolderEntry,
   type FolderListing,
   type FolderRef,
   type OutputDevice,
@@ -96,6 +110,7 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
   const [url, setUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [skipCheck, setSkipCheck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -104,7 +119,7 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
     setBusy(true);
     setError(null);
     try {
-      onConnected(await server.connect(url, username, password));
+      onConnected(await server.connect(url, username, password, !skipCheck));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -151,6 +166,20 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
             autoComplete="current-password"
             required
           />
+          <label className="app-check">
+            <input
+              type="checkbox"
+              checked={skipCheck}
+              onChange={(e) => setSkipCheck(e.target.checked)}
+            />
+            <span>
+              <span>Accept a self-signed certificate</span>
+              <span className="ta-tertiary app-check__hint">
+                For HTTPS servers with a certificate you made yourself. The connection stays
+                encrypted, but the app can&apos;t confirm it reaches your server.
+              </span>
+            </span>
+          </label>
           {error && <Problem message={error} />}
           <Button
             type="submit"
@@ -166,34 +195,85 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
   );
 }
 
-// Albums ---------------------------------------------------------------------
+// Library ----------------------------------------------------------------------
 
-export function AlbumsScreen({ onOpen }: { onOpen: (a: Album) => void }) {
+export type LibraryView = "albums" | "folders";
+export type FolderLayout = "tiles" | "list";
+export type TrackOrder = "number" | "title" | "file";
+
+/** Where the folder view is and how it looks; kept by the app across screens. */
+export interface FolderPlace {
+  at: FolderRef | null;
+  layout: FolderLayout;
+  order: TrackOrder;
+}
+
+interface PlayProps {
+  currentId: number | null;
+  onPlay: (tracks: Track[], start: number) => void;
+}
+
+export function LibraryScreen({
+  view,
+  onView,
+  folders,
+  onFolders,
+  onOpenAlbum,
+  ...play
+}: PlayProps & {
+  view: LibraryView;
+  onView: (v: LibraryView) => void;
+  folders: FolderPlace;
+  onFolders: (f: FolderPlace) => void;
+  onOpenAlbum: (a: Album) => void;
+}) {
+  return (
+    <>
+      <Head label="Server" title="Library" />
+      <Tabs<LibraryView>
+        label="Browse by"
+        className="app-library-tabs"
+        value={view}
+        onChange={onView}
+        tabs={[
+          { id: "albums", label: "Albums", content: <AlbumsView onOpen={onOpenAlbum} /> },
+          {
+            id: "folders",
+            label: "Folders",
+            content: <FoldersView place={folders} onPlace={onFolders} {...play} />,
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+function AlbumsView({ onOpen }: { onOpen: (a: Album) => void }) {
   const { data, error } = useLoad(() => library.albums("added"), []);
   if (error) return <Problem message={error} />;
   if (!data) return null;
+  if (data.items.length === 0) {
+    return (
+      <EmptyState
+        title="No albums yet"
+        body="Add a music folder in the server's admin page and scan it."
+      />
+    );
+  }
   return (
     <>
-      <Head label="Library" title="Albums" />
-      {data.items.length === 0 ? (
-        <EmptyState
-          title="No albums yet"
-          body="Add a music folder in the server's admin page and scan it."
-        />
-      ) : (
-        <AlbumGrid label="Albums">
-          {data.items.map((a) => (
-            <AlbumCard
-              key={a.id}
-              title={a.title}
-              artist={a.artist.name}
-              artUrl={artUrl(a.artwork?.id, 384)}
-              badge={formatBadge(a.format)}
-              onOpen={() => onOpen(a)}
-            />
-          ))}
-        </AlbumGrid>
-      )}
+      <AlbumGrid label="Albums">
+        {data.items.map((a) => (
+          <AlbumCard
+            key={a.id}
+            title={a.title}
+            artist={a.artist.name}
+            artUrl={artUrl(a.artwork?.id, 384)}
+            badge={formatBadge(a.format)}
+            onOpen={() => onOpen(a)}
+          />
+        ))}
+      </AlbumGrid>
       {data.total > data.items.length && (
         <p className="ta-secondary">
           Showing the {data.items.length} most recently added of {data.total.toLocaleString()}{" "}
@@ -204,15 +284,153 @@ export function AlbumsScreen({ onOpen }: { onOpen: (a: Album) => void }) {
   );
 }
 
+const byText = (a: string, b: string) =>
+  a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+
+/** Tracks in the chosen order. `number` keeps the server's album, disc and track order. */
+export function orderTracks(tracks: Track[], order: TrackOrder): Track[] {
+  if (order === "title") return [...tracks].sort((a, b) => byText(a.title, b.title));
+  if (order === "file") return [...tracks].sort((a, b) => byText(a.fileName, b.fileName));
+  return tracks;
+}
+
+function tracksLabel(n: number) {
+  return `${n.toLocaleString()} ${n === 1 ? "track" : "tracks"}`;
+}
+
+function FoldersView({
+  place,
+  onPlace,
+  currentId,
+  onPlay,
+}: PlayProps & { place: FolderPlace; onPlace: (p: FolderPlace) => void }) {
+  const { data, error } = useLoad<FolderListing>(
+    () => library.folders(place.at ?? undefined),
+    [place.at?.rootId, place.at?.path],
+  );
+  const go = (at: FolderRef | null) => onPlace({ ...place, at });
+  if (error) return <Problem message={error} />;
+  if (!data) return null;
+
+  const crumbs: (FolderRef | null)[] = [null, ...data.parents];
+  const tracks = orderTracks(data.tracks, place.order);
+  const open = (f: FolderEntry) => go({ rootId: f.rootId, path: f.path, name: f.name });
+
+  return (
+    <div className="app-folders-view">
+      <div className="app-toolbar">
+        <nav aria-label="Folder path" className="app-crumbs">
+          <ol>
+            {data.folder &&
+              crumbs.map((c) => (
+                <li key={c ? `${c.rootId}:${c.path}` : "top"}>
+                  <button type="button" className="app-link" onClick={() => go(c)}>
+                    {c ? c.name : "All folders"}
+                  </button>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </li>
+              ))}
+            <li aria-current="page" className="app-crumbs__here">
+              {data.folder?.name ?? "All folders"}
+            </li>
+          </ol>
+        </nav>
+        <div className="app-toolbar__tools">
+          {tracks.length > 1 && (
+            <SelectField
+              label="Order tracks by"
+              className="app-order"
+              value={place.order}
+              onChange={(e) => onPlace({ ...place, order: e.target.value as TrackOrder })}
+              options={[
+                { value: "number", label: "Track number" },
+                { value: "title", label: "Title" },
+                { value: "file", label: "File name" },
+              ]}
+            />
+          )}
+          <div className="app-segmented" role="group" aria-label="Show folders as">
+            <IconButton
+              label="Tiles"
+              icon={<LayoutGrid size={16} />}
+              pressed={place.layout === "tiles"}
+              onClick={() => onPlace({ ...place, layout: "tiles" })}
+            />
+            <IconButton
+              label="List"
+              icon={<List size={16} />}
+              pressed={place.layout === "list"}
+              onClick={() => onPlace({ ...place, layout: "list" })}
+            />
+          </div>
+        </div>
+      </div>
+
+      {data.folders.length === 0 && tracks.length === 0 && (
+        <EmptyState title="No music here" body="Nothing in this folder has been indexed yet." />
+      )}
+
+      {data.folders.length > 0 &&
+        (place.layout === "tiles" ? (
+          <AlbumGrid label="Folders">
+            {data.folders.map((f) => (
+              <AlbumCard
+                key={`${f.rootId}:${f.path}`}
+                title={f.name}
+                artist={tracksLabel(f.trackCount)}
+                artUrl={artUrl(f.artworkId, 384)}
+                onOpen={() => open(f)}
+              />
+            ))}
+          </AlbumGrid>
+        ) : (
+          <ul className="app-folders" aria-label="Folders">
+            {data.folders.map((f) => (
+              <li key={`${f.rootId}:${f.path}`}>
+                <button type="button" className="app-folder" onClick={() => open(f)}>
+                  {f.artworkId != null ? (
+                    <img className="app-folder__art" src={artUrl(f.artworkId, 96)} alt="" />
+                  ) : (
+                    <span className="app-folder__art app-folder__art--empty" aria-hidden="true">
+                      <Folder size={18} />
+                    </span>
+                  )}
+                  <span className="app-folder__name">{f.name}</span>
+                  <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ))}
+
+      {tracks.length > 0 && (
+        <section className="app-section" aria-label="Tracks in this folder">
+          <div className="app-toolbar">
+            <h2 className="ta-title">Tracks</h2>
+            <Button icon={<Play size={16} />} onClick={() => onPlay(tracks, 0)}>
+              Play folder
+            </Button>
+          </div>
+          <TrackList label="Tracks in this folder">
+            {trackRows(
+              tracks,
+              currentId,
+              (i) => onPlay(tracks, i),
+              (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
+            )}
+          </TrackList>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function AlbumScreen({
   id,
   currentId,
   onPlay,
-}: {
-  id: number;
-  currentId: number | null;
-  onPlay: (tracks: Track[], start: number) => void;
-}) {
+  onBack,
+}: PlayProps & { id: number; onBack: () => void }) {
   const { data, error } = useLoad<AlbumDetail>(() => library.album(id), [id]);
   if (error) return <Problem message={error} />;
   if (!data) return null;
@@ -221,6 +439,9 @@ export function AlbumScreen({
   const length = minutes < 1 ? "under a minute" : `${minutes} min`;
   return (
     <>
+      <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
+        Back
+      </Button>
       <header className="app-album">
         {a.artwork ? (
           <img className="app-album__art" src={artUrl(a.artwork.id, 512)} alt="" />
@@ -255,73 +476,6 @@ export function AlbumScreen({
           (t, i) => t.trackNumber ?? i + 1,
         )}
       </TrackList>
-    </>
-  );
-}
-
-// Folders --------------------------------------------------------------------
-
-export function FoldersScreen({
-  currentId,
-  onPlay,
-}: {
-  currentId: number | null;
-  onPlay: (tracks: Track[], start: number) => void;
-}) {
-  const [at, setAt] = useState<FolderRef | null>(null);
-  const { data, error } = useLoad<FolderListing>(() => library.folders(at ?? undefined), [at]);
-  if (error) return <Problem message={error} />;
-  if (!data) return null;
-  const crumbs: (FolderRef | null)[] = [null, ...data.parents];
-  return (
-    <>
-      <Head label="Library" title={data.folder?.name ?? "Folders"}>
-        <nav aria-label="Folder path" className="app-crumbs">
-          <ol>
-            {data.folder &&
-              crumbs.map((c) => (
-                <li key={c ? `${c.rootId}:${c.path}` : "top"}>
-                  <button type="button" className="app-link" onClick={() => setAt(c)}>
-                    {c ? c.name : "All folders"}
-                  </button>
-                  <ChevronRight size={14} aria-hidden="true" />
-                </li>
-              ))}
-          </ol>
-        </nav>
-      </Head>
-      {data.folders.length === 0 && data.tracks.length === 0 && (
-        <EmptyState title="No music here" body="Nothing in this folder has been indexed yet." />
-      )}
-      {data.folders.length > 0 && (
-        <ul className="app-folders" aria-label="Folders">
-          {data.folders.map((f) => (
-            <li key={`${f.rootId}:${f.path}`}>
-              <button
-                type="button"
-                className="app-folder"
-                onClick={() => setAt({ rootId: f.rootId, path: f.path, name: f.name })}
-              >
-                <Folder size={18} aria-hidden="true" />
-                <span className="app-folder__name">{f.name}</span>
-                <span className="ta-data ta-tertiary">
-                  {f.trackCount.toLocaleString()} {f.trackCount === 1 ? "track" : "tracks"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {data.tracks.length > 0 && (
-        <TrackList label="Tracks in this folder">
-          {trackRows(
-            data.tracks,
-            currentId,
-            (i) => onPlay(data.tracks, i),
-            (t, i) => t.trackNumber ?? i + 1,
-          )}
-        </TrackList>
-      )}
     </>
   );
 }

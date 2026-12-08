@@ -150,3 +150,13 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
 - [ ] Stopping the server mid-track shows an error and the app recovers when
       the server is back.
 - [ ] Disconnect forgets the session (no `server.json` left).
+- [ ] Library → Folders: tiles show each folder's cover (its own album's, or
+      one from inside); the list view shows small covers; the choice, the
+      folder and the track order are remembered after a restart.
+- [ ] In a folder with several albums, tracks follow album and track number;
+      "Title" and "File name" reorder them.
+- [ ] Closing Now playing, or Back from an album, returns to the same folder
+      and scroll position.
+- [ ] An HTTPS server with a self-signed certificate is refused with a
+      certificate message, and connects with "Accept a self-signed
+      certificate" ticked; the sidebar then shows "Certificate not checked".

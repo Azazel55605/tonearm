@@ -7,7 +7,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string, scheme: string) => `${scheme}://localhost/${p}`,
 }));
 
-const { Connect, DevicesScreen } = await import("./screens");
+const { Connect, DevicesScreen, LibraryScreen, orderTracks } = await import("./screens");
 
 afterEach(() => {
   cleanup();
@@ -33,7 +33,24 @@ describe("Connect", () => {
       url: "nas.local:8350",
       username: "lena",
       password: "listen closely",
+      checkCertificate: true,
     });
+  });
+
+  it("can accept a self-signed certificate", async () => {
+    invoke.mockResolvedValue({ url: "https://nas", username: "lena", role: "user" });
+    render(<Connect onConnected={() => {}} />);
+    fill("Server address", "https://nas");
+    fill("Username", "lena");
+    fill("Password", "pw");
+    fireEvent.click(screen.getByLabelText(/Accept a self-signed certificate/));
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "server_connect",
+        expect.objectContaining({ checkCertificate: false }),
+      ),
+    );
   });
 
   it("shows the server's reason when sign-in fails", async () => {
@@ -70,5 +87,79 @@ describe("Output device", () => {
     fireEvent.click(dac);
     await vi.waitFor(() => expect(dac.getAttribute("aria-pressed")).toBe("true"));
     expect(invoke).toHaveBeenCalledWith("output_select", { id: "hw:CARD=DAC,DEV=0" });
+  });
+});
+
+const track = (id: number, title: string, fileName: string, trackNumber: number) => ({
+  id,
+  title,
+  fileName,
+  trackNumber,
+  artist: { id: 1, name: "Lena Osk" },
+  album: { id: 1, name: "Quiet Machinery" },
+  albumArtist: { id: 1, name: "Lena Osk" },
+  discNumber: null,
+  year: null,
+  genre: null,
+  durationMs: 1000,
+  startMs: 0,
+  endMs: null,
+  format: {
+    codec: "flac",
+    sampleRate: 44100,
+    bitDepth: 16,
+    channels: 2,
+    bitrateKbps: null,
+    lossless: true,
+  },
+  fileSize: 1,
+  artworkId: null,
+});
+
+describe("Library", () => {
+  it("orders folder tracks by number, title or file name", () => {
+    const tracks = [track(1, "Zebra", "10 b.flac", 1), track(2, "apple", "9 a.flac", 2)];
+    expect(orderTracks(tracks, "number").map((t) => t.id)).toEqual([1, 2]);
+    expect(orderTracks(tracks, "title").map((t) => t.id)).toEqual([2, 1]);
+    // Numbers in file names sort naturally: 9 before 10.
+    expect(orderTracks(tracks, "file").map((t) => t.id)).toEqual([2, 1]);
+  });
+
+  it("shows folders as tiles with covers, or as a list", async () => {
+    invoke.mockResolvedValue({
+      folder: { rootId: 1, path: "", name: "music", trackCount: 3, artworkId: 5 },
+      parents: [],
+      folders: [
+        { rootId: 1, path: "Lena Osk", name: "Lena Osk", trackCount: 2, artworkId: 5 },
+        { rootId: 1, path: "Podcasts", name: "Podcasts", trackCount: 1, artworkId: null },
+      ],
+      tracks: [],
+    });
+    const onFolders = vi.fn();
+    const props = {
+      view: "folders" as const,
+      onView: () => {},
+      onFolders,
+      onOpenAlbum: () => {},
+      currentId: null,
+      onPlay: () => {},
+    };
+    const { rerender, container } = render(
+      <LibraryScreen {...props} folders={{ at: null, layout: "tiles", order: "number" }} />,
+    );
+    await screen.findByText("Lena Osk");
+    expect(container.querySelector('img[src="art://localhost/5/384"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(onFolders).toHaveBeenCalledWith({ at: null, layout: "list", order: "number" });
+
+    rerender(<LibraryScreen {...props} folders={{ at: null, layout: "list", order: "number" }} />);
+    await screen.findByText("Podcasts");
+    expect(container.querySelector('img[src="art://localhost/5/96"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Podcasts/ }));
+    expect(onFolders).toHaveBeenLastCalledWith({
+      at: { rootId: 1, path: "Podcasts", name: "Podcasts" },
+      layout: "list",
+      order: "number",
+    });
   });
 });

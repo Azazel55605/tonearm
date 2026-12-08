@@ -22,7 +22,7 @@ body {
 }
 
 /* The pane is the main area's surface, so the area itself needs no padding. */
-.ta-shell__main:has(> .app-pane) {
+.ta-shell__main:has(> .app-pane:not([hidden])) {
   padding: 0;
 }
 
@@ -314,4 +314,112 @@ body {
 .app-device__selected {
   color: var(--ta-color-accent-default);
   font-size: var(--ta-font-size-small);
+}
+
+/* Panes stay mounted while hidden, so they keep their scroll position. */
+[hidden] {
+  display: none !important;
+}
+
+.app-pane.app-pane--panes {
+  display: grid;
+  overflow: hidden;
+  padding: 0;
+}
+
+.app-scroll {
+  min-block-size: 0;
+  overflow: auto;
+  padding: var(--ta-space-6);
+}
+
+.app-mobile__content.app-mobile__content--panes {
+  display: grid;
+  overflow: hidden;
+  padding: 0;
+}
+
+.app-mobile__content > .app-scroll {
+  padding: var(--ta-space-5) var(--ta-space-4);
+}
+
+.app-back {
+  margin-block-end: var(--ta-space-4);
+}
+
+.app-library-tabs .ta-tabs__panel {
+  padding-block-start: var(--ta-space-3);
+}
+
+.app-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+  margin-block-end: var(--ta-space-4);
+}
+
+.app-toolbar__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-3);
+}
+
+.app-order {
+  min-inline-size: 11rem;
+}
+
+.app-segmented {
+  display: inline-flex;
+  gap: var(--ta-space-1);
+}
+
+.app-crumbs__here {
+  color: var(--ta-color-text-primary);
+}
+
+.app-folder__art {
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: var(--ta-radius-sm);
+  object-fit: cover;
+}
+
+.app-folder__art--empty {
+  display: grid;
+  place-items: center;
+  background: var(--ta-color-line-hairline);
+}
+
+.app-check {
+  display: flex;
+  align-items: start;
+  gap: var(--ta-space-3);
+  cursor: pointer;
+}
+
+.app-check input {
+  margin-block-start: 0.2em;
+  inline-size: 1.1em;
+  block-size: 1.1em;
+  accent-color: var(--ta-color-accent-default);
+}
+
+.app-check > span {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+
+.app-check__hint {
+  font-size: var(--ta-font-size-small);
+}
+
+.app-account__warning {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  color: var(--ta-color-text-secondary);
 }

@@ -29,6 +29,8 @@ export interface ServerInfo {
   url: string;
   username: string;
   role: string;
+  /** False when HTTPS certificates aren't checked (self-signed home servers). */
+  checkCertificate: boolean;
 }
 
 export interface Page<T> {
@@ -112,6 +114,8 @@ export interface FolderRef {
 
 export interface Folder extends FolderRef {
   trackCount: number;
+  /** A cover from the music inside. */
+  artworkId: number | null;
 }
 
 export interface FolderListing {
@@ -143,8 +147,8 @@ export function errorText(e: unknown): string {
 
 export const server = {
   status: () => invoke<ServerInfo | null>("server_status"),
-  connect: (url: string, username: string, password: string) =>
-    invoke<ServerInfo>("server_connect", { url, username, password }),
+  connect: (url: string, username: string, password: string, checkCertificate = true) =>
+    invoke<ServerInfo>("server_connect", { url, username, password, checkCertificate }),
   disconnect: () => invoke<undefined>("server_disconnect"),
   get: <T>(path: string) => invoke<T>("api_get", { path }),
 };

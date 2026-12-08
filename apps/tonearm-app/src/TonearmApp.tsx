@@ -1,6 +1,6 @@
 /** The app inside Tauri: a real server library played by the Rust engine. */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Activity, Disc3, FolderTree, Home, Library, LogOut, Search, Speaker } from "lucide-react";
+import { Activity, Disc3, Library, LogOut, Search, ShieldAlert, Speaker } from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
@@ -39,22 +39,49 @@ import {
 import { Diagnostics } from "./Diagnostics";
 import {
   AlbumScreen,
-  AlbumsScreen,
   Connect,
   DevicesScreen,
-  FoldersScreen,
+  LibraryScreen,
   SearchScreen,
+  type FolderPlace,
+  type LibraryView,
 } from "./screens";
 import { usePlayer, type Player } from "./usePlayer";
 
 type Screen =
-  | { kind: "albums" }
+  | { kind: "library" }
   | { kind: "album"; id: number }
-  | { kind: "folders" }
   | { kind: "search" }
-  | { kind: "nowPlaying" }
   | { kind: "devices" }
   | { kind: "diagnostics" };
+
+/** Reads a remembered UI choice; storage can be unavailable. */
+function remembered<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function remember(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Not remembered; nothing else depends on it.
+  }
+}
+
+/** State that survives screen changes and restarts. */
+function useRemembered<T>(key: string, fallback: T) {
+  const [v, setV] = useState<T>(() => remembered(key, fallback));
+  const set = (next: T) => {
+    setV(next);
+    remember(key, next);
+  };
+  return [v, set] as const;
+}
 
 const narrowQuery = "(max-width: 760px)";
 function useNarrow() {
@@ -139,10 +166,19 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   const palette = useArtPalette(track.artUrl);
   useDocumentArtPalette(palette);
   const narrow = useNarrow();
-  const [screen, setScreen] = useState<Screen>({ kind: "albums" });
+  // Screens opened from another (an album from the library or search) stack up,
+  // so Back returns to where you were. The library stays mounted underneath.
+  const [stack, setStack] = useState<Screen[]>([{ kind: "library" }]);
+  const screen = stack[stack.length - 1] ?? { kind: "library" };
+  const [nowOpen, setNowOpen] = useState(false);
+  const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
+  const [folders, setFolders] = useRemembered<FolderPlace>("tonearm.library.folders", {
+    at: null,
+    layout: "tiles",
+    order: "number",
+  });
   const [tab, setTab] = useState<NowPlayingTab>("queue");
   const [signalOpen, setSignalOpen] = useState(false);
-  const [mobilePlayer, setMobilePlayer] = useState(false);
   const [outputName, setOutputName] = useState("…");
 
   // Re-read on every screen change: the Output device screen may have changed it.
@@ -161,25 +197,65 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     };
   }, [screen.kind]);
 
-  const go = (s: Screen) => withViewTransition(() => setScreen(s));
-  const openAlbum = (a: Album) => go({ kind: "album", id: a.id });
+  const root = (s: Screen) =>
+    withViewTransition(() => {
+      setStack([s]);
+      setNowOpen(false);
+    });
+  const push = (s: Screen) =>
+    withViewTransition(() => {
+      setStack((st) => [...st, s]);
+      setNowOpen(false);
+    });
+  const back = () =>
+    withViewTransition(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)));
+  const toggleNow = (open: boolean) => withViewTransition(() => setNowOpen(open));
+  const openAlbum = (a: Album) => push({ kind: "album", id: a.id });
   const currentId = p.current?.id ?? null;
   const positionSec = p.positionMs / 1000;
+  const onLibrary =
+    screen.kind === "library" || (screen.kind === "album" && stack[0]?.kind === "library");
 
-  const content =
+  const libraryEl = (
+    <LibraryScreen
+      view={view}
+      onView={setView}
+      folders={folders}
+      onFolders={setFolders}
+      onOpenAlbum={openAlbum}
+      currentId={currentId}
+      onPlay={p.playTracks}
+    />
+  );
+  const other =
     screen.kind === "album" ? (
-      <AlbumScreen id={screen.id} currentId={currentId} onPlay={p.playTracks} />
-    ) : screen.kind === "folders" ? (
-      <FoldersScreen currentId={currentId} onPlay={p.playTracks} />
-    ) : screen.kind === "search" ? (
-      <SearchScreen currentId={currentId} onPlay={p.playTracks} onOpenAlbum={openAlbum} />
+      <AlbumScreen id={screen.id} currentId={currentId} onPlay={p.playTracks} onBack={back} />
     ) : screen.kind === "devices" ? (
       <DevicesScreen />
     ) : screen.kind === "diagnostics" ? (
       <Diagnostics />
-    ) : (
-      <AlbumsScreen onOpen={openAlbum} />
-    );
+    ) : null;
+
+  // The library and the search screen stay mounted while hidden, so their
+  // scroll position, folder and query survive opening an album or Now playing.
+  const keepSearch = stack.some((s) => s.kind === "search");
+  const panes = (
+    <>
+      <div className="app-scroll" hidden={screen.kind !== "library"}>
+        {libraryEl}
+      </div>
+      {keepSearch && (
+        <div className="app-scroll" hidden={screen.kind !== "search"}>
+          <SearchScreen currentId={currentId} onPlay={p.playTracks} onOpenAlbum={openAlbum} />
+        </div>
+      )}
+      {other && (
+        <div className="app-scroll" key={stack.length}>
+          {other}
+        </div>
+      )}
+    </>
+  );
 
   const errorBanner = p.error && (
     <p className="app-error" role="alert">
@@ -191,7 +267,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
     return (
       <>
         <AmbientBackdrop src={track.artUrl} />
-        {mobilePlayer ? (
+        {nowOpen && (
           <div className="app-mobile-player">
             <MobileNowPlaying
               track={track}
@@ -206,55 +282,59 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
               onPlayPause={p.playPause}
               onPrevious={p.previous}
               onNext={p.next}
-              onClose={() => withViewTransition(() => setMobilePlayer(false))}
+              onClose={() => toggleNow(false)}
               artTransitionName="now-art"
             />
           </div>
-        ) : (
-          <div className="app-mobile">
-            <Glass level="thin" flat as="section" className="app-mobile__content">
-              {content}
-            </Glass>
-            <div className="app-mobile__dock">
-              {errorBanner}
-              <MiniPlayer
-                track={track}
-                playing={p.playing}
-                position={positionSec}
-                onPlayPause={p.playPause}
-                onExpand={() => withViewTransition(() => setMobilePlayer(true))}
-                signalPath={p.signalPath}
-                artTransitionName="now-art"
-              />
-              <TabBar label="Main">
-                <TabItem
-                  icon={<Library size={20} />}
-                  label="Albums"
-                  active={screen.kind === "albums" || screen.kind === "album"}
-                  onSelect={() => setScreen({ kind: "albums" })}
-                />
-                <TabItem
-                  icon={<FolderTree size={20} />}
-                  label="Folders"
-                  active={screen.kind === "folders"}
-                  onSelect={() => setScreen({ kind: "folders" })}
-                />
-                <TabItem
-                  icon={<Search size={20} />}
-                  label="Search"
-                  active={screen.kind === "search"}
-                  onSelect={() => setScreen({ kind: "search" })}
-                />
-                <TabItem
-                  icon={<Speaker size={20} />}
-                  label="Output"
-                  active={screen.kind === "devices"}
-                  onSelect={() => setScreen({ kind: "devices" })}
-                />
-              </TabBar>
-            </div>
-          </div>
         )}
+        <div className="app-mobile" hidden={nowOpen}>
+          <Glass
+            level="thin"
+            flat
+            as="section"
+            className="app-mobile__content app-mobile__content--panes"
+          >
+            {panes}
+          </Glass>
+          <div className="app-mobile__dock">
+            {errorBanner}
+            <MiniPlayer
+              track={track}
+              playing={p.playing}
+              position={positionSec}
+              onPlayPause={p.playPause}
+              onExpand={() => toggleNow(true)}
+              signalPath={p.signalPath}
+              artTransitionName="now-art"
+            />
+            <TabBar label="Main">
+              <TabItem
+                icon={<Library size={20} />}
+                label="Library"
+                active={onLibrary}
+                onSelect={() => root({ kind: "library" })}
+              />
+              <TabItem
+                icon={<Search size={20} />}
+                label="Search"
+                active={screen.kind === "search"}
+                onSelect={() => root({ kind: "search" })}
+              />
+              <TabItem
+                icon={<Speaker size={20} />}
+                label="Output"
+                active={screen.kind === "devices"}
+                onSelect={() => root({ kind: "devices" })}
+              />
+              <TabItem
+                icon={<Activity size={20} />}
+                label="Diagnostics"
+                active={screen.kind === "diagnostics"}
+                onSelect={() => root({ kind: "diagnostics" })}
+              />
+            </TabBar>
+          </div>
+        </div>
       </>
     );
   }
@@ -265,53 +345,52 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
       <AppShell
         sidebar={
           <Sidebar
-            label="Library"
+            label="Main"
             header={<span className="app-wordmark">Tonearm</span>}
             footer={
               <div className="app-account">
                 <span className="ta-secondary">
                   {info.username} · {info.url.replace(/^https?:\/\//, "")}
                 </span>
+                {!info.checkCertificate && (
+                  <span className="app-account__warning">
+                    <ShieldAlert size={14} aria-hidden="true" /> Certificate not checked
+                  </span>
+                )}
                 <NavItem icon={<LogOut size={18} />} label="Disconnect" onSelect={onDisconnect} />
               </div>
             }
           >
             <NavItem
-              icon={<Home size={18} />}
-              label="Albums"
-              active={screen.kind === "albums" || screen.kind === "album"}
-              onSelect={() => go({ kind: "albums" })}
-            />
-            <NavItem
-              icon={<FolderTree size={18} />}
-              label="Folders"
-              active={screen.kind === "folders"}
-              onSelect={() => go({ kind: "folders" })}
+              icon={<Library size={18} />}
+              label="Library"
+              active={!nowOpen && onLibrary}
+              onSelect={() => root({ kind: "library" })}
             />
             <NavItem
               icon={<Search size={18} />}
               label="Search"
-              active={screen.kind === "search"}
-              onSelect={() => go({ kind: "search" })}
+              active={!nowOpen && (screen.kind === "search" || stack[0]?.kind === "search")}
+              onSelect={() => root({ kind: "search" })}
             />
             <NavItem
               icon={<Disc3 size={18} />}
               label="Now playing"
-              active={screen.kind === "nowPlaying"}
-              onSelect={() => go({ kind: "nowPlaying" })}
+              active={nowOpen}
+              onSelect={() => toggleNow(!nowOpen)}
             />
             <NavSection title="Playback">
               <NavItem
                 icon={<Speaker size={18} />}
                 label="Output device"
-                active={screen.kind === "devices"}
-                onSelect={() => go({ kind: "devices" })}
+                active={!nowOpen && screen.kind === "devices"}
+                onSelect={() => root({ kind: "devices" })}
               />
               <NavItem
                 icon={<Activity size={18} />}
                 label="Diagnostics"
-                active={screen.kind === "diagnostics"}
-                onSelect={() => go({ kind: "diagnostics" })}
+                active={!nowOpen && screen.kind === "diagnostics"}
+                onSelect={() => root({ kind: "diagnostics" })}
               />
             </NavSection>
           </Sidebar>
@@ -328,14 +407,12 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
             signalPath={p.signalPath}
             onOpenSignalPath={() => setSignalOpen(true)}
             outputName={outputName}
-            onOpenNowPlaying={() =>
-              go(screen.kind === "nowPlaying" ? { kind: "albums" } : { kind: "nowPlaying" })
-            }
-            artTransitionName={screen.kind === "nowPlaying" ? undefined : "now-art"}
+            onOpenNowPlaying={() => toggleNow(!nowOpen)}
+            artTransitionName={nowOpen ? undefined : "now-art"}
           />
         }
       >
-        {screen.kind === "nowPlaying" ? (
+        {nowOpen && (
           <NowPlayingView
             track={track}
             palette={palette}
@@ -346,17 +423,16 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
             details={details(p.current)}
             queue={<QueueList p={p} />}
             onSeek={p.seek}
-            onClose={() => go({ kind: "albums" })}
+            onClose={() => toggleNow(false)}
             tab={tab}
             onTabChange={setTab}
             artTransitionName="now-art"
           />
-        ) : (
-          <Glass level="thin" flat as="section" className="app-pane">
-            {errorBanner}
-            {content}
-          </Glass>
         )}
+        <Glass level="thin" flat as="section" className="app-pane app-pane--panes" hidden={nowOpen}>
+          {errorBanner}
+          {panes}
+        </Glass>
       </AppShell>
       <Dialog
         open={signalOpen}

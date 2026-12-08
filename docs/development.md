@@ -73,12 +73,22 @@ pnpm --filter @tonearm/design exec vite preview --host
 The app in `apps/tonearm-app` connects to a Tonearm server and plays its
 library through the Rust engine:
 
-- **Connect** with the server address and an account. The session token is
+- **Connect** with the server address and an account. For HTTPS servers with
+  a self-signed certificate, tick **Accept a self-signed certificate**: the
+  connection is still encrypted but the server's identity isn't checked, and
+  the sidebar says so.
+- The session token is
   kept on the Rust side, saved owner-only as `server.json` in the app's config
   folder (on Linux `~/.config/io.github.azazel55605.tonearm/`); the web UI
   never sees it. Artwork reaches the webview through the `art:` URL scheme.
-- **Albums, Folders, Search** browse the server; playing a track queues the
+- **Library** has two views, picked at the top: **Albums**, and **Folders**
+  as laid out on disk, as tiles or a list, each with a cover from the music
+  inside. Tracks in a folder follow album, disc and track number, or title or
+  file name. The view, folder, layout and order are remembered.
+- **Search** finds artists, albums and tracks. Playing a track queues the
   album, folder or results from that track on.
+- Closing **Now playing** or going **Back** from an album returns to the same
+  place, scroll position included.
 - Tracks stream as the **original file** with HTTP Range requests and decode
   in the engine, so playback is bit-perfect up to the output.
 - **Output device** lists ALSA hardware devices (`hw:`, direct and exclusive),
