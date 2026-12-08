@@ -461,3 +461,93 @@ fn next_track_opens_while_the_current_one_plays() {
     );
     assert_eq!(slow.opened.lock().unwrap().len(), 1, "opened twice");
 }
+
+/// A device that only runs at 48 kHz/16-bit gets a resampled stream, the
+/// Signal Path says so, and albums stay gapless through the converter.
+#[test]
+fn falls_back_to_a_supported_rate_and_reports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (signal(44_100, 2, 24, 1), signal(22_050, 2, 24, 2));
+    let (pa, pb) = (dir.path().join("a.flac"), dir.path().join("b.flac"));
+    write_flac(&pa, 44_100, 24, 2, &a);
+    write_flac(&pb, 44_100, 24, 2, &b);
+    let output = MemoryOutput::limited(tonearm_engine::process::Capabilities {
+        rates: vec![48_000],
+        int_bits: vec![16],
+        float: false,
+    });
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![spec("a", pa), spec("b", pb)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    assert!(
+        !seen.iter().any(|e| matches!(e, Event::Error { .. })),
+        "{seen:?}"
+    );
+    let log = output.log();
+    assert_eq!(log.opened.len(), 1, "one session for both tracks");
+    assert_eq!(
+        (log.opened[0].sample_rate, log.opened[0].bit_depth),
+        (48_000, 16)
+    );
+    // 1.5 s at 44.1 kHz becomes exactly 1.5 s at 48 kHz: no gap between tracks.
+    assert_eq!(log.int.len() / 2, 72_000);
+    let path = seen
+        .iter()
+        .find_map(|e| match e {
+            Event::SignalPath(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(path.is_well_ordered());
+    assert_eq!(path.overall(), StageStatus::Modified);
+    let processing = path
+        .stages
+        .iter()
+        .find(|s| s.kind == tonearm_core::signal_path::StageKind::Processing)
+        .expect("a Processing stage");
+    assert_eq!(
+        processing.summary,
+        "Resampled to 48 kHz, converted to 16-bit"
+    );
+    assert!(
+        processing.notes[0].contains("44.1 kHz"),
+        "{:?}",
+        processing.notes
+    );
+}
+
+/// A device that takes the source format directly gets it untouched.
+#[test]
+fn no_processing_when_the_device_takes_the_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = signal(10_000, 2, 16, 5);
+    let pa = dir.path().join("a.flac");
+    write_flac(&pa, 48_000, 16, 2, &a);
+    let output = MemoryOutput::limited(tonearm_engine::process::Capabilities {
+        rates: vec![44_100, 48_000],
+        int_bits: vec![16, 24],
+        float: false,
+    });
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    player.send(Command::Load {
+        queue: vec![spec("a", pa)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    assert!(output.log().int == a, "samples changed");
+    let path = seen
+        .iter()
+        .find_map(|e| match e {
+            Event::SignalPath(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(path.overall(), StageStatus::BitPerfect);
+}

@@ -16,6 +16,7 @@ use tonearm_core::signal_path::{
 };
 
 use crate::output::{AudioOutput, OutputRequest, OutputSession, Samples};
+use crate::process::{Capabilities, STANDARD_RATES};
 
 /// A playback device ALSA knows about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +191,35 @@ impl std::fmt::Debug for AlsaSession {
 }
 
 impl AudioOutput for AlsaOutput {
+    /// Asks the driver which standard rates and sample formats the device
+    /// takes with `channels` channels, without plugin resampling.
+    fn capabilities(&mut self, channels: u16) -> Option<Capabilities> {
+        let pcm = PCM::new(&self.device, Direction::Playback, false).ok()?;
+        let hwp = HwParams::any(&pcm).ok()?;
+        let _ = hwp.set_rate_resample(false);
+        hwp.set_channels(u32::from(channels)).ok()?;
+        let has = |f: Format| hwp.test_format(f).is_ok();
+        let mut int_bits = Vec::new();
+        if has(Format::S16LE) || has(Format::S32LE) {
+            int_bits.push(16);
+        }
+        if has(Format::S32LE) || has(Format::S243LE) || has(Format::S24LE) {
+            int_bits.push(24);
+        }
+        if has(Format::S32LE) {
+            int_bits.push(32);
+        }
+        Some(Capabilities {
+            rates: STANDARD_RATES
+                .iter()
+                .copied()
+                .filter(|r| hwp.test_rate(*r).is_ok())
+                .collect(),
+            int_bits,
+            float: has(Format::FloatLE),
+        })
+    }
+
     fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
         let f = request.format;
         let pcm = PCM::new(&self.device, Direction::Playback, false)

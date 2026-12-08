@@ -12,6 +12,8 @@ tonearm-core.workspace = true
 symphonia.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+rubato.workspace = true
+audioadapter-buffers.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa.workspace = true

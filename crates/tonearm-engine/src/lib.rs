@@ -9,6 +9,7 @@ pub mod alsa;
 pub mod decode;
 pub mod output;
 pub mod player;
+pub mod process;
 pub mod report;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

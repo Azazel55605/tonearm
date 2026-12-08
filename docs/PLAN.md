@@ -159,12 +159,14 @@ library; Windows client. macOS output is deferred (no test hardware).
   streaming of original files, output-device choice, live Signal Path.
 
 **To do, in order**
-1. Stream buffering: read-ahead in a background thread and the next track
+1. ✅ Stream buffering: read-ahead in a background thread and the next track
    opened before the current one ends.
-2. Packaging: Arch `PKGBUILD` and `PKGBUILD` for the git version; later CI
-   pipelines for `.deb`, `.rpm`, `.tar.xz`, Windows `.exe` and `.msi`.
-3. Rate fallback: when a device can't take the source rate, resample to the
-   best rate it supports, reported as `Modified` in a Processing stage.
+2. ✅ Packaging: Arch `PKGBUILD` and `PKGBUILD` for the git version (built and
+   checked with `makepkg`). Later: CI pipelines for `.deb`, `.rpm`, `.tar.xz`,
+   Windows `.exe` and `.msi`.
+3. ✅ Rate fallback: when a device can't take the source format, convert to
+   the closest one it supports (resampling, float to integer, bit depth),
+   reported as `Modified` in a Processing stage.
 4. Server: the admin **Now streaming** view shows real streams; the admin
    library gets the same Albums / Folders / Artists views as the app.
 5. Desktop basics: media keys and MPRIS, queue editing (play next, reorder,

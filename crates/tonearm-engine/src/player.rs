@@ -12,8 +12,9 @@ use std::thread::JoinHandle;
 
 use tonearm_core::signal_path::{AudioFormat, SignalPath};
 
-use crate::decode::{Decoder, StreamOpener};
+use crate::decode::{Block, Decoder, StreamOpener};
 use crate::output::{AudioOutput, OutputRequest, OutputSession};
+use crate::process::{Converter, choose_format};
 use crate::report;
 
 /// Where a track's audio comes from.
@@ -177,13 +178,58 @@ struct Current {
     start_frame: u64,
 }
 
+/// An open output and, if the device needs it, the conversion in front of it.
+struct Sink {
+    /// The decoded format this sink was opened for.
+    source: AudioFormat,
+    session: Box<dyn OutputSession>,
+    converter: Option<Converter>,
+    /// Why conversion is needed, for the Signal Path.
+    reason: String,
+}
+
+impl Sink {
+    fn write(&mut self, block: &Block) -> tonearm_core::Result<()> {
+        match self.converter.as_mut() {
+            Some(c) => {
+                let out = c.process(block);
+                if out.is_empty() {
+                    Ok(())
+                } else {
+                    self.session.write(out.samples())
+                }
+            }
+            None => self.session.write(block.samples()),
+        }
+    }
+
+    /// Drops buffered audio (seek, skip, stop).
+    fn flush(&mut self) {
+        if let Some(c) = self.converter.as_mut() {
+            c.reset();
+        }
+        let _ = self.session.flush();
+    }
+
+    /// Plays out everything, including the converter's tail.
+    fn drain(&mut self) -> tonearm_core::Result<()> {
+        if let Some(c) = self.converter.as_mut() {
+            let tail = c.flush();
+            if !tail.is_empty() {
+                self.session.write(tail.samples())?;
+            }
+        }
+        self.session.drain()
+    }
+}
+
 struct Engine {
     output: Box<dyn AudioOutput>,
     events: Sender<Event>,
     queue: Vec<TrackSpec>,
     index: usize,
     current: Option<Current>,
-    session: Option<(AudioFormat, Box<dyn OutputSession>)>,
+    sink: Option<Sink>,
     state: PlaybackState,
     last_position_ms: Option<u64>,
     /// The next track, being opened in the background so it's ready (with its
@@ -203,7 +249,7 @@ impl Engine {
             queue: Vec::new(),
             index: 0,
             current: None,
-            session: None,
+            sink: None,
             state: PlaybackState::Stopped,
             last_position_ms: None,
             prepared: None,
@@ -217,8 +263,8 @@ impl Engine {
     fn set_state(&mut self, s: PlaybackState) {
         if self.state != s {
             self.state = s;
-            if let Some((_, session)) = self.session.as_mut() {
-                let _ = session.set_paused(s == PlaybackState::Paused);
+            if let Some(k) = self.sink.as_mut() {
+                let _ = k.session.set_paused(s == PlaybackState::Paused);
             }
             self.emit(Event::State(s));
         }
@@ -244,8 +290,8 @@ impl Engine {
             }
         }
         // Let what was written finish before the session closes.
-        if let Some((_, mut s)) = self.session.take() {
-            let _ = s.drain();
+        if let Some(mut k) = self.sink.take() {
+            let _ = k.drain();
         }
     }
 
@@ -255,9 +301,7 @@ impl Engine {
                 self.queue = queue;
                 self.prepared = None;
                 self.current = None;
-                if let Some((_, s)) = self.session.as_mut() {
-                    let _ = s.flush();
-                }
+                self.flush();
                 if self.queue.is_empty() {
                     self.set_state(PlaybackState::Stopped);
                     return;
@@ -287,9 +331,7 @@ impl Engine {
             Command::Stop => {
                 self.current = None;
                 self.prepared = None;
-                if let Some((_, s)) = self.session.as_mut() {
-                    let _ = s.flush();
-                }
+                self.flush();
                 self.set_state(PlaybackState::Stopped);
             }
             Command::Seek(ms) => self.seek(ms),
@@ -313,8 +355,8 @@ impl Engine {
     }
 
     fn flush(&mut self) {
-        if let Some((_, s)) = self.session.as_mut() {
-            let _ = s.flush();
+        if let Some(k) = self.sink.as_mut() {
+            k.flush();
         }
     }
 
@@ -395,50 +437,87 @@ impl Engine {
     }
 
     fn finish_queue(&mut self) {
-        if let Some((_, s)) = self.session.as_mut() {
-            let _ = s.drain();
+        if let Some(k) = self.sink.as_mut() {
+            let _ = k.drain();
         }
         self.index = self.queue.len().saturating_sub(1);
         self.set_state(PlaybackState::Stopped);
         self.emit(Event::QueueEnded);
     }
 
-    /// Reports the Signal Path for the current track, if the session that
-    /// will play it is known.
+    /// Reports the Signal Path for the current track, if the sink that will
+    /// play it is known.
     fn report(&self) {
-        if let (Some(cur), Some((format, session))) = (&self.current, &self.session)
-            && *format == cur.decoder.info().format
+        if let (Some(cur), Some(k)) = (&self.current, &self.sink)
+            && k.source == cur.decoder.info().format
         {
             let spec = &self.queue[self.index];
+            let processing = k.converter.as_ref().map(|c| c.stage(&k.reason));
             self.emit(Event::SignalPath(report::build(
                 &spec.source,
                 cur.decoder.info(),
-                session.as_ref(),
+                processing,
+                k.session.as_ref(),
             )));
         }
     }
 
-    /// Makes sure an output session in `format` is open.
+    /// Makes sure an output for `format` is open: as it is if the device takes
+    /// it, otherwise converted to the closest format the device supports.
     fn ensure_session(&mut self, format: AudioFormat) -> tonearm_core::Result<()> {
-        if self.session.as_ref().is_some_and(|(f, _)| *f == format) {
+        if self.sink.as_ref().is_some_and(|k| k.source == format) {
             return Ok(());
         }
-        if let Some((_, mut old)) = self.session.take() {
+        if let Some(mut old) = self.sink.take() {
             old.drain()?;
         }
-        let session = self.output.open(OutputRequest {
-            format,
-            exclusive: true,
-        })?;
-        if session.accepted_format() != format {
-            // Conversion arrives with the processing stage; until then, refuse
-            // rather than play something other than what was asked for.
-            return Err(tonearm_core::Error::UnsupportedFormat(format!(
-                "the output can't play {} Hz / {}-bit without conversion",
-                format.sample_rate, format.bit_depth
-            )));
-        }
-        self.session = Some((format, session));
+        let direct = self
+            .output
+            .open(OutputRequest {
+                format,
+                exclusive: true,
+            })
+            .and_then(|s| {
+                if s.accepted_format() == format {
+                    Ok(s)
+                } else {
+                    Err(tonearm_core::Error::UnsupportedFormat(format!(
+                        "the device took {} instead",
+                        report::describe(&s.accepted_format())
+                    )))
+                }
+            });
+        let sink = match direct {
+            Ok(session) => Sink {
+                source: format,
+                session,
+                converter: None,
+                reason: String::new(),
+            },
+            Err(tonearm_core::Error::UnsupportedFormat(why)) => {
+                let caps = self.output.capabilities(format.channels);
+                let target = caps
+                    .as_ref()
+                    .and_then(|c| choose_format(format, c))
+                    .filter(|t| *t != format)
+                    .ok_or(tonearm_core::Error::UnsupportedFormat(why))?;
+                let session = self.output.open(OutputRequest {
+                    format: target,
+                    exclusive: true,
+                })?;
+                Sink {
+                    source: format,
+                    converter: Some(Converter::new(format, session.accepted_format())?),
+                    session,
+                    reason: format!(
+                        "The output device doesn't accept {}.",
+                        report::describe(&format)
+                    ),
+                }
+            }
+            Err(e) => return Err(e),
+        };
+        self.sink = Some(sink);
         self.report();
         Ok(())
     }
@@ -452,12 +531,12 @@ impl Engine {
         match cur.decoder.next_block() {
             Ok(Some(block)) => {
                 let format = cur.decoder.info().format;
-                let result =
-                    self.ensure_session(format)
-                        .and_then(|()| match self.session.as_mut() {
-                            Some((_, s)) => s.write(block.samples()),
-                            None => Ok(()),
-                        });
+                let result = self
+                    .ensure_session(format)
+                    .and_then(|()| match self.sink.as_mut() {
+                        Some(k) => k.write(&block),
+                        None => Ok(()),
+                    });
                 if let Err(e) = result {
                     self.emit(Event::Error {
                         index: Some(self.index),

@@ -39,7 +39,12 @@ pub fn describe(format: &AudioFormat) -> String {
 /// The Signal Path for `info` played through `session`. With no processing,
 /// there is no Processing stage.
 #[must_use]
-pub fn build(source: &TrackSource, info: &SourceInfo, session: &dyn OutputSession) -> SignalPath {
+pub fn build(
+    source: &TrackSource,
+    info: &SourceInfo,
+    processing: Option<Stage>,
+    session: &dyn OutputSession,
+) -> SignalPath {
     let name = codec_name(&info.codec);
     let mut src = Stage::new(
         StageKind::Source,
@@ -90,9 +95,10 @@ pub fn build(source: &TrackSource, info: &SourceInfo, session: &dyn OutputSessio
     if output.input.is_none() {
         output.input = Some(session.accepted_format());
     }
-    SignalPath {
-        stages: vec![src, transport, decoder, output],
-    }
+    let mut stages = vec![src, transport, decoder];
+    stages.extend(processing);
+    stages.push(output);
+    SignalPath { stages }
 }
 
 #[cfg(test)]

@@ -56,9 +56,19 @@ commands and reporting events (state, track, position, Signal Path, errors).
 Consecutive tracks in the same format are written to the same output session,
 so albums and CUE splits play without gaps; a format change drains the session
 and opens a new one. A track can be limited to a frame range (CUE sheets);
-seeks are sample-exact (seek, then decode and drop up to the target). Until
-the processing stage exists, a device that can't take the source format is
-an error, never a silent conversion.
+seeks are sample-exact (seek, then decode and drop up to the target). The
+next track is opened while the current one plays, and server streams read
+ahead in a background thread.
+
+**Processing** (`tonearm_engine::process`) runs only when the device refuses
+the source format. The engine asks the output what it supports
+(`AudioOutput::capabilities`) and picks the closest format: a same-family rate
+first (44.1 kHz material to 88.2 kHz before 48 kHz), the source bit depth or
+the next higher one, integers for float sources on integer-only devices. The
+conversion (rubato's fixed-ratio FFT resampler, TPDF dither when precision is
+lost) is reported as a `Modified` Processing stage with the reason. One
+converter serves consecutive tracks in the same format, so resampled albums
+stay gapless.
 
 **ALSA** (`tonearm_engine::alsa`, Linux): `hw:` devices get the samples in a
 container that holds them unchanged (16-bit in S16_LE; 24-bit in S32_LE,

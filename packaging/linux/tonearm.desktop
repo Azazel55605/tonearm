@@ -8,4 +8,4 @@ Icon=tonearm
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
 Keywords=music;player;audio;bit-perfect;hi-res;flac;
-StartupWMClass=tonearm-app
+StartupWMClass=tonearm

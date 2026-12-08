@@ -8,7 +8,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tonearm_core::signal_path::{AudioFormat, Stage, StageKind, StageProperty, StageStatus};
+use tonearm_core::signal_path::{
+    AudioFormat, SampleEncoding, Stage, StageKind, StageProperty, StageStatus,
+};
+
+use crate::process::Capabilities;
 
 /// What the engine asks an output for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +98,13 @@ pub trait AudioOutput: Send {
     /// # Errors
     /// Returns an error if the device cannot be opened in any acceptable format.
     fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>>;
+
+    /// What the device accepts with `channels` channels, so the engine can
+    /// pick a fallback when it refuses the source format. `None` when the
+    /// output can't tell (it then must take whatever it is given).
+    fn capabilities(&mut self, _channels: u16) -> Option<Capabilities> {
+        None
+    }
 }
 
 /// Everything a [`MemoryOutput`] was asked to do.
@@ -114,12 +125,23 @@ pub struct MemoryLog {
 #[derive(Debug, Clone, Default)]
 pub struct MemoryOutput {
     log: Arc<Mutex<MemoryLog>>,
+    /// When set, formats outside these are refused, like a real device.
+    limits: Option<Capabilities>,
 }
 
 impl MemoryOutput {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An output that only accepts what `limits` lists, for testing fallbacks.
+    #[must_use]
+    pub fn limited(limits: Capabilities) -> Self {
+        Self {
+            limits: Some(limits),
+            ..Self::default()
+        }
     }
 
     /// A copy of everything recorded so far.
@@ -140,7 +162,24 @@ struct MemorySession {
 }
 
 impl AudioOutput for MemoryOutput {
+    fn capabilities(&mut self, _channels: u16) -> Option<Capabilities> {
+        self.limits.clone()
+    }
+
     fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
+        if let Some(l) = &self.limits {
+            let f = request.format;
+            let ok = l.rates.contains(&f.sample_rate)
+                && match f.encoding {
+                    SampleEncoding::PcmFloat => l.float,
+                    _ => l.int_bits.contains(&f.bit_depth),
+                };
+            if !ok {
+                return Err(tonearm_core::Error::UnsupportedFormat(format!(
+                    "memory output limited to {l:?}"
+                )));
+            }
+        }
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

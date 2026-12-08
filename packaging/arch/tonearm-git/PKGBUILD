@@ -11,7 +11,7 @@ depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'hicolor-icon-theme')
 makedepends=('git' 'rustup' 'nodejs' 'pnpm')
 provides=('tonearm')
 conflicts=('tonearm')
-options=('!lto')
+options=('!lto' '!debug')
 source=("tonearm::git+$url.git")
 sha256sums=('SKIP')
 

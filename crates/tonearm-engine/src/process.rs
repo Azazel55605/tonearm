@@ -1,0 +1,477 @@
+//! The Processing stage: only used when the output can't take the source
+//! format as it is.
+//!
+//! [`choose_format`] picks the closest format a device supports, and
+//! [`Converter`] turns decoded blocks into it: sample-rate conversion with
+//! rubato's FFT resampler (fixed ratio, high quality), float-to-integer and
+//! bit-depth reduction with TPDF dither. Anything it does is reported as a
+//! `Modified` Processing stage. When the device takes the source format,
+//! none of this runs.
+
+use audioadapter_buffers::direct::InterleavedSlice;
+use rubato::{Fft, FixedSync, Indexing, Resampler};
+use tonearm_core::signal_path::{
+    AudioFormat, SampleEncoding, Stage, StageKind, StageProperty, StageStatus,
+};
+
+use crate::decode::Block;
+use crate::report::describe;
+
+/// What a device accepts, for choosing a fallback format.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Capabilities {
+    /// Sample rates the device runs at.
+    pub rates: Vec<u32>,
+    /// Integer bit depths it takes (16, 24, 32).
+    pub int_bits: Vec<u8>,
+    /// True if it takes float samples.
+    pub float: bool,
+}
+
+/// Rates worth trying on a device.
+pub const STANDARD_RATES: &[u32] = &[
+    44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+];
+
+fn same_family(a: u32, b: u32) -> bool {
+    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    lo > 0 && hi % lo == 0
+}
+
+/// The format to send to a device that can't take `source`, or `None` if it
+/// takes nothing usable. Rates: the source rate if supported; otherwise the
+/// lowest same-family rate at or above it (44.1 → 88.2, 48 → 96), then the
+/// highest below it, then any other rate the same way. Bits: the source depth
+/// if supported, otherwise the next higher depth, otherwise the highest.
+#[must_use]
+pub fn choose_format(source: AudioFormat, caps: &Capabilities) -> Option<AudioFormat> {
+    if caps.rates.is_empty() {
+        return None;
+    }
+    let pick = |family: bool| -> Option<u32> {
+        let mut c: Vec<u32> = caps
+            .rates
+            .iter()
+            .copied()
+            .filter(|r| !family || same_family(*r, source.sample_rate))
+            .collect();
+        c.sort_unstable();
+        c.iter()
+            .copied()
+            .find(|r| *r >= source.sample_rate)
+            .or_else(|| c.last().copied())
+    };
+    let rate = if caps.rates.contains(&source.sample_rate) {
+        source.sample_rate
+    } else {
+        pick(true).or_else(|| pick(false))?
+    };
+
+    let (encoding, bit_depth) = if source.encoding == SampleEncoding::PcmFloat && caps.float {
+        (SampleEncoding::PcmFloat, 32)
+    } else {
+        let mut bits = caps.int_bits.clone();
+        bits.sort_unstable();
+        let want = if source.encoding == SampleEncoding::PcmFloat {
+            // Lossy sources: 24 bits hold everything a decoder produces.
+            24
+        } else {
+            source.bit_depth
+        };
+        let b = bits
+            .iter()
+            .copied()
+            .find(|b| *b >= want)
+            .or_else(|| bits.last().copied())?;
+        (SampleEncoding::PcmInt, b)
+    };
+    Some(AudioFormat {
+        sample_rate: rate,
+        bit_depth,
+        encoding,
+        ..source
+    })
+}
+
+/// Frames per resampler chunk.
+const CHUNK: usize = 1024;
+
+/// Converts blocks from one format to another. Keep one per output session:
+/// consecutive tracks in the same format pass through the same converter, so
+/// resampled albums stay gapless.
+pub struct Converter {
+    from: AudioFormat,
+    to: AudioFormat,
+    channels: usize,
+    resampler: Option<Fft<f64>>,
+    /// Input waiting for a full resampler chunk, interleaved.
+    pending: Vec<f64>,
+    out: Vec<f64>,
+    /// Resampler start-up delay still to drop from the output, in frames.
+    skip: usize,
+    frames_in: u64,
+    frames_out: u64,
+    dither: u64,
+}
+
+impl std::fmt::Debug for Converter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Converter")
+            .field("from", &self.from)
+            .field("to", &self.to)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Converter {
+    /// A converter from `from` to `to` (same channel count).
+    ///
+    /// # Errors
+    /// Fails if the resampler can't be built for these rates.
+    pub fn new(from: AudioFormat, to: AudioFormat) -> tonearm_core::Result<Self> {
+        let channels = usize::from(from.channels.max(1));
+        let resampler = if from.sample_rate == to.sample_rate {
+            None
+        } else {
+            Some(
+                Fft::<f64>::new(
+                    from.sample_rate as usize,
+                    to.sample_rate as usize,
+                    CHUNK,
+                    channels,
+                    FixedSync::Input,
+                )
+                .map_err(|e| tonearm_core::Error::UnsupportedFormat(e.to_string()))?,
+            )
+        };
+        let skip = resampler.as_ref().map_or(0, Resampler::output_delay);
+        Ok(Self {
+            from,
+            to,
+            channels,
+            resampler,
+            pending: Vec::new(),
+            out: Vec::new(),
+            skip,
+            frames_in: 0,
+            frames_out: 0,
+            dither: 0x9E37_79B9_7F4A_7C15,
+        })
+    }
+
+    #[must_use]
+    pub fn from(&self) -> AudioFormat {
+        self.from
+    }
+
+    #[must_use]
+    pub fn to(&self) -> AudioFormat {
+        self.to
+    }
+
+    /// Drops buffered audio, e.g. after a seek.
+    pub fn reset(&mut self) {
+        if let Some(r) = self.resampler.as_mut() {
+            r.reset();
+            self.skip = r.output_delay();
+        }
+        self.pending.clear();
+        self.frames_in = 0;
+        self.frames_out = 0;
+    }
+
+    fn to_f64(&self, block: &Block, out: &mut Vec<f64>) {
+        match block {
+            Block::Int(s) => {
+                let scale = f64::from(1u32 << (self.from.bit_depth.clamp(1, 32) - 1).min(31));
+                let scale = if self.from.bit_depth >= 32 {
+                    2_147_483_648.0
+                } else {
+                    scale
+                };
+                out.extend(s.iter().map(|v| f64::from(*v) / scale));
+            }
+            Block::Float(s) => out.extend(s.iter().map(|v| f64::from(*v))),
+        }
+    }
+
+    /// Converts one block. The output may be shorter or longer than the
+    /// input while the resampler fills; [`Converter::flush`] returns the rest.
+    pub fn process(&mut self, block: &Block) -> Block {
+        let mut input = std::mem::take(&mut self.pending);
+        self.to_f64(block, &mut input);
+        self.frames_in += (block.len() / self.channels) as u64;
+        self.run(&input, false)
+    }
+
+    /// Returns what is still buffered at the end of the stream.
+    pub fn flush(&mut self) -> Block {
+        let input = std::mem::take(&mut self.pending);
+        self.run(&input, true)
+    }
+
+    fn run(&mut self, input: &[f64], last: bool) -> Block {
+        let mut out = std::mem::take(&mut self.out);
+        out.clear();
+        let Some(resampler) = self.resampler.as_mut() else {
+            out.extend_from_slice(input);
+            self.frames_out += (input.len() / self.channels) as u64;
+            let block = self.quantize(&out);
+            self.out = out;
+            return block;
+        };
+        let ch = self.channels;
+        let frames = input.len() / ch;
+        let mut offset = 0;
+        let mut buf = vec![0.0; resampler.output_frames_max() * ch];
+        // Total output this stream should have, so the tail is exact.
+        let expected =
+            self.frames_in * u64::from(self.to.sample_rate) / u64::from(self.from.sample_rate);
+        loop {
+            let need = resampler.input_frames_next();
+            let available = frames - offset;
+            let partial = if available >= need {
+                None
+            } else if last {
+                Some(available)
+            } else {
+                break;
+            };
+            let Ok(adapter_in) = InterleavedSlice::new(&input[offset * ch..], ch, available) else {
+                break;
+            };
+            let out_frames = buf.len() / ch;
+            let Ok(mut adapter_out) = InterleavedSlice::new_mut(&mut buf, ch, out_frames) else {
+                break;
+            };
+            let indexing = Indexing {
+                input_offset: 0,
+                output_offset: 0,
+                partial_len: partial,
+                active_channels_mask: None,
+            };
+            let Ok((used, made)) =
+                resampler.process_into_buffer(&adapter_in, &mut adapter_out, Some(&indexing))
+            else {
+                break;
+            };
+            offset += used.min(available);
+            let drop = self.skip.min(made);
+            self.skip -= drop;
+            let mut keep = made - drop;
+            if last {
+                // Stop at the exact length; the rest is filter tail.
+                let room = expected.saturating_sub(self.frames_out);
+                keep = keep.min(usize::try_from(room).unwrap_or(usize::MAX));
+            }
+            out.extend_from_slice(&buf[drop * ch..(drop + keep) * ch]);
+            self.frames_out += keep as u64;
+            if last && (self.frames_out >= expected || (partial.is_some() && made == 0)) {
+                break;
+            }
+        }
+        if !last {
+            self.pending = input[offset * ch..].to_vec();
+        }
+        let block = self.quantize(&out);
+        self.out = out;
+        block
+    }
+
+    /// Triangular dither of ±1 LSB.
+    fn tpdf(&mut self) -> f64 {
+        let mut next = || {
+            self.dither ^= self.dither << 13;
+            self.dither ^= self.dither >> 7;
+            self.dither ^= self.dither << 17;
+            // Top 53 bits as a fraction in [0, 1).
+            #[allow(clippy::cast_precision_loss)]
+            let f = (self.dither >> 11) as f64 / (1u64 << 53) as f64;
+            f
+        };
+        next() - next()
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn quantize(&mut self, samples: &[f64]) -> Block {
+        if self.to.encoding == SampleEncoding::PcmFloat {
+            return Block::Float(samples.iter().map(|v| *v as f32).collect());
+        }
+        let bits = u32::from(self.to.bit_depth.clamp(8, 32));
+        let scale = if bits >= 32 {
+            2_147_483_648.0
+        } else {
+            f64::from(1u32 << (bits - 1))
+        };
+        let max = scale - 1.0;
+        let mut out = Vec::with_capacity(samples.len());
+        for v in samples {
+            let x = (v * scale + self.tpdf()).round().clamp(-scale, max);
+            out.push(x as i32);
+        }
+        Block::Int(out)
+    }
+
+    /// The Processing stage for the Signal Path.
+    #[must_use]
+    pub fn stage(&self, reason: &str) -> Stage {
+        let (from, to) = (self.from, self.to);
+        let mut what = Vec::new();
+        if from.sample_rate != to.sample_rate {
+            what.push(format!("resampled to {}", describe_rate(to.sample_rate)));
+        }
+        if from.encoding != to.encoding || from.bit_depth != to.bit_depth {
+            what.push(match to.encoding {
+                SampleEncoding::PcmFloat => "converted to float".to_owned(),
+                _ => format!("converted to {}-bit", to.bit_depth),
+            });
+        }
+        let mut summary = what.join(", ");
+        if let Some(first) = summary.get(..1) {
+            summary = first.to_uppercase() + &summary[1..];
+        }
+        let mut stage = Stage::new(StageKind::Processing, StageStatus::Modified, summary);
+        stage.input = Some(from);
+        stage.output = Some(to);
+        if from.sample_rate != to.sample_rate {
+            stage.properties.push(StageProperty::new(
+                "resampler",
+                Some("auto"),
+                Some(format!("FFT, {}", describe(&to))),
+            ));
+        }
+        if to.encoding == SampleEncoding::PcmInt
+            && (from.encoding == SampleEncoding::PcmFloat
+                || from.sample_rate != to.sample_rate
+                || to.bit_depth < from.bit_depth)
+        {
+            stage
+                .properties
+                .push(StageProperty::new("dither", Some("TPDF"), Some("TPDF")));
+        }
+        stage.notes.push(reason.to_owned());
+        stage
+    }
+}
+
+fn describe_rate(rate: u32) -> String {
+    if rate.is_multiple_of(1000) {
+        format!("{} kHz", rate / 1000)
+    } else {
+        format!("{:.1} kHz", f64::from(rate) / 1000.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fmt(rate: u32, bits: u8, encoding: SampleEncoding) -> AudioFormat {
+        AudioFormat {
+            sample_rate: rate,
+            bit_depth: bits,
+            channels: 2,
+            encoding,
+        }
+    }
+
+    fn caps(rates: &[u32], bits: &[u8], float: bool) -> Capabilities {
+        Capabilities {
+            rates: rates.to_vec(),
+            int_bits: bits.to_vec(),
+            float,
+        }
+    }
+
+    #[test]
+    fn picks_the_nearest_rate_in_the_same_family() {
+        let src = fmt(44_100, 16, SampleEncoding::PcmInt);
+        let c = caps(&[48_000, 88_200, 96_000], &[16, 24], false);
+        assert_eq!(choose_format(src, &c).unwrap().sample_rate, 88_200);
+        let c = caps(&[48_000, 96_000], &[16, 24], false);
+        assert_eq!(choose_format(src, &c).unwrap().sample_rate, 48_000);
+        let hi = fmt(192_000, 24, SampleEncoding::PcmInt);
+        let c = caps(&[44_100, 48_000, 96_000], &[24], false);
+        assert_eq!(choose_format(hi, &c).unwrap().sample_rate, 96_000);
+        assert_eq!(choose_format(src, &caps(&[], &[16], false)), None);
+    }
+
+    #[test]
+    fn picks_bit_depths_and_converts_float_for_integer_devices() {
+        let src = fmt(48_000, 24, SampleEncoding::PcmInt);
+        let to = choose_format(src, &caps(&[48_000], &[16, 32], false)).unwrap();
+        assert_eq!(to.bit_depth, 32);
+        let to = choose_format(src, &caps(&[48_000], &[16], false)).unwrap();
+        assert_eq!(to.bit_depth, 16);
+        let mp3 = fmt(44_100, 32, SampleEncoding::PcmFloat);
+        let to = choose_format(mp3, &caps(&[44_100], &[16, 24, 32], false)).unwrap();
+        assert_eq!((to.encoding, to.bit_depth), (SampleEncoding::PcmInt, 24));
+    }
+
+    /// Resampling keeps length and pitch: a 1 kHz tone at 44.1 kHz becomes a
+    /// 1 kHz tone at 48 kHz with the expected number of frames.
+    #[test]
+    fn resampling_keeps_length_and_pitch() {
+        let from = fmt(44_100, 24, SampleEncoding::PcmInt);
+        let to = fmt(48_000, 24, SampleEncoding::PcmInt);
+        let mut c = Converter::new(from, to).unwrap();
+        let frames = 44_100;
+        let amp = 0.5 * f64::from(1 << 23);
+        let tone: Vec<i32> = (0..frames)
+            .flat_map(|i| {
+                let v = (2.0 * std::f64::consts::PI * 1000.0 * f64::from(i) / 44_100.0).sin();
+                #[allow(clippy::cast_possible_truncation)]
+                let s = (v * amp).round() as i32;
+                [s, s]
+            })
+            .collect();
+        let mut out = Vec::new();
+        for chunk in tone.chunks(4410 * 2) {
+            if let Block::Int(b) = c.process(&Block::Int(chunk.to_vec())) {
+                out.extend(b);
+            }
+        }
+        if let Block::Int(b) = c.flush() {
+            out.extend(b);
+        }
+        assert_eq!(out.len() / 2, 48_000, "length changed");
+        // Count rising zero crossings in the left channel, away from the edges.
+        let left: Vec<i32> = out.iter().step_by(2).copied().collect();
+        let crossings = left[4800..43_200]
+            .windows(2)
+            .filter(|w| w[0] < 0 && w[1] >= 0)
+            .count();
+        assert!(
+            (799..=801).contains(&crossings),
+            "{crossings} crossings in 0.8 s"
+        );
+        let peak = left[4800..43_200].iter().map(|v| v.abs()).max().unwrap();
+        #[allow(clippy::cast_possible_truncation)]
+        let expected = amp as i32;
+        assert!(
+            (peak - expected).abs() < expected / 100,
+            "level changed: {peak}"
+        );
+        let stage = c.stage("The device doesn't take 44.1 kHz.");
+        assert_eq!(stage.summary, "Resampled to 48 kHz");
+        assert_eq!(stage.effective_status(), StageStatus::Modified);
+    }
+
+    #[test]
+    fn float_to_integer_is_scaled_and_dithered() {
+        let from = fmt(48_000, 32, SampleEncoding::PcmFloat);
+        let to = fmt(48_000, 24, SampleEncoding::PcmInt);
+        let mut c = Converter::new(from, to).unwrap();
+        let Block::Int(out) = c.process(&Block::Float(vec![0.5, -0.5, 1.0, -1.0])) else {
+            panic!("expected integers");
+        };
+        let half = 1 << 22;
+        assert!(
+            (out[0] - half).abs() <= 1 && (out[1] + half).abs() <= 1,
+            "{out:?}"
+        );
+        assert_eq!(out[2], (1 << 23) - 1, "clipped at full scale");
+        assert_eq!(out[3], -(1 << 23));
+        assert_eq!(c.stage("x").summary, "Converted to 24-bit");
+    }
+}

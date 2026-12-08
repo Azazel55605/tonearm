@@ -318,3 +318,20 @@ pnpm tokens:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 Things that need real hardware are listed in
 [`testing/manual-checklist.md`](testing/manual-checklist.md).
+
+## Packaging the desktop app
+
+### Arch Linux
+
+`packaging/arch/tonearm` builds a release (from a `v<version>` tag) and
+`packaging/arch/tonearm-git` builds the latest commit on `main`:
+
+```sh
+cd packaging/arch/tonearm-git
+makepkg -si            # build, run the engine and client tests, install
+```
+
+Both use `packaging/linux/build.sh` (release binary with the UI embedded) and
+`packaging/linux/install.sh` (binary as `/usr/bin/tonearm`, desktop entry,
+icons, licence), which other Linux packages reuse. The release PKGBUILD needs a
+published tag; run `updpkgsums` after changing `pkgver`.
