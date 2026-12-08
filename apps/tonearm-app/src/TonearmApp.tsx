@@ -48,7 +48,7 @@ import {
   type FolderPlace,
   type LibraryView,
 } from "./screens";
-import { usePlayer, useServerReports, type Player } from "./usePlayer";
+import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
 type Screen =
   | { kind: "library" }
@@ -214,6 +214,7 @@ function Connected({ info, onDisconnect }: { info: ServerInfo; onDisconnect: () 
   }, [trackId]);
   const currentLyrics = lyrics && lyrics.id === trackId ? lyrics.value : null;
   useServerReports(p, outputName);
+  useResume(p);
 
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {

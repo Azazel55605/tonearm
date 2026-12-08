@@ -241,15 +241,19 @@ impl Playback {
         self.player.send(Command::ClearUpcoming);
     }
 
-    /// Replaces the queue with server tracks.
-    pub fn load(&mut self, queue: Vec<QueueItem>, start: usize) {
+    /// Replaces the queue with server tracks, playing from `start` (or ready
+    /// to, paused) at `position_ms` into that track.
+    pub fn load(&mut self, queue: Vec<QueueItem>, start: usize, play: bool, position_ms: u64) {
         let specs = to_specs(queue);
         self.queue.clone_from(&specs);
         self.player.send(Command::Load {
             queue: specs,
             start,
-            play: true,
+            play,
         });
+        if position_ms > 0 {
+            self.player.send(Command::Seek(position_ms));
+        }
     }
 }
 
@@ -361,7 +365,7 @@ mod tests {
         let mut first = Playback::start(SILENT, move |e| {
             let _ = tx.send(e);
         });
-        first.load(queue, 1);
+        first.load(queue, 1, true, 0);
         // Wait until the second track has played a little.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while std::time::Instant::now() < deadline {

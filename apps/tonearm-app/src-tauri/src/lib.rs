@@ -195,9 +195,13 @@ fn player_load(
     state: tauri::State<'_, AppState>,
     queue: Vec<playback::QueueTrack>,
     start: usize,
+    play: Option<bool>,
+    position_ms: Option<u64>,
 ) -> Result<(), String> {
     let items = openers(&state, queue)?;
-    state.playback().load(items, start);
+    state
+        .playback()
+        .load(items, start, play.unwrap_or(true), position_ms.unwrap_or(0));
     Ok(())
 }
 

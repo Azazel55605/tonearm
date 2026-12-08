@@ -202,7 +202,7 @@ export const outputs = {
 };
 
 export const player = {
-  load: (tracks: Track[], start: number) =>
+  load: (tracks: Track[], start: number, opts: { play?: boolean; positionMs?: number } = {}) =>
     invoke<undefined>("player_load", {
       queue: tracks.map((t) => ({
         id: t.id,
@@ -211,6 +211,8 @@ export const player = {
         endMs: t.endMs,
       })),
       start,
+      play: opts.play ?? true,
+      positionMs: Math.round(opts.positionMs ?? 0),
     }),
   /** Puts tracks into the queue before position `at`. */
   insert: (tracks: Track[], at: number) =>

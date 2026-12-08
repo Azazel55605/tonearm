@@ -166,6 +166,12 @@ export function usePlayer() {
     move: (from: number, to: number) => run(player.queue("move", from, to)),
     jump: (i: number) => run(player.queue("jump", i)),
     clearUpcoming: () => run(player.queue("clearUpcoming")),
+    /** Loads a saved queue, paused at `positionMs` into track `index`. */
+    restore: (tracks: Track[], index: number, positionMs: number) => {
+      dispatch({ type: "load", queue: tracks, index });
+      dispatch({ type: "seek", ms: positionMs });
+      run(player.load(tracks, index, { play: false, positionMs }));
+    },
   };
 }
 
@@ -212,4 +218,53 @@ export function useServerReports(p: PlayerState & { current: Track | null }, out
     const id = setInterval(send, REPORT_EVERY_MS);
     return () => clearInterval(id);
   }, [send, trackId, p.state, pathKnown, output]);
+}
+
+/** Where playback was, saved so the next start can carry on. */
+interface Saved {
+  tracks: Track[];
+  index: number;
+  positionMs: number;
+}
+
+const RESUME_KEY = "tonearm.resume";
+
+export function loadSaved(): Saved | null {
+  try {
+    const raw = localStorage.getItem(RESUME_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Saved;
+    return Array.isArray(s.tracks) && s.tracks.length > 0 ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Saves the queue and position as they change, and on start loads the last
+ * ones, paused, so pressing play carries on where the app left off.
+ */
+export function useResume(p: Player) {
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const saved = loadSaved();
+    if (!saved || p.queue.length > 0) return;
+    const index = Math.min(saved.index, saved.tracks.length - 1);
+    p.restore(saved.tracks, index, saved.positionMs);
+  }, [p]);
+
+  const { queue, index, positionMs, state } = p;
+  // Position is saved on a coarse grid so this doesn't write every tick.
+  const coarse = Math.floor(positionMs / 5000);
+  useEffect(() => {
+    if (!restored.current || queue.length === 0) return;
+    try {
+      const saved: Saved = { tracks: queue, index, positionMs: coarse * 5000 };
+      localStorage.setItem(RESUME_KEY, JSON.stringify(saved));
+    } catch {
+      // Not saved; the next start begins with an empty queue.
+    }
+  }, [queue, index, coarse, state]);
 }
