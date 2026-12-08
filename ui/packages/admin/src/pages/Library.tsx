@@ -14,6 +14,7 @@ import {
 } from "@tonearm/design";
 import { ApiError, api, type Album, type LibraryRoot } from "../api";
 import { FolderPicker } from "./FolderPicker";
+import { AlbumView } from "./AlbumView";
 import { Artists } from "./Artists";
 import { Folders } from "./Folders";
 
@@ -43,6 +44,7 @@ export function Library({ onScan }: { onScan: () => void }) {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [picking, setPicking] = useState<Picking>(null);
   const [view, setView] = useState<View>("albums");
+  const [openAlbum, setOpenAlbum] = useState<number | null>(null);
   const [foldersVersion, setFoldersVersion] = useState(0);
   const rootPaths = useMemo(() => new Map((roots ?? []).map((r) => [r.id, r.path])), [roots]);
 
@@ -214,63 +216,71 @@ export function Library({ onScan }: { onScan: () => void }) {
             {
               id: "albums",
               label: "Albums",
-              content: (
-                <div className="admin-stack">
-                  <div className="admin-row">
-                    <p className="ta-secondary">
-                      <span className="ta-data">{total.toLocaleString()}</span> albums
-                    </p>
-                    <SelectField
-                      label="Sort by"
-                      className="admin-sort"
-                      value={sort}
-                      onChange={(e) => setSort(e.target.value as Sort)}
-                      options={[
-                        { value: "added", label: "Recently added" },
-                        { value: "title", label: "Title" },
-                        { value: "artist", label: "Artist" },
-                        { value: "year", label: "Year" },
-                      ]}
-                    />
+              content:
+                openAlbum !== null ? (
+                  <AlbumView
+                    id={openAlbum}
+                    backLabel="All albums"
+                    onBack={() => setOpenAlbum(null)}
+                  />
+                ) : (
+                  <div className="admin-stack">
+                    <div className="admin-row">
+                      <p className="ta-secondary">
+                        <span className="ta-data">{total.toLocaleString()}</span> albums
+                      </p>
+                      <SelectField
+                        label="Sort by"
+                        className="admin-sort"
+                        value={sort}
+                        onChange={(e) => setSort(e.target.value as Sort)}
+                        options={[
+                          { value: "added", label: "Recently added" },
+                          { value: "title", label: "Title" },
+                          { value: "artist", label: "Artist" },
+                          { value: "year", label: "Year" },
+                        ]}
+                      />
+                    </div>
+                    {albums && albums.length === 0 ? (
+                      <EmptyState
+                        title="No albums yet"
+                        body={
+                          roots?.length
+                            ? "Scan the library to find the music in your folders."
+                            : "Add a library folder above, then scan it."
+                        }
+                        action={
+                          roots?.length ? (
+                            <Button variant="primary" onClick={onScan}>
+                              Go to scans
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                    ) : (
+                      albums && (
+                        <AlbumGrid label="Albums">
+                          {albums.map((a) => (
+                            <AlbumCard
+                              key={a.id}
+                              title={a.title}
+                              artist={a.artist.name}
+                              artUrl={a.artwork ? `${a.artwork.url}?size=256` : undefined}
+                              badge={formatBadge(a)}
+                              onOpen={() => setOpenAlbum(a.id)}
+                            />
+                          ))}
+                        </AlbumGrid>
+                      )
+                    )}
+                    {albums && total > albums.length && (
+                      <p className="ta-secondary">
+                        Showing the first {albums.length} of {total.toLocaleString()} albums.
+                      </p>
+                    )}
                   </div>
-                  {albums && albums.length === 0 ? (
-                    <EmptyState
-                      title="No albums yet"
-                      body={
-                        roots?.length
-                          ? "Scan the library to find the music in your folders."
-                          : "Add a library folder above, then scan it."
-                      }
-                      action={
-                        roots?.length ? (
-                          <Button variant="primary" onClick={onScan}>
-                            Go to scans
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  ) : (
-                    albums && (
-                      <AlbumGrid label="Albums">
-                        {albums.map((a) => (
-                          <AlbumCard
-                            key={a.id}
-                            title={a.title}
-                            artist={a.artist.name}
-                            artUrl={a.artwork ? `${a.artwork.url}?size=256` : undefined}
-                            badge={formatBadge(a)}
-                          />
-                        ))}
-                      </AlbumGrid>
-                    )
-                  )}
-                  {albums && total > albums.length && (
-                    <p className="ta-secondary">
-                      Showing the first {albums.length} of {total.toLocaleString()} albums.
-                    </p>
-                  )}
-                </div>
-              ),
+                ),
             },
             { id: "artists", label: "Artists", content: <Artists /> },
             {

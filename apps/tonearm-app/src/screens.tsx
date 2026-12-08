@@ -365,6 +365,11 @@ export function orderTracks(tracks: Track[], order: TrackOrder): Track[] {
   return tracks;
 }
 
+function lengthLabel(tracks: Track[]) {
+  const minutes = Math.round(tracks.reduce((sum, t) => sum + t.durationMs, 0) / 60000);
+  return minutes < 1 ? "under a minute" : `${minutes} min`;
+}
+
 function tracksLabel(n: number) {
   return plural(n, "track", "tracks");
 }
@@ -476,12 +481,31 @@ function FoldersView({
 
       {tracks.length > 0 && (
         <section className="app-section" aria-label="Tracks in this folder">
-          <div className="app-toolbar">
-            <h2 className="ta-title">Tracks</h2>
-            <Button icon={<Play size={16} />} onClick={() => onPlay(tracks, 0)}>
-              Play folder
-            </Button>
-          </div>
+          {data.folder && (
+            <header className="app-album app-album--folder">
+              {data.folder.artworkId != null ? (
+                <img className="app-album__art" src={artUrl(data.folder.artworkId, 384)} alt="" />
+              ) : (
+                <div className="app-album__art" aria-hidden="true" />
+              )}
+              <div className="app-album__text">
+                <span className="ta-label">Folder</span>
+                <h2 className="ta-headline">{data.folder.name}</h2>
+                <p className="ta-secondary">
+                  {tracksLabel(tracks.length)} · {lengthLabel(tracks)}
+                </p>
+                <div>
+                  <Button
+                    variant="primary"
+                    icon={<Play size={16} />}
+                    onClick={() => onPlay(tracks, 0)}
+                  >
+                    Play folder
+                  </Button>
+                </div>
+              </div>
+            </header>
+          )}
           <TrackList label="Tracks in this folder">
             {trackRows(
               tracks,

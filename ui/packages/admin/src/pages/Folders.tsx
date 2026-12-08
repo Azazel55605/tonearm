@@ -8,9 +8,16 @@ import {
   EmptyState,
   IconButton,
   TrackList,
-  TrackRow,
 } from "@tonearm/design";
-import { ApiError, api, artworkUrl, type FolderListing, type FolderRef, type Track } from "../api";
+import {
+  ApiError,
+  api,
+  artworkUrl,
+  formatLength,
+  type FolderListing,
+  type FolderRef,
+} from "../api";
+import { AlbumHeader, trackRows } from "./AlbumView";
 
 type Layout = "tiles" | "list";
 const layoutKey = "tonearm.admin.folderLayout";
@@ -21,12 +28,6 @@ function storedLayout(): Layout {
   } catch {
     return "list";
   }
-}
-
-function trackFormat(t: Track): string {
-  const f = t.format;
-  if (f.bitDepth && f.sampleRate) return `${f.bitDepth}/${Math.round(f.sampleRate / 100) / 10}`;
-  return f.codec;
 }
 
 function count(n: number): string {
@@ -199,18 +200,19 @@ export function Folders({
         </ul>
       )}
 
+      {listing.tracks.length > 0 && here && (
+        <AlbumHeader
+          artworkId={here.artworkId}
+          label="Folder"
+          title={here.name}
+          facts={`${count(listing.tracks.length)} · ${formatLength(
+            listing.tracks.reduce((sum, t) => sum + t.durationMs, 0),
+          )}`}
+        />
+      )}
       {listing.tracks.length > 0 && (
         <TrackList label={`Tracks in ${here?.name ?? "this folder"}`}>
-          {listing.tracks.map((t, i) => (
-            <TrackRow
-              key={t.id}
-              index={t.trackNumber ?? i + 1}
-              title={t.title}
-              artist={`${t.artist.name} · ${t.fileName}`}
-              durationSec={t.durationMs / 1000}
-              format={trackFormat(t)}
-            />
-          ))}
+          {trackRows(listing.tracks)}
         </TrackList>
       )}
 

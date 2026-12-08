@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { AlbumCard, AlbumGrid, Button, EmptyState } from "@tonearm/design";
 import { ApiError, api, artworkUrl, type Artist, type ArtistDetail } from "../api";
+import { AlbumView } from "./AlbumView";
 
 function plural(n: number, one: string, many: string) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -12,6 +13,7 @@ export function Artists() {
   const [artists, setArtists] = useState<Artist[] | null>(null);
   const [open, setOpen] = useState<ArtistDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [album, setAlbum] = useState<number | null>(null);
 
   useEffect(() => {
     api.artists().then(
@@ -33,6 +35,9 @@ export function Artists() {
       </p>
     );
   }
+  if (open && album !== null) {
+    return <AlbumView id={album} backLabel={open.name} onBack={() => setAlbum(null)} />;
+  }
   if (open) {
     return (
       <div className="admin-stack">
@@ -52,6 +57,7 @@ export function Artists() {
               title={a.title}
               artist={a.year ? String(a.year) : a.artist.name}
               artUrl={a.artwork ? `${a.artwork.url}?size=256` : undefined}
+              onOpen={() => setAlbum(a.id)}
             />
           ))}
         </AlbumGrid>

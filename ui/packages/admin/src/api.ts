@@ -114,6 +114,11 @@ export interface Artist {
   artworkId: number | null;
 }
 
+/** An album with its tracks; the server sends the album's fields at the top level. */
+export interface AlbumDetail extends Album {
+  tracks: Track[];
+}
+
 export interface ArtistDetail extends Artist {
   albums: Album[];
 }
@@ -271,6 +276,7 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     artists: (offset = 0, limit = 500) =>
       request<Page<Artist>>("GET", `/artists?offset=${offset}&limit=${limit}`),
     artist: (id: number) => request<ArtistDetail>("GET", `/artists/${id}`),
+    album: (id: number) => request<AlbumDetail>("GET", `/albums/${id}`),
     streams: () => request<StreamSessionDto[]>("GET", "/streams"),
 
     scans: () => request<ScanJob[]>("GET", "/scans"),
@@ -337,4 +343,17 @@ export function formatDate(unixSeconds: number): string {
     dateStyle: "medium",
     timeStyle: "short",
   });
+}
+
+/** `24/96` for hi-res integer formats, otherwise the codec. */
+export function trackFormat(t: Track): string {
+  const f = t.format;
+  if (f.bitDepth && f.sampleRate) return `${f.bitDepth}/${Math.round(f.sampleRate / 100) / 10}`;
+  return f.codec.toUpperCase();
+}
+
+/** Total length in words: "42 min", or "under a minute". */
+export function formatLength(ms: number): string {
+  const minutes = Math.round(ms / 60000);
+  return minutes < 1 ? "under a minute" : `${minutes} min`;
 }

@@ -423,3 +423,7 @@ body {
   gap: var(--ta-space-1);
   color: var(--ta-color-text-secondary);
 }
+
+.app-album--folder .app-album__art {
+  inline-size: min(180px, 100%);
+}

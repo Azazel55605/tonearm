@@ -320,3 +320,25 @@
   display: inline-flex;
   gap: var(--ta-space-1);
 }
+
+.admin-album {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-5);
+}
+
+.admin-album__art {
+  inline-size: min(180px, 100%);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-line-hairline);
+}
+
+.admin-album__text {
+  display: grid;
+  gap: var(--ta-space-2);
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
