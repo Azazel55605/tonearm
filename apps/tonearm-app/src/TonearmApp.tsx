@@ -31,6 +31,7 @@ import {
   TabItem,
   useArtPalette,
   useDocumentArtPalette,
+  finishSwipe,
   useSwipe,
   withViewTransition,
   type Lyrics,
@@ -65,7 +66,7 @@ import {
 } from "./screens";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
-import { BrowseCache, LibraryCache, folderKey } from "./useLibraryData";
+import { BrowseCache, LibraryCache, folderKey, parentFolders } from "./useLibraryData";
 
 type Screen =
   | { kind: "library" }
@@ -370,11 +371,9 @@ function Connected({
     else if (!onLibrary) root({ kind: "library" });
     else if (tool || query) selectTool(null);
     else if (inFolder && folders.at) {
-      const { rootId, path } = folders.at;
-      const parent = path.split("/").slice(0, -1).join("/");
       changeFolder({
         ...folders,
-        at: path ? { rootId, path: parent, name: parent.split("/").pop() ?? "" } : null,
+        at: parentFolders(folders.at, browseCache).at(-1) ?? null,
       });
     }
   };
@@ -398,7 +397,6 @@ function Connected({
   }, [interceptBack]);
 
   const viewIndex = browseViews.indexOf(view);
-  const atBrowseRoot = screen.kind === "library" && !tool && !query && !inFolder;
   const changeView = useCallback(
     (next: LibraryView) => {
       setDirection(browseViews.indexOf(next) < viewIndex ? "back" : "forward");
@@ -406,20 +404,28 @@ function Connected({
     },
     [setView, viewIndex],
   );
-  const previousView = browseViews[viewIndex - 1];
-  const nextView = browseViews[viewIndex + 1];
-  const librarySwipe = useSwipe({
-    tapSelector: "[data-browse-link]",
-    right: !onLibrary
-      ? undefined
-      : !atBrowseRoot
-        ? goBack
-        : previousView
-          ? () => changeView(previousView)
-          : undefined,
-    left: atBrowseRoot && nextView ? () => changeView(nextView) : undefined,
+  const detailPane = useRef<HTMLDivElement>(null);
+  const detailSwipe = useSwipe({
+    scope: `${screen.kind}/${stack.length}`,
+    tapSelector: "[data-browse-link], .app-back",
+    right:
+      stack.length > 1
+        ? () => {
+            const pane = detailPane.current;
+            if (pane)
+              finishSwipe(pane, () => {
+                if (pane === detailPane.current) back();
+              });
+            else back();
+          }
+        : undefined,
+    onSlide: (dx, width) => {
+      const pane = detailPane.current;
+      if (!pane || pane.hasAttribute("data-dismissed")) return;
+      pane.toggleAttribute("data-dragging", width > 0);
+      pane.style.setProperty("--detail-pull", `${dx}px`);
+    },
   });
-
   const libraryEl = (
     <LibraryScreen
       view={view}
@@ -436,7 +442,7 @@ function Connected({
       onQueue={p.enqueue}
     />
   );
-  const other =
+  const renderScreen = (screen: Screen) =>
     screen.kind === "album" ? (
       <AlbumScreen
         album={screen.album}
@@ -473,14 +479,33 @@ function Connected({
   // and search survive opening an album or Now playing.
   const panes = (
     <>
-      <div className="app-scroll ta-enter" hidden={screen.kind !== "library"}>
+      <div
+        className="app-scroll app-scroll--library ta-enter"
+        hidden={narrow ? !onLibrary : screen.kind !== "library"}
+        inert={screen.kind !== "library"}
+        aria-hidden={screen.kind !== "library"}
+      >
         {libraryEl}
       </div>
-      {other && (
-        <div className="app-scroll ta-enter" key={stack.length}>
-          {other}
-        </div>
-      )}
+      {narrow
+        ? stack.map((entry, i) =>
+            entry.kind === "library" ? null : (
+              <div
+                className="app-scroll app-scroll--detail"
+                key={`${i}-${entry.kind}`}
+                ref={i === stack.length - 1 ? detailPane : undefined}
+                inert={i !== stack.length - 1}
+                aria-hidden={i !== stack.length - 1}
+              >
+                {renderScreen(entry)}
+              </div>
+            ),
+          )
+        : screen.kind !== "library" && (
+            <div className="app-scroll ta-enter" key={stack.length}>
+              {renderScreen(screen)}
+            </div>
+          )}
     </>
   );
 
@@ -491,6 +516,8 @@ function Connected({
   );
 
   if (narrow) {
+    const previous = p.queue[p.index - 1];
+    const next = p.queue[p.index + 1];
     return (
       <>
         <AmbientBackdrop src={track.artUrl} />
@@ -498,6 +525,8 @@ function Connected({
           <MobileNowPlaying
             open={nowOpen}
             queueIndex={p.index}
+            previousTrack={previous ? nowPlaying(previous) : null}
+            nextTrack={next ? nowPlaying(next) : null}
             seeking={p.seekTargetMs !== null}
             buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
             track={track}
@@ -523,7 +552,10 @@ function Connected({
           aria-hidden={nowOpen}
           data-direction={direction}
         >
-          <main className="app-mobile__content app-mobile__content--panes" {...librarySwipe}>
+          <main
+            className="app-mobile__content app-mobile__content--panes"
+            {...(screen.kind !== "library" ? detailSwipe : {})}
+          >
             <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
           </main>
           <div className="app-mobile__dock" ref={dock}>

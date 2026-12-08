@@ -1,15 +1,18 @@
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { demoLyrics, demoQueue, demoSessions } from "../demo";
+import { demoBitPerfectPath, demoDetails, demoLyrics, demoQueue, demoSessions } from "../demo";
 import { useSwipe } from "../useSwipe";
 import { activeLine, LyricsView } from "./Lyrics";
 import { describeDelivery } from "./NowStreaming";
 import { moveItem, ReorderableList } from "./Queue";
 import { Tabs } from "./Tabs";
 import { SeekBar } from "./Player";
+import { MobileNowPlaying } from "./NowPlayingView";
 import { Dialog } from "./Dialog";
+
+afterEach(cleanup);
 
 describe("Mobile seek bar", () => {
   it("previews a touch drag through playback ticks and seeks once on release", () => {
@@ -94,9 +97,79 @@ describe("Touch navigation", () => {
     dialog.scrollTop = 0;
     swipe(120, 40);
     expect(close).not.toHaveBeenCalled();
+    fireEvent.touchStart(body, { touches: point(40) });
+    fireEvent.touchMove(body, { changedTouches: point(190) });
+    fireEvent.touchMove(body, { changedTouches: point(120) });
+    fireEvent.touchEnd(body, { changedTouches: point(120) });
+    expect(close).not.toHaveBeenCalled();
     swipe(40, 120);
     expect(close).toHaveBeenCalledOnce();
   });
+  it("reverses a cover and title drag without skipping, then reuses the preview when a skip is confirmed", () => {
+    const next = vi.fn();
+    const first = {
+      id: 1,
+      title: "Opening",
+      artist: "Field Unit",
+      album: "Record",
+      durationSec: 90,
+    };
+    const second = { ...first, id: 2, title: "Finale" };
+    const renderTrack = (index: number) => (
+      <MobileNowPlaying
+        track={index ? second : first}
+        queueIndex={index}
+        previousTrack={index ? first : null}
+        nextTrack={index ? null : second}
+        playing
+        position={1}
+        signalPath={demoBitPerfectPath}
+        lyrics={null}
+        details={demoDetails(first)}
+        queue={null}
+        onSeek={() => {}}
+        onPlayPause={() => {}}
+        onClose={() => {}}
+        onNext={next}
+      />
+    );
+    const { container, rerender } = render(renderTrack(0));
+    const cover = container.querySelector<HTMLElement>(".ta-np-mobile__main");
+    const title = container.querySelector<HTMLElement>(".ta-np-mobile__title .ta-track-strip");
+    if (!cover || !title) throw new Error("Missing track stage");
+    Object.defineProperty(cover, "clientWidth", { value: 300 });
+    const pos = (x: number) => ({
+      pointerId: 7,
+      isPrimary: true,
+      pointerType: "touch",
+      button: 0,
+      clientX: x,
+      clientY: 40,
+    });
+    const preview = screen.getByText("Finale");
+    expect(cover.querySelectorAll('img[loading="eager"]')).toHaveLength(2);
+    fireEvent.pointerDown(cover, pos(260));
+    fireEvent.pointerMove(cover, pos(110));
+    expect(title.style.getPropertyValue("--track-drag")).toBe("-50%");
+    fireEvent.pointerMove(cover, pos(165));
+    fireEvent.pointerUp(cover, pos(165));
+    expect(next).not.toHaveBeenCalled();
+    expect(title.style.getPropertyValue("--track-drag")).toBe("0%");
+    expect(screen.getByRole("heading", { name: "Opening" })).toBeTruthy();
+    fireEvent.pointerDown(cover, pos(260));
+    fireEvent.pointerMove(cover, pos(110));
+    fireEvent.pointerUp(cover, pos(110));
+    expect(next).toHaveBeenCalledOnce();
+    expect(
+      preview.closest<HTMLElement>(".ta-track-slot")?.style.getPropertyValue("--track-slot"),
+    ).toBe("0");
+    rerender(renderTrack(1));
+    expect(screen.getByRole("heading", { name: "Finale" })).toBe(preview);
+    fireEvent.pointerDown(cover, pos(260));
+    fireEvent.pointerUp(cover, pos(90));
+    expect(next).toHaveBeenCalledOnce();
+  });
+
   it("recognises a flick on release and leaves cancelled drags and nested scrollers alone", () => {
     const back = vi.fn();
     const open = vi.fn();

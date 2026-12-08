@@ -37,6 +37,8 @@ export interface ArtworkProps {
   className?: string;
   /** Adds the soft glow of the artwork's own colours beneath it. */
   glow?: boolean;
+  /** Eagerly prepare the visible cover and its adjacent swipe targets. */
+  loading?: "eager" | "lazy";
   /** view-transition-name, so the cover can morph between views. Must be unique on screen. */
   transitionName?: string | undefined;
 }
@@ -48,6 +50,7 @@ export function Artwork({
   size,
   className,
   glow = false,
+  loading = "lazy",
   transitionName,
 }: ArtworkProps) {
   const [failed, setFailed] = useState<string>();
@@ -69,8 +72,15 @@ export function Artwork({
         className="ta-artwork__image"
         src={url}
         alt={alt}
-        loading="lazy"
+        loading={loading}
         decoding="async"
+        onLoad={
+          loading === "eager"
+            ? (e) => {
+                void e.currentTarget.decode?.().catch(() => {});
+              }
+            : undefined
+        }
         onError={() => setFailed(src)}
       />
     </span>

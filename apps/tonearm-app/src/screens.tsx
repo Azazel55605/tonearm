@@ -2,10 +2,13 @@
 import {
   memo,
   useCallback,
+  useContext,
+  useId,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -36,7 +39,10 @@ import {
   Glass,
   IconButton,
   SelectField,
+  TabList,
   Tabs,
+  useSwipe,
+  type TabDefinition,
   TextField,
   TrackList,
   TrackRow,
@@ -51,7 +57,6 @@ import {
   type Album,
   type Artist,
   type Folder as FolderEntry,
-  type FolderListing,
   type FolderRef,
   type OutputDevice,
   type SearchResults,
@@ -59,7 +64,7 @@ import {
   type Track,
 } from "./bridge";
 
-import { folderKey, useLibraryData } from "./useLibraryData";
+import { BrowseCache, folderKey, parentFolders, useLibraryData } from "./useLibraryData";
 
 function Problem({ message }: { message: string }) {
   return (
@@ -259,9 +264,6 @@ export const LibraryScreen = memo(function LibraryScreen({
   onQuery: (q: string) => void;
   mobileTools?: MobileLibraryTools | undefined;
 }) {
-  const compact = !!mobileTools;
-  const searchOpen = !mobileTools || mobileTools.open === "search";
-  const filtersOpen = mobileTools?.open === "filters";
   const [sort, setSort] = useState<AlbumSort>(() => {
     try {
       return (localStorage.getItem("tonearm.library.albumSort") as AlbumSort | null) ?? "added";
@@ -277,23 +279,6 @@ export const LibraryScreen = memo(function LibraryScreen({
       /* Optional preference. */
     }
   };
-  const searchField = useRef<HTMLDivElement>(null);
-  const page = useRef<HTMLDivElement>(null);
-  const scrollPositions = useRef(new Map<string, number>());
-  const location = view === "folders" ? folderKey(folders.at) : view;
-  const searching = !!query.trim();
-  useLayoutEffect(() => {
-    const scroll = page.current?.closest<HTMLElement>(".app-scroll");
-    if (!scroll || !compact || searching) return;
-    scroll.scrollTop = scrollPositions.current.get(location) ?? 0;
-    const save = () => scrollPositions.current.set(location, scroll.scrollTop);
-    scroll.addEventListener("scroll", save, { passive: true });
-    return () => scroll.removeEventListener("scroll", save);
-  }, [compact, location, searching]);
-  useLayoutEffect(() => {
-    if (compact && searchOpen)
-      searchField.current?.querySelector("input")?.focus({ preventScroll: true });
-  }, [compact, searchOpen]);
   const search = (
     <TextField
       label="Search the library"
@@ -315,6 +300,7 @@ export const LibraryScreen = memo(function LibraryScreen({
           onSort={chooseSort}
           onOpen={onOpenAlbum}
           filtersOpen={!mobileTools}
+          active={view === "albums" && !query.trim()}
         />
       ),
     },
@@ -327,158 +313,101 @@ export const LibraryScreen = memo(function LibraryScreen({
       ),
     },
   ];
-  const selected = tabs.find((t) => t.id === view) ?? tabs[0];
+  const results = query.trim() ? (
+    <SearchResults query={query} onOpenAlbum={onOpenAlbum} onOpenArtist={onOpenArtist} {...play} />
+  ) : null;
+  if (mobileTools)
+    return (
+      <MobileLibrary
+        tabs={tabs}
+        view={view}
+        onView={onView}
+        folders={folders}
+        onFolders={onFolders}
+        tools={mobileTools}
+        search={search}
+        results={results}
+        filters={
+          <>
+            {view === "albums" && (
+              <div className="app-filter-setting">
+                <span className="ta-label" id="app-album-sort">
+                  Sort by
+                </span>
+                <div className="app-filter-options" role="group" aria-labelledby="app-album-sort">
+                  {albumSorts.map((o) => (
+                    <Button
+                      key={o.value}
+                      size="sm"
+                      variant="ghost"
+                      aria-pressed={o.value === sort}
+                      onClick={() => chooseSort(o.value)}
+                    >
+                      {o.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {view === "folders" && (
+              <div className="app-filter-setting">
+                <div className="app-filter-options" role="group" aria-label="Folder layout">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<LayoutGrid size={16} />}
+                    aria-pressed={folders.layout === "tiles"}
+                    onClick={() => onFolders({ ...folders, layout: "tiles" })}
+                  >
+                    Tiles
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<List size={16} />}
+                    aria-pressed={folders.layout === "list"}
+                    onClick={() => onFolders({ ...folders, layout: "list" })}
+                  >
+                    List
+                  </Button>
+                </div>
+                {folders.at && (
+                  <>
+                    <span className="ta-label" id="app-track-sort">
+                      Order tracks by
+                    </span>
+                    <div
+                      className="app-filter-options"
+                      role="group"
+                      aria-labelledby="app-track-sort"
+                    >
+                      {trackOrders.map((o) => (
+                        <Button
+                          key={o.value}
+                          size="sm"
+                          variant="ghost"
+                          aria-pressed={o.value === folders.order}
+                          onClick={() => onFolders({ ...folders, order: o.value })}
+                        >
+                          {o.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </>
+        }
+      />
+    );
   return (
     <>
       <div className="app-library-head">
-        {mobileTools ? (
-          <>
-            <Head title={query.trim() ? "Search" : (selected?.label ?? "Albums")} />
-            <div className="app-library-actions">
-              <IconButton
-                label="Library filters"
-                icon={<SlidersHorizontal size={20} />}
-                aria-expanded={filtersOpen}
-                onClick={() => mobileTools.select(filtersOpen ? null : "filters")}
-              />
-              <IconButton
-                label={searchOpen ? "Close search" : "Search the library"}
-                icon={searchOpen ? <X size={20} /> : <SearchIcon size={20} />}
-                aria-expanded={searchOpen}
-                onClick={() => mobileTools.select(searchOpen ? null : "search")}
-              />
-            </div>
-            <div
-              className="app-tool-reveal"
-              data-open={searchOpen}
-              inert={!searchOpen}
-              aria-hidden={!searchOpen}
-              ref={searchField}
-            >
-              <div>{search}</div>
-            </div>
-            <div
-              className="app-tool-reveal"
-              data-open={filtersOpen}
-              inert={!filtersOpen}
-              aria-hidden={!filtersOpen}
-            >
-              <div>
-                <Glass
-                  level="thin"
-                  className="app-filter-panel"
-                  as="section"
-                  aria-label="Library filters"
-                  data-no-swipe=""
-                >
-                  <div className="app-filter-options" role="group" aria-label="Browse by">
-                    {tabs.map((t) => (
-                      <Button
-                        key={t.id}
-                        size="sm"
-                        variant="ghost"
-                        aria-pressed={t.id === view}
-                        onClick={() => onView(t.id)}
-                      >
-                        {t.label}
-                      </Button>
-                    ))}
-                  </div>
-                  {view === "albums" && (
-                    <div className="app-filter-setting">
-                      <span className="ta-label" id="app-album-sort">
-                        Sort by
-                      </span>
-                      <div
-                        className="app-filter-options"
-                        role="group"
-                        aria-labelledby="app-album-sort"
-                      >
-                        {albumSorts.map((o) => (
-                          <Button
-                            key={o.value}
-                            size="sm"
-                            variant="ghost"
-                            aria-pressed={o.value === sort}
-                            onClick={() => chooseSort(o.value)}
-                          >
-                            {o.label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {view === "folders" && (
-                    <div className="app-filter-setting">
-                      <div className="app-filter-options" role="group" aria-label="Folder layout">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={<LayoutGrid size={16} />}
-                          aria-pressed={folders.layout === "tiles"}
-                          onClick={() => onFolders({ ...folders, layout: "tiles" })}
-                        >
-                          Tiles
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={<List size={16} />}
-                          aria-pressed={folders.layout === "list"}
-                          onClick={() => onFolders({ ...folders, layout: "list" })}
-                        >
-                          List
-                        </Button>
-                      </div>
-                      {folders.at && (
-                        <>
-                          <span className="ta-label" id="app-track-sort">
-                            Order tracks by
-                          </span>
-                          <div
-                            className="app-filter-options"
-                            role="group"
-                            aria-labelledby="app-track-sort"
-                          >
-                            {trackOrders.map((o) => (
-                              <Button
-                                key={o.value}
-                                size="sm"
-                                variant="ghost"
-                                aria-pressed={o.value === folders.order}
-                                onClick={() => onFolders({ ...folders, order: o.value })}
-                              >
-                                {o.label}
-                              </Button>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </Glass>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <Head label="Server" title="Library" />
-            {search}
-          </>
-        )}
+        <Head label="Server" title="Library" />
+        {search}
       </div>
-      {query.trim() ? (
-        <SearchResults
-          query={query}
-          onOpenAlbum={onOpenAlbum}
-          onOpenArtist={onOpenArtist}
-          {...play}
-        />
-      ) : mobileTools ? (
-        <div className="app-browse-page" key={location} ref={page}>
-          {selected?.content}
-        </div>
-      ) : (
+      {results ?? (
         <Tabs<LibraryView>
           label="Browse by"
           className="app-library-tabs"
@@ -490,6 +419,173 @@ export const LibraryScreen = memo(function LibraryScreen({
     </>
   );
 });
+
+function MobileLibrary({
+  tabs,
+  view,
+  onView,
+  folders,
+  onFolders,
+  tools,
+  search,
+  results,
+  filters,
+}: {
+  tabs: TabDefinition<LibraryView>[];
+  view: LibraryView;
+  onView: (view: LibraryView) => void;
+  folders: FolderPlace;
+  onFolders: (place: FolderPlace) => void;
+  tools: MobileLibraryTools;
+  search: ReactNode;
+  results: ReactNode;
+  filters: ReactNode;
+}) {
+  const base = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const searchField = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const folderPanel = useRef<HTMLDivElement>(null);
+  const cache = useContext(BrowseCache);
+  const scrollPositions = useRef(new Map<string, number>());
+  const [visited, setVisited] = useState<LibraryView[]>([view]);
+  if (!visited.includes(view)) setVisited([...visited, view]);
+  const index = tabs.findIndex((t) => t.id === view);
+  const previous = tabs[index - 1],
+    next = tabs[index + 1];
+  const inFolder = view === "folders" && !!folders.at;
+  const searchOpen = tools.open === "search";
+  const filtersOpen = tools.open === "filters";
+
+  const location = folderKey(folders.at);
+  useLayoutEffect(() => {
+    const panel = folderPanel.current;
+    if (panel && view === "folders") panel.scrollTop = scrollPositions.current.get(location) ?? 0;
+  }, [location, view]);
+  useLayoutEffect(() => {
+    if (searchOpen) searchField.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [searchOpen]);
+
+  const choose = (v: LibraryView) => {
+    if (tools.open) tools.select(null);
+    onView(v);
+  };
+  const dragTabs = (dx: number, width: number) => {
+    const target = dx < 0 ? next : previous;
+    if (dx && target && !visited.includes(target.id))
+      setVisited((seen) => (seen.includes(target.id) ? seen : [...seen, target.id]));
+    const progress = width ? Math.max(-1, Math.min(1, dx / width)) : 0;
+    const el = root.current;
+    if (!el) return;
+    el.toggleAttribute("data-dragging", width > 0);
+    if (rail.current)
+      rail.current.style.transform = dx ? `translate3d(${100 * (progress - index)}%, 0, 0)` : "";
+    bar.current
+      ?.querySelector<HTMLElement>(".ta-tabs__indicator")
+      ?.style.setProperty("--ta-tab-drag", `${-100 * progress}%`);
+  };
+  const tabActions = {
+    scope: view,
+    left: next ? () => choose(next.id) : undefined,
+    right: previous ? () => choose(previous.id) : undefined,
+    onSlide: dragTabs,
+  };
+  const tabSwipe = useSwipe({ ...tabActions, tapSelector: "[role=tab]" });
+  const pageSwipe = useSwipe({
+    ...tabActions,
+    scope: `${view}/${location}/${tools.open}`,
+    tapSelector: "[data-browse-link]",
+    ...(searchOpen || inFolder
+      ? {
+          left: undefined,
+          right: () => {
+            if (searchOpen) tools.select(null);
+            else onFolders({ ...folders, at: parentFolders(folders.at, cache).at(-1) ?? null });
+          },
+          onSlide: (dx: number, width: number) => {
+            root.current?.toggleAttribute("data-pulling-back", width > 0);
+            root.current?.style.setProperty("--browse-back", `${Math.max(0, dx)}px`);
+          },
+        }
+      : {}),
+  });
+
+  return (
+    <div
+      className="app-library-mobile"
+      ref={root}
+      style={{ "--browse-index": index } as CSSProperties}
+    >
+      <div className="app-library-head">
+        <Head title={results ? "Search" : (tabs[index]?.label ?? "Albums")} />
+        <div className="app-library-actions">
+          {view !== "artists" && (
+            <IconButton
+              label="Library filters"
+              icon={<SlidersHorizontal size={20} />}
+              aria-haspopup="dialog"
+              aria-expanded={filtersOpen}
+              onClick={() => tools.select("filters")}
+            />
+          )}
+          <IconButton
+            label={searchOpen ? "Close search" : "Search the library"}
+            icon={searchOpen ? <X size={20} /> : <SearchIcon size={20} />}
+            aria-expanded={searchOpen}
+            onClick={() => tools.select(searchOpen ? null : "search")}
+          />
+        </div>
+        <div
+          className="app-tool-reveal"
+          data-open={searchOpen}
+          inert={!searchOpen}
+          aria-hidden={!searchOpen}
+          ref={searchField}
+        >
+          <div>{search}</div>
+        </div>
+      </div>
+      <div className="app-browse-tabs" ref={bar} {...tabSwipe}>
+        <TabList base={base} label="Browse by" value={view} onChange={choose} tabs={tabs} />
+      </div>
+      <div className="app-browse-viewport" {...pageSwipe}>
+        <div className="app-browse-rail" ref={rail} hidden={!!results}>
+          {tabs.map((t) => (
+            <div
+              key={t.id}
+              role="tabpanel"
+              className="app-browse-page"
+              ref={t.id === "folders" ? folderPanel : undefined}
+              onScroll={
+                t.id === "folders" && t.id === view
+                  ? (e) => scrollPositions.current.set(location, e.currentTarget.scrollTop)
+                  : undefined
+              }
+              id={`${base}-panel-${t.id}`}
+              aria-labelledby={`${base}-tab-${t.id}`}
+              aria-hidden={t.id !== view}
+              inert={t.id !== view}
+              tabIndex={t.id === view ? 0 : -1}
+            >
+              {visited.includes(t.id) && t.content}
+            </div>
+          ))}
+        </div>
+        {results && <div className="app-search-results">{results}</div>}
+      </div>
+      <Dialog
+        title="Library filters"
+        open={filtersOpen}
+        onClose={() => tools.select(null)}
+        variant="sheet"
+        swipeToClose
+      >
+        <div className="app-filter-panel">{filters}</div>
+      </Dialog>
+    </div>
+  );
+}
 
 const albumSorts = [
   { value: "added", label: "Recently added" },
@@ -511,9 +607,11 @@ function AlbumPages({
   onSort,
   onOpen,
   filtersOpen,
+  active,
 }: {
   sort: AlbumSort;
   filtersOpen: boolean;
+  active: boolean;
   onSort: (s: AlbumSort) => void;
   onOpen: (a: Album) => void;
 }) {
@@ -546,7 +644,7 @@ function AlbumPages({
   const more = total !== null && albums.length < total;
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !more || loading || typeof IntersectionObserver === "undefined") return;
+    if (!el || !active || !more || loading || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMore();
@@ -555,7 +653,7 @@ function AlbumPages({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [more, loading, loadMore]);
+  }, [active, more, loading, loadMore]);
 
   const problem = error ?? firstError;
   if (problem) return <Problem message={problem} />;
@@ -713,27 +811,24 @@ function tracksLabel(n: number) {
 }
 
 function FolderPath({
-  data,
+  folder,
+  parents,
   go,
   mobile,
 }: {
-  data: FolderListing;
+  folder: FolderRef | null;
+  parents: FolderRef[];
   go: (f: FolderRef | null) => void;
   mobile: boolean;
 }) {
-  const nav = useRef<HTMLElement>(null);
   const [pathOpen, setPathOpen] = useState(false);
-  useLayoutEffect(() => {
-    if (mobile && nav.current) nav.current.scrollLeft = nav.current.scrollWidth;
-  }, [mobile, data.folder?.rootId, data.folder?.path]);
   if (mobile) {
-    const parents = data.parents;
-    const current = data.folder?.name ?? "All folders";
+    const current = folder?.name ?? "All folders";
     return (
       <>
-        <nav ref={nav} aria-label="Folder path" className="app-crumbs" data-no-swipe="">
+        <nav aria-label="Folder path" className="app-crumbs" data-no-swipe="">
           <ol>
-            {data.folder && (
+            {folder && (
               <li>
                 <button
                   type="button"
@@ -741,8 +836,9 @@ function FolderPath({
                   aria-label="All folders"
                   onClick={() => go(null)}
                 >
-                  <Folder size={17} />
+                  <Folder size={17} aria-hidden="true" />
                 </button>
+                <ChevronRight size={14} aria-hidden="true" />
               </li>
             )}
             {parents.length > 1 && (
@@ -756,18 +852,24 @@ function FolderPath({
                 >
                   <MoreHorizontal size={18} />
                 </button>
+                <ChevronRight size={14} aria-hidden="true" />
               </li>
             )}
             {parents.slice(-1).map((parent) => (
-              <li key={parent.path}>
-                <button type="button" className="app-link" onClick={() => go(parent)}>
+              <li className="app-crumb-parent" key={parent.path}>
+                <button
+                  type="button"
+                  className="app-link"
+                  title={parent.name}
+                  onClick={() => go(parent)}
+                >
                   {parent.name}
                 </button>
                 <ChevronRight size={14} aria-hidden="true" />
               </li>
             ))}
             <li aria-current="page" className="app-crumbs__here" title={current}>
-              {!data.folder && <Folder size={16} />}
+              {!folder && <Folder size={16} />}
               <span>{current}</span>
             </li>
           </ol>
@@ -801,10 +903,10 @@ function FolderPath({
     );
   }
   return (
-    <nav ref={nav} aria-label="Folder path" className="app-crumbs" data-no-swipe="">
+    <nav aria-label="Folder path" className="app-crumbs" data-no-swipe="">
       <ol>
-        {data.folder &&
-          [null, ...data.parents].map((c) => (
+        {folder &&
+          [null, ...parents].map((c) => (
             <li key={c ? `${c.rootId}:${c.path}` : "top"}>
               <button
                 type="button"
@@ -818,7 +920,7 @@ function FolderPath({
             </li>
           ))}
         <li aria-current="page" className="app-crumbs__here">
-          {data.folder?.name ?? "All folders"}
+          {folder?.name ?? "All folders"}
         </li>
       </ol>
     </nav>
@@ -840,26 +942,29 @@ function FoldersView({
   const { data, error } = useLibraryData(folderKey(place.at), () =>
     library.folders(place.at ?? undefined),
   );
+  const cache = useContext(BrowseCache);
   const go = (at: FolderRef | null) => onPlace({ ...place, at });
-  if (error) return <Problem message={error} />;
-  if (!data)
-    return (
-      <div>
-        <Head title={place.at?.name ?? "All folders"} />
-        <p role="status" className="ta-secondary">
-          Loading folder…
-        </p>
-      </div>
-    );
-
-  const tracks = orderTracks(data.tracks, place.order);
+  const problem = error ? (
+    <Problem message={error} />
+  ) : !data ? (
+    <p role="status" className="ta-secondary">
+      Loading folder…
+    </p>
+  ) : null;
+  if (!mobileTools && problem) return problem;
+  const tracks = data ? orderTracks(data.tracks, place.order) : [];
   const trackTiles = !!mobileTools && place.layout === "tiles";
   const open = (f: FolderEntry) => go({ rootId: f.rootId, path: f.path, name: f.name });
 
   return (
     <div className="app-folders-view">
       <div className="app-toolbar">
-        <FolderPath data={data} go={go} mobile={!!mobileTools} />
+        <FolderPath
+          folder={data?.folder ?? place.at}
+          parents={data?.parents ?? parentFolders(place.at, cache)}
+          go={go}
+          mobile={!!mobileTools}
+        />
         {!mobileTools && (
           <div className="app-toolbar__tools" data-no-swipe="">
             {tracks.length > 1 && (
@@ -889,90 +994,107 @@ function FoldersView({
         )}
       </div>
 
-      {data.folders.length === 0 && tracks.length === 0 && (
-        <EmptyState title="No music here" body="Nothing in this folder has been indexed yet." />
-      )}
-
-      {data.folders.length > 0 &&
-        (place.layout === "tiles" ? (
-          <AlbumGrid label="Folders">
-            {data.folders.map((f) => (
-              <AlbumCard
-                key={`${f.rootId}:${f.path}`}
-                title={f.name}
-                artist={tracksLabel(f.trackCount)}
-                artUrl={artUrl(f.artworkId, 384)}
-                onOpen={() => open(f)}
+      <div className="app-folder-contents" key={folderKey(place.at)}>
+        {problem}
+        {data && (
+          <>
+            {data.folders.length === 0 && tracks.length === 0 && (
+              <EmptyState
+                title="No music here"
+                body="Nothing in this folder has been indexed yet."
               />
-            ))}
-          </AlbumGrid>
-        ) : (
-          <ul className="app-folders" aria-label="Folders">
-            {data.folders.map((f) => (
-              <li key={`${f.rootId}:${f.path}`}>
-                <button
-                  type="button"
-                  className="app-folder"
-                  data-browse-link=""
-                  onClick={() => open(f)}
-                >
-                  {f.artworkId != null ? (
-                    <img className="app-folder__art" src={artUrl(f.artworkId, 96)} alt="" />
-                  ) : (
-                    <span className="app-folder__art app-folder__art--empty" aria-hidden="true">
-                      <Folder size={18} />
-                    </span>
-                  )}
-                  <span className="app-folder__name">{f.name}</span>
-                  <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ))}
-
-      {tracks.length > 0 && (
-        <section className="app-section" aria-label="Tracks in this folder">
-          {data.folder && (
-            <header className="app-album app-album--folder">
-              {data.folder.artworkId != null ? (
-                <img className="app-album__art" src={artUrl(data.folder.artworkId, 384)} alt="" />
-              ) : (
-                <div className="app-album__art" aria-hidden="true" />
-              )}
-              <div className="app-album__text">
-                <span className="ta-label">Folder</span>
-                <h2 className="ta-headline">{data.folder.name}</h2>
-                <p className="ta-secondary">
-                  {tracksLabel(tracks.length)} · {lengthLabel(tracks)}
-                </p>
-                <div>
-                  <Button
-                    variant="primary"
-                    icon={<Play size={16} />}
-                    onClick={() => onPlay(tracks, 0)}
-                  >
-                    Play folder
-                  </Button>
-                </div>
-              </div>
-            </header>
-          )}
-          <TrackList
-            label="Tracks in this folder"
-            className={trackTiles ? "app-track-tiles" : undefined}
-          >
-            {trackRows(
-              tracks,
-              currentId,
-              (i) => onPlay(tracks, i),
-              (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
-              onQueue,
-              trackTiles,
             )}
-          </TrackList>
-        </section>
-      )}
+
+            {data.folders.length > 0 &&
+              (place.layout === "tiles" ? (
+                <AlbumGrid label="Folders">
+                  {data.folders.map((f) => (
+                    <AlbumCard
+                      key={`${f.rootId}:${f.path}`}
+                      title={f.name}
+                      artist={tracksLabel(f.trackCount)}
+                      artUrl={artUrl(f.artworkId, 384)}
+                      onOpen={() => open(f)}
+                    />
+                  ))}
+                </AlbumGrid>
+              ) : (
+                <ul className="app-folders" aria-label="Folders">
+                  {data.folders.map((f) => (
+                    <li key={`${f.rootId}:${f.path}`}>
+                      <button
+                        type="button"
+                        className="app-folder"
+                        data-browse-link=""
+                        onClick={() => open(f)}
+                      >
+                        {f.artworkId != null ? (
+                          <img className="app-folder__art" src={artUrl(f.artworkId, 96)} alt="" />
+                        ) : (
+                          <span
+                            className="app-folder__art app-folder__art--empty"
+                            aria-hidden="true"
+                          >
+                            <Folder size={18} />
+                          </span>
+                        )}
+                        <span className="app-folder__name">{f.name}</span>
+                        <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+
+            {tracks.length > 0 && (
+              <section className="app-section" aria-label="Tracks in this folder">
+                {data.folder && (
+                  <header className="app-album app-album--folder">
+                    {data.folder.artworkId != null ? (
+                      <img
+                        className="app-album__art"
+                        src={artUrl(data.folder.artworkId, 384)}
+                        alt=""
+                      />
+                    ) : (
+                      <div className="app-album__art" aria-hidden="true" />
+                    )}
+                    <div className="app-album__text">
+                      <span className="ta-label">Folder</span>
+                      <h2 className="ta-headline">{data.folder.name}</h2>
+                      <p className="ta-secondary">
+                        {tracksLabel(tracks.length)} · {lengthLabel(tracks)}
+                      </p>
+                      <div>
+                        <Button
+                          variant="primary"
+                          icon={<Play size={16} />}
+                          onClick={() => onPlay(tracks, 0)}
+                        >
+                          Play folder
+                        </Button>
+                      </div>
+                    </div>
+                  </header>
+                )}
+                <TrackList
+                  label="Tracks in this folder"
+                  className={trackTiles ? "app-track-tiles" : undefined}
+                >
+                  {trackRows(
+                    tracks,
+                    currentId,
+                    (i) => onPlay(tracks, i),
+                    (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
+                    onQueue,
+                    trackTiles,
+                  )}
+                </TrackList>
+              </section>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

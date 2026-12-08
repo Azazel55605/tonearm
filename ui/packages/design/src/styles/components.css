@@ -861,6 +861,14 @@ button.ta-player-bar__output:hover {
 .ta-dialog[data-swipe] {
   overscroll-behavior: contain;
   translate: 0 var(--sheet-pull, 0px);
+  transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+.ta-dialog[data-swipe][data-dragging] {
+  transition: none;
+}
+.ta-dialog[data-swipe][data-dismissed] {
+  translate: 0 100%;
+  pointer-events: none;
 }
 .ta-dialog[data-swipe] .ta-dialog__header {
   touch-action: none;
@@ -1617,47 +1625,59 @@ button.ta-player-bar__track:disabled {
 .ta-np-mobile__main img {
   -webkit-user-drag: none;
 }
-.ta-np-mobile .ta-slider {
+.ta-seek__control {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-inline-size: 0;
   block-size: var(--ta-space-12);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.ta-seek__control .ta-slider {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  -webkit-touch-callout: none;
-  user-select: none;
-  accent-color: var(--ta-color-text-primary);
 }
-.ta-np-mobile .ta-seek {
-  -webkit-tap-highlight-color: transparent;
-  user-select: none;
-}
-.ta-np-mobile .ta-slider:focus:not(:focus-visible),
-.ta-np-mobile .ta-seek[data-scrubbing] .ta-slider {
-  outline: none;
-}
-.ta-np-mobile .ta-slider::-webkit-slider-thumb {
-  -webkit-tap-highlight-color: transparent;
-}
-.ta-np-mobile .ta-slider::-webkit-slider-runnable-track {
+.ta-seek__rail {
+  position: relative;
+  /* Align the painted thumb with the travel of the native range thumb. */
+  margin-inline: 7px;
+  block-size: var(--ta-space-1);
+  border-radius: var(--ta-radius-pill);
   background: linear-gradient(
     to right,
-    var(--ta-color-text-primary) var(--_fill),
-    var(--ta-color-text-tertiary) var(--_fill) max(var(--_fill), var(--buffer-end, 0%)),
-    var(--ta-color-line-strong) max(var(--_fill), var(--buffer-end, 0%))
+    var(--ta-color-text-primary) var(--seek-fill),
+    var(--ta-color-text-tertiary) var(--seek-fill) max(var(--seek-fill), var(--buffer-end)),
+    var(--ta-color-line-strong) max(var(--seek-fill), var(--buffer-end))
   );
+  pointer-events: none;
 }
-.ta-np-mobile .ta-slider::-webkit-slider-thumb {
-  transform: scale(1);
+.ta-seek__thumb {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--seek-fill);
+  inline-size: var(--ta-space-3);
+  block-size: var(--ta-space-3);
+  border-radius: 50%;
+  background: var(--ta-color-text-primary);
+  transform: translate(-50%, -50%);
 }
-.ta-np-mobile .ta-slider::-moz-range-thumb {
-  transform: scale(1);
+.ta-seek[data-scrubbing] .ta-seek__thumb {
+  transform: translate(-50%, -50%) scale(1.25);
 }
-.ta-np-mobile .ta-seek[data-scrubbing] .ta-slider {
-  --_rail: var(--ta-space-2);
+.ta-slider:focus-visible + .ta-seek__rail {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: var(--ta-space-1);
 }
-.ta-np-mobile .ta-seek[aria-busy="true"] > :first-child {
-  color: var(--ta-color-accent-default);
-}
-.ta-np-mobile .ta-seek[aria-busy="true"] .ta-slider::-webkit-slider-thumb {
-  background: var(--ta-color-accent-default);
+.ta-np-mobile .ta-seek {
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .ta-np-mobile__grabber {
@@ -1702,30 +1722,34 @@ button.ta-player-bar__track:disabled {
 .ta-np-mobile__main:not([data-cover]) .ta-np-mobile__cover {
   transform: translateY(calc(-1 * var(--ta-space-6))) scale(0.87);
 }
-.ta-track-swap {
-  position: relative;
-  translate: var(--track-drag, 0px) 0;
+.ta-track-strip {
+  display: grid;
+  inline-size: 100%;
+  min-inline-size: 0;
+  overflow: clip;
 }
-.ta-track-swap__old {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  animation: ta-track-out var(--ta-motion-duration-base) var(--ta-motion-easing-standard) both;
+.ta-track-slot {
+  will-change: transform;
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+  align-self: center;
+  transform: translate3d(calc(var(--track-slot) * 100% + var(--track-drag, 0%)), 0, 0);
+  transition: transform var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
-.ta-track-swap[data-changing] .ta-track-swap__new {
-  animation: ta-track-in var(--ta-motion-duration-slow) var(--ta-motion-easing-standard) both;
+.ta-track-strip[data-dragging] .ta-track-slot {
+  transition: none;
 }
-@keyframes ta-track-in {
+.ta-track-slot[data-arriving] {
+  animation: ta-track-arrive var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+@keyframes ta-track-arrive {
   from {
-    opacity: 0;
-    transform: translateX(var(--track-enter-x));
+    transform: translate3d(calc(var(--track-from) * 100%), 0, 0);
   }
 }
-@keyframes ta-track-out {
-  to {
-    opacity: 0;
-    transform: translateX(var(--track-exit-x));
-  }
+.ta-np-mobile__cover .ta-track-slot {
+  display: grid;
+  place-items: center;
 }
 .ta-np-mobile__art {
   inline-size: min(100%, 40vh);

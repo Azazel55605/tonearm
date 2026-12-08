@@ -221,3 +221,19 @@ track without artwork.
 - [ ] In Android's media controls, play two albums with different covers and
       then a track without artwork. Check the notification shade and lock screen
       after each change.
+
+On the Android 16 emulator, the browse bar stayed pinned while a folder
+scrolled. Swiping to Artists and immediately tapping Folders restored the
+same path and scroll position. The cover and title each moved 154 CSS pixels
+with the finger during a drag. Reversing kept the native queue on the original
+track. Completing the gesture brought the already loaded neighboring cover into
+view. The search outline had room on both sides. During a seek to 1:01, the
+thumb kept its color while the decoder caught up. Keyboard focus showed the
+outline and the right arrow advanced playback by one second.
+
+- [ ] On a phone, scroll a folder, swipe the browse bar toward Artists, then
+      reverse before lifting. Check the selected tab, folder path, and scroll
+      position. Complete the swipe and immediately tap Folders to return.
+- [ ] Queue two tracks with different covers. Drag slowly, reverse, then swipe
+      again to skip. Check the cover and title against your finger and watch
+      the seek bar for a flash during several quick scrubs.

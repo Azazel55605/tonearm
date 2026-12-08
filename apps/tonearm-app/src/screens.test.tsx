@@ -289,6 +289,84 @@ describe("Library albums and search", () => {
     expect(screen.getByText("Finale")).toBeTruthy();
   });
 
+  it("selects a mobile tab on release when WebView skips the click after a swipe", async () => {
+    invoke.mockResolvedValue({ items: [], total: 0 });
+    const onView = vi.fn();
+    render(
+      <LibraryScreen
+        {...base}
+        query=""
+        onView={onView}
+        mobileTools={{ open: null, select: () => {} }}
+      />,
+    );
+    await screen.findByText("No albums yet");
+    const artists = screen.getByRole("tab", { name: "Artists" });
+    const pointer = {
+      pointerId: 2,
+      isPrimary: true,
+      pointerType: "touch",
+      button: 0,
+      clientX: 120,
+      clientY: 40,
+    };
+    fireEvent.pointerDown(artists, pointer);
+    fireEvent.touchStart(artists, { touches: [{ identifier: 2, clientX: 120, clientY: 40 }] });
+    fireEvent.pointerUp(artists, pointer);
+    fireEvent.touchEnd(artists, { changedTouches: [{ identifier: 2, clientX: 120, clientY: 40 }] });
+    expect(onView.mock.calls).toEqual([["artists"]]);
+    fireEvent.click(artists, { detail: 1 });
+    expect(onView).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the mobile breadcrumb mounted while a child loads and across browse tabs", async () => {
+    const cache = new LibraryCache();
+    const parent = { rootId: 8, path: "", name: "Records" };
+    const child = { rootId: 8, path: "Live", name: "Live" };
+    const listing = (folder: typeof child, parents: (typeof child)[]) => ({
+      folder,
+      parents,
+      tracks: [],
+      folders: [],
+    });
+    await cache.load("folder/8/", async () => listing(parent, []));
+    let reply: ((value: unknown) => void) | undefined;
+    invoke.mockImplementation((_cmd: string, { path }: { path: string }) =>
+      path.startsWith("library/folders")
+        ? new Promise((resolve) => {
+            reply = resolve;
+          })
+        : Promise.resolve({ items: [], total: 0 }),
+    );
+    const library = (view: "folders" | "albums", at: typeof child) => (
+      <BrowseCache.Provider value={cache}>
+        <LibraryScreen
+          {...base}
+          view={view}
+          query=""
+          mobileTools={{ open: null, select: () => {} }}
+          folders={{ at, layout: "tiles", order: "number" }}
+        />
+      </BrowseCache.Provider>
+    );
+    const { rerender } = render(library("folders", parent));
+    const path = screen.getByRole("navigation", { name: "Folder path" });
+    rerender(library("folders", child));
+    expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
+    expect(path.querySelector('[aria-current="page"]')?.textContent).toBe("Live");
+    expect(path.querySelector(".app-crumb-parent")?.textContent).toBe("Records");
+    expect(screen.getByRole("status").textContent).toMatch(/Loading folder/);
+    await act(async () => reply?.(listing(child, [parent])));
+    await act(async () => rerender(library("albums", child)));
+    expect(screen.getByRole("tab", { name: "Albums" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("navigation", { name: "Folder path" })).toBeNull();
+    rerender(library("folders", child));
+    expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
+    expect(
+      invoke.mock.calls.filter(([, args]) => String(args.path).startsWith("library/folders")),
+    ).toHaveLength(1);
+  });
+
   it("loads more albums than one page", async () => {
     invoke.mockImplementation((_cmd: string, args: { path: string }) => {
       const offset = Number(new URLSearchParams(args.path.split("?")[1]).get("offset"));

@@ -107,6 +107,9 @@ export function DemoApp() {
           <MobileNowPlaying
             open={mobilePlayer}
             track={p.track}
+            previousTrack={p.previousTrack}
+            nextTrack={p.nextTrack}
+            onSwipePrevious={p.onSwipePrevious}
             palette={palette}
             playing={p.playing}
             position={p.position}

@@ -72,44 +72,59 @@ export function SeekBar({
     pointer.current = null;
     setPreview(null);
   };
+  const input = (
+    <Slider
+      label="Seek"
+      value={shown}
+      max={duration}
+      disabled={duration <= 0}
+      onChange={(value) => (pointer.current === null ? onSeek(value) : setPreview(value))}
+      onPointerDown={(e) => {
+        if (!scrubOnRelease || !e.isPrimary || e.button !== 0) return;
+        pointer.current = e.pointerId;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        setPreview(Number(e.currentTarget.value));
+      }}
+      onPointerUp={(e) => {
+        if (pointer.current !== e.pointerId) return;
+        const value = Number(e.currentTarget.value);
+        cancel();
+        onSeek(value);
+      }}
+      onPointerCancel={(e) => {
+        if (pointer.current === e.pointerId) cancel();
+      }}
+      onLostPointerCapture={(e) => {
+        if (pointer.current === e.pointerId) cancel();
+      }}
+      valueText={`${formatDuration(shown)} of ${formatDuration(duration)}${buffered === undefined ? "" : `, buffered to about ${formatDuration(Math.min(duration, buffered))}`}`}
+    />
+  );
   return (
     <div
       className="ta-seek"
       aria-busy={seeking || undefined}
       data-scrubbing={preview !== null || undefined}
       style={
-        buffered === undefined || !duration
-          ? undefined
-          : ({ "--buffer-end": `${Math.min(100, (100 * buffered) / duration)}%` } as CSSProperties)
+        scrubOnRelease
+          ? ({
+              "--seek-fill": `${duration > 0 ? Math.max(0, Math.min(100, (100 * shown) / duration)) : 0}%`,
+              "--buffer-end": `${buffered !== undefined && duration > 0 ? Math.max(0, Math.min(100, (100 * buffered) / duration)) : 0}%`,
+            } as CSSProperties)
+          : undefined
       }
     >
       <span className="ta-data ta-secondary">{formatDuration(shown)}</span>
-      <Slider
-        label="Seek"
-        value={shown}
-        max={duration}
-        disabled={duration <= 0}
-        onChange={(value) => (pointer.current === null ? onSeek(value) : setPreview(value))}
-        onPointerDown={(e) => {
-          if (!scrubOnRelease || !e.isPrimary || e.button !== 0) return;
-          pointer.current = e.pointerId;
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          setPreview(Number(e.currentTarget.value));
-        }}
-        onPointerUp={(e) => {
-          if (pointer.current !== e.pointerId) return;
-          const value = Number(e.currentTarget.value);
-          cancel();
-          onSeek(value);
-        }}
-        onPointerCancel={(e) => {
-          if (pointer.current === e.pointerId) cancel();
-        }}
-        onLostPointerCapture={(e) => {
-          if (pointer.current === e.pointerId) cancel();
-        }}
-        valueText={`${formatDuration(shown)} of ${formatDuration(duration)}${buffered === undefined ? "" : `, buffered to about ${formatDuration(Math.min(duration, buffered))}`}`}
-      />
+      {scrubOnRelease ? (
+        <span className="ta-seek__control">
+          {input}
+          <span className="ta-seek__rail" aria-hidden="true">
+            <span className="ta-seek__thumb" />
+          </span>
+        </span>
+      ) : (
+        input
+      )}
       <span className="ta-data ta-secondary">{formatDuration(duration)}</span>
     </div>
   );

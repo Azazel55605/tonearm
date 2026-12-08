@@ -24,8 +24,21 @@ export interface TabsProps<T extends string> {
 }
 
 /** Accessible tabs: arrow keys, Home and End move between tabs (automatic activation). */
-export function Tabs<T extends string>({ tabs, value, onChange, label, className }: TabsProps<T>) {
-  const base = useId();
+export function TabList<T extends string>({
+  tabs,
+  value,
+  onChange,
+  label,
+  base,
+  panelId,
+}: {
+  tabs: ReadonlyArray<Pick<TabDefinition<T>, "id" | "label">>;
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+  base: string;
+  panelId?: string;
+}) {
   const refs = useRef(new Map<T, HTMLButtonElement>());
   const onKeyDown = (e: KeyboardEvent) => {
     const i = tabs.findIndex((t) => t.id === value);
@@ -50,7 +63,6 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, className
     onChange(tab.id);
     refs.current.get(tab.id)?.focus();
   };
-  const current = tabs.find((t) => t.id === value);
 
   // A pill slides under the selected tab instead of jumping between tabs.
   const listRef = useRef<HTMLDivElement>(null);
@@ -69,42 +81,53 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, className
   }, [value, tabs.length]);
 
   return (
+    <div
+      ref={listRef}
+      role="tablist"
+      aria-label={label}
+      className="ta-tabs__list"
+      data-indicator={pill ? "" : undefined}
+      onKeyDown={onKeyDown}
+    >
+      {pill && (
+        <span
+          className="ta-tabs__indicator"
+          aria-hidden="true"
+          style={{
+            transform: `translateX(calc(${pill.x}px + var(--ta-tab-drag, 0%)))`,
+            inlineSize: `${pill.w}px`,
+          }}
+        />
+      )}
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          ref={(el) => {
+            if (el) refs.current.set(t.id, el);
+            else refs.current.delete(t.id);
+          }}
+          type="button"
+          role="tab"
+          id={`${base}-tab-${t.id}`}
+          aria-selected={t.id === value}
+          aria-controls={panelId ?? `${base}-panel-${t.id}`}
+          tabIndex={t.id === value ? 0 : -1}
+          className="ta-tabs__tab"
+          onClick={() => onChange(t.id)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange, label, className }: TabsProps<T>) {
+  const base = useId();
+  const current = tabs.find((t) => t.id === value);
+  return (
     <div className={cx("ta-tabs", className)}>
-      <div
-        ref={listRef}
-        role="tablist"
-        aria-label={label}
-        className="ta-tabs__list"
-        data-indicator={pill ? "" : undefined}
-        onKeyDown={onKeyDown}
-      >
-        {pill && (
-          <span
-            className="ta-tabs__indicator"
-            aria-hidden="true"
-            style={{ transform: `translateX(${pill.x}px)`, inlineSize: `${pill.w}px` }}
-          />
-        )}
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            ref={(el) => {
-              if (el) refs.current.set(t.id, el);
-              else refs.current.delete(t.id);
-            }}
-            type="button"
-            role="tab"
-            id={`${base}-tab-${t.id}`}
-            aria-selected={t.id === value}
-            aria-controls={`${base}-panel`}
-            tabIndex={t.id === value ? 0 : -1}
-            className="ta-tabs__tab"
-            onClick={() => onChange(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <TabList {...{ tabs, value, onChange, label, base }} panelId={`${base}-panel`} />
       <div
         role="tabpanel"
         id={`${base}-panel`}

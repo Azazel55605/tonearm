@@ -1,14 +1,44 @@
-import { useRef, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type MouseEvent,
+  type PointerEvent,
+  type TouchEvent,
+} from "react";
 
 type Direction = "left" | "right" | "down";
 interface SwipeActions {
+  /** Changing the viewed item invalidates an unfinished gesture. */
+  scope?: string;
   left?: (() => void) | undefined;
   right?: (() => void) | undefined;
   down?: (() => void) | undefined;
   onPull?: ((pixels: number) => void) | undefined;
-  onSlide?: ((pixels: number) => void) | undefined;
+  onSlide?: ((pixels: number, width: number) => void) | undefined;
   /** Links in a moving pane that should activate on a stationary finger release. */
   tapSelector?: string;
+}
+
+/** A deliberate move back towards the starting point cancels even a long drag. */
+export function completesSwipe(distance: number, peak: number, extent: number, elapsed: number) {
+  if (peak - distance > Math.max(12, Math.min(32, peak * 0.2))) return false;
+  const threshold = Math.max(52, Math.min(96, extent / 4));
+  return distance >= threshold || (distance >= 30 && elapsed < 280);
+}
+
+/** Complete a dragged pane's CSS slide before relinquishing focus or navigating. */
+export function finishSwipe(pane: HTMLElement, finish: () => void) {
+  pane.removeAttribute("data-dragging");
+  pane.setAttribute("data-dismissed", "");
+  const slide = pane
+    .getAnimations?.()
+    .find((a) => "transitionProperty" in a && a.transitionProperty === "translate");
+  const done = () => {
+    if (pane.isConnected && pane.hasAttribute("data-dismissed")) finish();
+  };
+  if (slide) void slide.finished.then(done, done);
+  else done();
 }
 
 /** Leave taps, vertical scrolling and nested controls to the browser. */
@@ -18,17 +48,29 @@ export function useSwipe(actions: SwipeActions) {
     x: number;
     y: number;
     time: number;
-    axis?: "x" | "y";
+    direction?: Direction | "up";
+    peak: number;
+    width: number;
+    height: number;
     link?: HTMLElement | null;
   } | null>(null);
   const consumed = useRef(false);
   const touching = useRef(false);
   const pending = useRef<(() => void) | null>(null);
-  function cancel() {
+  function reset() {
     start.current = null;
     actions.onPull?.(0);
-    actions.onSlide?.(0);
+    actions.onSlide?.(0, 0);
   }
+  const invalidate = useEffectEvent(() => {
+    if (!start.current && !pending.current) return;
+    consumed.current = true;
+    pending.current = null;
+    reset();
+  });
+  useLayoutEffect(() => {
+    invalidate();
+  }, [actions.scope]);
   function movement(e: PointerEvent<HTMLElement>) {
     const from = start.current;
     if (!from || e.pointerId !== from.id) return;
@@ -36,36 +78,28 @@ export function useSwipe(actions: SwipeActions) {
     const dy = e.clientY - from.y;
     const x = Math.abs(dx),
       y = Math.abs(dy);
-    if (!from.axis && Math.max(x, y) >= 10) {
-      if (x > y * 1.3) from.axis = "x";
-      else if (y > x * 1.3) from.axis = "y";
+    if (!from.direction && Math.max(x, y) >= 10) {
+      if (x > y * 1.3) from.direction = dx < 0 ? "left" : "right";
+      else if (y > x * 1.3) from.direction = dy < 0 ? "up" : "down";
     }
-    let direction: Direction;
-    if (from.axis === "x") direction = dx < 0 ? "left" : "right";
-    else if (from.axis === "y" && dy > 0) direction = "down";
-    else return;
-    const action = actions[direction];
-    if (!action) return;
-    return {
-      action,
-      distance: direction === "down" ? y : x,
-      down: direction === "down",
-      dx,
-      elapsed: e.timeStamp - from.time,
-    };
+    const direction = from.direction;
+    if (!direction || direction === "up" || !actions[direction]) return;
+    const distance = Math.max(0, direction === "down" ? dy : direction === "left" ? -dx : dx);
+    from.peak = Math.max(from.peak, distance);
+    return { direction, distance, width: from.width };
   }
   return {
     onTouchStart(e: TouchEvent<HTMLElement>) {
       touching.current = e.touches.length === 1;
       pending.current = null;
+      if (!touching.current) reset();
     },
     onTouchEnd(e: TouchEvent<HTMLElement>) {
       touching.current = false;
       const action = pending.current;
       pending.current = null;
       if (action) {
-        // WebView can omit the compatibility click just after a swipe.
-        // Activate once, after the native touch sequence has finished.
+        // Finish on touchend so WebView never clicks a newly exposed control.
         if (e.cancelable) e.preventDefault();
         action();
       }
@@ -73,11 +107,11 @@ export function useSwipe(actions: SwipeActions) {
     onTouchCancel() {
       touching.current = false;
       pending.current = null;
-      cancel();
+      reset();
     },
     onPointerDown(e: PointerEvent<HTMLElement>) {
       if (!e.isPrimary) {
-        cancel();
+        reset();
         return;
       }
       consumed.current = false;
@@ -94,6 +128,9 @@ export function useSwipe(actions: SwipeActions) {
         x: e.clientX,
         y: e.clientY,
         time: e.timeStamp,
+        peak: 0,
+        width: e.currentTarget.clientWidth,
+        height: e.currentTarget.clientHeight,
         link: actions.tapSelector
           ? (e.target as Element).closest<HTMLElement>(actions.tapSelector)
           : null,
@@ -101,33 +138,46 @@ export function useSwipe(actions: SwipeActions) {
     },
     onPointerMove(e: PointerEvent<HTMLElement>) {
       const move = movement(e);
-      if (move?.down) actions.onPull?.(move.distance);
-      else if (move) actions.onSlide?.(move.dx);
+      if (!move) return;
+      if (move.direction === "down") actions.onPull?.(move.distance);
+      else
+        actions.onSlide?.(move.direction === "left" ? -move.distance : move.distance, move.width);
     },
     onPointerUp(e: PointerEvent<HTMLElement>) {
       const from = start.current;
       if (!from || from.id !== e.pointerId) return;
       const move = movement(e);
-      cancel();
-      if (move && (move.distance >= 52 || (move.distance >= 30 && move.elapsed < 280))) {
+      start.current = null;
+      let action: (() => void) | undefined;
+      if (move) {
         consumed.current = true;
-        if (touching.current) pending.current = move.action;
-        else move.action();
+        const extent = move.direction === "down" ? from.height : from.width;
+        if (completesSwipe(move.distance, from.peak, extent, e.timeStamp - from.time))
+          action = actions[move.direction];
+      } else if (from.direction === "left" || from.direction === "right") {
+        consumed.current = true;
       } else if (
         touching.current &&
         from.link &&
-        !from.axis &&
+        !from.direction &&
         e.timeStamp - from.time < 500 &&
         Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10
       ) {
         const link = from.link;
         consumed.current = true;
-        pending.current = () => {
+        action = () => {
           if (link.isConnected) link.click();
         };
       }
+      const finish = () => {
+        action?.();
+        if (move?.direction === "down") actions.onPull?.(0);
+        else if (move) actions.onSlide?.(0, 0);
+      };
+      if (touching.current && action) pending.current = finish;
+      else finish();
     },
-    onPointerCancel: cancel,
+    onPointerCancel: reset,
     onClickCapture(e: MouseEvent<HTMLElement>) {
       if (consumed.current && e.detail !== 0) {
         e.preventDefault();

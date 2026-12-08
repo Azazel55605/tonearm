@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode, type TouchEvent } from "react";
 import { X } from "lucide-react";
+import { completesSwipe, finishSwipe } from "../useSwipe";
 import { cx } from "../util";
 import { IconButton } from "./Button";
 
@@ -30,10 +31,13 @@ export function Dialog({
   swipeToClose = false,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const start = useRef<{ id: number; x: number; y: number } | null>(null);
+  const start = useRef<{ id: number; x: number; y: number; time: number; peak: number } | null>(
+    null,
+  );
   const titleId = useId();
   const release = () => {
     start.current = null;
+    ref.current?.removeAttribute("data-dragging");
     ref.current?.style.removeProperty("--sheet-pull");
   };
   const distance = (e: TouchEvent) => {
@@ -42,13 +46,18 @@ export function Dialog({
     if (!from || !touch || touch.identifier !== from.id) return 0;
     const dx = Math.abs(touch.clientX - from.x);
     const dy = touch.clientY - from.y;
-    if (dy < -8 || dx > Math.max(12, dy)) release();
-    return start.current && dy > dx * 1.3 ? Math.max(0, dy) : 0;
+    if (!from.peak && (dy < -8 || dx > Math.max(12, dy))) release();
+    const distance = start.current && (from.peak || dy > dx * 1.3) ? Math.max(0, dy) : 0;
+    from.peak = Math.max(from.peak, distance);
+    return distance;
   };
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal?.();
+    if (open && !el.open) {
+      el.removeAttribute("data-dismissed");
+      el.showModal?.();
+    }
     if (!open && el.open) el.close?.();
   }, [open]);
   return (
@@ -69,7 +78,13 @@ export function Dialog({
                 e.currentTarget.scrollTop <= 0 &&
                 !(e.target as Element).closest("input, textarea, select, [data-no-swipe]")
               ) {
-                start.current = { id: t.identifier, x: t.clientX, y: t.clientY };
+                start.current = {
+                  id: t.identifier,
+                  x: t.clientX,
+                  y: t.clientY,
+                  time: e.timeStamp,
+                  peak: 0,
+                };
               }
             }
           : undefined
@@ -78,7 +93,10 @@ export function Dialog({
         swipeToClose
           ? (e) => {
               const dy = distance(e);
-              if (dy > 0) e.currentTarget.style.setProperty("--sheet-pull", `${dy}px`);
+              if (start.current) {
+                e.currentTarget.toggleAttribute("data-dragging", start.current.peak > 0);
+                e.currentTarget.style.setProperty("--sheet-pull", `${dy}px`);
+              }
             }
           : undefined
       }
@@ -86,8 +104,12 @@ export function Dialog({
         swipeToClose
           ? (e) => {
               const dy = distance(e);
+              const from = start.current;
+              const el = e.currentTarget;
+              if (from && completesSwipe(dy, from.peak, el.clientHeight, e.timeStamp - from.time)) {
+                finishSwipe(el, onClose);
+              }
               release();
-              if (dy >= 48) onClose();
             }
           : undefined
       }
@@ -95,7 +117,8 @@ export function Dialog({
       aria-labelledby={titleId}
       onClose={() => {
         release();
-        onClose();
+        ref.current?.removeAttribute("data-dismissed");
+        if (open) onClose();
       }}
       onCancel={(e) => {
         e.preventDefault();

@@ -361,6 +361,9 @@ export function useDemoPlayer(startIndex = 1) {
 
   return {
     track,
+    previousTrack: demoPlaylist[(index - 1 + demoPlaylist.length) % demoPlaylist.length],
+    nextTrack: demoPlaylist[(index + 1) % demoPlaylist.length],
+    onSwipePrevious: () => go(-1),
     index,
     playing,
     position,

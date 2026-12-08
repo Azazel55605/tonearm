@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { ChevronDown, ListMusic, Info, MicVocal } from "lucide-react";
 import type { ArtPalette } from "../art/palette";
 import { artStyle } from "../art/palette";
@@ -134,6 +141,8 @@ export function NowPlayingView(props: NowPlayingViewProps) {
 export type MobileNowPlayingProps = Shared & {
   open?: boolean;
   queueIndex?: number;
+  previousTrack?: NowPlayingTrack | null | undefined;
+  nextTrack?: NowPlayingTrack | null | undefined;
   seeking?: boolean;
   buffered?: number | undefined;
   onSwipePrevious?: () => void;
@@ -150,7 +159,6 @@ export type MobileNowPlayingProps = Shared & {
 export function MobileNowPlaying(props: MobileNowPlayingProps) {
   const open = props.open ?? true;
   const [present, setPresent] = useState(open);
-  const [pull, setPull] = useState(0);
   const section = useRef<HTMLElement>(null);
   if (open && !present) setPresent(true);
   useLayoutEffect(() => {
@@ -172,14 +180,21 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
       aria-hidden={!open}
       inert={!open}
       data-open={open}
-      data-dragging={(open && pull > 0) || undefined}
-      style={{ ...artStyle(props.palette ?? null), "--player-pull": `${pull}px` } as CSSProperties}
+      style={artStyle(props.palette ?? null)}
       onTransitionEnd={(e) => {
         if (!open && e.target === e.currentTarget && e.propertyName === "transform")
           setPresent(false);
       }}
     >
-      {(present || open) && <MobilePlayerContent {...props} onPull={setPull} />}
+      {(present || open) && (
+        <MobilePlayerContent
+          {...props}
+          onPull={(dy) => {
+            section.current?.toggleAttribute("data-dragging", dy > 0);
+            section.current?.style.setProperty("--player-pull", `${dy}px`);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -189,59 +204,114 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
     props;
   const [showLyrics, setShowLyrics] = useState(false);
   const [sheet, setSheet] = useState<"queue" | "details" | "signal" | null>(null);
-  const [slide, setSlide] = useState(0);
-  const [requested, setRequested] = useState(1);
-  const key = JSON.stringify([
-    props.queueIndex,
-    track.id ?? [track.title, track.artist, track.album],
-  ]);
-  const [change, setChange] = useState({
+  const coverStrip = useRef<HTMLDivElement>(null);
+  const titleStrip = useRef<HTMLDivElement>(null);
+  const trackKey = (t: NowPlayingTrack, slot: number) =>
+    JSON.stringify([
+      props.queueIndex === undefined ? undefined : props.queueIndex + slot,
+      t.id ?? [t.title, t.artist, t.album],
+    ]);
+  const key = trackKey(track, 0);
+  const [pending, setPending] = useState<{ from: string; direction: number } | null>(null);
+  const offset = pending?.from === key ? pending.direction : 0;
+  useEffect(() => {
+    if (!offset) return;
+    // If playback rejects a skip or the queue changes, settle on the real track.
+    const timer = setTimeout(() => setPending(null), 1500);
+    return () => clearTimeout(timer);
+  }, [offset, key]);
+
+  const slots = [{ key, track, slot: 0 }];
+  if (props.previousTrack)
+    slots.unshift({ key: trackKey(props.previousTrack, -1), track: props.previousTrack, slot: -1 });
+  if (props.nextTrack)
+    slots.push({ key: trackKey(props.nextTrack, 1), track: props.nextTrack, slot: 1 });
+  // Media controls and queue jumps can select a track outside the three rendered slots.
+  const [last, setLast] = useState({
     key,
     track,
     index: props.queueIndex,
-    previous: null as NowPlayingTrack | null,
-    direction: 1,
+    outgoing: null as (typeof slots)[number] | null,
   });
-  if (change.key !== key) {
-    const movement = (props.queueIndex ?? 0) - (change.index ?? 0);
-    setChange({
+  if (key !== last.key) {
+    const direction = Math.sign((props.queueIndex ?? 0) - (last.index ?? 0)) || 1;
+    setLast({
       key,
       track,
       index: props.queueIndex,
-      previous: change.track,
-      direction: Math.sign(movement) || requested,
+      outgoing: slots.some((s) => s.key === last.key)
+        ? null
+        : {
+            key: last.key,
+            track: last.track,
+            slot: -direction,
+          },
     });
+    if (pending) setPending(null);
   }
+  if (last.outgoing) slots.push(last.outgoing);
+
+  const drag = (dx: number, width: number) => {
+    const percent = width ? Math.max(-100, Math.min(100, (100 * dx) / width)) : 0;
+    for (const strip of [coverStrip.current, titleStrip.current]) {
+      strip?.toggleAttribute("data-dragging", width > 0);
+      strip?.style.setProperty("--track-drag", `${percent}%`);
+    }
+  };
   const skip = (direction: number, action?: () => void) => {
-    setRequested(direction);
-    action?.();
+    if (offset || !action) return;
+    if (direction > 0 ? props.nextTrack : props.previousTrack) setPending({ from: key, direction });
+    action();
   };
   const dismiss = useSwipe({ down: onClose, onPull });
   const cover = useSwipe({
+    scope: key,
     down: onClose,
     onPull,
-    onSlide: setSlide,
-    left: props.onNext ? () => skip(1, props.onNext) : undefined,
+    onSlide: drag,
+    left:
+      !offset && props.nextTrack !== null && props.onNext ? () => skip(1, props.onNext) : undefined,
     right:
-      props.onPrevious || props.onSwipePrevious
+      !offset && props.previousTrack !== null && (props.onSwipePrevious || props.onPrevious)
         ? () => skip(-1, props.onSwipePrevious ?? props.onPrevious)
         : undefined,
   });
-  const motion = {
-    "--track-enter-x": change.direction > 0 ? "35%" : "-35%",
-    "--track-exit-x": change.direction > 0 ? "-35%" : "35%",
-    "--track-drag": `${slide * 0.35}px`,
-  } as CSSProperties;
-  const artwork = (t: NowPlayingTrack, old: boolean) => (
-    <Artwork
-      src={t.artUrl}
-      seed={`${t.artist} — ${t.album}`}
-      alt={old ? "" : `Cover of ${t.album}`}
-      glow
-      className="ta-np-mobile__art"
-      transitionName={showLyrics || old ? undefined : props.artTransitionName}
-    />
-  );
+  const strip = (art: boolean) =>
+    slots.map((s) => (
+      <div
+        key={s.key}
+        className="ta-track-slot"
+        aria-hidden={s.slot !== 0}
+        data-arriving={(s.slot === 0 && !!last.outgoing) || undefined}
+        style={
+          {
+            "--track-slot": s.slot - offset,
+            "--track-from": last.outgoing ? -last.outgoing.slot : 0,
+          } as CSSProperties
+        }
+        onAnimationEnd={
+          s.slot === 0 && last.outgoing && !art
+            ? (e) => {
+                if (e.target === e.currentTarget)
+                  setLast((state) => (state.key === key ? { ...state, outgoing: null } : state));
+              }
+            : undefined
+        }
+      >
+        {art ? (
+          <Artwork
+            src={s.track.artUrl}
+            seed={`${s.track.artist} — ${s.track.album}`}
+            alt={s.slot === 0 ? `Cover of ${s.track.album}` : ""}
+            className="ta-np-mobile__art"
+            loading="eager"
+            transitionName={s.slot === 0 && !showLyrics ? props.artTransitionName : undefined}
+          />
+        ) : (
+          <Titles track={s.track} size="md" />
+        )}
+      </div>
+    ));
 
   return (
     <>
@@ -260,19 +330,9 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         data-cover={!showLyrics || undefined}
         {...(!showLyrics ? cover : {})}
       >
-        <div
-          className="ta-np-mobile__cover"
-          inert={showLyrics}
-          aria-hidden={showLyrics}
-          style={motion}
-        >
-          <div className="ta-track-swap" key={key} data-changing={!!change.previous || undefined}>
-            {change.previous && (
-              <div className="ta-track-swap__old" aria-hidden="true">
-                {artwork(change.previous, true)}
-              </div>
-            )}
-            <div className="ta-track-swap__new">{artwork(track, false)}</div>
+        <div className="ta-np-mobile__cover" inert={showLyrics} aria-hidden={showLyrics}>
+          <div className="ta-track-strip" ref={coverStrip}>
+            {strip(true)}
           </div>
         </div>
         <Glass
@@ -288,22 +348,9 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           />
         </Glass>
       </div>
-      <div className="ta-np-mobile__title" {...dismiss} style={motion}>
-        <div className="ta-track-swap" key={key} data-changing={!!change.previous || undefined}>
-          {change.previous && (
-            <div className="ta-track-swap__old" aria-hidden="true">
-              <Titles track={change.previous} size="md" />
-            </div>
-          )}
-          <div
-            className="ta-track-swap__new"
-            onAnimationEnd={(e) => {
-              if (e.target === e.currentTarget && e.animationName === "ta-track-in")
-                setChange((c) => (c.key === key ? { ...c, previous: null } : c));
-            }}
-          >
-            <Titles track={track} size="md" />
-          </div>
+      <div className="ta-np-mobile__title" {...cover}>
+        <div className="ta-track-strip" ref={titleStrip}>
+          {strip(false)}
         </div>
       </div>
       <Glass level="thin" className="ta-np-mobile__controls">
@@ -319,8 +366,8 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         <Transport
           playing={playing}
           onPlayPause={props.onPlayPause}
-          onPrevious={props.onPrevious ? () => skip(-1, props.onPrevious) : undefined}
-          onNext={props.onNext ? () => skip(1, props.onNext) : undefined}
+          onPrevious={props.onPrevious}
+          onNext={props.onNext}
           size="lg"
         />
         <div className="ta-np-mobile__signal">
@@ -352,7 +399,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         variant="sheet"
         swipeToClose
       >
-        {queue}
+        {sheet === "queue" && queue}
       </Dialog>
       <Dialog
         open={sheet === "details"}
@@ -361,7 +408,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         variant="sheet"
         swipeToClose
       >
-        <TrackDetails details={details} signalPath={signalPath} />
+        {sheet === "details" && <TrackDetails details={details} signalPath={signalPath} />}
       </Dialog>
       <Dialog
         open={sheet === "signal"}
@@ -370,7 +417,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         variant="sheet"
         swipeToClose
       >
-        <SignalPathPanel path={signalPath} hideLabel />
+        {sheet === "signal" && <SignalPathPanel path={signalPath} hideLabel />}
       </Dialog>
     </>
   );
