@@ -64,7 +64,8 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["tonearm-server"]
 LABEL org.opencontainers.image.title="Tonearm server" \
       org.opencontainers.image.description="Self-hosted, bit-perfect music server" \
-      org.opencontainers.image.source="https://github.com/Azazel55605/tonearm"
+      org.opencontainers.image.source="https://github.com/Azazel55605/tonearm" \
+      org.opencontainers.image.licenses="MIT"
 
 # Default target: adds ffmpeg, run as a separate process for transcoding (see docs/adr/0005).
 FROM slim AS full

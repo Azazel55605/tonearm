@@ -58,5 +58,7 @@ fixtures/ data shared by Rust and TypeScript tests
 
 ## License
 
-Not yet chosen — see open decisions in [`docs/PLAN.md`](docs/PLAN.md#7-open-decisions).
-Until a license is added, no rights are granted to use or redistribute this code.
+[MIT](LICENSE). Third-party dependencies keep their own licenses; `cargo deny check`
+keeps Rust dependencies to an allow-list of permissive and weak-copyleft licenses.
+ffmpeg, in the default container image, runs as a separate program and is not linked
+(see [ADR 0005](docs/adr/0005-transcoding-and-ffmpeg.md)).

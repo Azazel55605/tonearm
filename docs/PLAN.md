@@ -170,9 +170,8 @@ manual testing on real hardware; each phase ships a manual test checklist for:
 
 ## 7. Open decisions
 
-1. **License.** Candidates: AGPL-3.0 (modified hosted servers must share
-   changes), GPL-3.0, MPL-2.0, MIT/Apache-2.0. Note that GPL-family licenses
-   conflict with App Store terms unless an exception is granted.
+1. **License.** ✅ Decided: MIT (`LICENSE`). Compatible with App Store
+   distribution; dependencies stay on the `deny.toml` allow-list.
 2. **OpenSubsonic authentication.** Legacy Subsonic token auth requires
    recoverable passwords. Proposed: support only the OpenSubsonic API-key
    extension so passwords stay hashed, at the cost of some older clients.

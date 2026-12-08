@@ -8,8 +8,8 @@ all-features = true
 yanked = "deny"
 
 [licenses]
-# Permissive and weak-copyleft licenses compatible with any license the
-# project may choose. Strong copyleft (GPL/AGPL) dependencies need an ADR.
+# Permissive and weak-copyleft licenses compatible with the project's MIT
+# license. Strong copyleft (GPL/AGPL) dependencies need an ADR.
 allow = [
   "MIT",
   "MIT-0",
@@ -27,7 +27,7 @@ allow = [
 confidence-threshold = 0.9
 
 [licenses.private]
-# Workspace crates are not published and have no license until one is chosen.
+# Workspace crates are MIT and not published to a registry.
 ignore = true
 
 [bans]
