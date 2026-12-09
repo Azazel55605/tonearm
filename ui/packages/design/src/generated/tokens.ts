@@ -54,7 +54,7 @@ export const tokens = {
     "overlayTransmission": 0.16,
     "attenuation": "darken",
     "defaultGrainStrength": 35,
-    "grainExtent": "3072px",
+    "grainTile": "512px",
     "grainHighlight": "rgba(255, 255, 255, 0.04)",
     "edge": "rgba(255, 246, 236, 0.10)",
     "specular": "rgba(255, 250, 244, 0.30)",
@@ -70,10 +70,11 @@ export const tokens = {
     "rimArtMix": "55%"
   },
   "ambient": {
-    "opacity": 0.3,
+    "opacity": 0.22,
     "blur": "72px",
     "saturate": "150%",
-    "scale": 1.2
+    "scale": 1.2,
+    "artMix": "35%"
   },
   "art": {
     "dominant": "#1c1a18",

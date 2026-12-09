@@ -7,6 +7,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -156,9 +157,12 @@ function derive(theme: string) {
   const { get, color } = resolver(theme);
   const plinth = color("color.base.plinth");
   const grain = color("glass.grainHighlight");
+  /** The window background, tinted by the album colour (see .ta-ambient). */
+  const ground = (art: Rgba) =>
+    mix(plinth, mix(art, plinth, percent(get("glass.artDarken"))), percent(get("ambient.artMix")));
   /** Brightest (or darkest) backdrop the ambient album-art layer can produce. */
   const ambient = (art: Rgba) =>
-    over(grain, over({ ...art, a: Number(get("ambient.opacity")) }, plinth));
+    over(grain, over({ ...art, a: Number(get("ambient.opacity")) }, ground(art)));
   /** The immersive Now Playing background for an extreme cover, scrim included. */
   const immersive = (art: Rgba) => {
     const base = over({ ...art, a: Number(get("immersive.opacity")) }, plinth);
@@ -182,7 +186,7 @@ function derive(theme: string) {
           a: 1,
         }
       : { r: bg.r * gain, g: bg.g * gain, b: bg.b * gain, a: 1 };
-  return { get, color, plinth, grain, ambient, immersive, glassSolid, attenuate };
+  return { get, color, plinth, grain, ground, ambient, immersive, glassSolid, attenuate };
 }
 
 /** Expands a contrast surface name into the opaque backdrops it can appear on. */
@@ -205,6 +209,11 @@ function surfaces(name: string, d: ReturnType<typeof derive>): [string, Rgba][] 
       checked.push([label + " opaque", lit(tint)]);
       const backdrops: [string, Rgba, number][] = [
         ["plinth", d.plinth, transmission],
+        ...extremes.map(([n, a]): [string, Rgba, number] => [
+          `tinted ground (${n} art)`,
+          d.ground(a),
+          transmission,
+        ]),
         ...extremes.map(([n, a]): [string, Rgba, number] => [
           `ambient (${n} art)`,
           d.ambient(a),
@@ -282,8 +291,6 @@ function buildCss(): string {
   const derived = (d: ReturnType<typeof derive>) => [
     ...glassLevels.map((l) => `  --ta-glass-solid-${l}: ${toHex(d.glassSolid[l])};`),
     `  --ta-ambient-worst: ${toHex(d.ambient(whiteOpaque))};`,
-    "  /* Alpha of the grain specks (grain.png / grain-dark.png are opaque specks on transparent). */",
-    `  --ta-glass-grain-alpha: ${d.grain.a};`,
   ];
   const themeBlocks = Object.keys(themeTrees).flatMap((theme) => [
     `:root[data-theme="${theme}"] {`,
@@ -401,22 +408,81 @@ function buildRs(): string {
   return out.join("\n");
 }
 
-const outputs: [string, string][] = [
+// ---------- grain tiles ----------
+
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (const byte of buf) c = (crcTable[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "ascii");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+/** A square tile of random specks (about half the pixels) in the theme's grain
+    colour and alpha on transparent: a 1-bit palette PNG. Seeded, so the
+    output is the same on every build. */
+function grainTile(speck: Rgba, size: number): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 1; // bit depth
+  ihdr[9] = 3; // palette
+  const rowBytes = size / 8;
+  const raw = Buffer.alloc((rowBytes + 1) * size);
+  let x = 0x2545f491;
+  for (let y = 0; y < size; y++) {
+    for (let i = 0; i < rowBytes; i++) {
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      raw[y * (rowBytes + 1) + 1 + i] = x & 0xff;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("PLTE", Buffer.from([0, 0, 0, speck.r, speck.g, speck.b])),
+    pngChunk("tRNS", Buffer.from([0, Math.round(speck.a * 255)])),
+    pngChunk("IDAT", deflateSync(raw, { level: 9 })),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const tileSize = Number(/^(\d+)px$/.exec(get("glass.grainTile"))?.[1]);
+if (!tileSize || tileSize % 8) throw new Error("glass.grainTile must be a multiple of 8px");
+
+const outputs: [string, string | Buffer][] = [
   [OUT_CSS, buildCss()],
   [OUT_TS, buildTs()],
   [OUT_RS, buildRs()],
+  ...themes.map((t): [string, Buffer] => [
+    resolve(pkg, `src/generated/grain-${t}.png`),
+    grainTile(derive(t).grain, tileSize),
+  ]),
 ];
 
 const checkOnly = process.argv.includes("--check");
 const stale: string[] = [];
 for (const [file, content] of outputs) {
-  let current = "";
+  const bytes = typeof content === "string" ? Buffer.from(content) : content;
+  let current = Buffer.alloc(0);
   try {
-    current = readFileSync(file, "utf8");
+    current = readFileSync(file);
   } catch {
     // missing file counts as stale
   }
-  if (current === content) continue;
+  if (current.equals(bytes)) continue;
   if (checkOnly) stale.push(file);
   else writeFileSync(file, content);
 }

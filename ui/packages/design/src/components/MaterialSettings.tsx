@@ -50,7 +50,7 @@ export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
     <Glass as="section" className="ta-material-settings" aria-label="Advanced materials">
       <h2 className="ta-title">Advanced materials</h2>
       <div
-        className="ta-material-preview ta-grained"
+        className="ta-material-preview"
         role="img"
         aria-label="Preview of overlapping glass over album artwork"
       >

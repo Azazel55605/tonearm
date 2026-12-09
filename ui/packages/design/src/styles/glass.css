@@ -1,4 +1,4 @@
-/* Smoked acrylic. The tint, grain and sheen sit behind content. The rim and
+/* Smoked acrylic. The tint and sheen sit behind content. The rim and
    pointer highlight are separate, so they stay visible even with a clear tint. */
 
 /* Album colours ease from one track to the next (properties are registered in tokens.css). */
@@ -10,6 +10,14 @@
 }
 
 :root {
+  /* The window background takes on the album colour, darkened (or
+     lightened) toward the plinth like the glass tint. Opaque surfaces that
+     stand in for the window (sheets, stacked pages) use it too. */
+  --ta-ground: color-mix(
+    in srgb,
+    var(--ta-color-base-plinth),
+    var(--ta-art-tint) var(--ta-ambient-art-mix)
+  );
   --ta-art-tint: color-mix(
     in srgb,
     var(--ta-art-dominant),
@@ -36,71 +44,46 @@
   );
 }
 
-/* Crop a single random field. Keep speckles close to one device pixel on
-   dense displays, including on small controls. Longer surfaces fit the field once. */
+/* Fine grain: one overlay above the whole window, not a layer inside each
+   surface. Layers inside an element with a backdrop-filter stop the blur in
+   WebKitGTK, and one small tile is far cheaper than an image per surface.
+   The tile (generated per theme from glass.grainHighlight) already carries
+   the speck colour and alpha; the setting only scales its opacity. Specks
+   stay close to one device pixel on dense displays. */
 :root {
-  --ta-grain-span: var(--ta-glass-grain-extent);
+  --ta-grain-tile: var(--ta-glass-grain-tile);
 }
-
 @media (min-resolution: 1.5dppx) {
   :root {
-    --ta-grain-span: calc(var(--ta-glass-grain-extent) / 2);
+    --ta-grain-tile: calc(var(--ta-glass-grain-tile) / 2);
   }
 }
 @media (min-resolution: 2.5dppx) {
   :root {
-    --ta-grain-span: calc(var(--ta-glass-grain-extent) / 3);
+    --ta-grain-tile: calc(var(--ta-glass-grain-tile) / 3);
   }
 }
 @media (min-resolution: 3.5dppx) {
   :root {
-    --ta-grain-span: calc(var(--ta-glass-grain-extent) / 4);
+    --ta-grain-tile: calc(var(--ta-glass-grain-tile) / 4);
   }
 }
 
-:root[data-grain="off"] {
-  --ta-grain-content: none;
-}
-
-.ta-glass::after,
-:is(.ta-button, .ta-icon-button)[data-variant="glass"]::before,
-.ta-grained::before,
-.ta-ambient::before,
-.ta-immersive__scrim::after {
-  content: var(--ta-grain-content, "");
-  position: absolute;
+:root[data-grain="on"] body::after {
+  content: "";
+  position: fixed;
   inset: 0;
-  z-index: -1;
+  z-index: 2147483000;
   pointer-events: none;
-  border-radius: inherit;
-  /* A plain image, not a mask: masked layers inside an element with a
-     backdrop-filter stop the blur in WebKitGTK. */
-  background: url("./grain.png") var(--_grain-position, center) / max(100%, var(--ta-grain-span))
-    max(100%, var(--ta-grain-span)) no-repeat;
-  opacity: calc(
-    var(--ta-grain-strength, calc(var(--ta-glass-default-grain-strength) / 100)) *
-      var(--ta-glass-grain-alpha)
-  );
+  background: url("../generated/grain-dark.png") 0 0 / var(--ta-grain-tile) var(--ta-grain-tile)
+    repeat;
+  opacity: var(--ta-grain-strength, 0.35);
+}
+:root[data-theme="light"][data-grain="on"] body::after {
+  background-image: url("../generated/grain-light.png");
 }
 
-/* Dark specks on light themes. */
-:root[data-theme="light"] .ta-glass::after,
-:root[data-theme="light"] :is(.ta-button, .ta-icon-button)[data-variant="glass"]::before,
-:root[data-theme="light"] .ta-grained::before,
-:root[data-theme="light"] .ta-ambient::before,
-:root[data-theme="light"] .ta-immersive__scrim::after {
-  background-image: url("./grain-dark.png");
-}
-
-.ta-ambient::before,
-.ta-immersive__scrim::after {
-  z-index: 1;
-  --_grain-position: left top;
-}
-
-.ta-grained,
 :is(.ta-button, .ta-icon-button)[data-variant="glass"] {
-  isolation: isolate;
   position: relative;
 }
 
@@ -150,13 +133,11 @@
 .ta-glass[data-level="thin"],
 :is(.ta-button, .ta-icon-button)[data-variant="glass"] {
   --_solid: var(--ta-glass-solid-thin);
-  --_grain-position: right bottom;
   --_blur: var(--ta-glass-blur-thin);
 }
 
 .ta-glass[data-level="thick"] {
   --_solid: var(--ta-glass-solid-thick);
-  --_grain-position: left center;
   --_blur: var(--ta-glass-blur-thick);
 }
 
@@ -220,7 +201,8 @@
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
-  background: var(--ta-color-base-plinth);
+  background: var(--ta-ground);
+  transition: background-color var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
 }
 
 .ta-ambient__light {

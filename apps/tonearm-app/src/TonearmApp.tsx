@@ -521,7 +521,7 @@ function Connected({
         ? stack.map((entry, i) =>
             entry.kind === "library" ? null : (
               <div
-                className="app-scroll--detail ta-grained"
+                className="app-scroll--detail"
                 key={`${i}-${entry.kind}`}
                 ref={i === stack.length - 1 ? detailPane : undefined}
                 inert={i !== stack.length - 1}

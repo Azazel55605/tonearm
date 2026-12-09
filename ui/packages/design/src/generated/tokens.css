@@ -48,7 +48,7 @@
   --ta-glass-overlay-transmission: 0.16;
   --ta-glass-attenuation: darken;
   --ta-glass-default-grain-strength: 35;
-  --ta-glass-grain-extent: 3072px;
+  --ta-glass-grain-tile: 512px;
   --ta-glass-grain-highlight: rgba(255, 255, 255, 0.04);
   --ta-glass-edge: rgba(255, 246, 236, 0.10);
   --ta-glass-specular: rgba(255, 250, 244, 0.30);
@@ -60,10 +60,11 @@
   --ta-glass-art-mix: 14%;
   --ta-glass-art-darken: 60%;
   --ta-glass-rim-art-mix: 55%;
-  --ta-ambient-opacity: 0.3;
+  --ta-ambient-opacity: 0.22;
   --ta-ambient-blur: 72px;
   --ta-ambient-saturate: 150%;
   --ta-ambient-scale: 1.2;
+  --ta-ambient-art-mix: 35%;
   --ta-art-dominant: #1c1a18;
   --ta-art-vibrant: #8a7f74;
   --ta-immersive-opacity: 0.55;
@@ -135,28 +136,26 @@
   --ta-glass-solid-thin: #181614;
   --ta-glass-solid-regular: #171514;
   --ta-glass-solid-thick: #141211;
-  --ta-ambient-worst: #626160;
-  /* Alpha of the grain specks (grain.png / grain-dark.png are opaque specks on transparent). */
-  --ta-glass-grain-alpha: 0.04;
+  --ta-ambient-worst: #676766;
   --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));
 }
 
 /* Themes override the base (dark) tokens. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --ta-color-base-plinth: #f2ebdf;
-  --ta-color-base-plinth-deep: #e8dfd0;
-  --ta-color-base-plinth-raised: #f8f3ea;
+  --ta-color-base-plinth: #ebe1cf;
+  --ta-color-base-plinth-deep: #dfd3bf;
+  --ta-color-base-plinth-raised: #f3ebdd;
   --ta-color-base-well: rgba(74, 52, 30, 0.08);
   --ta-color-text-primary: #241b13;
   --ta-color-text-secondary: #4a3f33;
   --ta-color-text-tertiary: #574b3e;
   --ta-color-text-disabled: #a3978a;
   --ta-color-text-max: #140f0a;
-  --ta-color-accent-default: #2a5578;
-  --ta-color-accent-strong: #1f4560;
+  --ta-color-accent-default: #234a69;
+  --ta-color-accent-strong: #1a3a54;
   --ta-color-accent-on: #f7f2ea;
-  --ta-color-accent-wash: rgba(42, 85, 120, 0.12);
+  --ta-color-accent-wash: rgba(35, 74, 105, 0.12);
   --ta-color-status-bit-perfect: #155c34;
   --ta-color-status-unknown: #5a5046;
   --ta-color-status-modified: #744400;
@@ -166,9 +165,9 @@
   --ta-color-shadow-strong: rgba(74, 52, 30, 0.30);
   --ta-color-shadow-soft: rgba(74, 52, 30, 0.20);
   --ta-color-scrim: rgba(60, 48, 36, 0.28);
-  --ta-glass-tint-thin: rgba(252, 248, 241, 0.72);
-  --ta-glass-tint-regular: rgba(250, 245, 237, 0.76);
-  --ta-glass-tint-thick: rgba(247, 241, 231, 0.82);
+  --ta-glass-tint-thin: rgba(241, 232, 215, 0.74);
+  --ta-glass-tint-regular: rgba(238, 229, 211, 0.78);
+  --ta-glass-tint-thick: rgba(234, 224, 205, 0.84);
   --ta-glass-transmission: 0.32;
   --ta-glass-overlay-transmission: 0.18;
   --ta-glass-attenuation: lighten;
@@ -181,18 +180,17 @@
   --ta-glass-rim-bright: rgba(255, 255, 255, 0.95);
   --ta-glass-rim-dim: rgba(74, 52, 30, 0.16);
   --ta-glass-art-darken: 78%;
-  --ta-ambient-opacity: 0.24;
+  --ta-ambient-opacity: 0.2;
+  --ta-ambient-art-mix: 30%;
   --ta-art-dominant: #efe6d8;
   --ta-art-vibrant: #a08c74;
   --ta-immersive-opacity: 0.42;
   --ta-immersive-field-opacity: 0.24;
   --ta-immersive-scrim: rgba(244, 237, 226, 0.66);
-  --ta-glass-solid-thin: #f9f4ec;
-  --ta-glass-solid-regular: #f8f3ea;
-  --ta-glass-solid-thick: #f6f0e6;
-  --ta-ambient-worst: #e6e2d9;
-  /* Alpha of the grain specks (grain.png / grain-dark.png are opaque specks on transparent). */
-  --ta-glass-grain-alpha: 0.06;
+  --ta-glass-solid-thin: #efe6d5;
+  --ta-glass-solid-regular: #ede4d2;
+  --ta-glass-solid-thick: #eae0cd;
+  --ta-ambient-worst: #e2dbce;
 }
 
 /* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */
