@@ -1809,7 +1809,12 @@ button.ta-crumbs__item:hover {
   grid-area: 1 / 1;
   min-inline-size: 0;
   align-self: center;
-  transform: translate3d(calc(var(--track-slot) * 100% + var(--track-drag, 0%)), 0, 0);
+  /* --track-gap spaces neighbouring slides (covers); 0 elsewhere. */
+  transform: translate3d(
+    calc(var(--track-slot) * (100% + var(--track-gap, 0px)) + var(--track-drag, 0%)),
+    0,
+    0
+  );
   transition: transform var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
 .ta-track-strip[data-dragging] .ta-track-slot {
@@ -1820,9 +1825,13 @@ button.ta-crumbs__item:hover {
 }
 @keyframes ta-track-arrive {
   from {
-    transform: translate3d(calc(var(--track-from) * 100%), 0, 0);
+    transform: translate3d(calc(var(--track-from) * (100% + var(--track-gap, 0px))), 0, 0);
   }
 }
+.ta-np-mobile__cover {
+  --track-gap: var(--ta-space-6);
+}
+
 .ta-np-mobile__cover .ta-track-slot {
   display: grid;
   place-items: center;
