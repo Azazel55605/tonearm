@@ -59,7 +59,7 @@ export const tokens = {
     },
     "artMix": "14%",
     "artDarken": "60%",
-    "rimArtMix": "35%"
+    "rimArtMix": "55%"
   },
   "ambient": {
     "opacity": 0.3,
