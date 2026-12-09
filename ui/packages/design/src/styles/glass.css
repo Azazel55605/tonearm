@@ -73,12 +73,14 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background-color: var(--ta-glass-grain-highlight);
-  opacity: var(--ta-grain-strength, calc(var(--ta-glass-default-grain-strength) / 100));
-  --_mask: url("./grain.png") var(--_grain-position, center) / max(100%, var(--ta-grain-span))
+  /* A plain image, not a mask: masked layers inside an element with a
+     backdrop-filter stop the blur in WebKitGTK. */
+  background: url("./grain.png") var(--_grain-position, center) / max(100%, var(--ta-grain-span))
     max(100%, var(--ta-grain-span)) no-repeat;
-  -webkit-mask: var(--_mask);
-  mask: var(--_mask);
+  opacity: calc(
+    var(--ta-grain-strength, calc(var(--ta-glass-default-grain-strength) / 100)) *
+      var(--ta-glass-grain-alpha)
+  );
 }
 
 .ta-ambient::before,

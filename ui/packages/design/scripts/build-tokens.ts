@@ -241,6 +241,8 @@ function buildCss(): string {
     ...solid,
     "  --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));",
     `  --ta-ambient-worst: ${toHex(ambientWorst)};`,
+    "  /* Alpha of the white grain specks (grain.png is opaque white on transparent). */",
+    `  --ta-glass-grain-alpha: ${grain.a};`,
     "}",
     "",
     "/* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */",

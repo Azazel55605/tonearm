@@ -131,6 +131,8 @@
   --ta-glass-solid-thick: #141211;
   --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));
   --ta-ambient-worst: #626160;
+  /* Alpha of the white grain specks (grain.png is opaque white on transparent). */
+  --ta-glass-grain-alpha: 0.04;
 }
 
 /* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */
