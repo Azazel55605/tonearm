@@ -6,6 +6,8 @@ interface Materials {
   grain: boolean;
   grainStrength: number;
   transparency: number;
+  /** Tilt the Now playing cover with the phone's motion (off by default). */
+  motionTilt: boolean;
 }
 
 const key = "tonearm.materials";
@@ -15,6 +17,7 @@ const defaults: Materials = {
   grain: true,
   grainStrength: tokens.glass.defaultGrainStrength,
   transparency: tokens.glass.defaultTransparency,
+  motionTilt: false,
 };
 let current = defaults;
 const listeners = new Set<() => void>();
@@ -35,6 +38,7 @@ function read(): Materials {
       grain: typeof saved?.grain === "boolean" ? saved.grain : defaults.grain,
       grainStrength: percentage(saved?.grainStrength, defaults.grainStrength),
       transparency: percentage(saved?.transparency, defaults.transparency),
+      motionTilt: typeof saved?.motionTilt === "boolean" ? saved.motionTilt : defaults.motionTilt,
     };
   } catch {
     return { ...defaults, glass };
@@ -73,6 +77,7 @@ export function useMaterials() {
   return useSyncExternalStore(subscribe, () => current);
 }
 
+/** Changes and saves material settings. */
 export function updateMaterials(change: Partial<Materials>) {
   apply({ ...current, ...change });
   try {

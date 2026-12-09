@@ -12,7 +12,13 @@ export * from "./components/Glass";
 export * from "./components/Library";
 export * from "./components/Lyrics";
 export * from "./components/MaterialSettings";
-export { initializeMaterials, useMaterials, useSystemReducedTransparency } from "./materials";
+export {
+  initializeMaterials,
+  updateMaterials,
+  useMaterials,
+  useSystemReducedTransparency,
+} from "./materials";
+export { useCoverTilt, type TiltMode } from "./tilt";
 export * from "./components/Navigation";
 export * from "./components/NowPlayingView";
 export * from "./components/NowStreaming";

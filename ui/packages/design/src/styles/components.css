@@ -1652,6 +1652,42 @@ button.ta-crumbs__item:hover {
   }
 }
 
+/* The Now playing cover leans toward the pointer (or with the phone) and
+   catches a soft light where it faces. Variables come from useCoverTilt. */
+.ta-tilt {
+  transform: perspective(1100px) rotateX(var(--ta-tilt-x, 0deg)) rotateY(var(--ta-tilt-y, 0deg));
+  transition: transform var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+[data-tilting] .ta-tilt {
+  transition-duration: 120ms;
+  transition-timing-function: linear;
+}
+.ta-tilt::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--ta-shine-x, 50%) var(--ta-shine-y, 50%),
+    color-mix(in srgb, var(--ta-glass-specular), transparent 55%),
+    transparent 60%
+  );
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+[data-tilting] .ta-tilt::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ta-tilt {
+    transform: none;
+  }
+  .ta-tilt::after {
+    display: none;
+  }
+}
+
 /* Only primary text sits directly on the immersive background (contrast-checked). */
 .ta-np-titles {
   display: grid;

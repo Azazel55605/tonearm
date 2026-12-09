@@ -34,8 +34,13 @@ function MaterialRange({
 }
 
 export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
-  const { glass, grain, grainStrength, transparency } = useMaterials();
+  const { glass, grain, grainStrength, transparency, motionTilt } = useMaterials();
   const systemReduced = useSystemReducedTransparency();
+  // Only phones and tablets have motion sensors worth offering.
+  const touch =
+    typeof window !== "undefined" &&
+    "DeviceOrientationEvent" in window &&
+    !!window.matchMedia?.("(pointer: coarse)").matches;
   return (
     <Glass as="section" className="ta-material-settings" aria-label="Advanced materials">
       <h2 className="ta-title">Advanced materials</h2>
@@ -76,6 +81,14 @@ export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
         disabled={!grain}
         onChange={(value) => updateMaterials({ grainStrength: value })}
       />
+      {touch && (
+        <Checkbox
+          label="Tilt the cover with your phone"
+          hint="In Now playing, the cover leans as you move your phone."
+          checked={motionTilt}
+          onChange={(e) => updateMaterials({ motionTilt: e.currentTarget.checked })}
+        />
+      )}
     </Glass>
   );
 }

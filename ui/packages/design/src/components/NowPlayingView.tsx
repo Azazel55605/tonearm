@@ -13,6 +13,8 @@ import type { Lyrics, TrackDetailsData } from "../types/player";
 import type { SignalPath } from "../types/signalPath";
 import { cx } from "../util";
 import { useSwipe } from "../useSwipe";
+import { useMaterials } from "../materials";
+import { useCoverTilt } from "../tilt";
 import { ImmersiveBackdrop } from "./Ambient";
 import { Artwork } from "./Artwork";
 import { IconButton } from "./Button";
@@ -77,8 +79,11 @@ export function NowPlayingView(props: NowPlayingViewProps) {
     tab,
     onTabChange,
   } = props;
+  const view = useRef<HTMLElement>(null);
+  useCoverTilt(view, "pointer");
   return (
     <section
+      ref={view}
       className={cx("ta-np-view", "ta-art")}
       style={artStyle(palette ?? null)}
       aria-label="Now playing"
@@ -98,7 +103,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
           seed={`${track.artist} — ${track.album}`}
           alt={`Cover of ${track.album}`}
           glow
-          className="ta-np-view__art"
+          className="ta-np-view__art ta-tilt"
           transitionName={props.artTransitionName}
         />
         <Titles track={track} size="lg" />
@@ -209,6 +214,9 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
   const [showLyrics, setShowLyrics] = useState(false);
   const [sheet, setSheet] = useState<"queue" | "details" | "signal" | null>(null);
   const coverStrip = useRef<HTMLDivElement>(null);
+  const coverBox = useRef<HTMLDivElement>(null);
+  const { motionTilt } = useMaterials();
+  useCoverTilt(coverBox, motionTilt && !showLyrics ? "motion" : "off");
   const titleStrip = useRef<HTMLDivElement>(null);
   const trackKey = (t: NowPlayingTrack, slot: number) =>
     JSON.stringify([
@@ -307,7 +315,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             src={s.track.artUrl}
             seed={`${s.track.artist} — ${s.track.album}`}
             alt={s.slot === 0 ? `Cover of ${s.track.album}` : ""}
-            className="ta-np-mobile__art"
+            className={cx("ta-np-mobile__art", s.slot === 0 && "ta-tilt")}
             loading="eager"
             transitionName={s.slot === 0 && !showLyrics ? props.artTransitionName : undefined}
           />
@@ -334,7 +342,12 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         data-cover={!showLyrics || undefined}
         {...(!showLyrics ? cover : {})}
       >
-        <div className="ta-np-mobile__cover" inert={showLyrics} aria-hidden={showLyrics}>
+        <div
+          ref={coverBox}
+          className="ta-np-mobile__cover"
+          inert={showLyrics}
+          aria-hidden={showLyrics}
+        >
           <div className="ta-track-strip" ref={coverStrip}>
             {strip(true)}
           </div>
