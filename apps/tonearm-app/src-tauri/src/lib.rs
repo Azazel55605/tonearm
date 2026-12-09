@@ -292,6 +292,24 @@ fn player_command(state: tauri::State<'_, AppState>, command: String) -> Result<
     Ok(())
 }
 
+/// Shuffle on or off, and repeat `off`, `all` or `one`.
+#[tauri::command]
+fn player_modes(
+    state: tauri::State<'_, AppState>,
+    shuffle: Option<bool>,
+    repeat: Option<String>,
+) -> Result<(), String> {
+    let repeat = match repeat.as_deref() {
+        None => None,
+        Some("off") => Some(tonearm_engine::Repeat::Off),
+        Some("all") => Some(tonearm_engine::Repeat::All),
+        Some("one") => Some(tonearm_engine::Repeat::One),
+        Some(other) => return Err(format!("unknown repeat mode {other:?}")),
+    };
+    state.playback().modes(shuffle, repeat);
+    Ok(())
+}
+
 #[tauri::command]
 fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
     state.playback().send(tonearm_engine::Command::Seek(ms));
@@ -440,6 +458,7 @@ pub fn run() {
             player_queue,
             player_command,
             player_seek,
+            player_modes,
             media_metadata
         ])
         .run(tauri::generate_context!())

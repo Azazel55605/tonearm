@@ -134,3 +134,13 @@ describe("queue edits", () => {
     expect(s.queue[s.index]?.id).toBe(2);
   });
 });
+
+describe("shuffle and repeat", () => {
+  it("follow the engine's modes", () => {
+    const s = reduce(initialPlayer, {
+      type: "event",
+      event: { type: "modes", shuffle: true, repeat: "one" },
+    });
+    expect([s.shuffle, s.repeat]).toEqual([true, "one"]);
+  });
+});

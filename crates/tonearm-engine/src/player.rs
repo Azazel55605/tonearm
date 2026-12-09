@@ -112,6 +112,21 @@ pub enum Command {
     },
     /// Removes everything after the current track.
     ClearUpcoming,
+    /// Shuffles what comes after the current track; off restores the order.
+    SetShuffle(bool),
+    SetRepeat(Repeat),
+}
+
+/// What happens at the end of a track or of the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Repeat {
+    /// Stop after the last track.
+    #[default]
+    Off,
+    /// Start the queue again after the last track.
+    All,
+    /// Play the current track again.
+    One,
 }
 
 /// What the player reports.
@@ -144,6 +159,11 @@ pub enum Event {
     Queue {
         ids: Vec<String>,
         index: usize,
+    },
+    /// Shuffle or repeat changed.
+    Modes {
+        shuffle: bool,
+        repeat: Repeat,
     },
 }
 
@@ -266,6 +286,12 @@ struct Engine {
     /// The next track, being opened in the background so it's ready (with its
     /// stream already buffering) when the current one ends.
     prepared: Option<(usize, Receiver<tonearm_core::Result<Current>>)>,
+    shuffle: bool,
+    repeat: Repeat,
+    /// The queue in its order before shuffling, to restore it.
+    unshuffled: Option<Vec<TrackSpec>>,
+    /// Seed for shuffling (xorshift).
+    seed: u64,
 }
 
 fn ms_to_frames(ms: u64, rate: u32) -> u64 {
@@ -284,6 +310,13 @@ impl Engine {
             state: PlaybackState::Stopped,
             last_position_ms: None,
             prepared: None,
+            shuffle: false,
+            repeat: Repeat::Off,
+            unshuffled: None,
+            seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0x9E37_79B9, |d| u64::from(d.subsec_nanos()) ^ d.as_secs())
+                | 1,
         }
     }
 
@@ -339,12 +372,22 @@ impl Engine {
                 self.queue = queue;
                 self.prepared = None;
                 self.current = None;
+                self.unshuffled = None;
                 self.flush();
                 if self.queue.is_empty() {
                     self.set_state(PlaybackState::Stopped);
                     return;
                 }
                 self.index = start.min(self.queue.len() - 1);
+                if self.shuffle {
+                    // Start with the chosen track; the rest follows in random order.
+                    self.unshuffled = Some(self.queue.clone());
+                    let first = self.queue.remove(self.index);
+                    self.shuffle_slice(0);
+                    self.queue.insert(0, first);
+                    self.index = 0;
+                    self.emit_queue();
+                }
                 self.open_current();
                 self.set_state(if play {
                     PlaybackState::Playing
@@ -374,12 +417,41 @@ impl Engine {
             }
             Command::Seek(ms) => self.seek(ms),
             Command::Next => {
-                if self.index + 1 < self.queue.len() {
+                // Next skips the track even when repeating it.
+                let next = if self.index + 1 < self.queue.len() {
+                    Some(self.index + 1)
+                } else {
+                    (self.repeat != Repeat::Off && !self.queue.is_empty()).then_some(0)
+                };
+                if let Some(n) = next {
                     self.flush();
-                    self.index += 1;
+                    self.index = n;
+                    self.prepared = None;
                     self.open_current();
                 }
             }
+            edit @ (Command::Jump(_)
+            | Command::Insert { .. }
+            | Command::Remove(_)
+            | Command::Move { .. }
+            | Command::ClearUpcoming
+            | Command::SetShuffle(_)
+            | Command::SetRepeat(_)) => self.handle_edit(edit),
+            Command::Previous => {
+                if self.position_ms() > RESTART_AFTER_MS || self.index == 0 {
+                    self.seek(0);
+                } else {
+                    self.flush();
+                    self.index -= 1;
+                    self.open_current();
+                }
+            }
+        }
+    }
+
+    /// Queue edits, shuffle and repeat.
+    fn handle_edit(&mut self, command: Command) {
+        match command {
             Command::Jump(i) => {
                 if i < self.queue.len() {
                     self.flush();
@@ -409,19 +481,101 @@ impl Engine {
                     self.queue_changed();
                 }
             }
+            Command::SetShuffle(on) => {
+                if on != self.shuffle {
+                    self.shuffle = on;
+                    if on {
+                        self.unshuffled = Some(self.queue.clone());
+                        self.shuffle_slice(self.index + 1);
+                    } else {
+                        self.restore_order();
+                    }
+                    if !self.queue.is_empty() {
+                        self.queue_changed();
+                    }
+                }
+                self.emit_modes();
+            }
+            Command::SetRepeat(r) => {
+                self.repeat = r;
+                // The next track to prepare may have changed.
+                self.prepared = None;
+                if self.current.is_some() {
+                    self.prepare_next();
+                }
+                self.emit_modes();
+            }
             Command::ClearUpcoming => {
                 self.queue.truncate(self.index + 1);
                 self.queue_changed();
             }
-            Command::Previous => {
-                if self.position_ms() > RESTART_AFTER_MS || self.index == 0 {
-                    self.seek(0);
-                } else {
-                    self.flush();
-                    self.index -= 1;
-                    self.open_current();
+            _ => {}
+        }
+    }
+
+    fn emit_modes(&self) {
+        self.emit(Event::Modes {
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+        });
+    }
+
+    fn emit_queue(&self) {
+        self.emit(Event::Queue {
+            ids: self.queue.iter().map(|t| t.id.clone()).collect(),
+            index: self.index,
+        });
+    }
+
+    fn random(&mut self) -> u64 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        self.seed
+    }
+
+    /// Fisher–Yates over the queue from `from` on.
+    fn shuffle_slice(&mut self, from: usize) {
+        let n = self.queue.len();
+        for i in (from + 1..n).rev() {
+            let span = u64::try_from(i - from + 1).unwrap_or(1);
+            let j = from + usize::try_from(self.random() % span).unwrap_or(0);
+            self.queue.swap(i, j);
+        }
+    }
+
+    /// Puts what follows the current track back in its pre-shuffle order.
+    fn restore_order(&mut self) {
+        let Some(original) = self.unshuffled.take() else {
+            return;
+        };
+        let upcoming: Vec<TrackSpec> = self.queue.drain(self.index + 1..).collect();
+        let mut used = vec![false; original.len()];
+        let mut keyed: Vec<(usize, TrackSpec)> = upcoming
+            .into_iter()
+            .map(|t| {
+                let pos = original
+                    .iter()
+                    .enumerate()
+                    .position(|(k, o)| !used[k] && *o == t)
+                    .unwrap_or(usize::MAX);
+                if let Some(u) = used.get_mut(pos) {
+                    *u = true;
                 }
-            }
+                (pos, t)
+            })
+            .collect();
+        keyed.sort_by_key(|(pos, _)| *pos);
+        self.queue.extend(keyed.into_iter().map(|(_, t)| t));
+    }
+
+    /// The track that follows the current one, given the repeat mode.
+    fn next_index(&self) -> Option<usize> {
+        match self.repeat {
+            Repeat::One => Some(self.index),
+            _ if self.index + 1 < self.queue.len() => Some(self.index + 1),
+            Repeat::All if !self.queue.is_empty() => Some(0),
+            _ => None,
         }
     }
 
@@ -431,10 +585,7 @@ impl Engine {
         if self.current.is_some() {
             self.prepare_next();
         }
-        self.emit(Event::Queue {
-            ids: self.queue.iter().map(|t| t.id.clone()).collect(),
-            index: self.index,
-        });
+        self.emit_queue();
     }
 
     fn remove(&mut self, i: usize) {
@@ -572,7 +723,9 @@ impl Engine {
 
     /// Starts opening the track after the current one.
     fn prepare_next(&mut self) {
-        let next = self.index + 1;
+        let Some(next) = self.next_index() else {
+            return;
+        };
         let Some(spec) = self.queue.get(next).cloned() else {
             return;
         };
@@ -751,8 +904,8 @@ impl Engine {
     /// Moves to the next track without touching the output, so the join is
     /// gapless when the format stays the same.
     fn advance(&mut self) {
-        if self.index + 1 < self.queue.len() {
-            self.index += 1;
+        if let Some(next) = self.next_index() {
+            self.index = next;
             self.open_current();
         } else {
             self.current = None;

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import { overallStatus, parseSignalPath, type SignalPath } from "@tonearm/design";
 import {
   errorText,
+  library,
   player,
   server,
   type AndroidSnapshot,
@@ -25,6 +26,8 @@ export interface PlayerState {
   error: string | null;
   /** Every track the queue has held, by id, to rebuild it from queue events. */
   known: Record<string, Track>;
+  shuffle: boolean;
+  repeat: "off" | "all" | "one";
 }
 
 export const emptyPath: SignalPath = { stages: [] };
@@ -39,6 +42,8 @@ export const initialPlayer: PlayerState = {
   signalPath: emptyPath,
   error: null,
   known: {},
+  shuffle: false,
+  repeat: "off",
 };
 
 function remember(known: Record<string, Track>, tracks: Track[]): Record<string, Track> {
@@ -72,6 +77,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         seekTargetMs: null,
         signalPath: safePath(a.snapshot.signalPath),
         known: remember({}, a.snapshot.queue),
+        shuffle: s.shuffle,
+        repeat: s.repeat,
       };
     case "load":
       return {
@@ -144,6 +151,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
             }),
             index: e.index,
           };
+        case "modes":
+          return { ...s, shuffle: e.shuffle, repeat: e.repeat };
         case "output":
           return {
             ...s,
@@ -234,6 +243,19 @@ export function usePlayer(android: boolean) {
     move: (from: number, to: number) => run(player.queue("move", from, to)),
     jump: (i: number) => run(player.queue("jump", i)),
     clearUpcoming: () => run(player.queue("clearUpcoming")),
+    toggleShuffle: () => run(player.modes({ shuffle: !s.shuffle })),
+    /** Off → all → one → off. */
+    cycleRepeat: () =>
+      run(
+        player.modes({ repeat: s.repeat === "off" ? "all" : s.repeat === "all" ? "one" : "off" }),
+      ),
+    /** Plays the whole library in random order. */
+    shuffleLibrary: () =>
+      run(
+        library.random().then((tracks) => {
+          if (tracks.length) playTracks(tracks, 0);
+        }),
+      ),
     /** Loads a saved queue, paused at `positionMs` into track `index`. */
     restore: (tracks: Track[], index: number, positionMs: number) => {
       dispatch({ type: "load", queue: tracks, index });

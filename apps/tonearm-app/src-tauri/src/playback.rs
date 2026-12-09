@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use tonearm_core::signal_path::SignalPath;
 use tonearm_engine::{
-    AudioOutput, Command, Event, NullOutput, PlaybackState, Player, TrackSource, TrackSpec,
+    AudioOutput, Command, Event, NullOutput, PlaybackState, Player, Repeat, TrackSource, TrackSpec,
 };
 
 /// The silent output's id. Always available.
@@ -122,6 +122,10 @@ pub enum PlayerEvent {
         ids: Vec<String>,
         index: usize,
     },
+    Modes {
+        shuffle: bool,
+        repeat: &'static str,
+    },
     Output {
         id: String,
     },
@@ -144,6 +148,14 @@ impl From<Event> for PlayerEvent {
             Event::Error { index, message } => Self::Error { index, message },
             Event::QueueEnded => Self::QueueEnded,
             Event::Queue { ids, index } => Self::Queue { ids, index },
+            Event::Modes { shuffle, repeat } => Self::Modes {
+                shuffle,
+                repeat: match repeat {
+                    Repeat::Off => "off",
+                    Repeat::All => "all",
+                    Repeat::One => "one",
+                },
+            },
         }
     }
 }
@@ -155,6 +167,8 @@ pub struct Playback {
     /// The last queue loaded, so switching outputs can carry on with it.
     queue: Vec<TrackSpec>,
     status: Arc<Mutex<Status>>,
+    /// The queue order the engine last reported (after edits or shuffling).
+    order: Arc<Mutex<Option<Vec<String>>>>,
 }
 
 /// Where playback is, as the engine last reported it.
@@ -186,12 +200,47 @@ impl Playback {
     pub fn start(output: &str, forward: impl Fn(PlayerEvent) + Send + 'static) -> Self {
         let (player, events) = Player::spawn(open_output(output));
         let status = Arc::new(Mutex::new(Status::default()));
-        spawn_forwarder(events, Arc::clone(&status), forward);
+        let order = Arc::new(Mutex::new(None));
+        spawn_forwarder(events, Arc::clone(&status), Arc::clone(&order), forward);
         Self {
             player,
             output: output.to_owned(),
             queue: Vec::new(),
             status,
+            order,
+        }
+    }
+
+    /// The queue in the order the engine plays it: after shuffling or edits,
+    /// that's the order of its last queue event.
+    fn ordered_queue(&self) -> Vec<TrackSpec> {
+        let order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(ids) = order.as_ref() else {
+            return self.queue.clone();
+        };
+        let mut pool: Vec<Option<TrackSpec>> = self.queue.iter().cloned().map(Some).collect();
+        ids.iter()
+            .filter_map(|id| {
+                pool.iter_mut()
+                    .find(|t| t.as_ref().is_some_and(|t| &t.id == id))
+                    .and_then(Option::take)
+            })
+            .collect()
+    }
+
+    /// Makes the local copy follow the engine's order before an edit by position.
+    fn sync_order(&mut self) {
+        self.queue = self.ordered_queue();
+        *self.order.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Sets shuffle and repeat.
+    pub fn modes(&self, shuffle: Option<bool>, repeat: Option<Repeat>) {
+        if let Some(on) = shuffle {
+            self.player.send(Command::SetShuffle(on));
+        }
+        if let Some(r) = repeat {
+            self.player.send(Command::SetRepeat(r));
         }
     }
 
@@ -199,7 +248,7 @@ impl Playback {
     pub fn resume_point(&self) -> Option<Resume> {
         let status = *self.status.lock().unwrap_or_else(PoisonError::into_inner);
         (!self.queue.is_empty() && !status.ended).then(|| Resume {
-            queue: self.queue.clone(),
+            queue: self.ordered_queue(),
             status,
         })
     }
@@ -229,6 +278,7 @@ impl Playback {
 
     /// Puts server tracks into the queue before `at`.
     pub fn insert(&mut self, at: usize, items: Vec<QueueItem>) {
+        self.sync_order();
         let specs = to_specs(items);
         let at = at.min(self.queue.len());
         self.queue.splice(at..at, specs.clone());
@@ -236,6 +286,7 @@ impl Playback {
     }
 
     pub fn remove(&mut self, index: usize) {
+        self.sync_order();
         if index < self.queue.len() {
             self.queue.remove(index);
         }
@@ -243,6 +294,7 @@ impl Playback {
     }
 
     pub fn move_track(&mut self, from: usize, to: usize) {
+        self.sync_order();
         if from < self.queue.len() && to < self.queue.len() {
             let t = self.queue.remove(from);
             self.queue.insert(to, t);
@@ -251,6 +303,7 @@ impl Playback {
     }
 
     pub fn clear_upcoming(&mut self) {
+        self.sync_order();
         let index = self
             .status
             .lock()
@@ -265,6 +318,7 @@ impl Playback {
     pub fn load(&mut self, queue: Vec<QueueItem>, start: usize, play: bool, position_ms: u64) {
         let specs = to_specs(queue);
         self.queue.clone_from(&specs);
+        *self.order.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.player.send(Command::Load {
             queue: specs,
             start,
@@ -291,6 +345,7 @@ fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
 fn spawn_forwarder(
     events: Receiver<Event>,
     status: Arc<Mutex<Status>>,
+    order: Arc<Mutex<Option<Vec<String>>>>,
     forward: impl Fn(PlayerEvent) + Send + 'static,
 ) {
     std::thread::Builder::new()
@@ -309,7 +364,11 @@ fn spawn_forwarder(
                         Event::Position { ms } => s.position_ms = *ms,
                         Event::State(st) => s.playing = *st == PlaybackState::Playing,
                         Event::QueueEnded => s.ended = true,
-                        Event::Queue { index, .. } => s.index = *index,
+                        Event::Queue { ids, index } => {
+                            s.index = *index;
+                            *order.lock().unwrap_or_else(PoisonError::into_inner) =
+                                Some(ids.clone());
+                        }
                         _ => {}
                     }
                 }

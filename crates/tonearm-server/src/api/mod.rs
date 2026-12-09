@@ -97,6 +97,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(library::get_album))
         .routes(routes!(library::get_track))
         .routes(routes!(library::get_lyrics))
+        .routes(routes!(library::random_tracks))
         .routes(routes!(library::search))
         .routes(routes!(media::stream))
         .routes(routes!(media::artwork))

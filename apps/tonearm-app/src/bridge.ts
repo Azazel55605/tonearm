@@ -146,6 +146,7 @@ export type PlayerEvent =
   | { type: "error"; index: number | null; message: string }
   | { type: "queueEnded" }
   | { type: "queue"; ids: string[]; index: number }
+  | { type: "modes"; shuffle: boolean; repeat: "off" | "all" | "one" }
   | { type: "output"; id: string };
 
 /** Errors from commands arrive as plain strings. */
@@ -177,6 +178,8 @@ export const library = {
   artists: (offset = 0, limit = 500) =>
     server.get<Page<Artist>>(`artists?offset=${offset}&limit=${limit}`),
   artist: (id: number) => server.get<ArtistDetail>(`artists/${id}`),
+  /** Tracks from the whole library in random order. */
+  random: (limit = 300) => server.get<Track[]>(`tracks/random?limit=${limit}`),
   lyrics: (trackId: number) =>
     server.get<{
       lines: { timeMs: number | null; text: string }[];
@@ -231,6 +234,8 @@ export const player = {
     }),
   queue: (action: "remove" | "move" | "jump" | "clearUpcoming", index?: number, to?: number) =>
     invoke<undefined>("player_queue", { action, index, to }),
+  modes: (modes: { shuffle?: boolean; repeat?: "off" | "all" | "one" }) =>
+    invoke<undefined>("player_modes", modes),
   command: (command: "play" | "pause" | "next" | "previous" | "stop") =>
     invoke<undefined>("player_command", { command }),
   seek: (ms: number) => invoke<undefined>("player_seek", { ms: Math.max(0, Math.round(ms)) }),

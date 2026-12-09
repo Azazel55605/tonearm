@@ -785,3 +785,94 @@ fn queue_edits_change_what_plays_next() {
         .unwrap();
     assert_eq!(last_queue, ["a", "c", "d"]);
 }
+
+fn short_tracks(dir: &Path, names: &[&str]) -> Vec<TrackSpec> {
+    names
+        .iter()
+        .zip(0u32..)
+        .map(|(name, i)| {
+            let path = dir.join(format!("{name}.flac"));
+            write_flac(&path, 48_000, 16, 2, &signal(2_400, 2, 16, 60 + i));
+            spec(name, path)
+        })
+        .collect()
+}
+
+fn queue_ids(events: &Receiver<Event>) -> Vec<String> {
+    loop {
+        if let Event::Queue { ids, .. } = events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a queue event")
+        {
+            return ids;
+        }
+    }
+}
+
+#[test]
+fn shuffle_keeps_the_chosen_track_first_and_can_be_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let specs = short_tracks(dir.path(), &names);
+    let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::SetShuffle(true));
+    player.send(Command::Load {
+        queue: specs,
+        start: 2,
+        play: false,
+    });
+    let shuffled = queue_ids(&events);
+    assert_eq!(shuffled[0], "c", "the chosen track plays first");
+    let mut sorted = shuffled.clone();
+    sorted.sort();
+    assert_eq!(sorted, names, "every track is still there once");
+
+    player.send(Command::SetShuffle(false));
+    let restored = queue_ids(&events);
+    // c stays current; the rest goes back to album order.
+    assert_eq!(restored, ["c", "a", "b", "d", "e", "f", "g", "h"]);
+    drop(player);
+}
+
+/// Collects track ids from Track events until `n` have started.
+fn tracks_started(events: &Receiver<Event>, n: usize) -> Vec<String> {
+    let mut ids = Vec::new();
+    while ids.len() < n {
+        if let Event::Track { id, .. } = events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("tracks keep starting")
+        {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+#[test]
+fn repeat_all_wraps_and_repeat_one_replays() {
+    let dir = tempfile::tempdir().unwrap();
+    let specs = short_tracks(dir.path(), &["a", "b"]);
+    let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::SetRepeat(tonearm_engine::Repeat::All));
+    player.send(Command::Load {
+        queue: specs.clone(),
+        start: 0,
+        play: true,
+    });
+    assert_eq!(tracks_started(&events, 4), ["a", "b", "a", "b"]);
+    drop(player);
+
+    let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::SetRepeat(tonearm_engine::Repeat::One));
+    player.send(Command::Load {
+        queue: specs,
+        start: 1,
+        play: true,
+    });
+    assert_eq!(tracks_started(&events, 3), ["b", "b", "b"]);
+    // Next still moves on (and wraps, since the queue repeats).
+    player.send(Command::Next);
+    let after: Vec<_> = tracks_started(&events, 4).into_iter().collect();
+    assert!(after.contains(&"a".to_owned()), "{after:?}");
+    drop(player);
+}

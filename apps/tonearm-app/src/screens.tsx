@@ -27,6 +27,7 @@ import {
   X,
   Server,
   Speaker,
+  Shuffle,
 } from "lucide-react";
 import {
   AlbumCard,
@@ -253,6 +254,7 @@ export const LibraryScreen = memo(function LibraryScreen({
   query,
   onQuery,
   mobileTools,
+  onShuffleLibrary,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -264,6 +266,8 @@ export const LibraryScreen = memo(function LibraryScreen({
   query: string;
   onQuery: (q: string) => void;
   mobileTools?: MobileLibraryTools | undefined;
+  /** Plays the whole library in random order. */
+  onShuffleLibrary?: (() => void) | undefined;
 }) {
   const [sort, setSort] = useState<AlbumSort>(() => {
     try {
@@ -406,7 +410,14 @@ export const LibraryScreen = memo(function LibraryScreen({
     <>
       <div className="app-library-head">
         <Head label="Server" title="Library" />
-        {search}
+        <div className="app-library-head__tools">
+          {onShuffleLibrary && (
+            <Button variant="ghost" icon={<Shuffle size={16} />} onClick={onShuffleLibrary}>
+              Shuffle library
+            </Button>
+          )}
+          {search}
+        </div>
       </div>
       {results ?? (
         <Tabs<LibraryView>

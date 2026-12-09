@@ -278,7 +278,7 @@ pub fn event(generation: u64, event: &PlayerEvent) {
             s.error = Some(message.clone());
             None
         }
-        PlayerEvent::Output { .. } => None,
+        PlayerEvent::Output { .. } | PlayerEvent::Modes { .. } => None,
     };
     drop(s);
     if let Some(n) = notification {

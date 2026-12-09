@@ -1203,6 +1203,15 @@ button.ta-player-bar__track:disabled {
   cursor: default;
 }
 
+/* Shuffle and repeat sit at the edges of the transport, quieter than it. */
+.ta-transport__mode {
+  color: var(--ta-color-text-tertiary);
+}
+
+.ta-transport__mode[aria-pressed="true"] {
+  color: var(--ta-color-accent-default);
+}
+
 /* ---------- Breadcrumbs ---------- */
 
 .ta-crumbs {

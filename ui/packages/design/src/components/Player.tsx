@@ -1,5 +1,14 @@
 import { useRef, useState, type CSSProperties } from "react";
-import { Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import {
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Volume2,
+} from "lucide-react";
 import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
@@ -17,13 +26,27 @@ export interface NowPlayingTrack {
   durationSec: number;
 }
 
+export type RepeatMode = "off" | "all" | "one";
+
 export interface TransportProps {
   playing: boolean;
   onPlayPause: () => void;
   onPrevious?: (() => void) | undefined;
   onNext?: (() => void) | undefined;
   size?: "md" | "lg";
+  /** Shuffle and repeat buttons appear when their handlers are given. */
+  shuffle?: boolean | undefined;
+  onShuffle?: (() => void) | undefined;
+  repeat?: RepeatMode | undefined;
+  /** Cycles off → all → one. */
+  onRepeat?: (() => void) | undefined;
 }
+
+const REPEAT_LABEL: Record<RepeatMode, string> = {
+  off: "Repeat: off",
+  all: "Repeat: all",
+  one: "Repeat: this track",
+};
 
 export function Transport({
   playing,
@@ -31,10 +54,24 @@ export function Transport({
   onPrevious,
   onNext,
   size = "md",
+  shuffle = false,
+  onShuffle,
+  repeat = "off",
+  onRepeat,
 }: TransportProps) {
   const iconSize = size === "lg" ? 26 : 20;
+  const small = size === "lg" ? 22 : 17;
   return (
     <div className="ta-transport" data-size={size}>
+      {onShuffle && (
+        <IconButton
+          label={shuffle ? "Shuffle: on" : "Shuffle: off"}
+          icon={<Shuffle size={small} />}
+          pressed={shuffle}
+          onClick={onShuffle}
+          className="ta-transport__mode"
+        />
+      )}
       <IconButton label="Previous" icon={<SkipBack size={iconSize} />} onClick={onPrevious} />
       <IconButton
         label={playing ? "Pause" : "Play"}
@@ -44,6 +81,15 @@ export function Transport({
         onClick={onPlayPause}
       />
       <IconButton label="Next" icon={<SkipForward size={iconSize} />} onClick={onNext} />
+      {onRepeat && (
+        <IconButton
+          label={REPEAT_LABEL[repeat]}
+          icon={repeat === "one" ? <Repeat1 size={small} /> : <Repeat size={small} />}
+          pressed={repeat !== "off"}
+          onClick={onRepeat}
+          className="ta-transport__mode"
+        />
+      )}
     </div>
   );
 }

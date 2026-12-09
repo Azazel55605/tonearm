@@ -451,6 +451,27 @@ async fn library_end_to_end() {
         .json();
     assert_eq!(lena_detail["albums"][0]["title"], "Quiet Machinery");
 
+    // Shuffling the library: every track, each once, in some order.
+    let random = s.get("/api/v1/tracks/random?limit=50", &admin).await.json();
+    let mut ids: Vec<i64> = random
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 6);
+    assert_eq!(
+        s.get("/api/v1/tracks/random?limit=2", &admin)
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
     // --- Search ---------------------------------------------------------------
     let r = s.get("/api/v1/search?q=copper%20wi", &admin).await.json();
     assert_eq!(r["tracks"][0]["title"], "Copper Wire");

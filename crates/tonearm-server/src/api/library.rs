@@ -392,6 +392,35 @@ pub async fn get_track(
     )))
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RandomQuery {
+    /// How many tracks, 1–500 (default 200).
+    pub limit: Option<i64>,
+}
+
+/// Tracks from the whole library in random order, for shuffling everything.
+#[utoipa::path(get, path = "/tracks/random", tag = "library", params(RandomQuery),
+    responses((status = 200, body = Vec<Track>)),
+    security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn random_tracks(
+    State(state): State<AppState>,
+    p: Principal,
+    Query(q): Query<RandomQuery>,
+) -> ApiResult<Json<Vec<Track>>> {
+    p.require(Scope::Read)?;
+    let limit = q.limit.unwrap_or(200).clamp(1, 500);
+    let rows: Vec<TrackRow> =
+        sqlx::query_as("SELECT * FROM track_details ORDER BY random() LIMIT ?")
+            .bind(limit)
+            .fetch_all(&state.db)
+            .await?;
+    let admin = p.role == Role::Admin;
+    Ok(Json(
+        rows.into_iter().map(|t| track_dto(t, admin)).collect(),
+    ))
+}
+
 /// Splits LRC text into timed lines. Lines with several timestamps appear
 /// once per timestamp; tags like `[ar:…]` are skipped. Text without any
 /// timestamps comes back as untimed lines.

@@ -19,7 +19,7 @@ import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { Glass } from "./Glass";
 import { LyricsView } from "./Lyrics";
-import { SeekBar, SignalButton, Transport, type NowPlayingTrack } from "./Player";
+import { SeekBar, SignalButton, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
 import { SignalPathPanel } from "./SignalPath";
 import { Tabs } from "./Tabs";
 import { TrackDetails } from "./Details";
@@ -149,6 +149,10 @@ export type MobileNowPlayingProps = Shared & {
   onPlayPause: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
+  shuffle?: boolean | undefined;
+  onShuffle?: (() => void) | undefined;
+  repeat?: RepeatMode | undefined;
+  onRepeat?: (() => void) | undefined;
 };
 
 /**
@@ -368,6 +372,10 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           onPlayPause={props.onPlayPause}
           onPrevious={props.onPrevious}
           onNext={props.onNext}
+          shuffle={props.shuffle}
+          onShuffle={props.onShuffle}
+          repeat={props.repeat}
+          onRepeat={props.onRepeat}
           size="lg"
         />
         <div className="ta-np-mobile__signal">

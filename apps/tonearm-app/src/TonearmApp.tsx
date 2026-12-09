@@ -447,6 +447,7 @@ function Connected({
       currentId={currentId}
       onPlay={p.playTracks}
       onQueue={p.enqueue}
+      onShuffleLibrary={p.shuffleLibrary}
     />
   );
   const renderScreen = (screen: Screen) =>
@@ -531,6 +532,10 @@ function Connected({
         <div className="app-mobile-player">
           <MobileNowPlaying
             open={nowOpen}
+            shuffle={p.shuffle}
+            onShuffle={p.toggleShuffle}
+            repeat={p.repeat}
+            onRepeat={p.cycleRepeat}
             queueIndex={p.index}
             previousTrack={previous ? nowPlaying(previous) : null}
             nextTrack={next ? nowPlaying(next) : null}
@@ -656,6 +661,10 @@ function Connected({
           <PlayerBar
             track={track}
             playing={p.playing}
+            shuffle={p.shuffle}
+            onShuffle={p.toggleShuffle}
+            repeat={p.repeat}
+            onRepeat={p.cycleRepeat}
             onPlayPause={p.playPause}
             onPrevious={p.previous}
             onNext={p.next}

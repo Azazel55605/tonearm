@@ -828,3 +828,20 @@ body {
 .app-library-tabs .ta-tabs__panel {
   overflow: visible;
 }
+
+.app-library-head__tools {
+  display: flex;
+  flex: 0 1 34rem;
+  align-items: end;
+  justify-content: flex-end;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+
+.app-library-head__tools > .ta-button {
+  flex: none;
+}
+
+.app-library-head__tools > .app-library-search {
+  flex: 1 1 16rem;
+}
