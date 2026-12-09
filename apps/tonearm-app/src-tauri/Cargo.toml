@@ -18,7 +18,8 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 tonearm-core.workspace = true
-tonearm-engine = { path = "../../../crates/tonearm-engine" }
+# Native PipeWire output on Linux (needs libpipewire-0.3 headers and clang).
+tonearm-engine = { path = "../../../crates/tonearm-engine", features = ["pipewire"] }
 tonearm-client = { path = "../../../crates/tonearm-client" }
 tauri = { version = "2.13.0", features = [] }
 serde.workspace = true

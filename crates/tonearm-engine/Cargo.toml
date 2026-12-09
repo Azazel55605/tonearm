@@ -17,10 +17,13 @@ audioadapter-buffers.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa.workspace = true
+pipewire = { workspace = true, optional = true }
 
 [features]
 # Test signals and exact WAV/FLAC writers for other crates' tests.
 testing = []
+# Native PipeWire output (Linux; needs libpipewire-0.3 headers and clang).
+pipewire = ["dep:pipewire"]
 
 [dev-dependencies]
 tempfile.workspace = true

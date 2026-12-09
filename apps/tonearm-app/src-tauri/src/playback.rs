@@ -28,11 +28,31 @@ pub fn devices() -> Vec<OutputDevice> {
     #[cfg(target_os = "android")]
     out.extend(crate::android::devices());
     #[cfg(target_os = "linux")]
+    let alsa = tonearm_engine::alsa::devices();
+    #[cfg(target_os = "linux")]
+    out.extend(alsa.iter().filter(|d| d.direct).map(|d| OutputDevice {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        direct: true,
+    }));
+    // Native PipeWire: shares the device, follows the track's rate when the
+    // graph allows it, and reports the rate it really runs at.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("PIPEWIRE_RUNTIME_DIR").is_some()
+        || std::env::var_os("XDG_RUNTIME_DIR")
+            .is_some_and(|d| std::path::Path::new(&d).join("pipewire-0").exists())
+    {
+        out.push(OutputDevice {
+            id: tonearm_engine::pipewire::DEVICE_ID.into(),
+            name: "PipeWire (follows each track's sample rate)".into(),
+            direct: false,
+        });
+    }
+    #[cfg(target_os = "linux")]
     out.extend(
-        tonearm_engine::alsa::devices()
-            .into_iter()
-            // Keep the list to what people pick: hardware, the default and PipeWire.
-            .filter(|d| d.direct || matches!(d.id.as_str(), "default" | "pipewire" | "pulse"))
+        alsa.into_iter()
+            // Shared ALSA devices people pick: the default and the sound servers.
+            .filter(|d| !d.direct && matches!(d.id.as_str(), "default" | "pipewire" | "pulse"))
             .map(|d| OutputDevice {
                 id: d.id,
                 name: d.name,
@@ -66,6 +86,10 @@ fn open_output(id: &str) -> Box<dyn AudioOutput> {
     #[cfg(target_os = "android")]
     if id != SILENT {
         return Box::new(crate::android::AndroidOutput(id.to_owned()));
+    }
+    #[cfg(target_os = "linux")]
+    if id == tonearm_engine::pipewire::DEVICE_ID {
+        return Box::new(tonearm_engine::pipewire::PipeWireOutput::new());
     }
     #[cfg(target_os = "linux")]
     if id != SILENT {

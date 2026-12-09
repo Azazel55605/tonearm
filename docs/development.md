@@ -137,13 +137,15 @@ Install the system libraries Tauri needs (from
 ```sh
 # Debian/Ubuntu
 sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
-  libssl-dev libayatana-appindicator3-dev librsvg2-dev
+  libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev \
+  libpipewire-0.3-dev clang
 # Arch
 sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl \
-  appmenu-gtk-module libappindicator-gtk3 librsvg xdotool
+  appmenu-gtk-module libappindicator-gtk3 librsvg xdotool alsa-lib libpipewire clang
 # Fedora
 sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file \
-  libappindicator-gtk3-devel librsvg2-devel libxdo-devel
+  libappindicator-gtk3-devel librsvg2-devel libxdo-devel alsa-lib-devel \
+  pipewire-devel clang
 sudo dnf group install "c-development"
 ```
 
@@ -330,6 +332,12 @@ Things that need real hardware are listed in
 [`testing/manual-checklist.md`](testing/manual-checklist.md).
 
 ## Packaging the desktop app
+
+### Installers from CI
+
+The **Release app** workflow builds `.deb`, `.rpm` and `.tar.xz` (Linux) and
+`.exe`/`.msi` (Windows). Run it by hand from the Actions tab to get them as
+artifacts, or push a `v<version>` tag to attach them to a release.
 
 ### Arch Linux
 

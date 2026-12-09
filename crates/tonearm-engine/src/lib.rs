@@ -8,6 +8,8 @@
 pub mod alsa;
 pub mod decode;
 pub mod output;
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+pub mod pipewire;
 pub mod player;
 pub mod process;
 pub mod report;

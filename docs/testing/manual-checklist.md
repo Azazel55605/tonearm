@@ -261,3 +261,13 @@ outline and the right arrow advanced playback by one second.
       Pause and Stop there reach the app within a few seconds.
 - [ ] Users: display names, last active and sign-ins show; Edit renames an
       account (the old name stops working), Sign out everywhere ends sessions.
+
+### PipeWire output
+
+- [ ] Output device → "PipeWire (follows each track's sample rate)": sound
+      comes out, other apps keep sound.
+- [ ] Playing a 96 kHz album then a 44.1 kHz one: `pw-top` shows the graph
+      switching rate, and the Signal Path's Output stage shows the graph rate
+      (Unknown when it matches the track, Modified when PipeWire resamples).
+- [ ] With another app playing at a different rate, the Signal Path says
+      PipeWire resamples.

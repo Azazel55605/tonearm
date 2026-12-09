@@ -76,6 +76,14 @@ S24_3LE or S24_LE; 32-bit in S32_LE), with plugin resampling disabled. The
 rate the driver reports must equal the requested one or opening fails. Only
 `hw:` devices may report `BitPerfect`; other ALSA devices report `Unknown`.
 
+**PipeWire** (`tonearm_engine::pipewire`, Linux, feature `pipewire`): a
+native stream that shares the device. It asks the graph for the source rate
+(`node.rate`), which PipeWire follows when the rate is in
+`default.clock.allowed-rates`, and reads back the rate the graph runs at.
+PipeWire mixes in float, so the Output stage is `Unknown` at best and
+`Modified` when the graph runs at another rate. Bit-perfect output stays with
+ALSA `hw:`.
+
 **Testing.** Golden-file tests decode generated signals through the full
 chain into `MemoryOutput` and assert samples out == samples in when no
 processing is enabled. Signals cover the full range of each bit depth

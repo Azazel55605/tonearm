@@ -39,6 +39,8 @@ futures-util = "0.3.34"
 getrandom = "0.4.4"
 tower = { version = "0.5.2", features = ["util"] }
 alsa = "0.12.1"
+# Needs libpipewire-0.3 headers and clang (bindgen) to build. 0.3.50: pw_stream_get_time_n.
+pipewire = { version = "0.10.1", features = ["v0_3_50"] }
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 rubato = "5.1.0"
 audioadapter-buffers = "5.2.0"

@@ -176,8 +176,11 @@ library; Windows client. macOS output is deferred (no test hardware).
 6. ✅ Animations and performance: screen and tab entrances, sliding tab
    indicator, only the cover in view transitions, GPU compositing in
    WebKitGTK; themed select and checkbox. More to come as screens grow.
-7. Native PipeWire output: reports the real graph rate and asks for the
-   source rate per track without taking the device exclusively.
+7. ✅ Native PipeWire output: asks the graph for each track's rate without
+   taking the device, reports the rate it really runs at (checked live
+   against PipeWire 1.6 with a null sink).
+   ✅ Installer pipeline (.deb, .rpm, .tar.xz, .exe, .msi); Linux packages
+   checked locally, Windows untested.
 8. Windows client: WASAPI exclusive output, installers (`.exe`, `.msi`).
 
 **Acceptance criteria (proposed, open)**
