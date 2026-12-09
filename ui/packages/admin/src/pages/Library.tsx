@@ -23,7 +23,6 @@ export function Library({ onScan }: { onScan: () => void }) {
   const [view, setView] = useState<View>("albums");
   const [openAlbum, setOpenAlbum] = useState<number | null>(null);
   const [sort, setSort] = useState<Sort>("added");
-  const [foldersVersion, setFoldersVersion] = useState(0);
   const rootPaths = useMemo(() => new Map((roots ?? []).map((r) => [r.id, r.path])), [roots]);
 
   useEffect(() => {
@@ -63,13 +62,7 @@ export function Library({ onScan }: { onScan: () => void }) {
           {
             id: "folders",
             label: "Folders",
-            content: (
-              <Folders
-                key={foldersVersion}
-                rootPaths={rootPaths}
-                onExcluded={() => setFoldersVersion((v) => v + 1)}
-              />
-            ),
+            content: <Folders rootPaths={rootPaths} />,
           },
         ]}
       />

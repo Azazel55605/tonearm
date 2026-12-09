@@ -39,16 +39,17 @@ function count(n: number): string {
  * The library as it is laid out on disk. Admins can exclude a subfolder
  * from here; `rootPath` maps library folder ids to their server paths.
  */
-export function Folders({
-  rootPaths,
-  onExcluded,
-}: {
-  rootPaths: Map<number, string>;
-  onExcluded: () => void;
-}) {
-  const [at, setAt] = useState<FolderRef | null>(null);
-  const [listing, setListing] = useState<FolderListing | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function Folders({ rootPaths }: { rootPaths: Map<number, string> }) {
+  const [trail, setTrail] = useState<FolderRef[]>([]);
+  const at = trail.at(-1);
+  const [result, setResult] = useState<{
+    at: typeof at;
+    listing?: FolderListing;
+    error?: string;
+  }>();
+  const listing = result?.at === at ? result?.listing : undefined;
+  const error = result?.at === at ? result?.error : undefined;
+  const open = (folder: FolderRef) => setTrail([...trail, folder]);
   const [excluding, setExcluding] = useState<FolderRef | null>(null);
   const [excludeError, setExcludeError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -65,14 +66,17 @@ export function Folders({
 
   useEffect(() => {
     let live = true;
-    api.folders(at ?? undefined).then(
+    api.folders(at).then(
       (l) => {
         if (!live) return;
-        setListing(l);
-        setError(null);
+        setResult({ at, listing: l });
       },
       (e: unknown) => {
-        if (live) setError(e instanceof ApiError ? e.message : "The folder couldn't be opened.");
+        if (live)
+          setResult({
+            at,
+            error: e instanceof ApiError ? e.message : "The folder couldn't be opened.",
+          });
       },
     );
     return () => {
@@ -86,138 +90,140 @@ export function Folders({
       await api.addExclude(excluding.rootId, excluding.path);
       setExcluding(null);
       setVersion((v) => v + 1);
-      onExcluded();
     } catch (e) {
       setExcludeError(e instanceof ApiError ? e.message : "The folder couldn't be excluded.");
     }
   };
-
-  if (error) {
-    return (
-      <p className="admin-error" role="alert">
-        {error}
-      </p>
-    );
-  }
-  if (!listing) return null;
-
-  const crumbs: (FolderRef | null)[] = [null, ...listing.parents];
-  const here = listing.folder;
 
   return (
     <div className="admin-stack">
       <div className="admin-row admin-row--start">
         <Breadcrumbs
           label="Folder path"
-          items={[
-            ...(here ? crumbs : []).map((c) => ({
-              label: c ? c.name : "All folders",
-              icon: c ? undefined : <Folder size={15} aria-hidden="true" />,
-              onSelect: () => setAt(c),
-            })),
-            {
-              label: here ? here.name : "All folders",
-              icon: here ? undefined : <Folder size={15} aria-hidden="true" />,
-            },
-          ]}
+          items={[null, ...trail].map((folder, i) => ({
+            label: folder?.name ?? "All folders",
+            icon: folder ? undefined : <Folder size={15} aria-hidden="true" />,
+            onSelect: i < trail.length ? () => setTrail(trail.slice(0, i)) : undefined,
+          }))}
         />
-        {here && <span className="ta-tertiary ta-data">{count(here.trackCount)}</span>}
+        {listing?.folder && (
+          <span className="ta-tertiary ta-data">{count(listing.folder.trackCount)}</span>
+        )}
       </div>
 
-      {listing.folders.length === 0 && listing.tracks.length === 0 && (
-        <EmptyState
-          title="No music here yet"
-          body={
-            here
-              ? "Nothing in this folder has been indexed."
-              : "Add a library folder above, then scan it."
-          }
-        />
-      )}
-
-      {listing.folders.length > 0 && (
-        <div className="admin-row admin-row--end">
-          <div className="admin-segmented" role="group" aria-label="Show folders as">
-            <IconButton
-              label="Tiles"
-              icon={<LayoutGrid size={16} />}
-              pressed={layout === "tiles"}
-              onClick={() => chooseLayout("tiles")}
-            />
-            <IconButton
-              label="List"
-              icon={<List size={16} />}
-              pressed={layout === "list"}
-              onClick={() => chooseLayout("list")}
-            />
-          </div>
+      {error && (
+        <div>
+          <p className="admin-error" role="alert">
+            {error}
+          </p>
+          <Button
+            onClick={() => {
+              setResult(undefined);
+              setVersion((v) => v + 1);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       )}
-
-      {listing.folders.length > 0 && layout === "tiles" && (
-        <AlbumGrid label="Folders">
-          {listing.folders.map((f) => (
-            <AlbumCard
-              key={`${f.rootId}:${f.path}`}
-              title={f.name}
-              artist={count(f.trackCount)}
-              artUrl={artworkUrl(f.artworkId, 256)}
-              onOpen={() => setAt({ rootId: f.rootId, path: f.path, name: f.name })}
+      {!listing && !error && (
+        <p className="ta-secondary" role="status">
+          Loading folder…
+        </p>
+      )}
+      {listing && (
+        <>
+          {listing.folders.length === 0 && listing.tracks.length === 0 && (
+            <EmptyState
+              title="No music here yet"
+              body={
+                at
+                  ? "Nothing in this folder has been indexed."
+                  : "Add a library folder above, then scan it."
+              }
             />
-          ))}
-        </AlbumGrid>
-      )}
+          )}
 
-      {listing.folders.length > 0 && layout === "list" && (
-        <ul className="admin-folder-list" aria-label="Folders">
-          {listing.folders.map((f) => (
-            <li key={`${f.rootId}:${f.path}`} className="admin-folder-item">
-              <button
-                type="button"
-                className="admin-folder-row"
-                onClick={() => setAt({ rootId: f.rootId, path: f.path, name: f.name })}
-              >
-                {f.artworkId != null ? (
-                  <img className="admin-folder-art" src={artworkUrl(f.artworkId, 96)} alt="" />
-                ) : (
-                  <span className="admin-folder-art admin-folder-art--empty" aria-hidden="true">
-                    <Folder size={18} />
-                  </span>
-                )}
-                <span className="admin-folder-row__name">{f.name}</span>
-                <span className="ta-data ta-tertiary">{count(f.trackCount)}</span>
-              </button>
-              {f.path !== "" && (
+          {listing.folders.length > 0 && (
+            <div className="admin-row admin-row--end">
+              <div className="admin-segmented" role="group" aria-label="Show folders as">
                 <IconButton
-                  label={`Exclude ${f.name}`}
-                  icon={<FolderMinus size={16} />}
-                  onClick={() => {
-                    setExcludeError(null);
-                    setExcluding(f);
-                  }}
+                  label="Tiles"
+                  icon={<LayoutGrid size={16} />}
+                  pressed={layout === "tiles"}
+                  onClick={() => chooseLayout("tiles")}
                 />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                <IconButton
+                  label="List"
+                  icon={<List size={16} />}
+                  pressed={layout === "list"}
+                  onClick={() => chooseLayout("list")}
+                />
+              </div>
+            </div>
+          )}
 
-      {listing.tracks.length > 0 && here && (
-        <AlbumHeader
-          artworkId={here.artworkId}
-          label="Folder"
-          title={here.name}
-          facts={`${count(listing.tracks.length)} · ${formatLength(
-            listing.tracks.reduce((sum, t) => sum + t.durationMs, 0),
-          )}`}
-        />
-      )}
-      {listing.tracks.length > 0 && (
-        <TrackList label={`Tracks in ${here?.name ?? "this folder"}`}>
-          {trackRows(listing.tracks)}
-        </TrackList>
-      )}
+          {listing.folders.length > 0 && layout === "tiles" && (
+            <AlbumGrid label="Folders">
+              {listing.folders.map((f) => (
+                <AlbumCard
+                  key={`${f.rootId}:${f.path}`}
+                  title={f.name}
+                  artist={count(f.trackCount)}
+                  artUrl={artworkUrl(f.artworkId, 256)}
+                  onOpen={() => open(f)}
+                />
+              ))}
+            </AlbumGrid>
+          )}
 
+          {listing.folders.length > 0 && layout === "list" && (
+            <ul className="admin-folder-list" aria-label="Folders">
+              {listing.folders.map((f) => (
+                <li key={`${f.rootId}:${f.path}`} className="admin-folder-item">
+                  <button type="button" className="admin-folder-row" onClick={() => open(f)}>
+                    {f.artworkId != null ? (
+                      <img className="admin-folder-art" src={artworkUrl(f.artworkId, 96)} alt="" />
+                    ) : (
+                      <span className="admin-folder-art admin-folder-art--empty" aria-hidden="true">
+                        <Folder size={18} />
+                      </span>
+                    )}
+                    <span className="admin-folder-row__name">{f.name}</span>
+                    <span className="ta-data ta-tertiary">{count(f.trackCount)}</span>
+                  </button>
+                  {f.path !== "" && (
+                    <IconButton
+                      label={`Exclude ${f.name}`}
+                      icon={<FolderMinus size={16} />}
+                      onClick={() => {
+                        setExcludeError(null);
+                        setExcluding(f);
+                      }}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {listing.tracks.length > 0 && at && (
+            <AlbumHeader
+              artworkId={listing.folder?.artworkId ?? null}
+              label="Folder"
+              title={at.name}
+              facts={`${count(listing.tracks.length)} · ${formatLength(
+                listing.tracks.reduce((sum, t) => sum + t.durationMs, 0),
+              )}`}
+            />
+          )}
+          {listing.tracks.length > 0 && (
+            <TrackList label={`Tracks in ${at?.name ?? "this folder"}`}>
+              {trackRows(listing.tracks)}
+            </TrackList>
+          )}
+        </>
+      )}
       <Dialog
         open={excluding !== null}
         onClose={() => setExcluding(null)}

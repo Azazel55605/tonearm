@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Folders } from "./Folders";
+import { Library } from "./Library";
 import type { FolderListing, Track } from "../api";
 
 const track = (id: number, title: string): Track => ({
@@ -50,9 +51,13 @@ function fakeServer() {
         status: 201,
       });
     }
+    if (url.pathname.endsWith("/roots")) return Response.json([{ id: 1, path: "/music" }]);
+    if (url.pathname.endsWith("/albums")) return Response.json({ items: [], total: 0 });
     const path = url.searchParams.get("path");
     const body = url.searchParams.get("root") === null ? top : path ? album : root;
-    return new Response(JSON.stringify(body), { status: 200 });
+    if (body === root && writes.length)
+      return Response.json({ ...root, folders: root.folders.filter((f) => f.name !== "Singles") });
+    return Response.json(body);
   });
   vi.stubGlobal("fetch", f);
   return writes;
@@ -66,7 +71,7 @@ afterEach(() => {
 describe("Folders", () => {
   it("walks into folders and back out with the breadcrumbs", async () => {
     fakeServer();
-    render(<Folders rootPaths={new Map([[1, "/music"]])} onExcluded={() => {}} />);
+    render(<Folders rootPaths={new Map([[1, "/music"]])} />);
     fireEvent.click(await screen.findByRole("button", { name: /^music/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Lena Osk/ }));
     expect(await screen.findByText("Copper Wire")).toBeTruthy();
@@ -80,15 +85,45 @@ describe("Folders", () => {
     expect(await screen.findByText("3 tracks")).toBeTruthy();
   });
 
-  it("excludes a subfolder after confirming", async () => {
+  it("lets a parent win while a slower child request is in flight", async () => {
+    fakeServer();
+    render(<Folders rootPaths={new Map()} />);
+    const path = screen.getByRole("navigation", { name: "Folder path" });
+    fireEvent.click(await screen.findByRole("button", { name: /^music/ }));
+    const child = await screen.findByRole("button", { name: /^Lena Osk/ });
+    let finish: ((response: Response) => void) | undefined;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fireEvent.click(child);
+    expect(screen.getByRole("status").textContent).toContain("Loading folder");
+    expect(path.querySelector("[aria-current]")?.textContent).toBe("Lena Osk");
+    fireEvent.click(screen.getByRole("button", { name: "music" }));
+    await screen.findByRole("button", { name: /^Singles/ });
+    await act(async () => finish?.(Response.json(album)));
+    expect(screen.queryByText("Copper Wire")).toBeNull();
+    expect(path.querySelector("[aria-current]")?.textContent).toBe("music");
+    expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
+  });
+
+  it("refreshes the listing in place after confirming an exclusion", async () => {
     const writes = fakeServer();
-    const onExcluded = vi.fn();
-    render(<Folders rootPaths={new Map([[1, "/music"]])} onExcluded={onExcluded} />);
+    render(<Library onScan={() => {}} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Folders" }));
+    const path = screen.getByRole("navigation", { name: "Folder path" });
     fireEvent.click(await screen.findByRole("button", { name: /^music/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Exclude Singles" }));
     expect(screen.getByText("/music/Singles")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Exclude folder", hidden: true }));
-    await waitFor(() => expect(onExcluded).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Exclude Singles" })).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: /^Lena Osk/ })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
+    expect(path.querySelector("[aria-current]")?.textContent).toBe("music");
     expect(writes).toEqual(['POST /api/v1/library/roots/1/excludes {"path":"Singles"}']);
   });
 });

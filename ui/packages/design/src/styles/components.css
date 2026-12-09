@@ -1226,6 +1226,7 @@ button.ta-player-bar__track:disabled {
   padding: var(--ta-space-1);
   list-style: none;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   border-radius: var(--ta-radius-pill);
   background: var(--ta-color-line-hairline);

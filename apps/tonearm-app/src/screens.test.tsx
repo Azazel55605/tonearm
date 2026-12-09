@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { BrowseCache, LibraryCache } from "./useLibraryData";
 
 const invoke = vi.fn();
@@ -319,6 +319,47 @@ describe("Library albums and search", () => {
     expect(onView).toHaveBeenCalledOnce();
   });
 
+  it("keeps the desktop path usable during loading and after a failed folder request", async () => {
+    const cache = new LibraryCache();
+    const root = { rootId: 8, path: "", name: "Records" };
+    const child = { rootId: 8, path: "Live", name: "Live" };
+    await cache.load("folder/8/", async () => ({
+      folder: root,
+      parents: [],
+      tracks: [],
+      folders: [{ ...child, trackCount: 0, artworkId: null }],
+    }));
+    let fail: ((reason: string) => void) | undefined;
+    invoke.mockImplementation(
+      () =>
+        new Promise<never>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const onFolders = vi.fn();
+    const view = (at: typeof root) => (
+      <BrowseCache.Provider value={cache}>
+        <LibraryScreen
+          {...base}
+          query=""
+          view="folders"
+          onFolders={onFolders}
+          folders={{ ...base.folders, at }}
+        />
+      </BrowseCache.Provider>
+    );
+    const { rerender } = render(view(root));
+    const path = screen.getByRole("navigation", { name: "Folder path" });
+    rerender(view(child));
+    expect(screen.getByRole("status").textContent).toContain("Loading folder");
+    expect(path.querySelector('[aria-current="page"]')?.textContent).toBe("Live");
+    await act(async () => fail?.("Folder unavailable"));
+    expect(await screen.findByText("Folder unavailable")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
+    fireEvent.click(within(path).getByRole("button", { name: "Records" }));
+    expect(onFolders).toHaveBeenCalledWith({ ...base.folders, at: root });
+  });
+
   it("keeps the mobile breadcrumb mounted while a child loads and across browse tabs", async () => {
     const cache = new LibraryCache();
     const parent = { rootId: 8, path: "", name: "Records" };
@@ -354,7 +395,7 @@ describe("Library albums and search", () => {
     rerender(library("folders", child));
     expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
     expect(path.querySelector('[aria-current="page"]')?.textContent).toBe("Live");
-    expect(path.querySelector(".app-crumb-parent")?.textContent).toBe("Records");
+    expect(within(path).getByRole("button", { name: "Records" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toMatch(/Loading folder/);
     await act(async () => reply?.(listing(child, [parent])));
     await act(async () => rerender(library("albums", child)));

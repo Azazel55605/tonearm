@@ -29,7 +29,7 @@ export function Breadcrumbs({
     if (el) el.scrollLeft = el.scrollWidth;
   }, [key]);
   return (
-    <nav aria-label={label} className={cx("ta-crumbs", className)}>
+    <nav data-no-swipe="" aria-label={label} className={cx("ta-crumbs", className)}>
       <ol ref={list}>
         {items.map((item, i) => (
           <li key={`${i}:${item.label}`}>

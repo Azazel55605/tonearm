@@ -242,34 +242,6 @@ body {
   flex: 1 1 16rem;
 }
 
-.app-crumbs ol {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ta-space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.app-crumbs li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ta-space-1);
-  color: var(--ta-color-text-tertiary);
-}
-
-.app-link {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: var(--ta-color-text-secondary);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
 .app-folders,
 .app-devices {
   display: grid;
@@ -301,8 +273,7 @@ body {
 }
 
 .app-folder:focus-visible,
-.app-device:focus-visible,
-.app-link:focus-visible {
+.app-device:focus-visible {
   outline: 2px solid var(--ta-color-accent-default);
   outline-offset: -2px;
 }
@@ -402,10 +373,6 @@ body {
 .app-segmented {
   display: inline-flex;
   gap: var(--ta-space-1);
-}
-
-.app-crumbs__here {
-  color: var(--ta-color-text-primary);
 }
 
 .app-folder__art {
@@ -722,79 +689,16 @@ body {
   min-block-size: 44px;
   padding-block: var(--ta-space-1);
 }
-.app-mobile .app-crumbs {
+.app-breadcrumbs {
+  max-inline-size: 100%;
+}
+.app-mobile .app-breadcrumbs {
   inline-size: 100%;
-  min-inline-size: 0;
-  border-block-end: 1px solid var(--ta-color-line-hairline);
 }
-.app-mobile .app-crumbs ol {
-  flex-wrap: nowrap;
-  gap: 0;
-}
-.app-mobile .app-crumbs li {
-  min-inline-size: 0;
-  gap: 0;
-}
-.app-mobile .app-crumbs svg {
-  flex: none;
-}
-.app-mobile .app-crumbs button,
-.app-mobile .app-crumbs__here {
-  min-block-size: var(--ta-layout-touch-target);
-  font-size: var(--ta-font-size-small);
-}
-.app-mobile .app-crumb-icon {
-  display: inline-grid;
-  place-items: center;
+.app-mobile .ta-crumbs__item {
   min-inline-size: var(--ta-layout-touch-target);
-  border-radius: var(--ta-radius-md);
-  color: var(--ta-color-text-secondary);
-}
-.app-mobile .app-crumb-parent {
-  max-inline-size: 35%;
-}
-.app-mobile .app-crumb-parent .app-link,
-.app-mobile .app-crumbs__here span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.app-mobile .app-crumb-parent .app-link {
-  min-inline-size: 0;
-  padding-inline: var(--ta-space-1);
-  text-decoration: none;
-}
-.app-mobile .app-crumbs li.app-crumbs__here {
-  flex: 1;
-  gap: var(--ta-space-2);
-  padding-inline: var(--ta-space-2);
-  color: var(--ta-color-text-primary);
-  font-weight: var(--ta-font-weight-semibold);
-}
-.app-parent-folders {
-  display: grid;
-  gap: var(--ta-space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.app-parent-folders button,
-.app-parent-folders [aria-current] {
-  display: flex;
-  inline-size: 100%;
-  align-items: center;
-  gap: var(--ta-space-2);
+  justify-content: center;
   min-block-size: var(--ta-layout-touch-target);
-  padding: var(--ta-space-2);
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-.app-parent-folders svg {
-  flex: none;
-}
-.app-parent-folders [aria-current] {
-  border-radius: var(--ta-radius-sm);
-  background: var(--ta-color-accent-wash);
 }
 .app-track-tiles {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));

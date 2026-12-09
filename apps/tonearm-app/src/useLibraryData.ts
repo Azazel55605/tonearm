@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
 import { errorText, type FolderListing, type FolderRef } from "./bridge";
 
-/** Short-lived browse results for one signed-in mobile session. */
+/** Short-lived browse results for one signed-in session. */
 export class LibraryCache {
   private readonly entries = new Map<string, { value: unknown; time: number }>();
   private readonly pending = new Map<string, Promise<unknown>>();

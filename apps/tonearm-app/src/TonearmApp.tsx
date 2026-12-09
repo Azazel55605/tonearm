@@ -698,7 +698,7 @@ function Connected({
         )}
         <Glass level="thin" flat as="section" className="app-pane app-pane--panes" hidden={nowOpen}>
           {errorBanner}
-          {panes}
+          <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
         </Glass>
       </AppShell>
       <Dialog
