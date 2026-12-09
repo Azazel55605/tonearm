@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Folder, FolderMinus, LayoutGrid, List } from "lucide-react";
+import { Folder, FolderMinus, LayoutGrid, List } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
+  Breadcrumbs,
   Button,
   Dialog,
   EmptyState,
@@ -105,22 +106,23 @@ export function Folders({
 
   return (
     <div className="admin-stack">
-      <nav aria-label="Folder path" className="admin-crumbs">
-        <ol>
-          {crumbs.map((c) => (
-            <li key={c ? `${c.rootId}:${c.path}` : "top"}>
-              <button type="button" className="admin-link" onClick={() => setAt(c)}>
-                {c ? c.name : "All folders"}
-              </button>
-              <ChevronRight size={14} aria-hidden="true" />
-            </li>
-          ))}
-          <li aria-current="page">
-            <span>{here ? here.name : "All folders"}</span>
-            {here && <span className="ta-tertiary ta-data"> · {count(here.trackCount)}</span>}
-          </li>
-        </ol>
-      </nav>
+      <div className="admin-row admin-row--start">
+        <Breadcrumbs
+          label="Folder path"
+          items={[
+            ...(here ? crumbs : []).map((c) => ({
+              label: c ? c.name : "All folders",
+              icon: c ? undefined : <Folder size={15} aria-hidden="true" />,
+              onSelect: () => setAt(c),
+            })),
+            {
+              label: here ? here.name : "All folders",
+              icon: here ? undefined : <Folder size={15} aria-hidden="true" />,
+            },
+          ]}
+        />
+        {here && <span className="ta-tertiary ta-data">{count(here.trackCount)}</span>}
+      </div>
 
       {listing.folders.length === 0 && listing.tracks.length === 0 && (
         <EmptyState

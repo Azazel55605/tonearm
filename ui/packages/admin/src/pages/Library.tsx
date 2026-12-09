@@ -33,6 +33,7 @@ export function Library({ onScan }: { onScan: () => void }) {
   return (
     <section aria-label="Browse the library" className="admin-stack">
       <Tabs<View>
+        className="admin-library-tabs"
         label="Browse by"
         value={view}
         onChange={setView}

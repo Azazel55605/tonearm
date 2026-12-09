@@ -31,6 +31,7 @@ import {
 import {
   AlbumCard,
   AlbumGrid,
+  Breadcrumbs,
   Artwork,
   Button,
   Checkbox,
@@ -903,27 +904,21 @@ function FolderPath({
     );
   }
   return (
-    <nav aria-label="Folder path" className="app-crumbs" data-no-swipe="">
-      <ol>
-        {folder &&
-          [null, ...parents].map((c) => (
-            <li key={c ? `${c.rootId}:${c.path}` : "top"}>
-              <button
-                type="button"
-                className="app-link"
-                onClick={() => go(c)}
-                title={c?.name ?? "All folders"}
-              >
-                {c?.name ?? "All folders"}
-              </button>
-              <ChevronRight size={14} aria-hidden="true" />
-            </li>
-          ))}
-        <li aria-current="page" className="app-crumbs__here">
-          {folder?.name ?? "All folders"}
-        </li>
-      </ol>
-    </nav>
+    <Breadcrumbs
+      label="Folder path"
+      className="app-breadcrumbs"
+      items={[
+        ...(folder ? [null, ...parents] : []).map((c) => ({
+          label: c?.name ?? "All folders",
+          icon: c ? undefined : <Folder size={15} aria-hidden="true" />,
+          onSelect: () => go(c),
+        })),
+        {
+          label: folder?.name ?? "All folders",
+          icon: folder ? undefined : <Folder size={15} aria-hidden="true" />,
+        },
+      ]}
+    />
   );
 }
 

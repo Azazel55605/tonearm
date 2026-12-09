@@ -351,3 +351,8 @@
   display: grid;
   min-inline-size: 0;
 }
+
+/* The page scrolls as a whole; a scrolling tab panel clipped cover shadows. */
+.admin-library-tabs .ta-tabs__panel {
+  overflow: visible;
+}

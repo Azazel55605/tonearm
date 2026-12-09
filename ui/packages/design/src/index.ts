@@ -2,6 +2,7 @@ export * from "./art/palette";
 export * from "./components/Ambient";
 export * from "./components/AppShell";
 export * from "./components/Artwork";
+export * from "./components/Breadcrumbs";
 export * from "./components/Button";
 export * from "./components/Details";
 export * from "./components/Dialog";

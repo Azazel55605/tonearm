@@ -822,3 +822,9 @@ body {
 .app-track-tiles .ta-track-row__trailing {
   justify-self: start;
 }
+
+/* The library pane scrolls as a whole; its tab panel doesn't need to, and as
+   a scroll box it clipped cover shadows and glows at its edges. */
+.app-library-tabs .ta-tabs__panel {
+  overflow: visible;
+}

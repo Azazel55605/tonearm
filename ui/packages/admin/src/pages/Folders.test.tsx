@@ -70,7 +70,10 @@ describe("Folders", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^music/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Lena Osk/ }));
     expect(await screen.findByText("Copper Wire")).toBeTruthy();
-    expect(screen.getByText("· 2 tracks")).toBeTruthy();
+    expect(screen.getAllByText("2 tracks").length).toBeGreaterThan(0);
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain(
+      "Lena Osk",
+    );
     fireEvent.click(screen.getByRole("button", { name: "music" }));
     expect(await screen.findByRole("button", { name: /^Singles/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "All folders" }));
