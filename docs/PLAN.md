@@ -182,6 +182,7 @@ library; Windows client. macOS output is deferred (no test hardware).
    ✅ Installer pipeline (.deb, .rpm, .tar.xz, .exe, .msi); Linux packages
    checked locally, Windows untested.
 8. Windows client: WASAPI exclusive output, installers (`.exe`, `.msi`).
+   ✅ Output and installers build in CI; untested on Windows hardware.
 
 **Acceptance criteria (proposed, open)**
 - Golden tests pass (samples out == samples in) for every supported format.

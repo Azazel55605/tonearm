@@ -84,6 +84,12 @@ PipeWire mixes in float, so the Output stage is `Unknown` at best and
 `Modified` when the graph runs at another rate. Bit-perfect output stays with
 ALSA `hw:`.
 
+**WASAPI** (`tonearm_engine::wasapi`, Windows): exclusive mode opens each
+endpoint with the source format (24-bit packed first, then in a 32-bit
+container) and reports `BitPerfect`; formats the device refuses fall back
+through the engine's rate/depth fallback. Shared mode goes through the Windows
+mixer and is `Unknown`.
+
 **Testing.** Golden-file tests decode generated signals through the full
 chain into `MemoryOutput` and assert samples out == samples in when no
 processing is enabled. Signals cover the full range of each bit depth

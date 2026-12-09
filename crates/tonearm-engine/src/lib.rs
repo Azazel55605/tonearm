@@ -15,6 +15,8 @@ pub mod process;
 pub mod report;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+#[cfg(windows)]
+pub mod wasapi;
 
 pub use decode::{Block, BufferMonitor, Decoder, SourceInfo, StreamOpener, StreamReader};
 pub use output::{

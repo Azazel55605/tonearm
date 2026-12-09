@@ -294,3 +294,16 @@ outline and the right arrow advanced playback by one second.
       (Unknown when it matches the track, Modified when PipeWire resamples).
 - [ ] With another app playing at a different rate, the Signal Path says
       PipeWire resamples.
+
+### Windows (WASAPI)
+
+- [ ] The installer (.exe or .msi from the Release app workflow) installs and
+      the app starts.
+- [ ] Output device lists each endpoint as "(exclusive)" plus "System default
+      (Windows mixer)".
+- [ ] Exclusive: a 44.1 kHz and a 96 kHz track both play; the DAC shows the
+      track's rate; the Signal Path shows Bit-perfect; other apps are silent
+      meanwhile.
+- [ ] A rate the DAC doesn't take falls back (Signal Path shows the resample).
+- [ ] Shared: plays alongside other apps; Signal Path shows Unknown.
+- [ ] Pause, seek, skip and gapless album playback in exclusive mode.

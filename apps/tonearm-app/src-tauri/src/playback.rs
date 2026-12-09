@@ -59,6 +59,22 @@ pub fn devices() -> Vec<OutputDevice> {
                 direct: d.direct,
             }),
     );
+    // Windows: each endpoint exclusively (bit-perfect), then the shared
+    // default through the Windows mixer.
+    #[cfg(windows)]
+    {
+        let endpoints = tonearm_engine::wasapi::devices();
+        out.extend(endpoints.iter().map(|d| OutputDevice {
+            id: format!("{WASAPI_EXCLUSIVE}{}", d.id),
+            name: format!("{} (exclusive)", d.name),
+            direct: true,
+        }));
+        out.push(OutputDevice {
+            id: WASAPI_SHARED_DEFAULT.into(),
+            name: "System default (Windows mixer)".into(),
+            direct: false,
+        });
+    }
     out.push(OutputDevice {
         id: SILENT.into(),
         name: "Silent output (plays without sound)".into(),
@@ -74,13 +90,23 @@ pub fn default_device() -> String {
     {
         crate::android::SYSTEM.into()
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(windows)]
+    {
+        WASAPI_SHARED_DEFAULT.into()
+    }
+    #[cfg(not(any(target_os = "android", windows)))]
     if cfg!(target_os = "linux") {
         "default".into()
     } else {
         SILENT.into()
     }
 }
+
+/// Windows output ids: an endpoint used exclusively, or the shared default.
+#[cfg(windows)]
+const WASAPI_EXCLUSIVE: &str = "wasapi:exclusive:";
+#[cfg(windows)]
+const WASAPI_SHARED_DEFAULT: &str = "wasapi:shared";
 
 fn open_output(id: &str) -> Box<dyn AudioOutput> {
     #[cfg(target_os = "android")]
@@ -94,6 +120,17 @@ fn open_output(id: &str) -> Box<dyn AudioOutput> {
     #[cfg(target_os = "linux")]
     if id != SILENT {
         return Box::new(tonearm_engine::alsa::AlsaOutput::new(id));
+    }
+    #[cfg(windows)]
+    if let Some(endpoint) = id.strip_prefix(WASAPI_EXCLUSIVE) {
+        return Box::new(tonearm_engine::wasapi::WasapiOutput::new(
+            Some(endpoint.to_owned()),
+            true,
+        ));
+    }
+    #[cfg(windows)]
+    if id == WASAPI_SHARED_DEFAULT {
+        return Box::new(tonearm_engine::wasapi::WasapiOutput::new(None, false));
     }
     let _ = id;
     Box::new(NullOutput)
