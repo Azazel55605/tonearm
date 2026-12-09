@@ -2296,14 +2296,14 @@ button.ta-crumbs__item:hover {
   cursor: default;
 }
 
-.ta-material-settings__transparency > div {
+.ta-material-settings__range > div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--ta-space-3);
 }
 
-.ta-material-settings__transparency .ta-data {
+.ta-material-settings__range .ta-data {
   color: var(--ta-color-text-secondary);
 }
 
@@ -2313,7 +2313,7 @@ button.ta-crumbs__item:hover {
   overflow: hidden;
   isolation: isolate;
   border-radius: var(--ta-radius-md);
-  background: var(--ta-grain-image), var(--ta-color-base-plinth);
+  background: var(--ta-color-base-plinth);
 }
 
 .ta-material-preview__art {

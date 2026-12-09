@@ -44,6 +44,7 @@ export function Glass({
       onPointerMove={handleMove}
       {...rest}
     >
+      {interactive && <span className="ta-glass__highlight" aria-hidden="true" />}
       {children}
     </Tag>
   );

@@ -63,8 +63,8 @@ pub const GLASS_TINT_THIN: Rgba = Rgba::new(26, 23, 21, 184);
 pub const GLASS_TINT_REGULAR: Rgba = Rgba::new(24, 22, 20, 194);
 /// `rgba(20, 18, 17, 0.82)`
 pub const GLASS_TINT_THICK: Rgba = Rgba::new(20, 18, 17, 209);
-/// `rgba(255, 255, 255, 0.02)`
-pub const GLASS_GRAIN_HIGHLIGHT: Rgba = Rgba::new(255, 255, 255, 5);
+/// `rgba(255, 255, 255, 0.04)`
+pub const GLASS_GRAIN_HIGHLIGHT: Rgba = Rgba::new(255, 255, 255, 10);
 /// `rgba(255, 246, 236, 0.10)`
 pub const GLASS_EDGE: Rgba = Rgba::new(255, 246, 236, 26);
 /// `rgba(255, 250, 244, 0.30)`

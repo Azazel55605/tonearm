@@ -39,9 +39,11 @@ Run the live gallery with `pnpm --filter @tonearm/design dev`.
 
 Desktop, mobile and the server admin have **Settings → Advanced materials**.
 Glass starts at 65% transparency. At 0% the tint is opaque. At 100% the tint
-is clear and the blurred backdrop and rim remain visible. Highlights are
-limited before blurring so stacked glass retains the tone of a dark backdrop.
-Fine grain adds one static repeating texture to surfaces and the background.
+is clear and the blurred backdrop and rim remain visible. Each overlapping pane
+filters the light behind it, including any glass beneath it.
+Fine grain adds a static, non-repeating texture to glass and the background.
+Grain strength ranges from 0% to 100% and starts at 35%. Turning fine grain
+off keeps the selected strength for the next time it is enabled.
 Each client saves these choices locally and honours system reduced transparency.
 
 Nest glass sparingly. Glass inside glass uses `flat` (no outer shadow).

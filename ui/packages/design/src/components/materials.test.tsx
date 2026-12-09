@@ -37,6 +37,48 @@ describe("advanced materials", () => {
     expect(document.documentElement.dataset.grain).toBe("off");
   });
 
+  it("restores grain strength from older preferences and remembers it while grain or glass is off", () => {
+    localStorage.setItem(
+      "tonearm.materials",
+      JSON.stringify({ glass: false, grain: true, transparency: 78 }),
+    );
+    initializeMaterials();
+    render(<MaterialSettings />);
+    const strength = screen.getByRole<HTMLInputElement>("slider", { name: "Grain strength" });
+    const grain = screen.getByRole("checkbox", { name: /Fine grain/ });
+    const root = document.documentElement;
+    expect(strength.value).toBe("35");
+    expect(strength.disabled).toBe(false);
+    for (const value of [0, 62, 100]) {
+      fireEvent.change(strength, { target: { value: String(value) } });
+      expect(root.dataset.grain).toBe(value ? "on" : "off");
+      expect(root.style.getPropertyValue("--ta-grain-strength")).toBe(String(value / 100));
+      expect(strength.getAttribute("aria-valuetext")).toBe(value + "%");
+    }
+    fireEvent.click(grain);
+    act(initializeMaterials);
+    expect(root.dataset.grain).toBe("off");
+    expect(strength.disabled).toBe(true);
+    fireEvent.click(grain);
+    expect(strength.value).toBe("100");
+    expect(root.dataset.grain).toBe("on");
+    expect(root.dataset.transparency).toBe("reduced");
+  });
+
+  it.each([
+    [-10, "0"],
+    [230, "100"],
+    [48.6, "49"],
+    ["invalid", "35"],
+  ])("normalizes stored grain strength %s", (stored, expected) => {
+    localStorage.setItem("tonearm.materials", JSON.stringify({ grainStrength: stored }));
+    initializeMaterials();
+    render(<MaterialSettings />);
+    expect(screen.getByRole<HTMLInputElement>("slider", { name: "Grain strength" }).value).toBe(
+      expected,
+    );
+  });
+
   it("recovers from invalid settings, clamps stored values and works without storage", () => {
     localStorage.setItem("tonearm.transparency", "reduced");
     localStorage.setItem("tonearm.materials", "{");
@@ -45,7 +87,9 @@ describe("advanced materials", () => {
     localStorage.setItem("tonearm.materials", JSON.stringify({ transparency: 210, grain: "off" }));
     initializeMaterials();
     render(<MaterialSettings />);
-    expect(screen.getByRole<HTMLInputElement>("slider").value).toBe("100");
+    expect(screen.getByRole<HTMLInputElement>("slider", { name: "Glass transparency" }).value).toBe(
+      "100",
+    );
     expect(document.documentElement.dataset.grain).toBe("on");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("unavailable");
@@ -59,7 +103,7 @@ describe("advanced materials", () => {
     vi.stubGlobal("matchMedia", () => media);
     initializeMaterials();
     render(<MaterialSettings />);
-    const slider = screen.getByRole<HTMLInputElement>("slider");
+    const slider = screen.getByRole<HTMLInputElement>("slider", { name: "Glass transparency" });
     expect(slider.disabled).toBe(true);
     expect(screen.getByText(/system’s reduced transparency/)).toBeTruthy();
     act(() => {

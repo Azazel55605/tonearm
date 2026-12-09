@@ -158,22 +158,26 @@ function surfaces(name: string): [string, Rgba][] {
     const tint = mix(glassSolid[level], artColour, artMix);
     const lit = (bg: Rgba) => over(grain, over(color("glass.sheen"), bg));
     const checked: [string, Rgba][] = [[name + " opaque", lit(tint)]];
-    const ceiling = Number(get("glass.highlightCeiling")) * 255;
-    const backdrops: [string, Rgba][] = [
-      ["plinth", plinth],
-      ["ambient", ambientWorst],
-      ["immersive", immersiveWorst],
-      ["unshaded white cover", whiteOpaque],
+    const transmission = Number(get("glass.transmission"));
+    const overlayTransmission = Number(get("glass.overlayTransmission"));
+    const backdrops: [string, Rgba, number][] = [
+      ["plinth", plinth, transmission],
+      ["ambient", ambientWorst, transmission],
+      ["immersive", immersiveWorst, transmission],
+      ["overlay on a white cover", whiteOpaque, overlayTransmission],
     ];
-    for (const [label, bg] of backdrops) {
-      // The pre-blur gain clips highlights. The inverse gain restores dark tones.
-      const channel = (v: number) => Math.min(v, ceiling);
-      const filtered = { r: channel(bg.r), g: channel(bg.g), b: channel(bg.b), a: 1 };
+    const pane = (bg: Rgba, gain: number, transparency: number) => {
+      const filtered = { r: bg.r * gain, g: bg.g * gain, b: bg.b * gain, a: 1 };
+      return lit(over({ ...tint, a: 1 - transparency / 100 }, filtered));
+    };
+    for (const [label, bg, gain] of backdrops) {
       for (const transparency of [0, Number(get("glass.defaultTransparency")), 100]) {
-        checked.push([
-          name + " at " + transparency + "% over " + label,
-          lit(over({ ...tint, a: 1 - transparency / 100 }, filtered)),
-        ]);
+        const single = pane(bg, gain, transparency);
+        const description = name + " at " + transparency + "% over " + label;
+        checked.push(
+          [description, single],
+          [description + ", two panes", pane(single, transmission, transparency)],
+        );
       }
     }
     return checked;

@@ -23,8 +23,11 @@ Open the gallery (`pnpm --filter @tonearm/design build`, then serve
 
 - [X] Glass blur is visible (not plain dark boxes) in Chromium, Firefox and Safari.
 - [ ] On desktop, in the server admin and on a phone, compare 0%, 65% and
-      100% glass transparency over album colours. Toggle fine grain and glass
-      separately, check the overlapping preview, and reopen the app or browser.
+      100% glass transparency over album colours. Compare the area where the preview
+      panes overlap with each single pane.
+- [ ] Compare grain at 0%, 35% and 100% on a large background and a glass panel.
+      Check for repeating blocks, toggle fine grain off and back on, then reopen
+      the app or browser and check that the strength was remembered.
 - [ ] Scrolling the album grid stays smooth with glass panels on screen.
 - [ ] With the OS "reduce transparency" setting on (macOS/iOS), glass turns opaque
       and the ambient light disappears.
@@ -202,14 +205,18 @@ ten-minute FLAC with about 3:29 cached, the seek thumb followed a drag to 9:01.
 Native playback kept its position during the drag, then resumed at 9:01 and
 fetched audio there. Playback controls were reachable in landscape.
 
-- [ ] Open a path wider than the phone. Pan the breadcrumb to an ancestor and
-      tap it. On a slow connection the path should stay usable while the folder
-      contents load. Swiping the path should keep the selected library tab.
-The Linux app (WebKitGTK), Chromium server admin and Android 16 emulator kept
-the breadcrumb mounted through five folder levels and an ancestor jump. On the
-360 CSS-pixel-wide emulator, touch panning reached the root end of the rail
-without switching library tabs. Upgrading the previous signed APK preserved its
-Diagnostics glass preference in Settings.
+- [ ] Open a deep folder on a phone. Tap its parent in the compact path, then
+      open the ellipsis and jump to an earlier folder. On a slow connection
+      the path and its sheet should stay usable while folder contents load.
+
+On the 360 CSS-pixel-wide Android 16 emulator, the compact path stayed on one
+line through five folder levels. The parent button and the ancestor sheet both
+navigated by touch and kept the path mounted. The Linux app and the server admin
+use the full-width breadcrumb. The Android emulator, WebKitGTK desktop app and
+Chromium server admin restored the saved grain strength after reopening settings.
+The signed APK also retained a touch-selected 82% after a cold start.
+Android and Chromium screenshots showed separate single- and double-pane regions
+and increasing grain at 0%, 35% and 100%.
 
 - [ ] On a phone, drag the seek thumb back and forth on a long track over
       Wi-Fi. Release beyond the buffered section and check where playback resumes.

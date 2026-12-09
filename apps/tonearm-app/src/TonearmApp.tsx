@@ -511,13 +511,13 @@ function Connected({
         ? stack.map((entry, i) =>
             entry.kind === "library" ? null : (
               <div
-                className="app-scroll app-scroll--detail"
+                className="app-scroll--detail ta-grained"
                 key={`${i}-${entry.kind}`}
                 ref={i === stack.length - 1 ? detailPane : undefined}
                 inert={i !== stack.length - 1}
                 aria-hidden={i !== stack.length - 1}
               >
-                {renderScreen(entry)}
+                <div className="app-scroll">{renderScreen(entry)}</div>
               </div>
             ),
           )

@@ -36,23 +36,72 @@
   );
 }
 
+/* Crop a single random field. Keep speckles close to one device pixel on
+   dense displays, including on small controls. Longer surfaces fit the field once. */
 :root {
-  --ta-grain-image: url("./grain.png");
+  --ta-grain-span: var(--ta-glass-grain-extent);
+}
+
+@media (min-resolution: 1.5dppx) {
+  :root {
+    --ta-grain-span: calc(var(--ta-glass-grain-extent) / 2);
+  }
+}
+@media (min-resolution: 2.5dppx) {
+  :root {
+    --ta-grain-span: calc(var(--ta-glass-grain-extent) / 3);
+  }
+}
+@media (min-resolution: 3.5dppx) {
+  :root {
+    --ta-grain-span: calc(var(--ta-glass-grain-extent) / 4);
+  }
 }
 
 :root[data-grain="off"] {
-  --ta-grain-image: none;
+  --ta-grain-content: none;
+}
+
+.ta-glass::after,
+:is(.ta-button, .ta-icon-button)[data-variant="glass"]::before,
+.ta-grained::before,
+.ta-ambient::before,
+.ta-immersive__scrim::after {
+  content: var(--ta-grain-content, "");
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background-color: var(--ta-glass-grain-highlight);
+  opacity: var(--ta-grain-strength, calc(var(--ta-glass-default-grain-strength) / 100));
+  --_mask: url("./grain.png") var(--_grain-position, center) / max(100%, var(--ta-grain-span))
+    max(100%, var(--ta-grain-span)) no-repeat;
+  -webkit-mask: var(--_mask);
+  mask: var(--_mask);
+}
+
+.ta-ambient::before,
+.ta-immersive__scrim::after {
+  z-index: 1;
+  --_grain-position: left top;
+}
+
+.ta-grained,
+:is(.ta-button, .ta-icon-button)[data-variant="glass"] {
+  isolation: isolate;
+  position: relative;
 }
 
 /* Use an opaque fallback in engines without backdrop filters. */
 .ta-glass,
 :is(.ta-button, .ta-icon-button)[data-variant="glass"] {
   --_solid: var(--ta-glass-solid-regular);
+  --_transmission: var(--ta-glass-transmission);
   --_blur: var(--ta-glass-blur-regular);
   --_tint: color-mix(in srgb, var(--_solid), var(--ta-art-tint) var(--ta-glass-art-mix));
   background-color: var(--_tint);
-  background-image:
-    var(--ta-grain-image), linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%);
+  background-image: linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%);
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -61,12 +110,9 @@
     background-color: color-mix(in srgb, var(--_tint), transparent var(--ta-glass-transparency));
     -webkit-backdrop-filter: var(--ta-glass-filter-mode, var(--ta-material-filter));
     backdrop-filter: var(--ta-glass-filter-mode, var(--ta-material-filter));
-    /* Boost before the blur and undo the gain afterwards. Dark colours pass
-       through at their original brightness; highlights clip before blurring.
-       A second clear pane therefore doesn't apply a second dark wash. */
-    --ta-material-filter: saturate(var(--ta-glass-saturate))
-      brightness(calc(1 / var(--ta-glass-highlight-ceiling))) blur(var(--_blur))
-      brightness(var(--ta-glass-highlight-ceiling));
+    /* Each pane blurs, saturates and attenuates the light passing through it. */
+    --ta-material-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate))
+      brightness(var(--_transmission));
   }
 }
 
@@ -85,12 +131,19 @@
 .ta-glass[data-level="thin"],
 :is(.ta-button, .ta-icon-button)[data-variant="glass"] {
   --_solid: var(--ta-glass-solid-thin);
+  --_grain-position: right bottom;
   --_blur: var(--ta-glass-blur-thin);
 }
 
 .ta-glass[data-level="thick"] {
   --_solid: var(--ta-glass-solid-thick);
+  --_grain-position: left center;
   --_blur: var(--ta-glass-blur-thick);
+}
+
+/* Floating controls and menus may be laid directly over a white album cover. */
+:is(.ta-mini-player, .ta-tab-bar, .ta-player-bar, .ta-dialog, .ta-select__list) {
+  --_transmission: var(--ta-glass-overlay-transmission);
 }
 
 .ta-glass[data-flat] {
@@ -122,8 +175,7 @@
   pointer-events: none;
 }
 
-.ta-glass[data-interactive]::after {
-  content: "";
+.ta-glass__highlight {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -138,7 +190,7 @@
   pointer-events: none;
 }
 
-.ta-glass[data-interactive]:hover::after {
+.ta-glass:hover > .ta-glass__highlight {
   opacity: 1;
 }
 
@@ -184,9 +236,11 @@
   content: "";
   position: absolute;
   inset: 0;
-  background:
-    var(--ta-grain-image),
-    radial-gradient(120% 90% at 50% 20%, transparent 30%, var(--ta-color-base-plinth) 85%);
+  background: radial-gradient(
+    120% 90% at 50% 20%,
+    transparent 30%,
+    var(--ta-color-base-plinth) 85%
+  );
 }
 
 /*
@@ -241,7 +295,7 @@
 .ta-immersive__scrim {
   position: absolute;
   inset: 0;
-  background: var(--ta-grain-image), var(--ta-immersive-scrim);
+  background: var(--ta-immersive-scrim);
 }
 
 @keyframes ta-drift {

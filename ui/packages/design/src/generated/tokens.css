@@ -39,12 +39,15 @@
   --ta-glass-blur-thick: 44px;
   --ta-glass-default-transparency: 65;
   --ta-glass-saturate: 165%;
-  --ta-glass-highlight-ceiling: 0.18;
-  --ta-glass-grain-highlight: rgba(255, 255, 255, 0.02);
+  --ta-glass-transmission: 0.4;
+  --ta-glass-overlay-transmission: 0.16;
+  --ta-glass-default-grain-strength: 35;
+  --ta-glass-grain-extent: 3072px;
+  --ta-glass-grain-highlight: rgba(255, 255, 255, 0.04);
   --ta-glass-edge: rgba(255, 246, 236, 0.10);
   --ta-glass-specular: rgba(255, 250, 244, 0.30);
   --ta-glass-sheen: rgba(255, 250, 244, 0.035);
-  --ta-glass-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.15);
+  --ta-glass-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.25);
   --ta-glass-inner-light: rgba(255, 250, 244, 0.07);
   --ta-glass-rim-bright: rgba(255, 250, 244, 0.55);
   --ta-glass-rim-dim: rgba(255, 250, 244, 0.16);
@@ -127,7 +130,7 @@
   --ta-glass-solid-regular: #171514;
   --ta-glass-solid-thick: #141211;
   --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));
-  --ta-ambient-worst: #5e5d5c;
+  --ta-ambient-worst: #626160;
 }
 
 /* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */

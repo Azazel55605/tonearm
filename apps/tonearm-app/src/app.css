@@ -360,7 +360,8 @@ body {
   padding: 0;
 }
 
-.app-mobile__content > .app-scroll {
+.app-mobile__content > .app-scroll,
+.app-scroll--detail > .app-scroll {
   min-inline-size: 0;
   overflow-x: hidden;
   touch-action: pan-y pinch-zoom;
@@ -370,6 +371,10 @@ body {
     calc(var(--app-dock-height) + var(--ta-space-4))
     max(env(safe-area-inset-left), var(--ta-space-4));
   scroll-padding-block-end: var(--app-dock-height);
+}
+
+.app-scroll--detail > .app-scroll {
+  block-size: 100%;
 }
 
 .app-back {
@@ -633,7 +638,7 @@ body {
 .app-mobile__content > .app-scroll--detail {
   position: absolute;
   inset: 0;
-  background: var(--ta-grain-image), var(--ta-color-base-plinth);
+  background: var(--ta-color-base-plinth);
   translate: var(--detail-pull, 0px) 0;
   transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
   animation: app-browse-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);

@@ -4,6 +4,7 @@ import { tokens } from "./generated/tokens";
 interface Materials {
   glass: boolean;
   grain: boolean;
+  grainStrength: number;
   transparency: number;
 }
 
@@ -12,10 +13,17 @@ const legacyKey = "tonearm.transparency";
 const defaults: Materials = {
   glass: true,
   grain: true,
+  grainStrength: tokens.glass.defaultGrainStrength,
   transparency: tokens.glass.defaultTransparency,
 };
 let current = defaults;
 const listeners = new Set<() => void>();
+
+function percentage(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(100, Math.round(value)))
+    : fallback;
+}
 
 function read(): Materials {
   let glass = defaults.glass;
@@ -25,10 +33,8 @@ function read(): Materials {
     return {
       glass: typeof saved?.glass === "boolean" ? saved.glass : glass,
       grain: typeof saved?.grain === "boolean" ? saved.grain : defaults.grain,
-      transparency:
-        typeof saved?.transparency === "number" && Number.isFinite(saved.transparency)
-          ? Math.max(0, Math.min(100, Math.round(saved.transparency)))
-          : defaults.transparency,
+      grainStrength: percentage(saved?.grainStrength, defaults.grainStrength),
+      transparency: percentage(saved?.transparency, defaults.transparency),
     };
   } catch {
     return { ...defaults, glass };
@@ -40,7 +46,8 @@ function apply(materials: Materials) {
   const root = document.documentElement;
   if (materials.glass) delete root.dataset.transparency;
   else root.dataset.transparency = "reduced";
-  root.dataset.grain = materials.grain ? "on" : "off";
+  root.dataset.grain = materials.grain && materials.grainStrength > 0 ? "on" : "off";
+  root.style.setProperty("--ta-grain-strength", String(materials.grainStrength / 100));
   root.style.setProperty("--ta-preferred-transparency", materials.transparency + "%");
   listeners.forEach((notify) => notify());
 }
