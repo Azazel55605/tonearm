@@ -14,9 +14,11 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  ChevronRight,
   ListPlus,
   ListStart,
   Folder,
+  MoreHorizontal,
   LayoutGrid,
   List,
   Play,
@@ -824,11 +826,94 @@ function FolderPath({
   folder,
   parents,
   go,
+  mobile,
 }: {
   folder: FolderRef | null;
   parents: FolderRef[];
   go: (f: FolderRef | null) => void;
+  mobile: boolean;
 }) {
+  const [pathOpen, setPathOpen] = useState(false);
+  if (mobile) {
+    const current = folder?.name ?? "All folders";
+    return (
+      <>
+        <nav aria-label="Folder path" className="app-crumbs" data-no-swipe="">
+          <ol>
+            {folder && (
+              <li>
+                <button
+                  type="button"
+                  className="app-crumb-icon"
+                  aria-label="All folders"
+                  onClick={() => go(null)}
+                >
+                  <Folder size={17} aria-hidden="true" />
+                </button>
+                <ChevronRight size={14} aria-hidden="true" />
+              </li>
+            )}
+            {parents.length > 1 && (
+              <li>
+                <button
+                  type="button"
+                  className="app-crumb-icon"
+                  aria-label="Show parent folders"
+                  aria-haspopup="dialog"
+                  onClick={() => setPathOpen(true)}
+                >
+                  <MoreHorizontal size={18} />
+                </button>
+                <ChevronRight size={14} aria-hidden="true" />
+              </li>
+            )}
+            {parents.slice(-1).map((parent) => (
+              <li className="app-crumb-parent" key={parent.path}>
+                <button
+                  type="button"
+                  className="app-link"
+                  title={parent.name}
+                  onClick={() => go(parent)}
+                >
+                  {parent.name}
+                </button>
+                <ChevronRight size={14} aria-hidden="true" />
+              </li>
+            ))}
+            <li aria-current="page" className="app-crumbs__here" title={current}>
+              {!folder && <Folder size={16} />}
+              <span>{current}</span>
+            </li>
+          </ol>
+        </nav>
+        <Dialog
+          open={pathOpen}
+          title="Folder path"
+          variant="sheet"
+          swipeToClose
+          onClose={() => setPathOpen(false)}
+        >
+          <ol className="app-parent-folders" aria-label="Parent folders" data-no-swipe="">
+            {[null, ...parents].map((parent) => (
+              <li key={parent?.path ?? "/"}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPathOpen(false);
+                    go(parent);
+                  }}
+                >
+                  <Folder size={16} />
+                  {parent?.name ?? "All folders"}
+                </button>
+              </li>
+            ))}
+            <li aria-current="page">{current}</li>
+          </ol>
+        </Dialog>
+      </>
+    );
+  }
   return (
     <Breadcrumbs
       label="Folder path"
@@ -883,6 +968,7 @@ function FoldersView({
           folder={data?.folder ?? place.at}
           parents={data?.parents ?? parentFolders(place.at, cache)}
           go={go}
+          mobile={!!mobileTools}
         />
         {!mobileTools && (
           <div className="app-toolbar__tools" data-no-swipe="">

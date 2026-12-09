@@ -363,7 +363,9 @@ describe("Library albums and search", () => {
   it("keeps the mobile breadcrumb mounted while a child loads and across browse tabs", async () => {
     const cache = new LibraryCache();
     const parent = { rootId: 8, path: "", name: "Records" };
-    const child = { rootId: 8, path: "Live", name: "Live" };
+    const live = { rootId: 8, path: "Live", name: "Live" };
+    const child = { rootId: 8, path: "Live/Set", name: "Set" };
+    const onFolders = vi.fn();
     const listing = (folder: typeof child, parents: (typeof child)[]) => ({
       folder,
       parents,
@@ -385,6 +387,7 @@ describe("Library albums and search", () => {
           {...base}
           view={view}
           query=""
+          onFolders={onFolders}
           mobileTools={{ open: null, select: () => {} }}
           folders={{ at, layout: "tiles", order: "number" }}
         />
@@ -394,10 +397,27 @@ describe("Library albums and search", () => {
     const path = screen.getByRole("navigation", { name: "Folder path" });
     rerender(library("folders", child));
     expect(screen.getByRole("navigation", { name: "Folder path" })).toBe(path);
-    expect(path.querySelector('[aria-current="page"]')?.textContent).toBe("Live");
-    expect(within(path).getByRole("button", { name: "Records" })).toBeTruthy();
+    expect(path.querySelector('[aria-current="page"]')?.textContent).toBe("Set");
+    expect(within(path).getByRole("button", { name: "Live" })).toBeTruthy();
+    expect(within(path).queryByRole("button", { name: "Records" })).toBeNull();
     expect(screen.getByRole("status").textContent).toMatch(/Loading folder/);
-    await act(async () => reply?.(listing(child, [parent])));
+    // jsdom does not implement native dialog methods.
+    const element = screen.getByText("Folder path", { selector: "dialog h2" }).closest("dialog");
+    if (!element) throw new Error("Missing folder sheet");
+    element.showModal = () => {
+      element.open = true;
+    };
+    element.close = () => {
+      element.open = false;
+    };
+    fireEvent.click(within(path).getByRole("button", { name: "Show parent folders" }));
+    const sheet = screen.getByRole("dialog", { name: "Folder path" });
+    expect(within(sheet).getByRole("button", { name: "All folders" })).toBeTruthy();
+    await act(async () => reply?.(listing(child, [parent, live])));
+    expect(screen.getByRole("dialog", { name: "Folder path" })).toBe(sheet);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Records" }));
+    expect(onFolders).toHaveBeenLastCalledWith({ ...base.folders, at: parent });
+    expect(screen.queryByRole("dialog", { name: "Folder path" })).toBeNull();
     await act(async () => rerender(library("albums", child)));
     expect(screen.getByRole("tab", { name: "Albums" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("navigation", { name: "Folder path" })).toBeNull();
