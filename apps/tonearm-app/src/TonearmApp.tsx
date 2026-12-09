@@ -45,6 +45,7 @@ import {
   artUrl,
   errorText,
   library,
+  media,
   outputs,
   server,
   type Album,
@@ -262,6 +263,12 @@ function Connected({
     };
   }, [trackId]);
   const currentLyrics = lyrics && lyrics.id === trackId ? lyrics.value : null;
+  // The desktop's media controls (MPRIS on Linux) show the current track.
+  const current = p.current;
+  useEffect(() => {
+    if (!current) return;
+    void media.metadata(current).catch(() => {});
+  }, [current]);
   useServerReports(p, outputName, !android);
   useResume(p, android ? `tonearm.resume.${JSON.stringify([info.url, info.username])}` : undefined);
 

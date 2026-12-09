@@ -12,6 +12,8 @@
 mod android;
 #[cfg(any(test, target_os = "android"))]
 mod android_pcm;
+#[cfg(target_os = "linux")]
+mod mpris;
 mod playback;
 mod server;
 
@@ -302,8 +304,32 @@ fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
     playback::Playback::start(output, move |e| {
         #[cfg(target_os = "android")]
         android::event(generation, &e);
+        #[cfg(target_os = "linux")]
+        mpris::event(&e);
         let _ = handle.emit("player", e);
     })
+}
+
+/// Track details for the desktop's media controls (MPRIS on Linux; Android
+/// keeps its own media session).
+#[tauri::command]
+async fn media_metadata(
+    app: tauri::AppHandle,
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: u64,
+    artwork_id: Option<i64>,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    tauri::async_runtime::spawn_blocking(move || {
+        mpris::metadata(&app, title, artist, album, duration_ms, artwork_id);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, title, artist, album, duration_ms, artwork_id);
+    Ok(())
 }
 
 #[cfg(target_os = "android")]
@@ -382,6 +408,8 @@ pub fn run() {
                     playback::default_device()
                 }
             };
+            #[cfg(target_os = "linux")]
+            mpris::start(app.handle());
             let playback = start_playback(app.handle(), output.trim());
             app.manage(AppState {
                 server: server::Server::load(&config_dir),
@@ -411,7 +439,8 @@ pub fn run() {
             player_insert,
             player_queue,
             player_command,
-            player_seek
+            player_seek,
+            media_metadata
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tonearm app");

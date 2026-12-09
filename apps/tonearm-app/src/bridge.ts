@@ -255,3 +255,15 @@ export function formatBadge(
   if (f.bitDepth && f.sampleRate) return `${f.bitDepth}/${Math.round(f.sampleRate / 100) / 10}`;
   return f.codec.toUpperCase();
 }
+
+/** Track details for the desktop's media controls. */
+export const media = {
+  metadata: (t: Track) =>
+    invoke<undefined>("media_metadata", {
+      title: t.title,
+      artist: t.artist.name,
+      album: t.album.name,
+      durationMs: t.durationMs,
+      artworkId: t.artworkId,
+    }),
+};
