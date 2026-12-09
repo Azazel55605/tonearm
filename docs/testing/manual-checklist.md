@@ -273,6 +273,10 @@ outline and the right arrow advanced playback by one second.
       track and position on the new device.
 - [ ] Lyrics show in Now playing for tracks with embedded lyrics or a `.lrc`
       file next to them; synced lyrics follow the song.
+- [X] Linux desktop (WebKitGTK): play a track with a synced sidecar longer than
+      the Lyrics tab. The current line stays centred during playback, after
+      a seek and when returning from Queue. Scrolling by hand pauses following,
+      then it resumes. The first and last lines can also centre in a short window.
 
 ### Server: streams and users
 

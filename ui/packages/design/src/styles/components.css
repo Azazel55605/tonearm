@@ -1619,6 +1619,17 @@ button.ta-crumbs__item:hover {
   border-radius: var(--ta-radius-xl);
 }
 
+/* The tab's animation wrapper gives synced lyrics a viewport of their own.
+   Size the end padding from its height so even the first and last lines can centre. */
+.ta-np-view__panel .ta-tabs__content:has(> .ta-lyrics[data-synced]) {
+  block-size: 100%;
+  container-type: size;
+}
+
+.ta-np-view__panel .ta-lyrics[data-synced] {
+  padding-block: 50cqb;
+}
+
 @container (max-width: 860px) {
   .ta-np-view {
     grid-template-columns: minmax(0, 1fr);
