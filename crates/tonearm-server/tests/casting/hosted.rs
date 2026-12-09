@@ -1,0 +1,261 @@
+use super::*;
+use tonearm_cast::testing::Renderer;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let s = Server::at_port(port).await;
+    let app = s.app.clone();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    for n in 1..=2 {
+        testing::write_wav(
+            &s.music.join(format!("{n}.wav")),
+            &tags(&format!("Cast track {n}"), "Artist", "Album", n),
+            44100,
+            16,
+            44100 * 4,
+            None,
+        );
+    }
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username":"admin","password":"correct horse"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username":"listener","password":"another password","role":"user"})),
+        &[],
+    )
+    .await;
+    let listener = s
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"username":"listener","password":"another password"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let ids = s.get("/api/v1/search?q=Cast", &admin).await.json()["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_i64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 2);
+    let receiver = Renderer::start().await;
+    let register = json!({"name":"Kitchen","address":receiver.device.address,"protocol":"upnp"});
+    let devices = "/api/v1/cast/devices";
+    assert_eq!(
+        s.call(
+            "POST",
+            devices,
+            Some(&listener),
+            Some(register.clone()),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let saved = s
+        .call("POST", devices, Some(&admin), Some(register.clone()), &[])
+        .await
+        .json();
+    assert_eq!(saved["device"]["name"], "Kitchen");
+    assert_eq!(
+        s.call("POST", devices, Some(&admin), Some(register), &[])
+            .await
+            .json()["id"],
+        saved["id"]
+    );
+    let list = s.get(devices, &listener).await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let id = saved["id"].as_i64().unwrap();
+    let session = format!("{devices}/{id}/session");
+    assert_eq!(
+        s.call("GET", &session, None, None, &[]).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let initial = s.get(&session, &listener).await.json();
+    assert_eq!(initial["state"], "stopped");
+    let load = s
+        .call(
+            "POST",
+            &session,
+            Some(&admin),
+            Some(json!({"revision":0,"command":{"type":"load","ids":ids,"index":0}})),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(load["state"], "playing", "{load}");
+    assert_eq!(s.get(&session, &listener).await.json()["queue"], json!(ids));
+    assert_eq!(receiver.loads(), 1);
+    let first = receiver.url();
+    assert!(first.starts_with(&format!("http://127.0.0.1:{port}/cast/media/")));
+    let url = first.clone();
+    tokio::task::spawn_blocking(move || {
+        let res = ureq::head(&url).call().unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+        let mut res = ureq::get(&url).header("Range", "bytes=0-3").call().unwrap();
+        assert_eq!(res.status().as_u16(), 206);
+        assert_eq!(res.headers()["access-control-allow-origin"], "*");
+        assert_eq!(res.body_mut().read_to_vec().unwrap(), b"RIFF");
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        s.call(
+            "POST",
+            &session,
+            Some(&listener),
+            Some(json!({"revision":0,"command":{"type":"remove","index":0}})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::CONFLICT
+    );
+    // Sign out the starting controller. The receiver and the other listener stay connected.
+    s.call("POST", "/api/v1/auth/logout", Some(&admin), None, &[])
+        .await;
+    for command in [
+        json!({"type":"pause"}),
+        json!({"type":"seek","positionMs":1500}),
+        json!({"type":"play"}),
+        json!({"type":"volume","level":28}),
+    ] {
+        let reply = s
+            .call(
+                "POST",
+                &session,
+                Some(&listener),
+                Some(json!({"command":command})),
+                &[],
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.json());
+    }
+    receiver.finish();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while receiver.loads() < 2 {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while s.get(&session, &listener).await.json()["index"] != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let first = url::Url::parse(&first).unwrap();
+    assert_eq!(
+        s.call("GET", first.path(), None, None, &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let active = url::Url::parse(&receiver.url()).unwrap();
+    assert_eq!(
+        s.call(
+            "POST",
+            &session,
+            Some(&listener),
+            Some(json!({"command":{"type":"stop"}})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        s.call("GET", active.path(), None, None, &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn cue_track_is_a_seekable_standalone_file() {
+    let s = Server::new().await;
+    testing::write_wav(
+        &s.music.join("Disc.wav"),
+        &tags("Disc", "Artist", "Album", 1),
+        44100,
+        16,
+        44100 * 4,
+        None,
+    );
+    std::fs::write(s.music.join("Disc.cue"),"PERFORMER \"Artist\"\nTITLE \"Disc\"\nFILE \"Disc.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"First cut\"\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  TITLE \"Second cut\"\n  INDEX 01 00:02:00\n").unwrap();
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username":"admin","password":"correct horse"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let id = s.get("/api/v1/search?q=Second", &admin).await.json()["tracks"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/v1/cast/tracks/{id}/audio");
+    let res = s.get(&path, &admin).await;
+    assert_eq!(
+        res.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&res.body)
+    );
+    assert_eq!(&res.body[..4], b"fLaC");
+    // FLAC STREAMINFO contains the 36-bit total sample count.
+    let samples = (u64::from(res.body[21] & 15) << 32)
+        | u64::from(u32::from_be_bytes(res.body[22..26].try_into().unwrap()));
+    assert_eq!(samples, 2 * 44100);
+    let range = s
+        .call("GET", &path, Some(&admin), None, &[("Range", "bytes=4-11")])
+        .await;
+    assert_eq!(range.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.body, res.body[4..12]);
+}

@@ -9,7 +9,8 @@ files, stream from the server, and send audio to network renderers.
 > byte-exact streaming, and has a web admin for folders, scans and users.
 > The Linux and Android players browse the server library and stream original
 > tracks through the Rust engine. Android also supports background playback
-> and media controls on the lock screen.
+> and media controls on the lock screen. Both apps can cast server-library tracks
+> through a shared server receiver or directly from the app's network.
 > See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
 
 ![Desktop app concept: glass sidebar, album grid and player bar](docs/design/images/desktop.png)
@@ -24,6 +25,25 @@ files, stream from the server, and send audio to network renderers.
   transcoding profiles, users and API tokens, full web admin UI, documented API.
 - **Casting** to UPnP/DLNA and Chromecast, with AirPlay planned.
 - **One design system** shared by the desktop app, mobile app and admin UI.
+
+## Casting
+
+In the server admin, open **Cast receivers**. Scan the server network and add a
+receiver, or enter its UPnP device description URL or Chromecast host and port
+(default 8009). In either app, open **Output device → Server receivers**. Anyone
+with streaming access can select a receiver to join its queue and control
+playback. Selecting a local output leaves the hosted session playing.
+
+For a receiver on the phone or computer's network, choose **Output device →
+Cast from this app → Scan this network**. The app relays the audio from the signed-in
+server and needs to stay connected. The receiver only gets a URL for the active
+track. Stopping or replacing the track revokes that URL.
+
+On Linux Docker hosts, multicast discovery works with host networking. With
+port mapping or a reverse proxy, set `TONEARM_CAST_BASE_URL` to an HTTP(S) base
+URL the receiver can reach. The full server image includes ffmpeg for standalone
+CUE tracks and Chromecast compatibility conversion. Saved receivers survive
+server restarts. Active queues belong to the running server or app.
 
 ## Design
 

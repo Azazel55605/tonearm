@@ -36,6 +36,7 @@ class PlaybackService : Service() {
         // All of this state is confined to the main looper, including service lifecycle callbacks.
         private var instance: PlaybackService? = null
         private var starting = false
+        private var castMode: String? = null
         private var state = "stopped"
         private var title = "Tonearm"
         private var artist = ""
@@ -106,6 +107,7 @@ class PlaybackService : Service() {
                         instance?.refresh()
                     }
                     "state" -> {
+                        castMode = if (event.isNull("castMode")) null else event.getString("castMode")
                         state = event.getString("state")
                         if (state == "stopped") changeCover(null)
                         if (state == "playing") start(context)
@@ -126,7 +128,7 @@ class PlaybackService : Service() {
     private var focused = false
     private var foreground = false
     private val loss = AudioManager.OnAudioFocusChangeListener { change ->
-        if (change < 0) AudioBridge.control("pause")
+        if (castMode == null && change < 0) AudioBridge.control("pause")
     }
     private val focusRequest by lazy {
         if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -135,7 +137,7 @@ class PlaybackService : Service() {
     }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) AudioBridge.control("pause")
+            if (castMode == null && intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) AudioBridge.control("pause")
         }
     }
 
@@ -210,7 +212,11 @@ class PlaybackService : Service() {
             "playing", "loading" -> {
                 if (!foreground) promote() else notifyPlayer()
                 if (state == "playing") {
-                    if (takeFocus()) {
+                    if (castMode != null) {
+                        if (focused) releaseFocus()
+                        if (castMode == "direct" && !wake.isHeld) wake.acquire()
+                        if (castMode == "shared" && wake.isHeld) wake.release()
+                    } else if (takeFocus()) {
                         if (!wake.isHeld) wake.acquire()
                     } else AudioBridge.control("pause")
                 }

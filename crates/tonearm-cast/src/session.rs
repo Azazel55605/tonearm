@@ -1,0 +1,564 @@
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, RwLock, mpsc};
+use std::time::{Duration, Instant};
+use utoipa::ToSchema;
+
+use super::{Device, Media, MediaSource, Observation, Result, Transport};
+
+const MAX_QUEUE: usize = 10_000;
+const POLL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum State {
+    #[default]
+    Stopped,
+    Playing,
+    Paused,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub session_id: String,
+    pub queue: Vec<i64>,
+    pub index: usize,
+    pub state: State,
+    pub position_ms: u64,
+    pub revision: u64,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub volume: Option<u8>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Command {
+    Load { ids: Vec<i64>, index: usize },
+    Insert { ids: Vec<i64>, next: bool },
+    Jump { index: usize },
+    Move { from: usize, to: usize },
+    Remove { index: usize },
+    ClearUpcoming,
+    Play,
+    Pause,
+    Stop,
+    Next,
+    Previous,
+    Seek { position_ms: u64 },
+    Volume { level: u8 },
+    Shuffle { enabled: bool },
+    Repeat { mode: Repeat },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Control {
+    pub session_id: Option<String>,
+    pub revision: Option<u64>,
+    pub command: Command,
+}
+
+type Reply = tokio::sync::oneshot::Sender<Result<Snapshot>>;
+
+/// One ordered worker owns the transport and queue for a physical output.
+/// Reading a snapshot never connects to or changes the receiver.
+#[derive(Clone, Debug)]
+pub struct Host {
+    tx: mpsc::SyncSender<(Control, Reply)>,
+    state: Arc<RwLock<Snapshot>>,
+}
+impl Host {
+    /// # Errors
+    /// Returns an error when the playback worker cannot start.
+    pub fn new(device: Device, source: MediaSource) -> Result<Self> {
+        let (tx, rx) = mpsc::sync_channel::<(Control, Reply)>(32);
+        let initial = Snapshot {
+            session_id: format!("{:016x}", getrandom::u64().map_err(|e| e.to_string())?),
+            ..Snapshot::default()
+        };
+        let state = Arc::new(RwLock::new(initial.clone()));
+        let snapshot = state.clone();
+        std::thread::Builder::new()
+            .name("tonearm-cast".into())
+            .spawn(move || {
+                let mut session = Session {
+                    device,
+                    source,
+                    state: initial,
+                    media: None,
+                    transport: None,
+                    last_playing: Instant::now(),
+                    waiting_for_play: true,
+                    unshuffled: Vec::new(),
+                };
+                let publish = |s: &Snapshot| {
+                    snapshot
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone_from(s);
+                };
+                let mut offline_since: Option<Instant> = None;
+                let mut poll_at = Instant::now() + POLL;
+                loop {
+                    let wait = if session.media.is_some() {
+                        poll_at.saturating_duration_since(Instant::now())
+                    } else {
+                        Duration::from_secs(3600)
+                    };
+                    match rx.recv_timeout(wait) {
+                        Ok((c, reply)) => {
+                            let result = session.apply(c);
+                            publish(&session.state);
+                            let _ = reply.send(result.map(|()| session.state.clone()));
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    if session.media.is_some() && Instant::now() >= poll_at {
+                        if let Err(e) = session.poll() {
+                            session.transport = None;
+                            if offline_since.get_or_insert_with(Instant::now).elapsed()
+                                >= Duration::from_secs(120)
+                            {
+                                session.stop();
+                                session.state.revision = session.state.revision.wrapping_add(1);
+                            }
+                            session.state.error = Some(e);
+                        } else {
+                            offline_since = None;
+                        }
+                        publish(&session.state);
+                        poll_at = Instant::now() + POLL;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { tx, state })
+    }
+    pub fn snapshot(&self) -> Snapshot {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// # Errors
+    /// Reports stale edits, invalid queues and device errors to the controller.
+    pub async fn control(&self, c: Control) -> Result<Snapshot> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .try_send((c, tx))
+            .map_err(|_| "The receiver is busy. Try again.")?;
+        rx.await.map_err(|_| "The receiver session ended.")?
+    }
+}
+
+struct Session {
+    device: Device,
+    source: MediaSource,
+    state: Snapshot,
+    media: Option<Media>,
+    transport: Option<Transport>,
+    last_playing: Instant,
+    waiting_for_play: bool,
+    unshuffled: Vec<i64>,
+}
+impl Session {
+    fn transport(&mut self) -> Result<&mut Transport> {
+        if self.transport.is_none() {
+            self.transport = Some(Transport::connect(&self.device)?);
+        }
+        self.transport
+            .as_mut()
+            .ok_or_else(|| "Receiver connection failed.".into())
+    }
+
+    fn load(&mut self, id: i64) -> Result<()> {
+        let media = (self.source)(id, &self.device)?;
+        match self.transport()? {
+            Transport::Upnp(r) => r.load(&media),
+            Transport::Cast(r) => r.load(&media),
+        }?;
+        self.media = Some(media);
+        self.waiting_for_play = true;
+        self.last_playing = Instant::now();
+        self.state.state = State::Playing;
+        self.state.position_ms = 0;
+        Ok(())
+    }
+
+    fn jump(&mut self, index: usize) -> Result<()> {
+        let &id = self
+            .state
+            .queue
+            .get(index)
+            .ok_or("That track is no longer in the queue.")?;
+        self.load(id)?;
+        self.state.index = index;
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.media = None;
+        self.transport = None;
+        self.state.state = State::Stopped;
+        self.state.position_ms = 0;
+    }
+
+    fn advance(&mut self, automatic: bool) -> Result<()> {
+        let s = &self.state;
+        let next = if automatic && s.repeat == Repeat::One {
+            Some(s.index)
+        } else if s.index + 1 < s.queue.len() {
+            Some(s.index + 1)
+        } else if s.repeat == Repeat::All && !s.queue.is_empty() {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(i) = next {
+            self.jump(i)
+        } else {
+            if !automatic && self.media.is_some() {
+                self.action("Stop", "STOP")?;
+            }
+            self.stop();
+            Ok(())
+        }
+    }
+
+    fn confirm_media(&mut self) -> Result<()> {
+        let url = self
+            .media
+            .as_ref()
+            .ok_or("There is no active track.")?
+            .url
+            .clone();
+        let observed = match self.transport()? {
+            Transport::Upnp(r) => r.observe(&url),
+            Transport::Cast(r) => r.observe(&url),
+        }?;
+        if matches!(
+            observed,
+            Observation::Stopped | Observation::Failed | Observation::Finished
+        ) {
+            self.stop();
+            self.state.revision = self.state.revision.wrapping_add(1);
+            return Err("The receiver is no longer playing this session.".into());
+        }
+        Ok(())
+    }
+
+    fn action(&mut self, upnp: &str, cast: &str) -> Result<()> {
+        self.confirm_media()?;
+        match self.transport()? {
+            Transport::Upnp(r) => r.control(upnp),
+            Transport::Cast(r) => r.control(cast, None),
+        }
+    }
+
+    fn apply(&mut self, control: Control) -> Result<()> {
+        if control
+            .session_id
+            .as_ref()
+            .is_some_and(|id| id != &self.state.session_id)
+            || control.revision.is_some_and(|r| r != self.state.revision)
+        {
+            return Err("The queue changed on another controller. Try again.".into());
+        }
+        self.command(control.command)?;
+        self.state.revision = self.state.revision.wrapping_add(1);
+        self.state.error = None;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn command(&mut self, c: Command) -> Result<()> {
+        match c {
+            Command::Load { mut ids, index } => {
+                check_ids(&ids, 0)?;
+                let id = *ids.get(index).ok_or("Choose a track in the queue.")?;
+                let original = if self.state.shuffle {
+                    let original = ids[index + 1..].to_vec();
+                    shuffle(&mut ids[index + 1..])?;
+                    original
+                } else {
+                    Vec::new()
+                };
+                self.load(id)?;
+                self.unshuffled = original;
+                self.state.queue = ids;
+                self.state.index = index;
+            }
+            Command::Insert { ids, next } => {
+                check_ids(&ids, self.state.queue.len())?;
+                if self.state.queue.is_empty() {
+                    return self.command(Command::Load { ids, index: 0 });
+                }
+                let at = if next {
+                    self.state.index + 1
+                } else {
+                    self.state.queue.len()
+                };
+                self.state.queue.splice(at..at, ids);
+            }
+            Command::Jump { index } => self.jump(index)?,
+            Command::Move { from, to } => {
+                let len = self.state.queue.len();
+                if from >= len || to >= len {
+                    return Err("Invalid queue position.".into());
+                }
+                let track = self.state.queue.remove(from);
+                self.state.queue.insert(to, track);
+                let i = self.state.index;
+                self.state.index = if i == from {
+                    to
+                } else if from < i && to >= i {
+                    i - 1
+                } else if from > i && to <= i {
+                    i + 1
+                } else {
+                    i
+                };
+            }
+            Command::Remove { index } => {
+                let len = self.state.queue.len();
+                if index >= len {
+                    return Err("Invalid queue position.".into());
+                }
+                if index == self.state.index && self.media.is_some() {
+                    if index + 1 < len {
+                        self.load(self.state.queue[index + 1])?;
+                    } else {
+                        self.command(Command::Stop)?;
+                    }
+                }
+                self.state.queue.remove(index);
+                if index < self.state.index {
+                    self.state.index -= 1;
+                }
+                self.state.index = self
+                    .state
+                    .index
+                    .min(self.state.queue.len().saturating_sub(1));
+            }
+            Command::ClearUpcoming => self.state.queue.truncate(self.state.index + 1),
+            Command::Next => self.advance(false)?,
+            Command::Previous
+                if self.media.is_some()
+                    && (self.state.position_ms > 3000 || self.state.index == 0) =>
+            {
+                self.command(Command::Seek { position_ms: 0 })?;
+            }
+            Command::Previous => self.jump(self.state.index.saturating_sub(1))?,
+            Command::Play => {
+                if self.media.is_none() {
+                    self.jump(self.state.index)?;
+                } else if self.state.state != State::Playing {
+                    self.action("Play", "PLAY")?;
+                    self.state.state = State::Playing;
+                    self.last_playing = Instant::now();
+                }
+            }
+            Command::Pause => {
+                if self.state.state == State::Playing {
+                    self.action("Pause", "PAUSE")?;
+                    self.state.state = State::Paused;
+                }
+            }
+            Command::Stop => {
+                let result = if self.media.is_some() {
+                    self.action("Stop", "STOP")
+                } else {
+                    Ok(())
+                };
+                self.stop();
+                if let Err(e) = result {
+                    self.state.revision = self.state.revision.wrapping_add(1);
+                    let message =
+                        format!("Session ended. The receiver could not confirm Stop: {e}");
+                    self.state.error = Some(message.clone());
+                    return Err(message);
+                }
+            }
+            Command::Seek { position_ms } => {
+                let duration = self
+                    .media
+                    .as_ref()
+                    .ok_or("There is no active track.")?
+                    .duration_ms;
+                let ms = if duration == 0 {
+                    position_ms
+                } else {
+                    position_ms.min(duration)
+                };
+                self.confirm_media()?;
+                match self.transport()? {
+                    Transport::Upnp(r) => r.seek(ms),
+                    Transport::Cast(r) => r.control("SEEK", Some(ms)),
+                }?;
+                self.state.position_ms = ms;
+                self.last_playing = Instant::now();
+            }
+            Command::Volume { level } => {
+                if level > 100 {
+                    return Err("Volume must be between 0 and 100.".into());
+                }
+                match self.transport()? {
+                    Transport::Upnp(r) => r.set_volume(level),
+                    Transport::Cast(r) => r.set_volume(level),
+                }?;
+                self.state.volume = Some(level);
+            }
+            Command::Shuffle { enabled } => {
+                let start = (self.state.index + 1).min(self.state.queue.len());
+                let upcoming = &mut self.state.queue[start..];
+                if enabled && !self.state.shuffle {
+                    self.unshuffled = upcoming.to_vec();
+                    shuffle(upcoming)?;
+                } else if !enabled && self.state.shuffle {
+                    restore_order(upcoming, &self.unshuffled);
+                    self.unshuffled.clear();
+                }
+                self.state.shuffle = enabled;
+            }
+            Command::Repeat { mode } => self.state.repeat = mode,
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<()> {
+        let Some(media) = self.media.as_ref() else {
+            return Ok(());
+        };
+        let url = media.url.clone();
+        let duration = media.duration_ms;
+        let obs = match self.transport()? {
+            Transport::Upnp(r) => r.observe(&url),
+            Transport::Cast(r) => r.observe(&url),
+        }?;
+        let before = (self.state.state, self.state.index);
+        self.state.error = None;
+        match obs {
+            Observation::Playing(ms) => {
+                self.waiting_for_play = false;
+                self.state.state = State::Playing;
+                self.state.position_ms = ms;
+                self.last_playing = Instant::now();
+            }
+            Observation::Paused(ms) => {
+                self.state.state = State::Paused;
+                self.state.position_ms = ms;
+            }
+            Observation::Loading => {}
+            Observation::Finished => self.finish()?,
+            // AVTransport reports STOPPED for both EOF and a physical stop.
+            // Use the last receiver position to distinguish them.
+            Observation::TransportStopped(0)
+                if self.waiting_for_play
+                    && self.last_playing.elapsed() < Duration::from_secs(3) => {}
+            Observation::TransportStopped(ms) => {
+                let elapsed =
+                    u64::try_from(self.last_playing.elapsed().as_millis()).unwrap_or_default();
+                if self.state.state == State::Playing
+                    && duration > 0
+                    && ms
+                        .max(self.state.position_ms.saturating_add(elapsed.min(2500)))
+                        .saturating_add(1500)
+                        >= duration
+                {
+                    self.finish()?;
+                } else {
+                    self.stop();
+                }
+            }
+            Observation::Stopped => self.stop(),
+            Observation::Failed => {
+                self.stop();
+                self.state.error = Some("The receiver could not play this track.".into());
+            }
+        }
+        if before != (self.state.state, self.state.index) {
+            self.state.revision = self.state.revision.wrapping_add(1);
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        if let Err(e) = self.advance(true) {
+            self.stop();
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
+fn check_ids(ids: &[i64], existing: usize) -> Result<()> {
+    if ids.is_empty()
+        || existing.saturating_add(ids.len()) > MAX_QUEUE
+        || ids.iter().any(|&id| id <= 0)
+    {
+        Err(format!("Choose between 1 and {MAX_QUEUE} library tracks."))
+    } else {
+        Ok(())
+    }
+}
+
+fn shuffle(ids: &mut [i64]) -> Result<()> {
+    for i in (1..ids.len()).rev() {
+        let n = getrandom::u64().map_err(|e| e.to_string())?;
+        let j = usize::try_from(n % ((i + 1) as u64)).map_err(|e| e.to_string())?;
+        ids.swap(i, j);
+    }
+    Ok(())
+}
+
+/// Retain the played prefix and put newly enqueued items after the original
+/// upcoming tracks. Occurrences of the same track are interchangeable.
+fn restore_order(upcoming: &mut [i64], original: &[i64]) {
+    let mut remaining = std::collections::HashMap::<i64, usize>::new();
+    for &id in upcoming.iter() {
+        *remaining.entry(id).or_default() += 1;
+    }
+    let ordered: Vec<_> = original
+        .iter()
+        .chain(upcoming.iter())
+        .copied()
+        .filter(|id| {
+            if let Some(count) = remaining.get_mut(id)
+                && *count > 0
+            {
+                *count -= 1;
+                true
+            } else {
+                false
+            }
+        })
+        .collect();
+    upcoming.copy_from_slice(&ordered);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unshuffle_preserves_added_and_removed_duplicates() {
+        let mut upcoming = [5, 2, 4, 2, 7];
+        super::restore_order(&mut upcoming, &[1, 2, 2, 3, 4]);
+        assert_eq!(upcoming, [2, 2, 4, 5, 7]);
+    }
+}

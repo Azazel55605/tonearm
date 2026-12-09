@@ -1,0 +1,299 @@
+//! A direct session runs on this app's LAN. The receiver pulls from a bounded
+//! HTTP relay on the interface facing it. Server credentials stay in Client.
+use std::io::Read;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::{Router, routing::get};
+use futures_util::stream;
+use serde::Deserialize;
+use tauri::{Manager, State as App};
+use tokio::sync::{Mutex, Semaphore, mpsc};
+use tonearm_cast::{Command, Control, Device, Grants, Host, Media, Protocol, Snapshot};
+use tonearm_client::Client;
+use tower_http::cors::CorsLayer;
+
+use crate::{AppState, blocking};
+
+#[cfg(test)]
+#[path = "casting_tests.rs"]
+mod tests;
+
+#[derive(Default)]
+pub(super) struct Direct(Mutex<Option<Instance>>);
+struct Instance {
+    device: Device,
+    host: Host,
+    relay: tokio::task::JoinHandle<()>,
+}
+impl Drop for Instance {
+    fn drop(&mut self) {
+        self.relay.abort();
+    }
+}
+
+#[derive(Clone)]
+struct Relay {
+    chromecast: bool,
+    client: Client,
+    grants: Arc<Grants>,
+    readers: Arc<Semaphore>,
+}
+
+async fn audio(
+    State(relay): State<Relay>,
+    Path(key): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let Some(id) = relay.grants.lookup(&key) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(permit) = relay.readers.try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned);
+    let head = method == Method::HEAD;
+    let upstream = tokio::task::spawn_blocking(move || {
+        relay
+            .client
+            .cast_audio(id, head, relay.chromecast, range.as_deref())
+    })
+    .await;
+    let Ok(Ok(response)) = upstream else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = response.status();
+    if !(status.is_success() || status == StatusCode::RANGE_NOT_SATISFIABLE) {
+        return status.into_response();
+    }
+    let mut res = Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "private, no-store");
+    for key in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "transfermode.dlna.org",
+        "contentfeatures.dlna.org",
+    ] {
+        if let Some(value) = response.headers().get(key) {
+            res = res.header(key, value);
+        }
+    }
+    let body = if head {
+        Body::empty()
+    } else {
+        let (tx, rx) = mpsc::channel(4);
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut reader = response.into_body().into_reader();
+            let mut buf = vec![0; 64 * 1024];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx
+                            .blocking_send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+        Body::from_stream(stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|p| (p, rx))
+        }))
+    };
+    res.body(body)
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Description {
+    title: String,
+    mime: String,
+    duration_ms: u64,
+}
+
+impl Instance {
+    async fn new(device: Device, client: Client) -> Result<Self, String> {
+        let target = device.clone();
+        let ip = tokio::task::spawn_blocking(move || target.local_ip())
+            .await
+            .map_err(|e| e.to_string())??;
+        let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, 0))
+            .await
+            .map_err(|e| e.to_string())?;
+        let base = format!(
+            "http://{}",
+            listener.local_addr().map_err(|e| e.to_string())?
+        );
+        let grants = Arc::new(Grants::default());
+        let router = Router::new()
+            .route("/cast/media/{key}", get(audio))
+            .layer(CorsLayer::permissive())
+            .with_state(Relay {
+                chromecast: device.protocol == Protocol::Chromecast,
+                grants: grants.clone(),
+                client: client.clone(),
+                readers: Arc::new(Semaphore::new(8)),
+            });
+        let host = Host::new(
+            device.clone(),
+            Arc::new(move |id, receiver| {
+                let json = client
+                    .get_json(&format!(
+                        "cast/tracks/{id}?chromecast={}",
+                        receiver.protocol == Protocol::Chromecast
+                    ))
+                    .map_err(|e| e.to_string())?;
+                let item: Description = serde_json::from_value(json).map_err(|e| e.to_string())?;
+                let grant = grants.issue(id)?;
+                Ok(Media {
+                    title: item.title,
+                    mime: item.mime,
+                    duration_ms: item.duration_ms,
+                    url: grant.url(&base),
+                    grant,
+                })
+            }),
+        )?;
+        let relay = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        Ok(Self {
+            device,
+            host,
+            relay,
+        })
+    }
+}
+
+impl Direct {
+    pub async fn host(&self, id: &str) -> Result<Host, String> {
+        self.0
+            .lock()
+            .await
+            .as_ref()
+            .filter(|i| i.device.id == id)
+            .map(|i| i.host.clone())
+            .ok_or_else(|| "Select this receiver again.".into())
+    }
+    pub async fn clear(&self) {
+        let mut active = self.0.lock().await;
+        if let Some(previous) = active.take() {
+            let _ = previous
+                .host
+                .control(Control {
+                    session_id: None,
+                    revision: None,
+                    command: Command::Stop,
+                })
+                .await;
+        }
+    }
+}
+
+#[tauri::command]
+pub(super) async fn cast_discover() -> Result<Vec<Device>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "android")]
+        let _multicast = crate::android::Multicast::acquire()?;
+        tonearm_cast::discover()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(super) async fn cast_probe(protocol: Protocol, address: String) -> Result<Device, String> {
+    tauri::async_runtime::spawn_blocking(move || Device::probe(protocol, &address))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result<Snapshot, String> {
+    let s = app.state::<AppState>();
+    let mut active = s.direct.0.lock().await;
+    if let Some(instance) = active.as_ref()
+        && instance.device.id == device.id
+    {
+        return Ok(instance.host.snapshot());
+    }
+    let new = Instance::new(device, s.server.client()?).await?;
+    if let Some(previous) = active.as_ref() {
+        previous
+            .host
+            .control(Control {
+                session_id: None,
+                revision: None,
+                command: Command::Stop,
+            })
+            .await?;
+    }
+    let snapshot = new.host.snapshot();
+    *active = Some(new);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub(super) async fn cast_leave(s: App<'_, AppState>) -> Result<(), String> {
+    s.direct.clear().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn cast_direct(
+    s: App<'_, AppState>,
+    id: String,
+    control: Option<Control>,
+) -> Result<Snapshot, String> {
+    let active = s.direct.0.lock().await;
+    let host = &active
+        .as_ref()
+        .filter(|i| i.device.id == id)
+        .ok_or("Select this direct receiver again.")?
+        .host;
+    if let Some(c) = control {
+        host.control(c).await
+    } else {
+        Ok(host.snapshot())
+    }
+}
+
+#[tauri::command]
+pub(super) async fn cast_shared(
+    app: tauri::AppHandle,
+    id: i64,
+    control: Control,
+) -> Result<Snapshot, String> {
+    blocking(app, move |s| {
+        let json = s
+            .server
+            .client()?
+            .post_json(
+                &format!("cast/devices/{id}/session"),
+                &serde_json::to_value(control).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+        serde_json::from_value(json).map_err(|e| e.to_string())
+    })
+    .await
+}

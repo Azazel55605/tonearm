@@ -37,6 +37,63 @@ afterEach(() => {
 });
 
 describe("App", () => {
+  it("adds a discovered or manual receiver and forgets a saved output", async () => {
+    type Row = {
+      id: number;
+      device: { id: string; name: string; protocol: string; address: string };
+      active: boolean;
+    };
+    const speaker = {
+      id: "cast:123",
+      name: "Kitchen",
+      protocol: "chromecast",
+      address: "192.0.2.1:8009",
+    };
+    let saved: Row[] = [];
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [200, saved],
+      "POST /api/v1/cast/discover": () => [200, [speaker]],
+      "POST /api/v1/cast/devices": (init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          name?: string;
+          address: string;
+          protocol: string;
+        };
+        const item = {
+          id: saved.length + 1,
+          active: false,
+          device: { ...speaker, ...body, id: body.address, name: body.name || speaker.name },
+        };
+        saved = [...saved, item];
+        return [200, item];
+      },
+      "DELETE /api/v1/cast/devices/1": () => {
+        saved = saved.filter((d) => d.id !== 1);
+        return [204, null];
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Scan server network" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Add$/ }));
+    await screen.findByRole("button", { name: "Remove Kitchen" });
+    expect(saved[0]?.device.name).toBe("Kitchen");
+    fireEvent.change(screen.getByLabelText("Device description URL"), {
+      target: { value: "http://speaker.local/description.xml" },
+    });
+    fireEvent.change(screen.getByLabelText("Display name (optional)"), {
+      target: { value: "Den" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add receiver" }));
+    await screen.findByText("Den");
+    expect(saved).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Kitchen" }));
+    await screen.findByRole("button", { name: /^Add$/ });
+    expect(saved.map((s) => s.device.name)).toEqual(["Den"]);
+  });
+
   it("asks for the admin account on first run", async () => {
     fakeServer({ "GET /api/v1/setup": () => [200, { needed: true }] });
     render(<App />);

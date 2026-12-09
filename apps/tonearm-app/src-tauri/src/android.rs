@@ -3,7 +3,9 @@
 //! their call frame and the PCM writer runs on the engine thread.
 
 mod media;
-pub use media::{event, has_queue, initialize, output, remember, reset, snapshot};
+pub use media::{
+    cast_state, cast_track, event, has_queue, initialize, output, remember, reset, snapshot,
+};
 
 use std::sync::OnceLock;
 
@@ -86,6 +88,31 @@ pub fn outputs_changed<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>) {
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+pub struct Multicast;
+impl Multicast {
+    pub fn acquire() -> std::result::Result<Self, String> {
+        with_bridge(|env, bridge| {
+            env.call_method(
+                bridge,
+                jni_str!("beginDiscovery"),
+                jni_sig!(() -> void),
+                &[],
+            )?
+            .v()
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(Self)
+    }
+}
+impl Drop for Multicast {
+    fn drop(&mut self) {
+        let _ = with_bridge(|env, bridge| {
+            env.call_method(bridge, jni_str!("endDiscovery"), jni_sig!(() -> void), &[])?
+                .v()
+        });
+    }
 }
 
 pub fn device_name() -> String {

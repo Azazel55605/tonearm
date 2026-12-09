@@ -1,0 +1,118 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  Button,
+  Glass,
+  ReceiverAddress,
+  protocolName,
+  type Receiver,
+  type SavedReceiver,
+} from "@tonearm/design";
+import { api } from "../api";
+
+export function CastDevices() {
+  const [saved, setSaved] = useState<SavedReceiver[] | null>(null);
+  const [found, setFound] = useState<Receiver[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api.castDevices().then(setSaved), []);
+  useEffect(() => {
+    void load().catch((e: Error) => setError(e.message));
+  }, [load]);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const available = found?.filter(
+    (d) => !saved?.some((s) => s.device.id === d.id || s.device.address === d.address),
+  );
+  return (
+    <div className="admin-stack">
+      {error && (
+        <p className="admin-error" role="alert">
+          {error}
+        </p>
+      )}
+      <Glass as="section" className="admin-panel">
+        <h2 className="ta-title">Saved receivers</h2>
+        <p className="ta-secondary">
+          These outputs appear in the desktop and mobile apps. Listeners can share control of a
+          receiver.
+        </p>
+        {saved?.length === 0 && <p>No saved receivers.</p>}
+        {saved?.map((s) => (
+          <div className="admin-cast-row" key={s.id}>
+            <div>
+              <strong>{s.device.name}</strong>
+              <p className="ta-secondary">
+                {protocolName(s.device.protocol)} · {s.device.address}
+              </p>
+            </div>
+            <Button
+              aria-label={`Remove ${s.device.name}`}
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await api.removeCastDevice(s.id);
+                })
+              }
+            >
+              Remove
+            </Button>
+          </div>
+        ))}
+      </Glass>
+      <Glass as="section" className="admin-panel">
+        <h2 className="ta-title">Discover receivers</h2>
+        <Button
+          disabled={busy}
+          onClick={() => void run(async () => setFound(await api.scanCast()))}
+        >
+          Scan server network
+        </Button>
+        {busy && <p role="status">Contacting receivers…</p>}
+        {available?.length === 0 && <p>No new receivers found.</p>}
+        {available?.map((d) => (
+          <div className="admin-cast-row" key={d.id}>
+            <div>
+              <strong>{d.name}</strong>
+              <p className="ta-secondary">
+                {protocolName(d.protocol)} · {d.address}
+              </p>
+            </div>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await api.addCastDevice(d.protocol, d.address);
+                })
+              }
+            >
+              Add
+            </Button>
+          </div>
+        ))}
+      </Glass>
+      <Glass as="section" className="admin-panel">
+        <h2 className="ta-title">Add by address</h2>
+        <ReceiverAddress
+          withName
+          disabled={busy}
+          label="Add receiver"
+          onSubmit={(protocol, address, name) =>
+            run(async () => {
+              await api.addCastDevice(protocol, address, name);
+            })
+          }
+        />
+      </Glass>
+    </div>
+  );
+}

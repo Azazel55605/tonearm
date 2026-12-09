@@ -12,6 +12,8 @@
 mod android;
 #[cfg(any(test, target_os = "android"))]
 mod android_pcm;
+mod casting;
+mod casting_system;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playback;
@@ -94,6 +96,8 @@ fn engine_self_test() -> Result<SignalPath, String> {
 
 /// Everything the commands share.
 struct AppState {
+    direct: casting::Direct,
+    cast_system: casting_system::System,
     server: server::Server,
     playback: Mutex<playback::Playback>,
     config_dir: std::path::PathBuf,
@@ -137,6 +141,8 @@ async fn server_connect(
 
 #[tauri::command]
 async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
+    app.state::<AppState>().cast_system.clear();
+    app.state::<AppState>().direct.clear().await;
     blocking(app, |s| {
         #[cfg(target_os = "android")]
         {
@@ -323,7 +329,12 @@ fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
         #[cfg(target_os = "android")]
         android::event(generation, &e);
         #[cfg(target_os = "linux")]
-        mpris::event(&e);
+        if !handle
+            .try_state::<AppState>()
+            .is_some_and(|s| s.cast_system.active())
+        {
+            mpris::event(&e);
+        }
         let _ = handle.emit("player", e);
     })
 }
@@ -430,6 +441,8 @@ pub fn run() {
             mpris::start(app.handle());
             let playback = start_playback(app.handle(), output.trim());
             app.manage(AppState {
+                direct: casting::Direct::default(),
+                cast_system: casting_system::System::default(),
                 server: server::Server::load(&config_dir),
                 playback: Mutex::new(playback),
                 config_dir,
@@ -450,6 +463,15 @@ pub fn run() {
             server_connect,
             server_disconnect,
             api_get,
+            casting::cast_discover,
+            casting_system::cast_focus,
+            casting_system::cast_observe,
+            casting_system::cast_current,
+            casting::cast_probe,
+            casting::cast_attach,
+            casting::cast_direct,
+            casting::cast_shared,
+            casting::cast_leave,
             report_playback,
             output_devices,
             output_select,

@@ -272,6 +272,30 @@ body {
 }
 
 .app-folders,
+.app-cast {
+  display: grid;
+  gap: var(--ta-space-5);
+  margin-block: var(--ta-space-4);
+}
+
+.app-cast section {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+
+.app-cast .app-devices {
+  inline-size: 100%;
+}
+
+.app-cast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-2);
+}
+
 .app-devices {
   display: grid;
   margin: 0 0 var(--ta-space-5);

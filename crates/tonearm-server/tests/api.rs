@@ -18,6 +18,9 @@ use tonearm_server::config::{Config, Paths, Settings};
 use tonearm_server::{AppState, router};
 use tower::ServiceExt;
 
+#[path = "casting/hosted.rs"]
+mod casting;
+
 struct Server {
     app: Router,
     _dir: tempfile::TempDir,
@@ -44,6 +47,10 @@ impl Res {
 
 impl Server {
     async fn new() -> Self {
+        Self::at_port(tonearm_server::config::DEFAULT_PORT).await
+    }
+
+    async fn at_port(port: u16) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("music");
         std::fs::create_dir_all(&music).unwrap();
@@ -52,6 +59,7 @@ impl Server {
         std::fs::create_dir_all(&cache_dir).unwrap();
         let mut config = Config::default();
         config.mdns.enabled = false;
+        config.server.port = port;
         let settings = Settings {
             config,
             paths: Paths {

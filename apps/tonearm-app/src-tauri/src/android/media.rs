@@ -18,6 +18,7 @@ use crate::playback::{PlayerEvent, QueueTrack};
 struct Session {
     generation: u64,
     connection_epoch: u64,
+    cast_art: Option<i64>,
     active: bool,
     last_track_id: Option<i64>,
     output: String,
@@ -51,6 +52,7 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
     Mutex::new(Session {
         generation: 0,
         connection_epoch: 0,
+        cast_art: None,
         active: false,
         last_track_id: None,
         output: String::new(),
@@ -175,7 +177,8 @@ pub fn artwork(epoch: i64, id: i64) -> Option<Vec<u8>> {
     let active = || {
         let s = session();
         u64::try_from(epoch).ok() == Some(s.connection_epoch)
-            && s.current().and_then(|t| t["artworkId"].as_i64()) == Some(id)
+            && (s.cast_art == Some(id)
+                || s.current().and_then(|t| t["artworkId"].as_i64()) == Some(id))
     };
     if !active() {
         return None;
@@ -198,7 +201,30 @@ pub fn control(command: &str, ms: i64) {
         "seek" => Command::Seek(u64::try_from(ms).unwrap_or_default()),
         _ => return,
     };
-    state.playback().send(command);
+    if !state.cast_system.dispatch(&command) {
+        state.playback().send(command);
+    }
+}
+
+pub fn cast_track(t: &Value) {
+    let epoch = {
+        let mut s = session();
+        s.cast_art = t["artworkId"].as_i64();
+        s.connection_epoch
+    };
+    publish(
+        &json!({"type":"track","title":t["title"],"artist":t["artist"]["name"],"album":t["album"]["name"],"durationMs":t["durationMs"],"artworkId":t["artworkId"],"connectionEpoch":epoch}),
+    );
+}
+
+pub fn cast_state(state: Option<&'static str>, position: u64, mode: Option<&str>) {
+    if let Some(state) = state {
+        if mode.is_none() {
+            session().cast_art = None;
+        }
+        publish(&json!({"type":"state","state":state,"castMode":mode}));
+    }
+    publish(&json!({"type":"position","ms":position}));
 }
 
 fn publish(event: &Value) {
@@ -281,7 +307,12 @@ pub fn event(generation: u64, event: &PlayerEvent) {
         PlayerEvent::Output { .. } | PlayerEvent::Modes { .. } => None,
     };
     drop(s);
-    if let Some(n) = notification {
+    if let Some(n) = notification
+        && !APP
+            .get()
+            .and_then(Manager::try_state::<AppState>)
+            .is_some_and(|s| s.cast_system.active())
+    {
         publish(&n);
     }
     if matches!(

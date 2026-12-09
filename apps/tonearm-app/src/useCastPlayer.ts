@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText, library, player as native, type Track } from "./bridge";
+import { cast, type Command, type Snapshot, type Target } from "./castBridge";
+import { type Player } from "./usePlayer";
+
+function missingTrack(id: number): Track {
+  const unknown = { id: 0, name: "" };
+  return {
+    id,
+    title: "Unavailable track",
+    artist: unknown,
+    album: unknown,
+    albumArtist: unknown,
+    trackNumber: null,
+    discNumber: null,
+    year: null,
+    genre: null,
+    durationMs: 0,
+    startMs: 0,
+    endMs: null,
+    format: {
+      codec: "",
+      sampleRate: null,
+      bitDepth: null,
+      channels: null,
+      bitrateKbps: null,
+      lossless: false,
+    },
+    fileSize: 0,
+    fileName: "",
+    artworkId: null,
+  };
+}
+
+export function useCastPlayer(local: Player) {
+  const [target, setTarget] = useState<Target | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const selected = useRef<Target | null>(null);
+  const snapshotRef = useRef<Snapshot | null>(null);
+  const issued = useRef(0);
+  const accepted = useRef(0);
+  const cache = useRef(new Map<number, Track>());
+  const switching = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  const accept = useCallback(async (t: Target, s: Snapshot, sequence: number) => {
+    const valid = () =>
+      selected.current === t &&
+      (snapshotRef.current === null ||
+        (s.sessionId !== snapshotRef.current.sessionId
+          ? sequence >= accepted.current
+          : s.revision > snapshotRef.current.revision ||
+            (s.revision === snapshotRef.current.revision && sequence >= accepted.current)));
+    if (!valid()) return;
+    const previous = snapshotRef.current;
+    const changed =
+      !previous ||
+      previous.queue.length !== s.queue.length ||
+      previous.queue.some((id, i) => id !== s.queue[i]);
+    if (changed) {
+      const ids = [...new Set(s.queue)].filter((id) => !cache.current.has(id));
+      for (let i = 0; i < ids.length; i += 160) {
+        const tracks = await cast.tracks(ids.slice(i, i + 160));
+        if (!valid()) return;
+        for (const track of tracks) cache.current.set(track.id, track);
+      }
+    }
+    if (!valid()) return;
+    accepted.current = sequence;
+    snapshotRef.current = s;
+    if (changed) setQueue(s.queue.map((id) => cache.current.get(id) ?? missingTrack(id)));
+    setSnapshot(s);
+  }, []);
+
+  const refresh = useCallback(
+    async (t: Target) => {
+      const ticket = ++issued.current;
+      try {
+        const s = await cast.snapshot(t);
+        await accept(t, s, ticket);
+        if (selected.current === t) setConnectionError(null);
+      } catch (e) {
+        if (selected.current === t) setConnectionError(errorText(e));
+      }
+    },
+    [accept],
+  );
+
+  useEffect(() => {
+    if (!target) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      if (!document.hidden) await refresh(target);
+      if (live) timer = setTimeout(() => void poll(), 1000);
+    };
+    timer = setTimeout(() => void poll(), 1000);
+    const visible = () => {
+      if (!document.hidden) void refresh(target);
+    };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [target, refresh]);
+
+  // A stale gesture must never edit different queue indices after another remote's change.
+  useEffect(() => {
+    let live = true;
+    void cast
+      .current()
+      .then(async (t) => {
+        if (!live || !t || switching.current || issued.current > 0) return;
+        selected.current = t;
+        setTarget(t);
+        await refresh(t);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [refresh]);
+
+  const send = (command: Command, indexed = false) => {
+    const t = selected.current;
+    if (!t) return;
+    const ticket = ++issued.current;
+    void cast
+      .command(
+        t,
+        command,
+        indexed ? (snapshotRef.current?.revision ?? null) : null,
+        snapshotRef.current?.sessionId ?? null,
+      )
+      .then(async (s) => {
+        if (selected.current === t) setError(null);
+        await accept(t, s, ticket);
+      })
+      .catch((e: unknown) => {
+        if (selected.current === t) {
+          setError(errorText(e));
+          void refresh(t);
+        }
+      });
+  };
+  const remember = (tracks: Track[]) => {
+    for (const t of tracks) cache.current.set(t.id, t);
+  };
+  const choose = async (t: Target) => {
+    if (switching.current) return;
+    switching.current = true;
+    setBusy(true);
+    setError(null);
+    setConnectionError(null);
+    const previous = selected.current;
+    try {
+      let s = await cast.join(t);
+      if (!previous && local.playing && local.queue.length && !s.queue.length) {
+        remember(local.queue);
+        s = await cast.command(
+          t,
+          { type: "load", ids: local.queue.map((track) => track.id), index: local.index },
+          s.revision,
+          s.sessionId,
+        );
+        if (local.positionMs > 0) {
+          try {
+            s = await cast.command(
+              t,
+              { type: "seek", positionMs: Math.round(local.positionMs) },
+              s.revision,
+              s.sessionId,
+            );
+          } catch (e) {
+            setError(errorText(e));
+          }
+        }
+      }
+      await cast.focus(t, s);
+      if (previous?.kind === "direct" && t.kind === "shared") await cast.leave();
+      if (local.playing) await native.command("pause");
+      selected.current = t;
+      snapshotRef.current = null;
+      accepted.current = 0;
+      setTarget(t);
+      setQueue([]);
+      setSnapshot(null);
+      await accept(t, s, ++issued.current);
+    } finally {
+      switching.current = false;
+      setBusy(false);
+    }
+  };
+  const leave = async () => {
+    if (switching.current) throw new Error("An output change is in progress.");
+    if (selected.current) await cast.focus(null);
+    if (selected.current?.kind === "direct") await cast.leave();
+    selected.current = null;
+    snapshotRef.current = null;
+    setSnapshot(null);
+    setTarget(null);
+    setError(null);
+  };
+  const route = {
+    target,
+    choose,
+    leave,
+    busy,
+    volume: snapshot?.volume ?? null,
+    setVolume: (level: number) => send({ type: "volume", level }),
+    stop: () => send({ type: "stop" }),
+  };
+  if (!target) return { p: local, route };
+
+  const s = snapshot;
+  const playTracks = (tracks: Track[], index: number) => {
+    remember(tracks);
+    send({ type: "load", ids: tracks.map((t) => t.id), index }, true);
+  };
+  const p: Player = {
+    ...local,
+    ready: !!s,
+    queue,
+    index: s?.index ?? 0,
+    current: queue[s?.index ?? 0] ?? null,
+    playing: s?.state === "playing",
+    state: s?.state ?? "stopped",
+    positionMs: s?.positionMs ?? 0,
+    seekTargetMs: null,
+    bufferedMs: null,
+    error: error ?? connectionError ?? s?.error ?? null,
+    shuffle: s?.shuffle ?? false,
+    repeat: s?.repeat ?? "off",
+    signalPath: {
+      stages: [
+        {
+          kind: "transport",
+          status: "unknown",
+          summary:
+            target.kind === "shared" ? "Streamed from the server" : "Streamed through this app",
+          input: null,
+          output: null,
+          properties: [],
+          notes: [],
+        },
+        {
+          kind: "output",
+          status: "unknown",
+          summary: target.device.name,
+          input: null,
+          output: null,
+          properties: [],
+          notes: ["The receiver controls decoding and hardware output."],
+        },
+      ],
+    },
+    playTracks,
+    playPause: () => send({ type: s?.state === "playing" ? "pause" : "play" }),
+    next: () => send({ type: "next" }, true),
+    previous: () => send({ type: "previous" }, true),
+    seek: (sec) => send({ type: "seek", positionMs: Math.max(0, Math.round(sec * 1000)) }, true),
+    enqueue: (tracks, where) => {
+      remember(tracks);
+      send({ type: "insert", ids: tracks.map((t) => t.id), next: where === "next" });
+    },
+    removeAt: (index) => send({ type: "remove", index }, true),
+    move: (from, to) => send({ type: "move", from, to }, true),
+    jump: (index) => send({ type: "jump", index }, true),
+    clearUpcoming: () => send({ type: "clearUpcoming" }, true),
+    toggleShuffle: () => send({ type: "shuffle", enabled: !s?.shuffle }, true),
+    cycleRepeat: () =>
+      send(
+        { type: "repeat", mode: s?.repeat === "off" ? "all" : s?.repeat === "all" ? "one" : "off" },
+        true,
+      ),
+    shuffleLibrary: () => {
+      void library
+        .random()
+        .then((tracks) => {
+          if (tracks.length && selected.current === target) playTracks(tracks, 0);
+        })
+        .catch((e: unknown) => setError(errorText(e)));
+    },
+  };
+  return { p, route };
+}
+
+export type CastRoute = ReturnType<typeof useCastPlayer>["route"];

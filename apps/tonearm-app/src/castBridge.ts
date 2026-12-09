@@ -1,0 +1,55 @@
+import { invoke } from "@tauri-apps/api/core";
+import { server, type Track } from "./bridge";
+
+import type { Receiver, Protocol, SavedReceiver } from "@tonearm/design";
+export type Target =
+  { kind: "shared"; id: number; device: Receiver } | { kind: "direct"; device: Receiver };
+export interface Snapshot {
+  sessionId: string;
+  queue: number[];
+  index: number;
+  state: "stopped" | "playing" | "paused";
+  positionMs: number;
+  revision: number;
+  shuffle: boolean;
+  repeat: "off" | "all" | "one";
+  volume: number | null;
+  error: string | null;
+}
+export type Command =
+  | { type: "load"; ids: number[]; index: number }
+  | { type: "insert"; ids: number[]; next: boolean }
+  | { type: "remove" | "jump"; index: number }
+  | { type: "move"; from: number; to: number }
+  | { type: "seek"; positionMs: number }
+  | { type: "volume"; level: number }
+  | { type: "shuffle"; enabled: boolean }
+  | { type: "repeat"; mode: Snapshot["repeat"] }
+  | { type: "clearUpcoming" | "play" | "pause" | "stop" | "next" | "previous" };
+
+export const cast = {
+  saved: () => server.get<SavedReceiver[]>("cast/devices"),
+  discover: () => invoke<Receiver[]>("cast_discover"),
+  probe: (protocol: Protocol, address: string) =>
+    invoke<Receiver>("cast_probe", { protocol, address }),
+  join: (t: Target) =>
+    t.kind === "shared"
+      ? server.get<Snapshot>(`cast/devices/${t.id}/session`)
+      : invoke<Snapshot>("cast_attach", { device: t.device }),
+  focus: (focus: Target | null, snapshot?: Snapshot) =>
+    invoke<undefined>("cast_focus", { focus, snapshot }),
+  current: () => invoke<Target | null>("cast_current"),
+  snapshot: (focus: Target) => invoke<Snapshot>("cast_observe", { focus }),
+  command: (
+    t: Target,
+    command: Command,
+    revision: number | null,
+    sessionId: string | null = null,
+  ) =>
+    invoke<Snapshot>(t.kind === "shared" ? "cast_shared" : "cast_direct", {
+      id: t.kind === "shared" ? t.id : t.device.id,
+      control: { revision, command, sessionId },
+    }),
+  leave: () => invoke<undefined>("cast_leave"),
+  tracks: (ids: number[]) => server.get<Track[]>(`cast/queue/tracks?ids=${ids.join(",")}`),
+};

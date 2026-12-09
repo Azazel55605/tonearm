@@ -297,6 +297,31 @@ impl Client {
         serde_json::from_str(&text).map_err(|e| ClientError::Decode(e.to_string()))
     }
 
+    /// Opens one authenticated cast representation, preserving upstream Range and HEAD responses.
+    /// # Errors
+    /// Returns an error when the server cannot be reached.
+    pub fn cast_audio(
+        &self,
+        id: i64,
+        head: bool,
+        chromecast: bool,
+        range: Option<&str>,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
+        let url = self.url(&format!("cast/tracks/{id}/audio?chromecast={chromecast}"));
+        let mut req = if head {
+            self.agent.head(url)
+        } else {
+            self.agent.get(url)
+        };
+        if let Some(a) = self.auth() {
+            req = req.header("Authorization", a);
+        }
+        if let Some(range) = range {
+            req = req.header("Range", range);
+        }
+        req.call().map_err(|e| network(&e))
+    }
+
     /// GETs an API path as bytes, with its content type (e.g. artwork).
     ///
     /// # Errors

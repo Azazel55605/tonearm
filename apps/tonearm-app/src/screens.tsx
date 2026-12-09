@@ -1,4 +1,6 @@
 /** Screens of the app when connected to a server. */
+import { CastOutputs } from "./CastOutputs";
+import type { CastRoute } from "./useCastPlayer";
 import {
   memo,
   useCallback,
@@ -1283,11 +1285,17 @@ export function SearchResults({
 
 // Devices --------------------------------------------------------------------
 
-export function DevicesScreen({ android = false }: { android?: boolean }) {
+export function DevicesScreen({
+  android = false,
+  castRoute,
+}: {
+  android?: boolean;
+  castRoute?: CastRoute;
+}) {
   return (
     <>
       <Head label="Playback" title="Output device" />
-      <OutputList android={android} />
+      <OutputList android={android} castRoute={castRoute} />
     </>
   );
 }
@@ -1295,9 +1303,11 @@ export function DevicesScreen({ android = false }: { android?: boolean }) {
 /** The output devices to choose from; `onChosen` runs after a switch. */
 export function OutputList({
   onChosen,
+  castRoute,
   android = false,
 }: {
   onChosen?: (id: string) => void;
+  castRoute?: CastRoute | undefined;
   android?: boolean;
 }) {
   const [list, setList] = useState<{ devices: OutputDevice[]; selected: string } | null>(null);
@@ -1326,6 +1336,7 @@ export function OutputList({
   const choose = async (id: string) => {
     try {
       await outputs.select(id);
+      await castRoute?.leave();
       setList((l) => (l ? { ...l, selected: id } : l));
       onChosen?.(id);
     } catch (e) {
@@ -1350,13 +1361,14 @@ export function OutputList({
       {list && (
         <ul className="app-devices" aria-label="Output devices">
           {list.devices.map((d) => {
-            const selected = d.id === list.selected;
+            const selected = !castRoute?.target && d.id === list.selected;
             return (
               <li key={d.id}>
                 <button
                   type="button"
                   className="app-device"
                   aria-pressed={selected}
+                  disabled={castRoute?.busy}
                   onClick={() => void choose(d.id)}
                 >
                   <Speaker size={18} aria-hidden="true" />
@@ -1372,6 +1384,7 @@ export function OutputList({
           })}
         </ul>
       )}
+      {castRoute && <CastOutputs route={castRoute} {...(onChosen ? { onChosen } : {})} />}
     </>
   );
 }

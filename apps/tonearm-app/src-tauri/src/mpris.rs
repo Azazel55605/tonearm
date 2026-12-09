@@ -151,7 +151,10 @@ fn control(app: &tauri::AppHandle, e: MediaControlEvent) {
         POSITION_MS.load(Ordering::Relaxed),
     );
     if let Some(c) = cmd {
-        app.state::<AppState>().playback().send(c);
+        let state = app.state::<AppState>();
+        if !state.cast_system.dispatch(&c) {
+            state.playback().send(c);
+        }
     }
 }
 

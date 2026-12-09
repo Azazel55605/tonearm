@@ -35,6 +35,7 @@ pub struct AppState {
     pub dummy_hash: String,
     /// What apps report they are playing.
     pub streams: Arc<api::playback::Streams>,
+    pub casting: Arc<api::casting::Casting>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +71,7 @@ impl AppState {
             limiter: Arc::new(LoginLimiter::default()),
             dummy_hash,
             streams: Arc::default(),
+            casting: Arc::default(),
         };
         state.seed().await?;
         Ok(state)
@@ -120,6 +122,11 @@ pub fn router(state: AppState) -> Router {
     let (api, _) = api::routes();
     api.fallback(ui::serve)
         .layer(TraceLayer::new_for_http())
+        // A renderer URL contains its track capability. Keep it out of request logs.
+        .route(
+            "/cast/media/{key}",
+            axum::routing::get(api::cast_media::granted).options(api::cast_media::preflight),
+        )
         .with_state(state)
 }
 

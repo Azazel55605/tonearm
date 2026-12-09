@@ -82,7 +82,7 @@ impl Server {
             .clone()
     }
 
-    fn client(&self) -> Result<Client, String> {
+    pub(super) fn client(&self) -> Result<Client, String> {
         self.read()
             .map(|c| c.client)
             .ok_or_else(|| "Connect to a server first.".to_owned())

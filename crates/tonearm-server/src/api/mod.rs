@@ -6,6 +6,8 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod auth;
+pub mod cast_media;
+pub mod casting;
 pub mod dto;
 pub mod folders;
 pub mod library;
@@ -37,6 +39,7 @@ use crate::AppState;
         (name = "auth", description = "Setup, login, sessions and API tokens"),
         (name = "users", description = "Accounts (admins)"),
         (name = "library", description = "Browsing, search and library folders"),
+        (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
         (name = "media", description = "Streaming and artwork"),
         (name = "scans", description = "Library scans"),
         (name = "system", description = "Health"),
@@ -100,6 +103,13 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(library::get_lyrics))
         .routes(routes!(library::random_tracks))
         .routes(routes!(library::search))
+        .routes(routes!(casting::devices, casting::add))
+        .routes(routes!(casting::remove))
+        .routes(routes!(casting::discover))
+        .routes(routes!(casting::tracks))
+        .routes(routes!(casting::session, casting::control))
+        .routes(routes!(cast_media::description))
+        .routes(routes!(cast_media::direct))
         .routes(routes!(media::stream))
         .routes(routes!(media::artwork))
         .routes(routes!(playback::report))

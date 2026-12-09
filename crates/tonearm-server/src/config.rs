@@ -35,6 +35,8 @@ pub struct Config {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
+    /// Receiver-reachable server origin, e.g. when published through Docker or a proxy.
+    pub cast_base_url: Option<String>,
     pub bind: IpAddr,
     pub port: u16,
 }
@@ -65,6 +67,7 @@ pub struct MdnsConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            cast_base_url: None,
             bind: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             port: DEFAULT_PORT,
         }
@@ -208,6 +211,25 @@ pub fn load(env: &dyn Fn(&str) -> Option<String>) -> Result<Settings, ConfigErro
             name: "TONEARM_BIND",
             message: format!("not an IP address: {v:?}"),
         })?;
+    }
+    if let Some(v) = env("TONEARM_CAST_BASE_URL") {
+        config.server.cast_base_url = Some(v);
+    }
+    if let Some(base) = &config.server.cast_base_url {
+        let url = url::Url::parse(base).ok();
+        if !url.is_some_and(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.has_host()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+        }) {
+            return Err(ConfigError::Env {
+                name: "TONEARM_CAST_BASE_URL",
+                message: "expected an HTTP(S) base URL without credentials".into(),
+            });
+        }
     }
     if let Some(v) = env("TONEARM_PORT") {
         config.server.port = parse_num("TONEARM_PORT", &v)?;

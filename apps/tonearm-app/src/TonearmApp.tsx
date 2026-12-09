@@ -74,6 +74,7 @@ import {
   type LibraryTool,
   type LibraryView,
 } from "./screens";
+import { useCastPlayer } from "./useCastPlayer";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
 import { BrowseCache, LibraryCache, folderKey, parentFolders } from "./useLibraryData";
@@ -214,7 +215,8 @@ function Connected({
   android: boolean;
   onDisconnect: () => void;
 }) {
-  const p = usePlayer(android);
+  const local = usePlayer(android);
+  const { p, route } = useCastPlayer(local);
   const track = nowPlaying(p.current);
   const palette = useArtPalette(track.artUrl);
   useDocumentArtPalette(palette);
@@ -276,11 +278,14 @@ function Connected({
   // The desktop's media controls (MPRIS on Linux) show the current track.
   const current = p.current;
   useEffect(() => {
-    if (!current) return;
+    if (!current || route.target) return;
     void media.metadata(current).catch(() => {});
-  }, [current]);
-  useServerReports(p, outputName, !android);
-  useResume(p, android ? `tonearm.resume.${JSON.stringify([info.url, info.username])}` : undefined);
+  }, [current, route.target]);
+  useServerReports(local, outputName, !android);
+  useResume(
+    local,
+    android ? `tonearm.resume.${JSON.stringify([info.url, info.username])}` : undefined,
+  );
 
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {
@@ -473,7 +478,7 @@ function Connected({
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <DevicesScreen android={android} />
+      <DevicesScreen android={android} castRoute={route} />
     ) : screen.kind === "settings" ? (
       <Settings artUrl={track.artUrl} />
     ) : screen.kind === "diagnostics" ? (
@@ -696,7 +701,7 @@ function Connected({
             onSeek={p.seek}
             signalPath={p.signalPath}
             onOpenSignalPath={() => setSignalOpen(true)}
-            outputName={outputName}
+            outputName={route.target?.device.name ?? outputName}
             onOpenOutput={() => setOutputOpen(true)}
             onOpenNowPlaying={() => toggleNow(!nowOpen)}
             artTransitionName={nowOpen ? undefined : "now-art"}
@@ -741,6 +746,7 @@ function Connected({
       >
         {outputOpen && (
           <OutputList
+            castRoute={route}
             android={android}
             onChosen={() => {
               setOutputVersion((v) => v + 1);

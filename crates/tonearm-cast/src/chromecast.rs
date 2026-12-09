@@ -1,0 +1,316 @@
+//! `CASTv2` over the receiver's local TLS socket. Only the Default Media Receiver
+//! gets the currently playing track's revocable URL.
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use prost::Message;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
+};
+use serde_json::{Value, json};
+
+use super::{Media, Observation, Result, TIMEOUT};
+
+const PLATFORM: &str = "receiver-0";
+const RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
+const CHANNEL: &str = "urn:x-cast:com.google.cast.tp.connection";
+const HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
+const MEDIA: &str = "urn:x-cast:com.google.cast.media";
+const APP: &str = "CC1AD845";
+const MAX_FRAME: usize = 256 * 1024;
+
+#[derive(Clone, PartialEq, Message)]
+struct Frame {
+    #[prost(int32, required, tag = "1")]
+    version: i32,
+    #[prost(string, required, tag = "2")]
+    source: String,
+    #[prost(string, required, tag = "3")]
+    destination: String,
+    #[prost(string, required, tag = "4")]
+    namespace: String,
+    #[prost(int32, required, tag = "5")]
+    payload_type: i32,
+    #[prost(string, optional, tag = "6")]
+    payload: Option<String>,
+}
+
+// Cast devices use device certificates outside the web PKI. Still verify the TLS
+// handshake signature. This verifier is confined to the Cast control socket.
+#[derive(Debug)]
+struct ReceiverCertificate(rustls::crypto::WebPkiSupportedAlgorithms);
+impl ServerCertVerifier for ReceiverCertificate {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.0)
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.0)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_schemes()
+    }
+}
+
+pub(super) struct Connection {
+    stream: StreamOwned<ClientConnection, TcpStream>,
+    request_id: u32,
+    destination: String,
+    media_id: Option<i64>,
+    terminal: Option<Observation>,
+}
+
+impl Connection {
+    pub(super) fn connect(addr: SocketAddr) -> Result<Self> {
+        let socket = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
+        socket
+            .set_read_timeout(Some(TIMEOUT))
+            .and_then(|()| socket.set_write_timeout(Some(TIMEOUT)))
+            .map_err(|e| e.to_string())?;
+        #[allow(deprecated)] // The workspace uses the ring provider on every native target.
+        let provider = rustls::crypto::ring::default_provider();
+        let verifier = ReceiverCertificate(provider.signature_verification_algorithms);
+        let config = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        let tls =
+            ClientConnection::new(Arc::new(config), addr.ip().into()).map_err(|e| e.to_string())?;
+        let mut connection = Self {
+            stream: StreamOwned::new(tls, socket),
+            request_id: 0,
+            destination: String::new(),
+            media_id: None,
+            terminal: None,
+        };
+        connection.send(PLATFORM, CHANNEL, &json!({"type":"CONNECT","origin":{}}))?;
+        Ok(connection)
+    }
+
+    fn send(&mut self, to: &str, ns: &str, body: &Value) -> Result<()> {
+        let frame = Frame {
+            version: 0,
+            source: "sender-0".into(),
+            destination: to.into(),
+            namespace: ns.into(),
+            payload_type: 0,
+            payload: Some(body.to_string()),
+        }
+        .encode_to_vec();
+        let size = u32::try_from(frame.len()).map_err(|_| "Cast message is too large.")?;
+        self.stream
+            .write_all(&size.to_be_bytes())
+            .and_then(|()| self.stream.write_all(&frame))
+            .and_then(|()| self.stream.flush())
+            .map_err(|e| e.to_string())
+    }
+
+    fn receive(&mut self) -> Result<(Frame, Value)> {
+        let mut length = [0; 4];
+        self.stream
+            .read_exact(&mut length)
+            .map_err(|e| e.to_string())?;
+        let size = u32::from_be_bytes(length) as usize;
+        if size > MAX_FRAME {
+            return Err("Oversized Cast frame.".into());
+        }
+        let mut buf = vec![0; size];
+        self.stream
+            .read_exact(&mut buf)
+            .map_err(|e| e.to_string())?;
+        let frame = Frame::decode(&*buf).map_err(|e| e.to_string())?;
+        let body = frame
+            .payload
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        Ok((frame, body))
+    }
+
+    fn request(&mut self, to: &str, ns: &str, mut body: Value, expected: &str) -> Result<Value> {
+        self.request_id = self.request_id.wrapping_add(1).max(1);
+        body["requestId"] = self.request_id.into();
+        self.send(to, ns, &body)?;
+        let deadline = Instant::now() + TIMEOUT * 2;
+        while Instant::now() < deadline {
+            let (frame, body) = self.receive()?;
+            if frame.namespace == HEARTBEAT && body["type"] == "PING" {
+                self.send(&frame.source, HEARTBEAT, &json!({"type":"PONG"}))?;
+            }
+            if frame.namespace == MEDIA && body["type"] == "MEDIA_STATUS" {
+                for status in body["status"].as_array().into_iter().flatten() {
+                    if self.media_id.is_some()
+                        && self.media_id == status["mediaSessionId"].as_i64()
+                        && status["playerState"] == "IDLE"
+                    {
+                        self.terminal = Some(idle(&status["idleReason"]));
+                    }
+                }
+            }
+            if frame.source == to
+                && frame.namespace == ns
+                && body["requestId"].as_u64() == Some(u64::from(self.request_id))
+            {
+                if body["type"] == expected {
+                    return Ok(body);
+                }
+                return Err(format!(
+                    "Chromecast rejected {} ({}).",
+                    body["type"].as_str().unwrap_or("request"),
+                    body["reason"].as_str().unwrap_or("receiver error")
+                ));
+            }
+        }
+        Err("Chromecast did not respond in time.".into())
+    }
+
+    pub(super) fn receiver_status(&mut self) -> Result<Value> {
+        self.request(
+            PLATFORM,
+            RECEIVER,
+            json!({"type":"GET_STATUS"}),
+            "RECEIVER_STATUS",
+        )
+    }
+
+    fn attach(&mut self, launch: bool) -> Result<bool> {
+        fn destination(status: &Value) -> Option<&str> {
+            status["status"]["applications"]
+                .as_array()?
+                .iter()
+                .find(|app| app["appId"] == APP)?["transportId"]
+                .as_str()
+        }
+        let mut status = self.receiver_status()?;
+        if destination(&status).is_none() && launch {
+            status = self.request(
+                PLATFORM,
+                RECEIVER,
+                json!({"type":"LAUNCH","appId":APP}),
+                "RECEIVER_STATUS",
+            )?;
+        }
+        let Some(dest) = destination(&status) else {
+            return Ok(false);
+        };
+        if self.destination != dest {
+            self.send(dest, CHANNEL, &json!({"type":"CONNECT","origin":{}}))?;
+            self.destination = dest.into();
+        }
+        Ok(true)
+    }
+
+    fn media(&mut self, body: Value) -> Result<Value> {
+        self.request(&self.destination.clone(), MEDIA, body, "MEDIA_STATUS")
+    }
+
+    pub(super) fn load(&mut self, item: &Media) -> Result<()> {
+        if !self.attach(true)? {
+            return Err("Chromecast could not launch the media receiver.".into());
+        }
+        let res=self.media(json!({"type":"LOAD","autoplay":true,"currentTime":0,"media":{"contentId":item.url,"contentType":item.mime,"streamType":"BUFFERED","metadata":{"metadataType":3,"title":item.title}}}))?;
+        let status = &res["status"][0];
+        let id = status["mediaSessionId"]
+            .as_i64()
+            .ok_or("Chromecast did not load the track.")?;
+        if status["idleReason"] == "ERROR" {
+            return Err("Chromecast could not play this format or reach the audio stream.".into());
+        }
+        self.media_id = Some(id);
+        self.terminal = None;
+        Ok(())
+    }
+
+    pub(super) fn control(&mut self, kind: &str, time: Option<u64>) -> Result<()> {
+        let id = self
+            .media_id
+            .ok_or("Chromecast has no active media session.")?;
+        let mut msg = json!({"type":kind,"mediaSessionId":id});
+        if let Some(ms) = time {
+            msg["currentTime"] = Duration::from_millis(ms).as_secs_f64().into();
+        }
+        self.media(msg)?;
+        Ok(())
+    }
+
+    pub(super) fn set_volume(&mut self, level: u8) -> Result<()> {
+        self.request(
+            PLATFORM,
+            RECEIVER,
+            json!({"type":"SET_VOLUME","volume":{"level":f64::from(level)/100.0}}),
+            "RECEIVER_STATUS",
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn observe(&mut self, url: &str) -> Result<Observation> {
+        if self.destination.is_empty() && !self.attach(false)? {
+            return Ok(Observation::Stopped);
+        }
+        let reply = self.media(json!({"type":"GET_STATUS"}))?;
+        let Some(status) = reply["status"].as_array().and_then(|a| a.first()) else {
+            return Ok(self.terminal.take().unwrap_or(Observation::Stopped));
+        };
+        let id = status["mediaSessionId"].as_i64();
+        if self.media_id.is_some() && self.media_id != id
+            || status["media"]["contentId"]
+                .as_str()
+                .is_some_and(|s| s != url)
+        {
+            return Ok(Observation::Stopped);
+        }
+        if self.media_id.is_none() && status["media"]["contentId"] != url {
+            return Ok(Observation::Stopped);
+        }
+        self.media_id = id;
+        let pos = status["currentTime"]
+            .as_f64()
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        Ok(match status["playerState"].as_str() {
+            Some("PLAYING") => Observation::Playing(pos),
+            Some("PAUSED") => Observation::Paused(pos),
+            Some("BUFFERING" | "LOADING") => Observation::Loading,
+            Some("IDLE") => idle(&status["idleReason"]),
+            _ => Observation::Stopped,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "chromecast_tests.rs"]
+mod tests;
+
+fn idle(reason: &Value) -> Observation {
+    match reason.as_str() {
+        Some("FINISHED") => Observation::Finished,
+        Some("ERROR") => Observation::Failed,
+        _ => Observation::Stopped,
+    }
+}

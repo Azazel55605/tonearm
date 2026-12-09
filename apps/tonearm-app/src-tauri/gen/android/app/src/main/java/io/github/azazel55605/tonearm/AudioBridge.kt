@@ -63,6 +63,18 @@ object AudioBridge {
     fun systemRate(): Int =
         manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
 
+    private var multicast: android.net.wifi.WifiManager.MulticastLock? = null
+
+    @Synchronized fun beginDiscovery() {
+        val wifi = context.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+        val lock = multicast ?: wifi.createMulticastLock("tonearm.discovery").also { multicast = it }
+        lock.acquire()
+    }
+
+    @Synchronized fun endDiscovery() {
+        multicast?.let { if (it.isHeld) it.release() }
+    }
+
     fun deviceName(): String =
         android.provider.Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL
 

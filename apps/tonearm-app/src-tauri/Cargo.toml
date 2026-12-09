@@ -17,6 +17,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
+tonearm-cast.workspace = true
+axum.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tower-http = { workspace = true, features = ["cors"] }
 tonearm-core.workspace = true
 # Native PipeWire output on Linux (needs libpipewire-0.3 headers and clang).
 tonearm-engine = { path = "../../../crates/tonearm-engine", features = ["pipewire"] }
@@ -35,6 +40,8 @@ webkit2gtk = "3.1.0"
 souvlaki.workspace = true
 
 [dev-dependencies]
+tonearm-cast = { workspace = true, features = ["testing"] }
+ureq.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 axum.workspace = true

@@ -204,7 +204,12 @@ See the [Android checklist](testing/manual-checklist.md#phase-3). iOS follows
 when test hardware is available (CarPlay later).
 
 ### Phase 4 — Casting
-UPnP/DLNA, then Chromecast, then server-hosted cast sessions.
+Server-hosted and app-hosted casting support server-library tracks on UPnP/DLNA
+and Chromecast receivers. Server receivers are registered in the admin UI. Each
+has one shared queue that keeps playing when its controllers disconnect. Direct
+casting uses the desktop or Android app's own LAN and HTTP relay. Future
+downloaded and local tracks can use the same receiver drivers.
+See the [casting setup and hardware checks](testing/manual-checklist.md#phase-4--casting).
 
 ### Phase 5 — Extras
 OpenSubsonic layer, DSD/DoP, EQ, offline downloads (albums, folders or the

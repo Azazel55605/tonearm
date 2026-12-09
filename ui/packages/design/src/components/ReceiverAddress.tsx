@@ -1,0 +1,71 @@
+import { useState, type FormEvent } from "react";
+import { Button } from "./Button";
+import { SelectField, TextField } from "./Form";
+
+export type Protocol = "upnp" | "chromecast";
+export interface Receiver {
+  id: string;
+  name: string;
+  protocol: Protocol;
+  address: string;
+}
+export interface SavedReceiver {
+  id: number;
+  device: Receiver;
+  active: boolean;
+}
+export const protocolName = (p: Protocol) => (p === "upnp" ? "UPnP / DLNA" : "Chromecast");
+
+export function ReceiverAddress({
+  disabled,
+  onSubmit,
+  label,
+  withName = false,
+}: {
+  disabled: boolean;
+  onSubmit: (protocol: Protocol, address: string, name?: string) => Promise<void>;
+  label: string;
+  withName?: boolean;
+}) {
+  const [protocol, setProtocol] = useState<Protocol>("upnp");
+  const [address, setAddress] = useState("");
+  const [name, setName] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (address.trim()) await onSubmit(protocol, address.trim(), name.trim());
+  }
+  return (
+    <form className="ta-receiver-address" onSubmit={(e) => void submit(e)}>
+      <SelectField
+        label="Receiver type"
+        value={protocol}
+        disabled={disabled}
+        onChange={(s) => setProtocol(s.target.value as Protocol)}
+        options={[
+          { value: "upnp", label: protocolName("upnp") },
+          { value: "chromecast", label: protocolName("chromecast") },
+        ]}
+      />
+      <TextField
+        label={protocol === "upnp" ? "Device description URL" : "Hostname or IP address"}
+        placeholder={protocol === "upnp" ? "http://speaker.local/device.xml" : "speaker.local:8009"}
+        value={address}
+        disabled={disabled}
+        onChange={(e) => setAddress(e.target.value)}
+        required
+      />
+      {withName && (
+        <TextField
+          label="Display name (optional)"
+          value={name}
+          maxLength={128}
+          disabled={disabled}
+          onChange={(e) => setName(e.target.value)}
+        />
+      )}
+      <Button type="submit" disabled={disabled || !address.trim()}>
+        {label}
+      </Button>
+    </form>
+  );
+}

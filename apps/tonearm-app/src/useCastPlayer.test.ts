@@ -1,0 +1,158 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cast, type Target, type Snapshot } from "./castBridge";
+import { player as native, type Track } from "./bridge";
+import { initialPlayer, type Player } from "./usePlayer";
+import { useCastPlayer } from "./useCastPlayer";
+
+vi.mock("./castBridge", () => ({
+  cast: {
+    join: vi.fn(),
+    focus: vi.fn(),
+    current: vi.fn(),
+    snapshot: vi.fn(),
+    tracks: vi.fn(),
+    command: vi.fn(),
+    leave: vi.fn(),
+  },
+}));
+const speaker = {
+  id: "upnp:test",
+  protocol: "upnp" as const,
+  name: "Kitchen",
+  address: "http://speaker.local/device.xml",
+};
+const target: Target = { kind: "shared", id: 12, device: speaker };
+const snap: Snapshot = {
+  sessionId: "session",
+  revision: 7,
+  queue: [3],
+  index: 0,
+  state: "playing",
+  positionMs: 2000,
+  volume: null,
+  repeat: "off",
+  shuffle: false,
+  error: null,
+};
+const track = { id: 3, title: "Track three" } as Track;
+
+function local(playing = false): Player {
+  return {
+    ...initialPlayer,
+    queue: [track],
+    playing,
+    positionMs: 4000,
+    ready: true,
+    current: track,
+    playTracks: vi.fn(),
+    playPause: vi.fn(),
+    next: vi.fn(),
+    previous: vi.fn(),
+    seek: vi.fn(),
+    enqueue: vi.fn(),
+    removeAt: vi.fn(),
+    move: vi.fn(),
+    jump: vi.fn(),
+    clearUpcoming: vi.fn(),
+    toggleShuffle: vi.fn(),
+    cycleRepeat: vi.fn(),
+    shuffleLibrary: vi.fn(),
+    restore: vi.fn(),
+  };
+}
+
+describe("casting from the regular player", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.mocked(cast.current).mockResolvedValue(null);
+    vi.mocked(cast.join).mockResolvedValue(snap);
+    vi.mocked(cast.tracks).mockResolvedValue([track]);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("joins a running server session, follows a second remote, and leaves playback running", async () => {
+    const pause = vi.spyOn(native, "command").mockResolvedValue(undefined);
+    const { result } = renderHook(() => useCastPlayer(local(true)));
+    await act(() => result.current.route.choose(target));
+    expect(result.current.p.current?.id).toBe(3);
+    expect(pause).toHaveBeenCalledWith("pause");
+    expect(cast.command).not.toHaveBeenCalled();
+    vi.mocked(cast.snapshot).mockResolvedValue({
+      ...snap,
+      revision: 8,
+      state: "paused",
+      positionMs: 8000,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.p.playing).toBe(false);
+    expect(result.current.p.positionMs).toBe(8000);
+    vi.mocked(cast.command).mockResolvedValue({ ...snap, revision: 9 });
+    await act(async () => result.current.p.seek(5));
+    expect(cast.command).toHaveBeenCalledWith(
+      target,
+      { type: "seek", positionMs: 5000 },
+      8,
+      "session",
+    );
+    await act(() => result.current.route.leave());
+    expect(cast.leave).not.toHaveBeenCalled();
+    expect(cast.command).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands local playback to an idle direct receiver at its current position", async () => {
+    const direct: Target = { kind: "direct", device: speaker };
+    const pause = vi.spyOn(native, "command").mockResolvedValue(undefined);
+    vi.mocked(cast.join).mockResolvedValue({ ...snap, revision: 0, queue: [], state: "stopped" });
+    vi.mocked(cast.command)
+      .mockResolvedValueOnce({ ...snap, revision: 1 })
+      .mockResolvedValueOnce({ ...snap, revision: 2, positionMs: 4000 });
+    const { result } = renderHook(() => useCastPlayer(local(true)));
+    await act(() => result.current.route.choose(direct));
+    expect(cast.command).toHaveBeenNthCalledWith(
+      1,
+      direct,
+      { type: "load", index: 0, ids: [3] },
+      0,
+      "session",
+    );
+    expect(cast.command).toHaveBeenNthCalledWith(
+      2,
+      direct,
+      { type: "seek", positionMs: 4000 },
+      1,
+      "session",
+    );
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(result.current.p.positionMs).toBe(4000);
+    await act(() => result.current.route.leave());
+    expect(cast.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps local audio when a handoff fails and accepts a fresh server session after restart", async () => {
+    const pause = vi.spyOn(native, "command").mockResolvedValue(undefined);
+    const { result } = renderHook(() => useCastPlayer(local(true)));
+    vi.mocked(cast.join).mockRejectedValueOnce(new Error("Receiver offline"));
+    await act(async () => {
+      await expect(result.current.route.choose(target)).rejects.toThrow("Receiver offline");
+    });
+    expect(result.current.route.target).toBeNull();
+    expect(pause).not.toHaveBeenCalled();
+    await act(() => result.current.route.choose(target));
+    vi.mocked(cast.snapshot).mockResolvedValue({
+      ...snap,
+      sessionId: "restarted",
+      revision: 0,
+      queue: [],
+      state: "stopped",
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.p.queue).toEqual([]);
+    expect(result.current.p.playing).toBe(false);
+  });
+});

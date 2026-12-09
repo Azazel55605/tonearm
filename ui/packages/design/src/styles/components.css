@@ -1,3 +1,13 @@
+.ta-receiver-address {
+  display: grid;
+  width: 100%;
+  gap: var(--ta-space-3);
+}
+
+.ta-receiver-address > button {
+  justify-self: start;
+}
+
 /* ---------- Buttons ---------- */
 
 .ta-button {

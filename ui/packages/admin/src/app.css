@@ -41,6 +41,15 @@
   max-inline-size: none;
 }
 
+.admin-cast-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3);
+  overflow-wrap: anywhere;
+}
+
 .admin-panel {
   display: grid;
   gap: var(--ta-space-4);
