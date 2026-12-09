@@ -167,12 +167,15 @@ library; Windows client. macOS output is deferred (no test hardware).
 3. ✅ Rate fallback: when a device can't take the source format, convert to
    the closest one it supports (resampling, float to integer, bit depth),
    reported as `Modified` in a Processing stage.
-4. Server: the admin **Now streaming** view shows real streams; the admin
-   library gets the same Albums / Folders / Artists views as the app.
-5. Desktop basics: media keys and MPRIS, queue editing (play next, reorder,
-   remove), resume after restart, Artists view, lyrics from the server.
-6. Animations across the apps (screen changes, lists, player, Now Playing),
-   respecting reduced motion.
+4. ✅ Server: **Now streaming** shows real streams with Pause/Stop; the admin
+   library has Albums / Artists / Folders views; user profiles (display
+   name, rename, last active, sign-out everywhere).
+5. ✅ Desktop basics: media keys and MPRIS (Linux), queue editing (play next,
+   reorder, remove), shuffle and repeat (and shuffling the whole library),
+   resume after restart, Artists view, lyrics from the server.
+6. ✅ Animations and performance: screen and tab entrances, sliding tab
+   indicator, only the cover in view transitions, GPU compositing in
+   WebKitGTK; themed select and checkbox. More to come as screens grow.
 7. Native PipeWire output: reports the real graph rate and asks for the
    source rate per track without taking the device exclusively.
 8. Windows client: WASAPI exclusive output, installers (`.exe`, `.msi`).

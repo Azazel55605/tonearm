@@ -142,7 +142,7 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
       with the position moving, and Next/Previous/seek work.
 - [X] Playing a 24/96 FLAC album to a `hw:` device: the Signal Path shows
       every stage bit-perfect, the DAC runs at 96 kHz, tracks join without gaps.
-- [ ] Playing to **Default** (PipeWire): sound comes out, other apps keep
+- [X] Playing to **Default** (PipeWire): sound comes out, other apps keep
       sound, and the Output stage says Unknown with a note.
 - [ ] Choosing a `hw:` device while PipeWire holds it shows the "in use"
       message instead of failing silently.
@@ -237,3 +237,27 @@ outline and the right arrow advanced playback by one second.
 - [ ] Queue two tracks with different covers. Drag slowly, reverse, then swipe
       again to skip. Check the cover and title against your finger and watch
       the seek bar for a flash during several quick scrubs.
+
+### Desktop app: playback controls and the system
+
+- [ ] Media keys (play/pause, next, previous) control Tonearm; the desktop's
+      media widget (GNOME/KDE) or `playerctl metadata` shows the track, album
+      and cover, and seeking from there works.
+- [ ] Play next / Add to queue on tracks and albums; in Now playing the queue
+      can be reordered, items removed, cleared, and a row plays when chosen.
+- [ ] Shuffle keeps the current track and shuffles the rest; turning it off
+      restores the order. Repeat all wraps the queue, repeat one replays the
+      track, Next still moves on. Shuffle library plays random tracks.
+- [ ] Quitting and restarting the app shows the same queue and track, paused
+      at about the same position; Play continues there.
+- [ ] Switching the output device while playing carries on with the same
+      track and position on the new device.
+- [ ] Lyrics show in Now playing for tracks with embedded lyrics or a `.lrc`
+      file next to them; synced lyrics follow the song.
+
+### Server: streams and users
+
+- [ ] Now streaming lists each playing app (device, track, format, output);
+      Pause and Stop there reach the app within a few seconds.
+- [ ] Users: display names, last active and sign-ins show; Edit renames an
+      account (the old name stops working), Sign out everywhere ends sessions.

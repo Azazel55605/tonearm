@@ -2,23 +2,19 @@
 
 ---
 
-## Bugs found
+## Bugs / Issues
 
 ### Server
 
-- Cant click through albums (can click through artists but not actually open albums)
-- Missing tiles view inside Albums (inside Folders view)
-- Running library scan (with new additions) can skip tracks in local playback
+- Running library scan (with new additions) can skip tracks in local playback (fixed -> needs testing)
 
 ### Desktop
 
-- Missing tiles view inside Albums (inside Folders view)
-- switching audio devices in the app can completly stop playback. not resuming until app restart
-- 
+- shadow, glow and other effects sometimes get cut off on container edges when they should continue in the UI (fixed: the Library tab panels no longer clip -> needs testing)
 
 ### Mobile
 
-- deffered -> App not finished
+- 
 
 ---
 
@@ -26,28 +22,23 @@
 
 ### Server
 
-- Now Streaming needs controls on the server side
-- Albums view only showing 200 Albums max -> maybe tabbed
-- Move folder Management -> Keep the library as the main library, create a new Menu to manage library folders -> maybe put that part into the scan menu
-- Ability to retrieve more info from users as well as edit profiles
+- Ability to retrieve more info from users as well as edit profiles (done: display names, rename, last active, sign-ins, sign out everywhere -> needs testing)
 - Glass design does not dynamically update (the glass outline)
-- Needs more and proper animations
-- replace native components with custom ones that fit the theme
+- Needs more and proper animations (started: page and tab entrances, sliding tab indicator)
+- replace native components with custom ones that fit the theme (done: select, checkbox)
 - Performance of the webinterface should be improved (although its already pretty decent)
 
 ### Desktop
 
-- Combine search into the Library Tab
-- Albums view only showing 200 Albums max -> maybe tabbed
-- Switch audio device in the bottom bar
-- Quality bar can glitch over track length label when window is small but not small enough to trigger mobile layout
-- Maybe a nice hover effect on the album cover
+- Maybe a nice hover effect on the album cover (done -> needs testing)
 - visualizer capability
 - Glass design does not dynamically update (the glass outline)
-- Needs more and proper animations for more elements (tab selector and so on)
-- replace native components with custom ones that fit the theme
-- Performance of the webinterface should be improved -> Certain transitions have extreme lag (switching to currently playing, opening an album) -> i dont know if hardware acceleration is already a thing we do but could definetly improve rendering.
+- Needs more and proper animations for more elements (tab selector and so on) (started: tab indicator slides, screens and tabs fade in)
+- replace native components with custom ones that fit the theme (done: select, checkbox)
+- Performance of the webinterface should be improved -> Certain transitions have extreme lag (switching to currently playing, opening an album) -> i dont know if hardware acceleration is already a thing we do but could definetly improve rendering. (changed: no more whole-page view transitions, GPU compositing forced in WebKitGTK -> needs testing)
+- More player controls (shuffle, repeat + variations (shuffle full library, repeat song/category/...)) (done: shuffle, repeat all/one, Shuffle library -> needs testing)
+- folders view -> better bread crumb path design (done -> needs testing)
 
 ### Mobile
 
-- deffered -> App not finished
+- swiping on the album covers in the now playing view should have a bit of space between them (done -> needs testing on a phone)
