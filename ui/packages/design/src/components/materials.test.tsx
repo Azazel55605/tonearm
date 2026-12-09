@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { initializeMaterials } from "../materials";
+import { initializeMaterials, updateMaterials } from "../materials";
 import { MaterialSettings } from "./MaterialSettings";
 
 afterEach(() => {
@@ -112,5 +112,33 @@ describe("advanced materials", () => {
     });
     expect(slider.disabled).toBe(false);
     expect(slider.value).toBe("65");
+  });
+
+  it("applies the light theme, follows the system when asked and remembers the choice", () => {
+    const root = document.documentElement;
+    let light = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("light") ? light : false,
+      addEventListener: (_: string, l: () => void) => listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+    }));
+    initializeMaterials();
+    expect(root.dataset.theme).toBeUndefined();
+
+    act(() => updateMaterials({ theme: "light" }));
+    expect(root.dataset.theme).toBe("light");
+    act(initializeMaterials);
+    expect(root.dataset.theme).toBe("light");
+
+    act(() => updateMaterials({ theme: "system" }));
+    expect(root.dataset.theme).toBeUndefined();
+    light = true;
+    act(() => listeners.forEach((l) => l()));
+    expect(root.dataset.theme).toBe("light");
+
+    localStorage.setItem("tonearm.materials", JSON.stringify({ theme: "sepia" }));
+    act(initializeMaterials);
+    expect(root.dataset.theme).toBeUndefined();
   });
 });

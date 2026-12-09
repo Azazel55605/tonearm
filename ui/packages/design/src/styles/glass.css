@@ -83,6 +83,15 @@
   );
 }
 
+/* Dark specks on light themes. */
+:root[data-theme="light"] .ta-glass::after,
+:root[data-theme="light"] :is(.ta-button, .ta-icon-button)[data-variant="glass"]::before,
+:root[data-theme="light"] .ta-grained::before,
+:root[data-theme="light"] .ta-ambient::before,
+:root[data-theme="light"] .ta-immersive__scrim::after {
+  background-image: url("./grain-dark.png");
+}
+
 .ta-ambient::before,
 .ta-immersive__scrim::after {
   z-index: 1;
@@ -115,6 +124,14 @@
     /* Each pane blurs, saturates and attenuates the light passing through it. */
     --ta-material-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate))
       brightness(var(--_transmission));
+  }
+
+  /* Light themes wash the light toward white instead of darkening it:
+     invert, scale, invert maps each channel c to 1 - t * (1 - c). */
+  :root[data-theme="light"]
+    :is(.ta-glass, .ta-button[data-variant="glass"], .ta-icon-button[data-variant="glass"]) {
+    --ta-material-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate)) invert(1)
+      brightness(var(--_transmission)) invert(1);
   }
 }
 

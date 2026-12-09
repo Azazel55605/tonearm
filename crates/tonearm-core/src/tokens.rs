@@ -29,6 +29,8 @@ pub const COLOR_BASE_PLINTH: Rgba = Rgba::new(20, 19, 18, 255);
 pub const COLOR_BASE_PLINTH_DEEP: Rgba = Rgba::new(13, 12, 11, 255);
 /// `#1c1a18`
 pub const COLOR_BASE_PLINTH_RAISED: Rgba = Rgba::new(28, 26, 24, 255);
+/// `rgba(0, 0, 0, 0.22)`
+pub const COLOR_BASE_WELL: Rgba = Rgba::new(0, 0, 0, 56);
 /// `#f0ebe4`
 pub const COLOR_TEXT_PRIMARY: Rgba = Rgba::new(240, 235, 228, 255);
 /// `#bab2a8`
@@ -37,6 +39,8 @@ pub const COLOR_TEXT_SECONDARY: Rgba = Rgba::new(186, 178, 168, 255);
 pub const COLOR_TEXT_TERTIARY: Rgba = Rgba::new(172, 164, 156, 255);
 /// `#6b655f`
 pub const COLOR_TEXT_DISABLED: Rgba = Rgba::new(107, 101, 95, 255);
+/// `#ffffff`
+pub const COLOR_TEXT_MAX: Rgba = Rgba::new(255, 255, 255, 255);
 /// `#a3c2de`
 pub const COLOR_ACCENT_DEFAULT: Rgba = Rgba::new(163, 194, 222, 255);
 /// `#c6d9eb`
@@ -57,6 +61,12 @@ pub const COLOR_STATUS_PROBLEM: Rgba = Rgba::new(246, 133, 122, 255);
 pub const COLOR_LINE_HAIRLINE: Rgba = Rgba::new(255, 246, 236, 20);
 /// `rgba(255, 246, 236, 0.16)`
 pub const COLOR_LINE_STRONG: Rgba = Rgba::new(255, 246, 236, 41);
+/// `rgba(0, 0, 0, 0.8)`
+pub const COLOR_SHADOW_STRONG: Rgba = Rgba::new(0, 0, 0, 204);
+/// `rgba(0, 0, 0, 0.5)`
+pub const COLOR_SHADOW_SOFT: Rgba = Rgba::new(0, 0, 0, 128);
+/// `rgba(8, 7, 6, 0.55)`
+pub const COLOR_SCRIM: Rgba = Rgba::new(8, 7, 6, 140);
 /// `rgba(26, 23, 21, 0.72)`
 pub const GLASS_TINT_THIN: Rgba = Rgba::new(26, 23, 21, 184);
 /// `rgba(24, 22, 20, 0.76)`

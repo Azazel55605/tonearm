@@ -5,13 +5,15 @@ export const tokens = {
     "base": {
       "plinth": "#141312",
       "plinthDeep": "#0d0c0b",
-      "plinthRaised": "#1c1a18"
+      "plinthRaised": "#1c1a18",
+      "well": "rgba(0, 0, 0, 0.22)"
     },
     "text": {
       "primary": "#f0ebe4",
       "secondary": "#bab2a8",
       "tertiary": "#aca49c",
-      "disabled": "#6b655f"
+      "disabled": "#6b655f",
+      "max": "#ffffff"
     },
     "accent": {
       "default": "#a3c2de",
@@ -28,7 +30,12 @@ export const tokens = {
     "line": {
       "hairline": "rgba(255, 246, 236, 0.08)",
       "strong": "rgba(255, 246, 236, 0.16)"
-    }
+    },
+    "shadow": {
+      "strong": "rgba(0, 0, 0, 0.8)",
+      "soft": "rgba(0, 0, 0, 0.5)"
+    },
+    "scrim": "rgba(8, 7, 6, 0.55)"
   },
   "glass": {
     "tint": {
@@ -45,6 +52,7 @@ export const tokens = {
     "saturate": "165%",
     "transmission": 0.4,
     "overlayTransmission": 0.16,
+    "attenuation": "darken",
     "defaultGrainStrength": 35,
     "grainExtent": "3072px",
     "grainHighlight": "rgba(255, 255, 255, 0.04)",

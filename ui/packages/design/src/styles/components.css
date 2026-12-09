@@ -117,11 +117,11 @@
   color: var(--ta-color-base-plinth);
   box-shadow:
     inset 0 -2px 0 rgb(0 0 0 / 0.12),
-    0 10px 30px -12px rgb(0 0 0 / 0.8);
+    0 10px 30px -12px var(--ta-color-shadow-strong);
 }
 
 .ta-icon-button[data-variant="primary"]:hover:not(:disabled) {
-  background: #fff;
+  background: var(--ta-color-text-max);
   color: var(--ta-color-base-plinth);
 }
 
@@ -358,7 +358,7 @@
   margin-block-start: calc((var(--_rail) - 14px) / 2);
   border-radius: 50%;
   background: var(--ta-color-text-primary);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+  box-shadow: 0 2px 8px var(--ta-color-shadow-soft);
   transform: scale(0);
   transition: transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid);
 }
@@ -411,7 +411,7 @@
   border-radius: inherit;
   box-shadow:
     0 0 0 1px rgb(255 255 255 / 0.06),
-    0 12px 32px -16px rgb(0 0 0 / 0.8);
+    0 12px 32px -16px var(--ta-color-shadow-strong);
 }
 
 /* The art lights the surface beneath it with its own colours. */
@@ -827,7 +827,7 @@ button.ta-player-bar__output:hover {
 }
 
 .ta-dialog::backdrop {
-  background: rgb(8 7 6 / 0.55);
+  background: var(--ta-color-scrim);
   -webkit-backdrop-filter: var(--ta-glass-filter-mode, blur(6px));
   backdrop-filter: var(--ta-glass-filter-mode, blur(6px));
 }
@@ -1301,7 +1301,7 @@ button.ta-crumbs__item:hover {
   gap: var(--ta-space-1);
   padding: var(--ta-space-1);
   border-radius: var(--ta-radius-pill);
-  background: rgb(0 0 0 / 0.22);
+  background: var(--ta-color-base-well);
   justify-self: start;
   max-inline-size: 100%;
   overflow-x: auto;
@@ -1424,7 +1424,7 @@ button.ta-crumbs__item:hover {
   z-index: 1;
   transition: none;
   background: var(--ta-color-base-plinth-raised);
-  box-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.8);
+  box-shadow: 0 12px 30px -12px var(--ta-color-shadow-strong);
 }
 
 .ta-queue-row[data-played] {

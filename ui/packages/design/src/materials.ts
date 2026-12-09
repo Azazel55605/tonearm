@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { tokens } from "./generated/tokens";
 
+export type Theme = "dark" | "light" | "system";
+const themes: readonly Theme[] = ["dark", "light", "system"];
+
 interface Materials {
+  /** Colour theme; "system" follows the operating system's light or dark setting. */
+  theme: Theme;
   glass: boolean;
   grain: boolean;
   grainStrength: number;
@@ -13,6 +18,7 @@ interface Materials {
 const key = "tonearm.materials";
 const legacyKey = "tonearm.transparency";
 const defaults: Materials = {
+  theme: "dark",
   glass: true,
   grain: true,
   grainStrength: tokens.glass.defaultGrainStrength,
@@ -34,6 +40,7 @@ function read(): Materials {
     glass = localStorage.getItem(legacyKey) !== "reduced";
     const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Materials> | null;
     return {
+      theme: themes.includes(saved?.theme as Theme) ? (saved?.theme as Theme) : defaults.theme,
       glass: typeof saved?.glass === "boolean" ? saved.glass : glass,
       grain: typeof saved?.grain === "boolean" ? saved.grain : defaults.grain,
       grainStrength: percentage(saved?.grainStrength, defaults.grainStrength),
@@ -45,9 +52,16 @@ function read(): Materials {
   }
 }
 
+const lightQuery = "(prefers-color-scheme: light)";
+
 function apply(materials: Materials) {
   current = materials;
   const root = document.documentElement;
+  const light =
+    materials.theme === "light" ||
+    (materials.theme === "system" && !!window.matchMedia?.(lightQuery).matches);
+  if (light) root.dataset.theme = "light";
+  else delete root.dataset.theme;
   if (materials.glass) delete root.dataset.transparency;
   else root.dataset.transparency = "reduced";
   root.dataset.grain = materials.grain && materials.grainStrength > 0 ? "on" : "off";
@@ -64,6 +78,8 @@ function restore(event: StorageEvent) {
 export function initializeMaterials() {
   apply(read());
   window.addEventListener("storage", restore);
+  // "Match system" follows changes while the app is open.
+  window.matchMedia?.(lightQuery).addEventListener("change", () => apply(current));
 }
 
 function subscribe(notify: () => void) {

@@ -17,6 +17,7 @@ export {
   updateMaterials,
   useMaterials,
   useSystemReducedTransparency,
+  type Theme,
 } from "./materials";
 export { useCoverTilt, type TiltMode } from "./tilt";
 export * from "./components/Navigation";

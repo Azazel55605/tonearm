@@ -1,6 +1,11 @@
-import { updateMaterials, useMaterials, useSystemReducedTransparency } from "../materials";
+import {
+  updateMaterials,
+  useMaterials,
+  useSystemReducedTransparency,
+  type Theme,
+} from "../materials";
 import { Artwork } from "./Artwork";
-import { Checkbox } from "./Form";
+import { Checkbox, SelectField } from "./Form";
 import { Glass } from "./Glass";
 import { Slider } from "./Slider";
 
@@ -34,7 +39,7 @@ function MaterialRange({
 }
 
 export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
-  const { glass, grain, grainStrength, transparency, motionTilt } = useMaterials();
+  const { theme, glass, grain, grainStrength, transparency, motionTilt } = useMaterials();
   const systemReduced = useSystemReducedTransparency();
   // Only phones and tablets have motion sensors worth offering.
   const touch =
@@ -53,6 +58,16 @@ export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
         <Glass level="regular" flat />
         <Glass level="thin" flat />
       </div>
+      <SelectField
+        label="Theme"
+        options={[
+          { value: "dark", label: "Dark" },
+          { value: "light", label: "Light (cream)" },
+          { value: "system", label: "Match system" },
+        ]}
+        value={theme}
+        onChange={(e) => updateMaterials({ theme: e.target.value as Theme })}
+      />
       <Checkbox
         label="Glass surfaces"
         checked={glass}

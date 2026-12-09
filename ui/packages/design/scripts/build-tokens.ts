@@ -28,7 +28,7 @@ function strip(node: Json): Json {
   if (typeof node !== "object") return node;
   const out: Tree = {};
   for (const [k, v] of Object.entries(node)) {
-    if (k.startsWith("$") || k === "contrast") continue;
+    if (k.startsWith("$") || k === "contrast" || k === "themes") continue;
     out[k] = strip(v);
   }
   return out;
@@ -110,79 +110,133 @@ function contrast(a: Rgba, b: Rgba): number {
 
 const tokens = strip(raw) as Tree;
 const flat = flatten(tokens);
-const get = (path: string): string => {
-  const parts = path.split(".");
-  let node: Json = tokens;
-  for (const p of parts) {
-    const next: Json | undefined = typeof node === "object" ? node[p] : undefined;
-    if (next === undefined) throw new Error(`unknown token ${path}`);
-    node = next;
-  }
-  return String(node);
-};
-const color = (path: string): Rgba => {
-  const c = parseColor(get(path));
-  if (!c) throw new Error(`${path} is not a color`);
-  return c;
-};
+/** Partial token trees under "themes", applied over the base (dark) tokens. */
+const themeTrees = Object.fromEntries(
+  Object.entries((raw.themes ?? {}) as Tree).filter(([k]) => !k.startsWith("$")),
+) as Record<string, Json>;
+const themes = ["dark", ...Object.keys(themeTrees)];
 
-const plinth = color("color.base.plinth");
-const white: Rgba = { r: 255, g: 255, b: 255, a: Number(get("ambient.opacity")) };
-/** Brightest backdrop the ambient album-art layer can produce. */
-const grain = color("glass.grainHighlight");
-const ambientWorst = over(grain, over(white, plinth));
+function lookup(tree: Json, path: string): Json | undefined {
+  let node: Json | undefined = tree;
+  for (const p of path.split(".")) node = typeof node === "object" ? node[p] : undefined;
+  return node;
+}
+
+/** Token lookups for one theme: its overrides first, then the base tokens. */
+function resolver(theme: string) {
+  const overlay = theme === "dark" ? undefined : strip(themeTrees[theme] ?? {});
+  const get = (path: string): string => {
+    const v = (overlay === undefined ? undefined : lookup(overlay, path)) ?? lookup(tokens, path);
+    if (v === undefined || typeof v === "object") throw new Error(`unknown token ${path}`);
+    return String(v);
+  };
+  const color = (path: string): Rgba => {
+    const c = parseColor(get(path));
+    if (!c) throw new Error(`${path} is not a color`);
+    return c;
+  };
+  return { get, color };
+}
+
+const { get } = resolver("dark");
+
 const glassLevels = ["thin", "regular", "thick"] as const;
-/** Opaque fallbacks used when transparency is reduced. */
-const glassSolid = Object.fromEntries(
-  glassLevels.map((l) => [l, over(color(`glass.tint.${l}`), plinth)]),
-) as Record<(typeof glassLevels)[number], Rgba>;
-
+type Level = (typeof glassLevels)[number];
 const whiteOpaque: Rgba = { r: 255, g: 255, b: 255, a: 1 };
-const artMix = percent(get("glass.artMix"));
-/** Brightest backdrop of the immersive Now Playing background, scrim included. */
-const immersiveWorst = (() => {
-  const art = over({ ...whiteOpaque, a: Number(get("immersive.opacity")) }, plinth);
-  const field = over({ ...whiteOpaque, a: Number(get("immersive.fieldOpacity")) }, art);
-  const secondField = over({ ...whiteOpaque, a: Number(get("immersive.fieldOpacity")) }, field);
-  return over(grain, over(color("immersive.scrim"), secondField));
-})();
+const blackOpaque: Rgba = { r: 0, g: 0, b: 0, a: 1 };
+/** Album art is checked at both extremes: white covers are the worst case for
+    light text, black covers for dark text. */
+const extremes: [string, Rgba][] = [
+  ["white", whiteOpaque],
+  ["black", blackOpaque],
+];
+
+/** Values derived from one theme's tokens. */
+function derive(theme: string) {
+  const { get, color } = resolver(theme);
+  const plinth = color("color.base.plinth");
+  const grain = color("glass.grainHighlight");
+  /** Brightest (or darkest) backdrop the ambient album-art layer can produce. */
+  const ambient = (art: Rgba) =>
+    over(grain, over({ ...art, a: Number(get("ambient.opacity")) }, plinth));
+  /** The immersive Now Playing background for an extreme cover, scrim included. */
+  const immersive = (art: Rgba) => {
+    const base = over({ ...art, a: Number(get("immersive.opacity")) }, plinth);
+    const field = over({ ...art, a: Number(get("immersive.fieldOpacity")) }, base);
+    const secondField = over({ ...art, a: Number(get("immersive.fieldOpacity")) }, field);
+    return over(grain, over(color("immersive.scrim"), secondField));
+  };
+  /** Opaque fallbacks used when transparency is reduced. */
+  const glassSolid = Object.fromEntries(
+    glassLevels.map((l) => [l, over(color(`glass.tint.${l}`), plinth)]),
+  ) as Record<Level, Rgba>;
+  // Panes darken what passes through them in dark themes and wash it toward
+  // white in light ones (see glass.css).
+  const lighten = get("glass.attenuation") === "lighten";
+  const attenuate = (bg: Rgba, gain: number): Rgba =>
+    lighten
+      ? {
+          r: 255 - (255 - bg.r) * gain,
+          g: 255 - (255 - bg.g) * gain,
+          b: 255 - (255 - bg.b) * gain,
+          a: 1,
+        }
+      : { r: bg.r * gain, g: bg.g * gain, b: bg.b * gain, a: 1 };
+  return { get, color, plinth, grain, ambient, immersive, glassSolid, attenuate };
+}
 
 /** Expands a contrast surface name into the opaque backdrops it can appear on. */
-function surfaces(name: string): [string, Rgba][] {
-  if (name === "ambient") return [["ambient (worst case)", ambientWorst]];
-  if (name === "immersive") return [["immersive (worst case)", immersiveWorst]];
+function surfaces(name: string, d: ReturnType<typeof derive>): [string, Rgba][] {
+  if (name === "ambient") return extremes.map(([n, art]) => [`ambient (${n} art)`, d.ambient(art)]);
+  if (name === "immersive")
+    return extremes.map(([n, art]) => [`immersive (${n} art)`, d.immersive(art)]);
   const g = /^glass\.(\w+)$/.exec(name);
   if (g) {
-    const level = g[1] as (typeof glassLevels)[number];
-    const artColour = mix(whiteOpaque, plinth, percent(get("glass.artDarken")));
-    const tint = mix(glassSolid[level], artColour, artMix);
-    const lit = (bg: Rgba) => over(grain, over(color("glass.sheen"), bg));
-    const checked: [string, Rgba][] = [[name + " opaque", lit(tint)]];
-    const transmission = Number(get("glass.transmission"));
-    const overlayTransmission = Number(get("glass.overlayTransmission"));
-    const backdrops: [string, Rgba, number][] = [
-      ["plinth", plinth, transmission],
-      ["ambient", ambientWorst, transmission],
-      ["immersive", immersiveWorst, transmission],
-      ["overlay on a white cover", whiteOpaque, overlayTransmission],
-    ];
-    const pane = (bg: Rgba, gain: number, transparency: number) => {
-      const filtered = { r: bg.r * gain, g: bg.g * gain, b: bg.b * gain, a: 1 };
-      return lit(over({ ...tint, a: 1 - transparency / 100 }, filtered));
-    };
-    for (const [label, bg, gain] of backdrops) {
-      for (const transparency of [0, Number(get("glass.defaultTransparency")), 100]) {
-        const single = pane(bg, gain, transparency);
-        const description = name + " at " + transparency + "% over " + label;
-        checked.push(
-          [description, single],
-          [description + ", two panes", pane(single, transmission, transparency)],
-        );
+    const level = g[1] as Level;
+    const artMix = percent(d.get("glass.artMix"));
+    const transmission = Number(d.get("glass.transmission"));
+    const overlayTransmission = Number(d.get("glass.overlayTransmission"));
+    const lit = (bg: Rgba) => over(d.grain, over(d.color("glass.sheen"), bg));
+    const checked: [string, Rgba][] = [];
+    for (const [artName, art] of extremes) {
+      const artColour = mix(art, d.plinth, percent(d.get("glass.artDarken")));
+      const tint = mix(d.glassSolid[level], artColour, artMix);
+      const label = `${name} (${artName} art tint)`;
+      checked.push([label + " opaque", lit(tint)]);
+      const backdrops: [string, Rgba, number][] = [
+        ["plinth", d.plinth, transmission],
+        ...extremes.map(([n, a]): [string, Rgba, number] => [
+          `ambient (${n} art)`,
+          d.ambient(a),
+          transmission,
+        ]),
+        ...extremes.map(([n, a]): [string, Rgba, number] => [
+          `immersive (${n} art)`,
+          d.immersive(a),
+          transmission,
+        ]),
+        ...extremes.map(([n, a]): [string, Rgba, number] => [
+          `overlay on a ${n} cover`,
+          a,
+          overlayTransmission,
+        ]),
+      ];
+      const pane = (bg: Rgba, gain: number, transparency: number) =>
+        lit(over({ ...tint, a: 1 - transparency / 100 }, d.attenuate(bg, gain)));
+      for (const [where, bg, gain] of backdrops) {
+        for (const transparency of [0, Number(d.get("glass.defaultTransparency")), 100]) {
+          const single = pane(bg, gain, transparency);
+          const description = `${label} at ${transparency}% over ${where}`;
+          checked.push(
+            [description, single],
+            [description + ", two panes", pane(single, transmission, transparency)],
+          );
+        }
       }
     }
     return checked;
   }
-  return [[name, color(`color.${name}`)]];
+  return [[name, d.color(`color.${name}`)]];
 }
 
 // ---------- contrast check ----------
@@ -194,23 +248,28 @@ interface Spec {
 }
 const failures: string[] = [];
 let checked = 0;
-for (const [group, spec] of Object.entries(raw.contrast as unknown as Record<string, Spec>)) {
-  if (group.startsWith("$")) continue;
-  for (const fgName of spec.foregrounds) {
-    const fg = color(`color.${fgName}`);
-    for (const sName of spec.surfaces) {
-      for (const [label, bg] of surfaces(sName)) {
-        checked++;
-        const ratio = contrast(over(fg, bg), bg);
-        if (ratio < spec.minimum) {
-          failures.push(
-            `  ${group}: ${fgName} on ${label} = ${ratio.toFixed(2)} (needs ${spec.minimum})`,
-          );
+for (const theme of themes) {
+  const d = derive(theme);
+  for (const [group, spec] of Object.entries(raw.contrast as unknown as Record<string, Spec>)) {
+    if (group.startsWith("$")) continue;
+    for (const fgName of spec.foregrounds) {
+      const fg = d.color(`color.${fgName}`);
+      for (const sName of spec.surfaces) {
+        for (const [label, bg] of surfaces(sName, d)) {
+          checked++;
+          const ratio = contrast(over(fg, bg), bg);
+          if (ratio < spec.minimum) {
+            failures.push(
+              `  ${theme} ${group}: ${fgName} on ${label} = ${ratio.toFixed(2)} (needs ${spec.minimum})`,
+            );
+          }
         }
       }
     }
   }
 }
+
+const dark = derive("dark");
 
 // ---------- outputs ----------
 
@@ -219,7 +278,21 @@ const header =
 
 function buildCss(): string {
   const lines = flat.map(([p, v]) => `  ${cssName(p)}: ${v};`);
-  const solid = glassLevels.map((l) => `  --ta-glass-solid-${l}: ${toHex(glassSolid[l])};`);
+  /** Values the CSS can't derive itself, per theme. */
+  const derived = (d: ReturnType<typeof derive>) => [
+    ...glassLevels.map((l) => `  --ta-glass-solid-${l}: ${toHex(d.glassSolid[l])};`),
+    `  --ta-ambient-worst: ${toHex(d.ambient(whiteOpaque))};`,
+    "  /* Alpha of the grain specks (grain.png / grain-dark.png are opaque specks on transparent). */",
+    `  --ta-glass-grain-alpha: ${d.grain.a};`,
+  ];
+  const themeBlocks = Object.keys(themeTrees).flatMap((theme) => [
+    `:root[data-theme="${theme}"] {`,
+    `  color-scheme: ${theme === "light" ? "light" : "dark"};`,
+    ...flatten(strip(themeTrees[theme] ?? {})).map(([p, v]) => `  ${cssName(p)}: ${v};`),
+    ...derived(derive(theme)),
+    "}",
+    "",
+  ]);
   const reduced = [
     ...glassLevels.map((l) => `  --ta-glass-tint-${l}: var(--ta-glass-solid-${l});`),
     ...glassLevels.map((l) => `  --ta-glass-blur-${l}: 0px;`),
@@ -238,16 +311,16 @@ function buildCss(): string {
     property("--ta-art-vibrant", get("art.vibrant")),
     ":root {",
     ...lines,
-    ...solid,
+    ...derived(dark),
     "  --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));",
-    `  --ta-ambient-worst: ${toHex(ambientWorst)};`,
-    "  /* Alpha of the white grain specks (grain.png is opaque white on transparent). */",
-    `  --ta-glass-grain-alpha: ${grain.a};`,
     "}",
     "",
+    "/* Themes override the base (dark) tokens. */",
+    ...themeBlocks,
     "/* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */",
     "@media (prefers-reduced-transparency: reduce) {",
-    "  :root {",
+    "  :root,",
+    "  :root[data-theme] {",
     ...reduced.map((l) => "  " + l),
     "  }",
     "}",
@@ -269,7 +342,7 @@ function buildTs(): string {
     "",
     "/** Opaque glass fallbacks (tint composited over the plinth). */",
     `export const glassSolid = ${JSON.stringify(
-      Object.fromEntries(glassLevels.map((l) => [l, toHex(glassSolid[l])])),
+      Object.fromEntries(glassLevels.map((l) => [l, toHex(dark.glassSolid[l])])),
       null,
       2,
     )} as const;`,
@@ -315,7 +388,7 @@ function buildRs(): string {
     if (c) rsColor(snake(p), c, v);
   }
   for (const l of glassLevels)
-    rsColor(`GLASS_SOLID_${l.toUpperCase()}`, glassSolid[l], "composited");
+    rsColor(`GLASS_SOLID_${l.toUpperCase()}`, dark.glassSolid[l], "composited");
   for (const [p, v] of flat) {
     const px = /^(\d+(?:\.\d+)?)px$/.exec(v);
     if (px && (p[0] === "space" || p[0] === "radius" || p[0] === "layout")) {

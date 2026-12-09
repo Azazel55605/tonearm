@@ -59,8 +59,8 @@ Nest glass sparingly. Glass inside glass uses `flat` (no outer shadow).
   tint is composited over both the plinth and the brightest possible ambient
   backdrop, and every text colour must reach WCAG AA (4.5:1) on all of them.
   `pnpm tokens:check` fails otherwise, and CI runs it.
-- The check also covers art-tinted glass with the worst possible cover
-  (pure white), so text stays readable whatever is playing.
+- The check also covers art-tinted glass with the worst possible covers
+  (pure white and pure black), so text stays readable whatever is playing.
 - Only primary text may sit directly on ambient or immersive light (big
   titles). Secondary and tertiary text, and status colours, always sit on
   glass or the plinth. Content areas are therefore thin glass panes.
@@ -73,6 +73,16 @@ Nest glass sparingly. Glass inside glass uses `flat` (no outer shadow).
 - `prefers-reduced-transparency` (or `data-transparency="reduced"` on
   `<html>`) replaces glass with opaque smoked surfaces and switches the
   ambient light off. Turning off **Glass surfaces** has the same effect.
+
+## Themes
+
+The base tokens are the dark theme. `themes` in `tokens.json` holds partial
+overrides; the build writes each as a `:root[data-theme="…"]` block and runs
+the whole contrast check for it. The cream **light** theme washes what shows
+through glass toward white instead of darkening it, and uses dark grain.
+People choose Dark, Light or Match system under **Advanced materials**.
+Components never pick colours per theme: anything theme-dependent is a token
+(`color.shadow.*`, `color.scrim`, `color.base.well`, `color.text.max`).
 
 ## Type
 
