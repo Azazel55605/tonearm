@@ -129,7 +129,8 @@ const color = (path: string): Rgba => {
 const plinth = color("color.base.plinth");
 const white: Rgba = { r: 255, g: 255, b: 255, a: Number(get("ambient.opacity")) };
 /** Brightest backdrop the ambient album-art layer can produce. */
-const ambientWorst = over(white, plinth);
+const grain = color("glass.grainHighlight");
+const ambientWorst = over(grain, over(white, plinth));
 const glassLevels = ["thin", "regular", "thick"] as const;
 /** Opaque fallbacks used when transparency is reduced. */
 const glassSolid = Object.fromEntries(
@@ -142,7 +143,8 @@ const artMix = percent(get("glass.artMix"));
 const immersiveWorst = (() => {
   const art = over({ ...whiteOpaque, a: Number(get("immersive.opacity")) }, plinth);
   const field = over({ ...whiteOpaque, a: Number(get("immersive.fieldOpacity")) }, art);
-  return over(color("immersive.scrim"), field);
+  const secondField = over({ ...whiteOpaque, a: Number(get("immersive.fieldOpacity")) }, field);
+  return over(grain, over(color("immersive.scrim"), secondField));
 })();
 
 /** Expands a contrast surface name into the opaque backdrops it can appear on. */
@@ -152,19 +154,29 @@ function surfaces(name: string): [string, Rgba][] {
   const g = /^glass\.(\w+)$/.exec(name);
   if (g) {
     const level = g[1] as (typeof glassLevels)[number];
-    const tint = color(`glass.tint.${level}`);
-    // Worst-case art tint: white artwork, darkened toward the plinth by
-    // glass.artDarken, then mixed into the tint at glass.artMix.
     const artColour = mix(whiteOpaque, plinth, percent(get("glass.artDarken")));
-    const artTint = mix(tint, artColour, artMix);
-    const artSolid = mix(glassSolid[level], artColour, artMix);
-    return [
-      [`${name} over plinth`, over(tint, plinth)],
-      [`${name} over ambient`, over(tint, ambientWorst)],
-      [`${name} art-tinted over plinth`, over(artTint, plinth)],
-      [`${name} art-tinted over ambient`, over(artTint, ambientWorst)],
-      [`${name} art-tinted, reduced transparency`, artSolid],
+    const tint = mix(glassSolid[level], artColour, artMix);
+    const lit = (bg: Rgba) => over(grain, over(color("glass.sheen"), bg));
+    const checked: [string, Rgba][] = [[name + " opaque", lit(tint)]];
+    const ceiling = Number(get("glass.highlightCeiling")) * 255;
+    const backdrops: [string, Rgba][] = [
+      ["plinth", plinth],
+      ["ambient", ambientWorst],
+      ["immersive", immersiveWorst],
+      ["unshaded white cover", whiteOpaque],
     ];
+    for (const [label, bg] of backdrops) {
+      // The pre-blur gain clips highlights. The inverse gain restores dark tones.
+      const channel = (v: number) => Math.min(v, ceiling);
+      const filtered = { r: channel(bg.r), g: channel(bg.g), b: channel(bg.b), a: 1 };
+      for (const transparency of [0, Number(get("glass.defaultTransparency")), 100]) {
+        checked.push([
+          name + " at " + transparency + "% over " + label,
+          lit(over({ ...tint, a: 1 - transparency / 100 }, filtered)),
+        ]);
+      }
+    }
+    return checked;
   }
   return [[name, color(`color.${name}`)]];
 }
@@ -208,6 +220,8 @@ function buildCss(): string {
     ...glassLevels.map((l) => `  --ta-glass-tint-${l}: var(--ta-glass-solid-${l});`),
     ...glassLevels.map((l) => `  --ta-glass-blur-${l}: 0px;`),
     "  --ta-glass-saturate: 100%;",
+    "  --ta-glass-transparency: 0%;",
+    "  --ta-glass-filter-mode: none;",
     "  --ta-ambient-opacity: 0;",
   ];
   const property = (name: string, initial: string) =>
@@ -221,6 +235,7 @@ function buildCss(): string {
     ":root {",
     ...lines,
     ...solid,
+    "  --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));",
     `  --ta-ambient-worst: ${toHex(ambientWorst)};`,
     "}",
     "",

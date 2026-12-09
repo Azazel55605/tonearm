@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { initializeMaterials } from "../materials";
+import { MaterialSettings } from "./MaterialSettings";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  initializeMaterials();
+});
+
+describe("advanced materials", () => {
+  it("keeps the legacy glass choice and remembers transparency and grain independently", () => {
+    localStorage.setItem("tonearm.transparency", "reduced");
+    initializeMaterials();
+    render(<MaterialSettings />);
+    const glass = screen.getByRole<HTMLInputElement>("checkbox", { name: "Glass surfaces" });
+    const grain = screen.getByRole<HTMLInputElement>("checkbox", { name: /Fine grain/ });
+    const slider = screen.getByRole<HTMLInputElement>("slider", { name: "Glass transparency" });
+    expect(glass.checked).toBe(false);
+    expect(slider.disabled).toBe(true);
+    fireEvent.click(glass);
+    fireEvent.change(slider, { target: { value: "100" } });
+    fireEvent.click(grain);
+    fireEvent.click(glass);
+    act(initializeMaterials);
+    expect(slider.value).toBe("100");
+    expect(glass.checked).toBe(false);
+    expect(grain.checked).toBe(false);
+    fireEvent.click(glass);
+    fireEvent.change(slider, { target: { value: "0" } });
+    expect(document.documentElement.style.getPropertyValue("--ta-preferred-transparency")).toBe(
+      "0%",
+    );
+    expect(document.documentElement.dataset.grain).toBe("off");
+  });
+
+  it("recovers from invalid settings, clamps stored values and works without storage", () => {
+    localStorage.setItem("tonearm.transparency", "reduced");
+    localStorage.setItem("tonearm.materials", "{");
+    initializeMaterials();
+    expect(document.documentElement.dataset.transparency).toBe("reduced");
+    localStorage.setItem("tonearm.materials", JSON.stringify({ transparency: 210, grain: "off" }));
+    initializeMaterials();
+    render(<MaterialSettings />);
+    expect(screen.getByRole<HTMLInputElement>("slider").value).toBe("100");
+    expect(document.documentElement.dataset.grain).toBe("on");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("unavailable");
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Fine grain/ }));
+    expect(document.documentElement.dataset.grain).toBe("off");
+  });
+
+  it("honours changes to the system preference without losing the saved level", () => {
+    const media = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => media);
+    initializeMaterials();
+    render(<MaterialSettings />);
+    const slider = screen.getByRole<HTMLInputElement>("slider");
+    expect(slider.disabled).toBe(true);
+    expect(screen.getByText(/system’s reduced transparency/)).toBeTruthy();
+    act(() => {
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(slider.disabled).toBe(false);
+    expect(slider.value).toBe("65");
+  });
+});

@@ -82,6 +82,7 @@ body {
 }
 
 /* Diagnostics */
+.app-settings,
 .diag {
   display: grid;
   gap: var(--ta-space-4);
@@ -603,7 +604,7 @@ body {
 .app-mobile__content > .app-scroll--detail {
   position: absolute;
   inset: 0;
-  background: var(--ta-color-base-plinth);
+  background: var(--ta-grain-image), var(--ta-color-base-plinth);
   translate: var(--detail-pull, 0px) 0;
   transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
   animation: app-browse-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);

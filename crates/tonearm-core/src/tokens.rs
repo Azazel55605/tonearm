@@ -33,8 +33,8 @@ pub const COLOR_BASE_PLINTH_RAISED: Rgba = Rgba::new(28, 26, 24, 255);
 pub const COLOR_TEXT_PRIMARY: Rgba = Rgba::new(240, 235, 228, 255);
 /// `#bab2a8`
 pub const COLOR_TEXT_SECONDARY: Rgba = Rgba::new(186, 178, 168, 255);
-/// `#a39b93`
-pub const COLOR_TEXT_TERTIARY: Rgba = Rgba::new(163, 155, 147, 255);
+/// `#aca49c`
+pub const COLOR_TEXT_TERTIARY: Rgba = Rgba::new(172, 164, 156, 255);
 /// `#6b655f`
 pub const COLOR_TEXT_DISABLED: Rgba = Rgba::new(107, 101, 95, 255);
 /// `#a3c2de`
@@ -63,12 +63,14 @@ pub const GLASS_TINT_THIN: Rgba = Rgba::new(26, 23, 21, 184);
 pub const GLASS_TINT_REGULAR: Rgba = Rgba::new(24, 22, 20, 194);
 /// `rgba(20, 18, 17, 0.82)`
 pub const GLASS_TINT_THICK: Rgba = Rgba::new(20, 18, 17, 209);
+/// `rgba(255, 255, 255, 0.02)`
+pub const GLASS_GRAIN_HIGHLIGHT: Rgba = Rgba::new(255, 255, 255, 5);
 /// `rgba(255, 246, 236, 0.10)`
 pub const GLASS_EDGE: Rgba = Rgba::new(255, 246, 236, 26);
 /// `rgba(255, 250, 244, 0.30)`
 pub const GLASS_SPECULAR: Rgba = Rgba::new(255, 250, 244, 77);
-/// `rgba(255, 250, 244, 0.08)`
-pub const GLASS_SHEEN: Rgba = Rgba::new(255, 250, 244, 20);
+/// `rgba(255, 250, 244, 0.035)`
+pub const GLASS_SHEEN: Rgba = Rgba::new(255, 250, 244, 9);
 /// `rgba(255, 250, 244, 0.07)`
 pub const GLASS_INNER_LIGHT: Rgba = Rgba::new(255, 250, 244, 18);
 /// `rgba(255, 250, 244, 0.55)`
@@ -79,8 +81,8 @@ pub const GLASS_RIM_DIM: Rgba = Rgba::new(255, 250, 244, 41);
 pub const ART_DOMINANT: Rgba = Rgba::new(28, 26, 24, 255);
 /// `#8a7f74`
 pub const ART_VIBRANT: Rgba = Rgba::new(138, 127, 116, 255);
-/// `rgba(13, 12, 11, 0.5)`
-pub const IMMERSIVE_SCRIM: Rgba = Rgba::new(13, 12, 11, 128);
+/// `rgba(13, 12, 11, 0.56)`
+pub const IMMERSIVE_SCRIM: Rgba = Rgba::new(13, 12, 11, 143);
 /// `composited`
 pub const GLASS_SOLID_THIN: Rgba = Rgba::new(24, 22, 20, 255);
 /// `composited`

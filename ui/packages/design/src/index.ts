@@ -11,6 +11,8 @@ export * from "./components/Form";
 export * from "./components/Glass";
 export * from "./components/Library";
 export * from "./components/Lyrics";
+export * from "./components/MaterialSettings";
+export { initializeMaterials, useMaterials, useSystemReducedTransparency } from "./materials";
 export * from "./components/Navigation";
 export * from "./components/NowPlayingView";
 export * from "./components/NowStreaming";

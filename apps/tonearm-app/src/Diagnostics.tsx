@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
-import { Button, Glass, SignalPathPanel, type SignalPath } from "@tonearm/design";
+import {
+  Button,
+  Glass,
+  SignalPathPanel,
+  useMaterials,
+  useSystemReducedTransparency,
+  type SignalPath,
+} from "@tonearm/design";
 import { appInfo, engineSelfTest, inTauri, type AppInfo } from "./bridge";
 
 /** Webview features the design relies on. Missing ones degrade gracefully. */
@@ -58,9 +65,8 @@ export function Diagnostics() {
   const [engine, setEngine] = useState<SignalPath | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [frames, setFrames] = useState<{ fps: number; worstMs: number } | "measuring" | null>(null);
-  const [reduced, setReduced] = useState(
-    () => document.documentElement.dataset.transparency === "reduced",
-  );
+  const { glass } = useMaterials();
+  const systemReduced = useSystemReducedTransparency();
 
   useEffect(() => {
     let live = true;
@@ -74,14 +80,6 @@ export function Diagnostics() {
       live = false;
     };
   }, []);
-
-  const toggleTransparency = () => {
-    const next = !reduced;
-    setReduced(next);
-    if (next) document.documentElement.dataset.transparency = "reduced";
-    else delete document.documentElement.dataset.transparency;
-    localStorage.setItem("tonearm.transparency", next ? "reduced" : "full");
-  };
 
   return (
     <div className="diag">
@@ -146,18 +144,9 @@ export function Diagnostics() {
           <dt>Reduce motion</dt>
           <dd>{preference("(prefers-reduced-motion: reduce)") ? "On (system)" : "Off"}</dd>
           <dt>Reduce transparency</dt>
-          <dd>
-            {preference("(prefers-reduced-transparency: reduce)")
-              ? "On (system)"
-              : reduced
-                ? "On (this app)"
-                : "Off"}
-          </dd>
+          <dd>{systemReduced ? "On (system)" : !glass ? "On (this app)" : "Off"}</dd>
         </dl>
         <div className="diag-actions">
-          <Button onClick={toggleTransparency} aria-pressed={reduced}>
-            {reduced ? "Use glass" : "Reduce transparency"}
-          </Button>
           <Button
             onClick={() => {
               setFrames("measuring");

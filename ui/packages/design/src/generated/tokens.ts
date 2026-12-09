@@ -10,7 +10,7 @@ export const tokens = {
     "text": {
       "primary": "#f0ebe4",
       "secondary": "#bab2a8",
-      "tertiary": "#a39b93",
+      "tertiary": "#aca49c",
       "disabled": "#6b655f"
     },
     "accent": {
@@ -41,11 +41,14 @@ export const tokens = {
       "regular": "28px",
       "thick": "44px"
     },
+    "defaultTransparency": 65,
     "saturate": "165%",
+    "highlightCeiling": 0.18,
+    "grainHighlight": "rgba(255, 255, 255, 0.02)",
     "edge": "rgba(255, 246, 236, 0.10)",
     "specular": "rgba(255, 250, 244, 0.30)",
-    "sheen": "rgba(255, 250, 244, 0.08)",
-    "shadow": "0 30px 80px -24px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.25)",
+    "sheen": "rgba(255, 250, 244, 0.035)",
+    "shadow": "0 30px 80px -24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.15)",
     "innerLight": "rgba(255, 250, 244, 0.07)",
     "rim": {
       "bright": "rgba(255, 250, 244, 0.55)",
@@ -71,7 +74,7 @@ export const tokens = {
     "saturate": "160%",
     "scale": 1.4,
     "fieldOpacity": 0.35,
-    "scrim": "rgba(13, 12, 11, 0.5)",
+    "scrim": "rgba(13, 12, 11, 0.56)",
     "drift": "38s"
   },
   "font": {

@@ -1,5 +1,15 @@
 import { useState, useSyncExternalStore } from "react";
-import { Activity, Disc3, HardDrive, Home, Library, Radio, Search, Speaker } from "lucide-react";
+import {
+  Activity,
+  Disc3,
+  HardDrive,
+  Home,
+  Library,
+  Radio,
+  Search,
+  Settings as SettingsIcon,
+  Speaker,
+} from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -26,8 +36,9 @@ import {
 } from "@tonearm/design";
 import { coverFor, demoAlbums, firstTrackOf, useDemoPlayer } from "@tonearm/design/demo";
 import { Diagnostics } from "./Diagnostics";
+import { Settings } from "./Settings";
 
-type Screen = "albums" | "nowPlaying" | "search" | "devices" | "diagnostics";
+type Screen = "albums" | "nowPlaying" | "search" | "devices" | "diagnostics" | "settings";
 
 const narrowQuery = "(max-width: 760px)";
 function useNarrow() {
@@ -89,7 +100,9 @@ export function DemoApp() {
   const go = (s: Screen) => withViewTransition(() => setScreen(s));
 
   const content =
-    screen === "diagnostics" ? (
+    screen === "settings" ? (
+      <Settings artUrl={p.track.artUrl} />
+    ) : screen === "diagnostics" ? (
       <Diagnostics />
     ) : screen === "search" ? (
       <NotYet title="Search" />
@@ -162,6 +175,12 @@ export function DemoApp() {
                 active={screen === "diagnostics"}
                 onSelect={() => setScreen("diagnostics")}
               />
+              <TabItem
+                icon={<SettingsIcon size={20} />}
+                label="Settings"
+                active={screen === "settings"}
+                onSelect={() => setScreen("settings")}
+              />
             </TabBar>
           </div>
         </div>
@@ -197,12 +216,18 @@ export function DemoApp() {
               <NavItem icon={<HardDrive size={18} />} label="This computer" />
               <NavItem icon={<Radio size={18} />} label="Home server" />
             </NavSection>
-            <NavSection title="Testing">
+            <NavSection title="App">
               <NavItem
                 icon={<Activity size={18} />}
                 label="Diagnostics"
                 active={screen === "diagnostics"}
                 onSelect={() => go("diagnostics")}
+              />
+              <NavItem
+                icon={<SettingsIcon size={18} />}
+                label="Settings"
+                active={screen === "settings"}
+                onSelect={() => go("settings")}
               />
             </NavSection>
           </Sidebar>

@@ -22,6 +22,9 @@ Open the gallery (`pnpm --filter @tonearm/design build`, then serve
 `ui/packages/design/dist`) and check:
 
 - [X] Glass blur is visible (not plain dark boxes) in Chromium, Firefox and Safari.
+- [ ] On desktop, in the server admin and on a phone, compare 0%, 65% and
+      100% glass transparency over album colours. Toggle fine grain and glass
+      separately, check the overlapping preview, and reopen the app or browser.
 - [ ] Scrolling the album grid stays smooth with glass panels on screen.
 - [ ] With the OS "reduce transparency" setting on (macOS/iOS), glass turns opaque
       and the ambient light disappears.
@@ -55,7 +58,7 @@ features are supported, and the frame rate while scrolling the album grid.
 - [ ] Android: swipe down on the top of Now Playing closes it. The system back
       gesture closes the open sheet before returning to the album or library.
 - [ ] Android: note fps for the album grid and Now Playing on a mid-range phone; if
-      blur is slow, try "Reduce transparency" and note the difference.
+      blur is slow, turn off **Settings → Advanced materials → Glass surfaces** and compare.
 - [ ] Android: rotating the phone and using split screen keep the layout usable.
 
 Checked so far (development machine, not real hardware): Linux release build
@@ -198,6 +201,15 @@ Android Back, and closing with a tap or downward swipe on the handle. On a
 ten-minute FLAC with about 3:29 cached, the seek thumb followed a drag to 9:01.
 Native playback kept its position during the drag, then resumed at 9:01 and
 fetched audio there. Playback controls were reachable in landscape.
+
+- [ ] Open a path wider than the phone. Pan the breadcrumb to an ancestor and
+      tap it. On a slow connection the path should stay usable while the folder
+      contents load. Swiping the path should keep the selected library tab.
+The Linux app (WebKitGTK), Chromium server admin and Android 16 emulator kept
+the breadcrumb mounted through five folder levels and an ancestor jump. On the
+360 CSS-pixel-wide emulator, touch panning reached the root end of the rail
+without switching library tabs. Upgrading the previous signed APK preserved its
+Diagnostics glass preference in Settings.
 
 - [ ] On a phone, drag the seek thumb back and forth on a long track over
       Wi-Fi. Release beyond the buffered section and check where playback resumes.

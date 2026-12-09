@@ -50,18 +50,14 @@
 }
 
 .ta-button[data-variant="glass"] {
-  background: color-mix(
-    in srgb,
-    var(--ta-glass-tint-thin),
-    var(--ta-art-tint) var(--ta-glass-art-mix)
-  );
-  -webkit-backdrop-filter: blur(var(--ta-glass-blur-thin)) saturate(var(--ta-glass-saturate));
-  backdrop-filter: blur(var(--ta-glass-blur-thin)) saturate(var(--ta-glass-saturate));
   border: 1px solid var(--ta-glass-edge);
   box-shadow: inset 0 1px 0 var(--ta-glass-specular);
 }
 
-.ta-button[data-variant="glass"]:hover:not(:disabled),
+:is(.ta-button, .ta-icon-button)[data-variant="glass"]:hover:not(:disabled) {
+  border-color: var(--ta-art-rim);
+}
+
 .ta-button[data-variant="ghost"]:hover:not(:disabled) {
   background: var(--ta-color-line-hairline);
 }
@@ -83,7 +79,7 @@
     transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid);
 }
 
-.ta-icon-button:hover:not(:disabled) {
+.ta-icon-button:not([data-variant="glass"]):hover:not(:disabled) {
   color: var(--ta-color-text-primary);
   background: var(--ta-color-line-hairline);
 }
@@ -120,7 +116,6 @@
 }
 
 .ta-icon-button[data-variant="glass"] {
-  background: var(--ta-glass-tint-thin);
   border: 1px solid var(--ta-glass-edge);
   box-shadow: inset 0 1px 0 var(--ta-glass-specular);
 }
@@ -823,8 +818,8 @@ button.ta-player-bar__output:hover {
 
 .ta-dialog::backdrop {
   background: rgb(8 7 6 / 0.55);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: var(--ta-glass-filter-mode, blur(6px));
+  backdrop-filter: var(--ta-glass-filter-mode, blur(6px));
 }
 
 .ta-dialog__inner {
@@ -2274,4 +2269,67 @@ button.ta-crumbs__item:hover {
 .ta-table th[data-numeric] {
   text-align: end;
   font-variant-numeric: tabular-nums;
+}
+
+.ta-material-settings {
+  display: grid;
+  gap: var(--ta-space-4);
+  padding: var(--ta-space-5);
+  max-inline-size: calc(var(--ta-space-20) * 8);
+}
+
+.ta-material-settings .ta-check,
+.ta-material-settings .ta-slider {
+  min-block-size: var(--ta-layout-touch-target);
+}
+
+.ta-material-settings .ta-slider::-webkit-slider-thumb {
+  transform: scale(1);
+}
+
+.ta-material-settings .ta-slider::-moz-range-thumb {
+  transform: scale(1);
+}
+
+.ta-material-settings .ta-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ta-material-settings__transparency > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
+
+.ta-material-settings__transparency .ta-data {
+  color: var(--ta-color-text-secondary);
+}
+
+.ta-material-preview {
+  position: relative;
+  height: calc(var(--ta-space-12) * 2);
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-grain-image), var(--ta-color-base-plinth);
+}
+
+.ta-material-preview__art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: var(--ta-ambient-opacity);
+}
+
+.ta-material-preview .ta-glass {
+  position: absolute;
+  inset: var(--ta-space-3) 24% var(--ta-space-4) 14%;
+  border-radius: var(--ta-radius-md);
+}
+
+.ta-material-preview .ta-glass:last-child {
+  inset: var(--ta-space-8) 12% var(--ta-space-2) 53%;
 }

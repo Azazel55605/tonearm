@@ -1,10 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Activity, AudioLines, FolderOpen, LogOut, Radio, Users as UsersIcon } from "lucide-react";
+import {
+  Activity,
+  AudioLines,
+  FolderOpen,
+  LogOut,
+  Radio,
+  Settings,
+  Users as UsersIcon,
+} from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
   Button,
   EmptyState,
+  MaterialSettings,
   NavItem,
   NowStreaming,
   Sidebar,
@@ -19,7 +28,7 @@ import { Scans } from "./pages/Scans";
 import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 
-type Page = "overview" | "library" | "scans" | "users" | "streaming";
+type Page = "overview" | "library" | "scans" | "users" | "streaming" | "settings";
 
 interface PageInfo {
   id: Page;
@@ -33,6 +42,7 @@ const PAGES: PageInfo[] = [
   { id: "scans", label: "Folders & scans", icon: <AudioLines size={18} /> },
   { id: "users", label: "Users", icon: <UsersIcon size={18} /> },
   { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
+  { id: "settings", label: "Settings", icon: <Settings size={18} /> },
 ];
 
 /** Everyone listening, as apps report it; refreshed every few seconds. */
@@ -222,6 +232,7 @@ export function App() {
           )}
           {page === "users" && <Users me={me} />}
           {page === "streaming" && <LiveStreams />}
+          {page === "settings" && <MaterialSettings />}
         </div>
       </AppShell>
     </>

@@ -19,7 +19,7 @@
   --ta-color-base-plinth-raised: #1c1a18;
   --ta-color-text-primary: #f0ebe4;
   --ta-color-text-secondary: #bab2a8;
-  --ta-color-text-tertiary: #a39b93;
+  --ta-color-text-tertiary: #aca49c;
   --ta-color-text-disabled: #6b655f;
   --ta-color-accent-default: #a3c2de;
   --ta-color-accent-strong: #c6d9eb;
@@ -37,11 +37,14 @@
   --ta-glass-blur-thin: 16px;
   --ta-glass-blur-regular: 28px;
   --ta-glass-blur-thick: 44px;
+  --ta-glass-default-transparency: 65;
   --ta-glass-saturate: 165%;
+  --ta-glass-highlight-ceiling: 0.18;
+  --ta-glass-grain-highlight: rgba(255, 255, 255, 0.02);
   --ta-glass-edge: rgba(255, 246, 236, 0.10);
   --ta-glass-specular: rgba(255, 250, 244, 0.30);
-  --ta-glass-sheen: rgba(255, 250, 244, 0.08);
-  --ta-glass-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --ta-glass-sheen: rgba(255, 250, 244, 0.035);
+  --ta-glass-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.15);
   --ta-glass-inner-light: rgba(255, 250, 244, 0.07);
   --ta-glass-rim-bright: rgba(255, 250, 244, 0.55);
   --ta-glass-rim-dim: rgba(255, 250, 244, 0.16);
@@ -59,7 +62,7 @@
   --ta-immersive-saturate: 160%;
   --ta-immersive-scale: 1.4;
   --ta-immersive-field-opacity: 0.35;
-  --ta-immersive-scrim: rgba(13, 12, 11, 0.5);
+  --ta-immersive-scrim: rgba(13, 12, 11, 0.56);
   --ta-immersive-drift: 38s;
   --ta-font-family-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
   --ta-font-family-body: 'Hanken Grotesk Variable', 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
@@ -123,7 +126,8 @@
   --ta-glass-solid-thin: #181614;
   --ta-glass-solid-regular: #171514;
   --ta-glass-solid-thick: #141211;
-  --ta-ambient-worst: #5b5a59;
+  --ta-glass-transparency: var(--ta-preferred-transparency, calc(var(--ta-glass-default-transparency) * 1%));
+  --ta-ambient-worst: #5e5d5c;
 }
 
 /* Reduced transparency: glass becomes solid smoked surfaces, ambient light is off. */
@@ -136,6 +140,8 @@
     --ta-glass-blur-regular: 0px;
     --ta-glass-blur-thick: 0px;
     --ta-glass-saturate: 100%;
+    --ta-glass-transparency: 0%;
+    --ta-glass-filter-mode: none;
     --ta-ambient-opacity: 0;
   }
 }
@@ -148,5 +154,7 @@
   --ta-glass-blur-regular: 0px;
   --ta-glass-blur-thick: 0px;
   --ta-glass-saturate: 100%;
+  --ta-glass-transparency: 0%;
+  --ta-glass-filter-mode: none;
   --ta-ambient-opacity: 0;
 }

@@ -1,20 +1,5 @@
-/*
- * Smoked acrylic glass.
- *
- * Layers, back to front:
- *   1. backdrop-filter blur + saturation of whatever is behind (usually ambient album light)
- *   2. a warm smoke tint (contrast-checked: text stays AA even over the brightest ambient)
- *   3. a faint top sheen
- *   4. ::before  a rim that is brightest at the top-left edge, like light catching acrylic
- *   5. ::after   (interactive glass only) a soft specular hotspot that follows the pointer
- *
- * The tint and rim take on the current album's colours (--ta-art-dominant,
- * --ta-art-vibrant). The album colour is first darkened toward the plinth, so
- * even white artwork keeps text above WCAG AA; the token build proves it.
- *
- * With reduced transparency the tokens swap the tint for an opaque colour and the
- * blur for 0px, so every rule here keeps working unchanged.
- */
+/* Smoked acrylic. The tint, grain and sheen sit behind content. The rim and
+   pointer highlight are separate, so they stay visible even with a clear tint. */
 
 /* Album colours ease from one track to the next (properties are registered in tokens.css). */
 :root,
@@ -51,16 +36,43 @@
   );
 }
 
-.ta-glass {
-  --_tint: var(--ta-glass-tint-regular);
+:root {
+  --ta-grain-image: url("./grain.png");
+}
+
+:root[data-grain="off"] {
+  --ta-grain-image: none;
+}
+
+/* Use an opaque fallback in engines without backdrop filters. */
+.ta-glass,
+:is(.ta-button, .ta-icon-button)[data-variant="glass"] {
+  --_solid: var(--ta-glass-solid-regular);
   --_blur: var(--ta-glass-blur-regular);
+  --_tint: color-mix(in srgb, var(--_solid), var(--ta-art-tint) var(--ta-glass-art-mix));
+  background-color: var(--_tint);
+  background-image:
+    var(--ta-grain-image), linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ta-glass,
+  :is(.ta-button, .ta-icon-button)[data-variant="glass"] {
+    background-color: color-mix(in srgb, var(--_tint), transparent var(--ta-glass-transparency));
+    -webkit-backdrop-filter: var(--ta-glass-filter-mode, var(--ta-material-filter));
+    backdrop-filter: var(--ta-glass-filter-mode, var(--ta-material-filter));
+    /* Boost before the blur and undo the gain afterwards. Dark colours pass
+       through at their original brightness; highlights clip before blurring.
+       A second clear pane therefore doesn't apply a second dark wash. */
+    --ta-material-filter: saturate(var(--ta-glass-saturate))
+      brightness(calc(1 / var(--ta-glass-highlight-ceiling))) blur(var(--_blur))
+      brightness(var(--ta-glass-highlight-ceiling));
+  }
+}
+
+.ta-glass {
   position: relative;
   isolation: isolate;
-  background:
-    linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%),
-    color-mix(in srgb, var(--_tint), var(--ta-art-tint) var(--ta-glass-art-mix));
-  -webkit-backdrop-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate));
-  backdrop-filter: blur(var(--_blur)) saturate(var(--ta-glass-saturate));
   border: 1px solid var(--ta-glass-edge);
   border-radius: var(--ta-radius-lg);
   box-shadow:
@@ -70,13 +82,14 @@
     var(--ta-glass-shadow);
 }
 
-.ta-glass[data-level="thin"] {
-  --_tint: var(--ta-glass-tint-thin);
+.ta-glass[data-level="thin"],
+:is(.ta-button, .ta-icon-button)[data-variant="glass"] {
+  --_solid: var(--ta-glass-solid-thin);
   --_blur: var(--ta-glass-blur-thin);
 }
 
 .ta-glass[data-level="thick"] {
-  --_tint: var(--ta-glass-tint-thick);
+  --_solid: var(--ta-glass-solid-thick);
   --_blur: var(--ta-glass-blur-thick);
 }
 
@@ -171,11 +184,9 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(
-    120% 90% at 50% 20%,
-    transparent 30%,
-    var(--ta-color-base-plinth) 85%
-  );
+  background:
+    var(--ta-grain-image),
+    radial-gradient(120% 90% at 50% 20%, transparent 30%, var(--ta-color-base-plinth) 85%);
 }
 
 /*
@@ -230,7 +241,7 @@
 .ta-immersive__scrim {
   position: absolute;
   inset: 0;
-  background: var(--ta-immersive-scrim);
+  background: var(--ta-grain-image), var(--ta-immersive-scrim);
 }
 
 @keyframes ta-drift {

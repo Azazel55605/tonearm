@@ -35,7 +35,14 @@ Run the live gallery with `pnpm --filter @tonearm/design dev`.
 |---|---|---|
 | `thin` | Chips and small controls floating over artwork | Least blur |
 | `regular` | Panels and cards | Default |
-| `thick` | Sidebar, player bar, tab bar, sheets, dialogs | Most opaque, most blur |
+| `thick` | Sidebar, player bar, tab bar, sheets, dialogs | Most blur |
+
+Desktop, mobile and the server admin have **Settings → Advanced materials**.
+Glass starts at 65% transparency. At 0% the tint is opaque. At 100% the tint
+is clear and the blurred backdrop and rim remain visible. Highlights are
+limited before blurring so stacked glass retains the tone of a dark backdrop.
+Fine grain adds one static repeating texture to surfaces and the background.
+Each client saves these choices locally and honours system reduced transparency.
 
 Nest glass sparingly. Glass inside glass uses `flat` (no outer shadow).
 
@@ -63,8 +70,7 @@ Nest glass sparingly. Glass inside glass uses `flat` (no outer shadow).
 - `prefers-reduced-motion` shortens all motion to near zero.
 - `prefers-reduced-transparency` (or `data-transparency="reduced"` on
   `<html>`) replaces glass with opaque smoked surfaces and switches the
-  ambient light off. Apps should offer this as a setting too; it is also the
-  fallback for devices where blur is slow.
+  ambient light off. Turning off **Glass surfaces** has the same effect.
 
 ## Type
 

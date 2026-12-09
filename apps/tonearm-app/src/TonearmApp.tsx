@@ -10,7 +10,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
-import { Activity, Disc3, Library, LogOut, ShieldAlert, Speaker } from "lucide-react";
+import {
+  Activity,
+  Disc3,
+  Library,
+  LogOut,
+  ShieldAlert,
+  Settings as SettingsIcon,
+  Speaker,
+} from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
@@ -54,6 +62,7 @@ import {
   type Track,
 } from "./bridge";
 import { Diagnostics } from "./Diagnostics";
+import { Settings } from "./Settings";
 import {
   AlbumScreen,
   ArtistScreen,
@@ -74,7 +83,8 @@ type Screen =
   | { kind: "album"; album: Album }
   | { kind: "artist"; artist: Artist }
   | { kind: "devices" }
-  | { kind: "diagnostics" };
+  | { kind: "diagnostics" }
+  | { kind: "settings" };
 
 /** Reads a remembered UI choice; storage can be unavailable. */
 function remembered<T>(key: string, fallback: T): T {
@@ -464,6 +474,8 @@ function Connected({
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
       <DevicesScreen android={android} />
+    ) : screen.kind === "settings" ? (
+      <Settings artUrl={track.artUrl} />
     ) : screen.kind === "diagnostics" ? (
       <>
         <Diagnostics />
@@ -600,6 +612,12 @@ function Connected({
                 active={screen.kind === "diagnostics"}
                 onSelect={() => root({ kind: "diagnostics" })}
               />
+              <TabItem
+                icon={<SettingsIcon size={20} />}
+                label="Settings"
+                active={screen.kind === "settings"}
+                onSelect={() => root({ kind: "settings" })}
+              />
             </TabBar>
           </div>
         </div>
@@ -655,6 +673,12 @@ function Connected({
                 onSelect={() => root({ kind: "diagnostics" })}
               />
             </NavSection>
+            <NavItem
+              icon={<SettingsIcon size={18} />}
+              label="Settings"
+              active={!nowOpen && screen.kind === "settings"}
+              onSelect={() => root({ kind: "settings" })}
+            />
           </Sidebar>
         }
         player={

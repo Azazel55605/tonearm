@@ -1,0 +1,87 @@
+import { useSyncExternalStore } from "react";
+import { tokens } from "./generated/tokens";
+
+interface Materials {
+  glass: boolean;
+  grain: boolean;
+  transparency: number;
+}
+
+const key = "tonearm.materials";
+const legacyKey = "tonearm.transparency";
+const defaults: Materials = {
+  glass: true,
+  grain: true,
+  transparency: tokens.glass.defaultTransparency,
+};
+let current = defaults;
+const listeners = new Set<() => void>();
+
+function read(): Materials {
+  let glass = defaults.glass;
+  try {
+    glass = localStorage.getItem(legacyKey) !== "reduced";
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Materials> | null;
+    return {
+      glass: typeof saved?.glass === "boolean" ? saved.glass : glass,
+      grain: typeof saved?.grain === "boolean" ? saved.grain : defaults.grain,
+      transparency:
+        typeof saved?.transparency === "number" && Number.isFinite(saved.transparency)
+          ? Math.max(0, Math.min(100, Math.round(saved.transparency)))
+          : defaults.transparency,
+    };
+  } catch {
+    return { ...defaults, glass };
+  }
+}
+
+function apply(materials: Materials) {
+  current = materials;
+  const root = document.documentElement;
+  if (materials.glass) delete root.dataset.transparency;
+  else root.dataset.transparency = "reduced";
+  root.dataset.grain = materials.grain ? "on" : "off";
+  root.style.setProperty("--ta-preferred-transparency", materials.transparency + "%");
+  listeners.forEach((notify) => notify());
+}
+
+function restore(event: StorageEvent) {
+  if (event.key === key || event.key === legacyKey || event.key === null) apply(read());
+}
+
+/** Apply saved materials before the first React render, including the old Diagnostics preference. */
+export function initializeMaterials() {
+  apply(read());
+  window.addEventListener("storage", restore);
+}
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  return () => {
+    listeners.delete(notify);
+  };
+}
+
+export function useMaterials() {
+  return useSyncExternalStore(subscribe, () => current);
+}
+
+export function updateMaterials(change: Partial<Materials>) {
+  apply({ ...current, ...change });
+  try {
+    localStorage.setItem(key, JSON.stringify(current));
+  } catch {
+    // The controls still work for this session when storage is unavailable.
+  }
+}
+
+const mediaQuery = "(prefers-reduced-transparency: reduce)";
+function subscribeSystem(notify: () => void) {
+  const media = window.matchMedia?.(mediaQuery);
+  media?.addEventListener("change", notify);
+  return () => media?.removeEventListener("change", notify);
+}
+
+export function useSystemReducedTransparency() {
+  return useSyncExternalStore(subscribeSystem, () => !!window.matchMedia?.(mediaQuery).matches);
+}
