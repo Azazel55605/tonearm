@@ -2120,6 +2120,11 @@ button.ta-crumbs__item:hover {
   position: relative;
 }
 
+/* An open menu stacks above the fields that follow it. */
+.ta-select[data-open] {
+  z-index: 30;
+}
+
 .ta-select__button {
   display: flex;
   align-items: center;

@@ -109,6 +109,15 @@
       brightness(var(--_transmission));
   }
 
+  /* Menus sit inside glass panels, and a blur inside a blurred panel isn't drawn by
+     WebKitGTK: the menu would be a see-through tint over the controls below. Menus are
+     opaque instead, like the fallback. */
+  .ta-glass.ta-select__list {
+    background-color: var(--_tint);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   /* Light themes wash the light toward white instead of darkening it:
      invert, scale, invert maps each channel c to 1 - t * (1 - c). */
   :root[data-theme="light"]
