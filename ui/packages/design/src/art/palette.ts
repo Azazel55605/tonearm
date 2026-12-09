@@ -91,24 +91,34 @@ export async function paletteFromImage(src: string): Promise<ArtPalette | null> 
 
 /**
  * Palette for an artwork URL: uses `known` when given (precomputed by Rust),
- * otherwise extracts it in the browser.
+ * otherwise extracts it in the browser. `fallback` is the image shown when the
+ * artwork is missing or fails to load (the generated cover), so the colours
+ * match what is on screen.
  */
-export function useArtPalette(src: string | undefined, known?: ArtPalette): ArtPalette | null {
-  const [extracted, setExtracted] = useState<{ src: string; palette: ArtPalette | null } | null>(
-    null,
-  );
+export function useArtPalette(
+  src: string | undefined,
+  known?: ArtPalette,
+  fallback?: string,
+): ArtPalette | null {
+  const [extracted, setExtracted] = useState<{
+    key: string;
+    palette: ArtPalette | null;
+  } | null>(null);
+  const key = `${src ?? ""}\n${fallback ?? ""}`;
   useEffect(() => {
-    if (known || !src) return;
+    if (known || (!src && !fallback)) return;
     let live = true;
-    paletteFromImage(src)
-      .then((palette) => live && setExtracted({ src, palette }))
-      .catch(() => live && setExtracted({ src, palette: null }));
+    const from = (url: string | undefined) =>
+      url ? paletteFromImage(url).catch(() => null) : Promise.resolve(null);
+    void from(src)
+      .then((palette) => palette ?? from(fallback))
+      .then((palette) => live && setExtracted({ key, palette }));
     return () => {
       live = false;
     };
-  }, [src, known]);
+  }, [src, fallback, known, key]);
   if (known) return known;
-  return extracted && extracted.src === src ? extracted.palette : null;
+  return extracted && extracted.key === key ? extracted.palette : null;
 }
 
 /** CSS custom properties that tint glass and light backgrounds within an element. */

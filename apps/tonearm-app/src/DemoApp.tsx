@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   Activity,
   Disc3,
@@ -33,6 +33,7 @@ import {
   useDocumentArtPalette,
   withViewTransition,
   type NowPlayingTab,
+  generatedCover,
 } from "@tonearm/design";
 import { coverFor, demoAlbums, firstTrackOf, useDemoPlayer } from "@tonearm/design/demo";
 import { Diagnostics } from "./Diagnostics";
@@ -87,7 +88,11 @@ function NotYet({ title }: { title: string }) {
 
 export function DemoApp() {
   const p = useDemoPlayer(1);
-  const palette = useArtPalette(p.track.artUrl);
+  const fallbackArt = useMemo(
+    () => generatedCover(`${p.track.artist} — ${p.track.album}`),
+    [p.track.artist, p.track.album],
+  );
+  const palette = useArtPalette(p.track.artUrl, undefined, fallbackArt);
   useDocumentArtPalette(palette);
   const narrow = useNarrow();
   const [screen, setScreen] = useState<Screen>("albums");

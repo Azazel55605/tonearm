@@ -47,6 +47,7 @@ import {
   type QueueItem,
   type NowPlayingTrack,
   type TrackDetailsData,
+  generatedCover,
 } from "@tonearm/design";
 import {
   appInfo,
@@ -218,7 +219,11 @@ function Connected({
   const local = usePlayer(android);
   const { p, route } = useCastPlayer(local);
   const track = nowPlaying(p.current);
-  const palette = useArtPalette(track.artUrl);
+  const fallbackArt = useMemo(
+    () => generatedCover(`${track.artist} — ${track.album}`),
+    [track.artist, track.album],
+  );
+  const palette = useArtPalette(track.artUrl, undefined, fallbackArt);
   useDocumentArtPalette(palette);
   const smallWindow = useNarrow();
   const narrow = smallWindow || android;
