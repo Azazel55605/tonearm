@@ -308,32 +308,16 @@ outline and the right arrow advanced playback by one second.
 - [ ] Shared: plays alongside other apps; Signal Path shows Unknown.
 - [ ] Pause, seek, skip and gapless album playback in exclusive mode.
 
-## Phase 4 — Casting
+### Album colours, cover tilt and the light theme
 
-Use the full server build, one desktop client, one Android client and at least
-one real receiver of each protocol. Record the model, firmware, app platform
-and server network mode for each run.
-
-- [ ] In **Cast receivers**, scan and add one UPnP and one Chromecast receiver.
-      Check friendly names and repeated scans. Register the same devices by
-      description URL or host and port. Restart the server and verify each
-      saved device appears once in both apps.
-- [ ] Start an album from desktop on a **Server receiver**. Join it from
-      Android under another account. Verify joining preserves position.
-      Pause, seek, skip and edit the queue from both apps. Close the starting
-      app, let the next track start, and resume control from the other app.
-- [ ] Switch back to a local output while the hosted receiver is playing.
-      Rejoin, adjust volume and stop. Check that the local speaker stays quiet
-      while selected as a remote.
-- [ ] On desktop and on Android, select **Cast from this app**, discover a
-      receiver and play server-library music. Repeat with the server on
-      another network reachable only from the app. Seek and skip using the
-      app and system media controls. On Android, lock the screen through a
-      track change and check the notification controls.
-- [ ] Play an original FLAC, a compressed file and two adjacent CUE tracks.
-      Check track boundaries and seeking. Repeat on a physical Chromecast
-      with a source that needs conversion.
-- [ ] Disconnect a receiver, restore its network, and try again. Test direct
-      casting with Android Nearby devices permission denied and then granted.
-      Verify cross-subnet or bridged Docker setups with a receiver-reachable
-      `TONEARM_CAST_BASE_URL` and manual registration.
+- [ ] Desktop app: playing a strongly coloured cover tints the glass outline
+      and the Now playing background with its colour (not grey-beige), and
+      the colours change with the next track.
+- [ ] Desktop app: blur shows through glass with fine grain on.
+- [ ] Now playing (desktop): the cover leans toward the mouse anywhere in the
+      view and settles when the mouse leaves.
+- [ ] Phone: Settings → Advanced materials → "Tilt the cover with your phone":
+      the cover leans as the phone moves; off by default; off again stops it.
+- [ ] Theme → Light (cream) in the app and the server admin: text readable
+      everywhere, including Now playing with a dark cover and menus over a
+      black cover. Match system follows the OS setting while open.
