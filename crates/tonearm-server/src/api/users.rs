@@ -4,8 +4,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
-use super::auth::load_user;
-use super::dto::{NewUser, User, UserUpdate};
+use super::auth::{clean_display_name, load_user};
+use super::dto::{NewUser, User, UserSummary, UserUpdate};
 use crate::AppState;
 use crate::auth::{
     Principal, Role, Scope, check_new_password, check_username, hash_password_async,
@@ -21,28 +21,63 @@ async fn admin_count(state: &AppState) -> ApiResult<i64> {
     )
 }
 
-/// All accounts.
+/// All accounts, with when they were last active and how they're signed in.
 #[utoipa::path(get, path = "/users", tag = "users",
-    responses((status = 200, body = Vec<User>), (status = 403, body = ErrorBody)),
+    responses((status = 200, body = Vec<UserSummary>), (status = 403, body = ErrorBody)),
     security(("bearer" = ["admin"]), ("cookie" = [])))]
-pub async fn list(State(state): State<AppState>, p: Principal) -> ApiResult<Json<Vec<User>>> {
+pub async fn list(
+    State(state): State<AppState>,
+    p: Principal,
+) -> ApiResult<Json<Vec<UserSummary>>> {
     p.require(Scope::Admin)?;
     let rows = sqlx::query!(
-        r#"SELECT id AS "id!", username, role, created_at FROM users ORDER BY username"#
+        r#"SELECT u.id AS "id!", u.username, u.display_name, u.role, u.created_at,
+             (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > unixepoch())
+               AS "sessions!: i64",
+             (SELECT COUNT(*) FROM api_tokens t WHERE t.user_id = u.id) AS "tokens!: i64",
+             MAX(
+               COALESCE((SELECT MAX(last_used_at) FROM sessions s WHERE s.user_id = u.id), 0),
+               COALESCE((SELECT MAX(last_used_at) FROM api_tokens t WHERE t.user_id = u.id), 0)
+             ) AS "last_seen!: i64"
+           FROM users u ORDER BY u.username"#
     )
     .fetch_all(&state.db)
     .await?;
     rows.into_iter()
         .map(|r| {
-            Ok(User {
-                id: r.id,
-                username: r.username,
-                role: Role::parse(&r.role)?,
-                created_at: r.created_at,
+            Ok(UserSummary {
+                user: User {
+                    id: r.id,
+                    username: r.username,
+                    display_name: r.display_name,
+                    role: Role::parse(&r.role)?,
+                    created_at: r.created_at,
+                },
+                last_seen_at: (r.last_seen > 0).then_some(r.last_seen),
+                sessions: r.sessions,
+                tokens: r.tokens,
             })
         })
         .collect::<ApiResult<Vec<_>>>()
         .map(Json)
+}
+
+/// Signs the user out of every browser and app (API tokens stay).
+#[utoipa::path(post, path = "/users/{id}/sign-out", tag = "users",
+    params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["admin"]), ("cookie" = [])))]
+pub async fn sign_out(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    p.require(Scope::Admin)?;
+    load_user(&state, id).await?;
+    sqlx::query!("DELETE FROM sessions WHERE user_id = ?", id)
+        .execute(&state.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Creates an account.
@@ -75,7 +110,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(load_user(&state, id).await?)))
 }
 
-/// Changes an account's role or password.
+/// Changes an account's name, display name, role or password.
 #[utoipa::path(patch, path = "/users/{id}", tag = "users", request_body = UserUpdate,
     params(("id" = i64, Path)),
     responses((status = 200, body = User), (status = 404, body = ErrorBody)),
@@ -89,6 +124,40 @@ pub async fn update(
     p.require(Scope::Admin)?;
     let user = load_user(&state, id).await?;
     let now = now();
+    if let Some(name) = body.username {
+        let name = check_username(&name)?;
+        if name != user.username {
+            let taken = sqlx::query_scalar!(
+                "SELECT COUNT(*) FROM users WHERE username = ? AND id != ?",
+                name,
+                id
+            )
+            .fetch_one(&state.db)
+            .await?;
+            if taken > 0 {
+                return Err(ApiError::Conflict(format!("The username {name} is taken.")));
+            }
+            sqlx::query!(
+                "UPDATE users SET username = ?, updated_at = ? WHERE id = ?",
+                name,
+                now,
+                id
+            )
+            .execute(&state.db)
+            .await?;
+        }
+    }
+    if let Some(name) = body.display_name {
+        let name = clean_display_name(&name)?;
+        sqlx::query!(
+            "UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?",
+            name,
+            now,
+            id
+        )
+        .execute(&state.db)
+        .await?;
+    }
     if let Some(role) = body.role
         && role != user.role
     {

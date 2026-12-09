@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { KeyRound, Trash2, UserPlus } from "lucide-react";
+import { LogOut, Pencil, Trash2, UserPlus } from "lucide-react";
 import { Button, Dialog, Glass, IconButton, SelectField, TextField } from "@tonearm/design";
-import { ApiError, api, formatDate, type Me, type Role, type User } from "../api";
+import { ApiError, api, formatDate, type Me, type Role, type User, type UserSummary } from "../api";
 
 const ROLES = [
   { value: "user", label: "Listener" },
@@ -13,10 +13,11 @@ function message(err: unknown, fallback: string) {
 }
 
 export function Users({ me }: { me: Me }) {
-  const [users, setUsers] = useState<User[] | null>(null);
+  const [users, setUsers] = useState<UserSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [resetting, setResetting] = useState<User | null>(null);
+  const [editing, setEditing] = useState<UserSummary | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
 
   const load = useCallback(async () => setUsers(await api.users()), []);
@@ -31,6 +32,17 @@ export function Users({ me }: { me: Me }) {
       await load();
     } catch (err) {
       setError(message(err, "The role couldn't be changed."));
+    }
+  };
+
+  const signOut = async (u: User) => {
+    setError(null);
+    try {
+      await api.signOutUser(u.id);
+      setNotice(`${u.displayName ?? u.username} is signed out everywhere.`);
+      await load();
+    } catch (err) {
+      setError(message(err, "They couldn't be signed out."));
     }
   };
 
@@ -49,13 +61,22 @@ export function Users({ me }: { me: Me }) {
           {error}
         </p>
       )}
+      {notice && (
+        <p className="admin-note" role="status">
+          {notice}
+        </p>
+      )}
       {users && (
         <Glass className="admin-panel admin-panel--flush">
           <table className="ta-table">
             <thead>
               <tr>
-                <th scope="col">Username</th>
+                <th scope="col">User</th>
                 <th scope="col">Role</th>
+                <th scope="col">Last active</th>
+                <th scope="col" data-numeric>
+                  Signed in
+                </th>
                 <th scope="col">Added</th>
                 <th scope="col">
                   <span className="ta-visually-hidden">Actions</span>
@@ -66,8 +87,13 @@ export function Users({ me }: { me: Me }) {
               {users.map((u) => (
                 <tr key={u.id}>
                   <td>
-                    {u.username}
-                    {u.id === me.id && <span className="admin-note"> · You</span>}
+                    <span className="admin-user">
+                      <span>
+                        {u.displayName ?? u.username}
+                        {u.id === me.id && <span className="admin-note"> · You</span>}
+                      </span>
+                      {u.displayName && <span className="ta-data ta-tertiary">{u.username}</span>}
+                    </span>
                   </td>
                   <td>
                     <SelectField
@@ -78,13 +104,30 @@ export function Users({ me }: { me: Me }) {
                       onChange={(e) => void changeRole(u, e.target.value as Role)}
                     />
                   </td>
+                  <td>{u.lastSeenAt ? formatDate(u.lastSeenAt) : "Never"}</td>
+                  <td data-numeric>
+                    {u.sessions}
+                    {u.tokens > 0 && (
+                      <span className="admin-note">
+                        {" "}
+                        · {u.tokens} {u.tokens === 1 ? "token" : "tokens"}
+                      </span>
+                    )}
+                  </td>
                   <td>{formatDate(u.createdAt)}</td>
                   <td className="admin-actions">
                     <IconButton
-                      label={`Set a new password for ${u.username}`}
-                      icon={<KeyRound size={16} />}
-                      onClick={() => setResetting(u)}
+                      label={`Edit ${u.username}`}
+                      icon={<Pencil size={16} />}
+                      onClick={() => setEditing(u)}
                     />
+                    {u.sessions > 0 && u.id !== me.id && (
+                      <IconButton
+                        label={`Sign ${u.username} out everywhere`}
+                        icon={<LogOut size={16} />}
+                        onClick={() => void signOut(u)}
+                      />
+                    )}
                     {u.id !== me.id && (
                       <IconButton
                         label={`Delete ${u.username}`}
@@ -101,7 +144,17 @@ export function Users({ me }: { me: Me }) {
       )}
 
       <AddUser open={adding} onClose={() => setAdding(false)} onAdded={() => void load()} />
-      <ResetPassword user={resetting} onClose={() => setResetting(null)} />
+      {editing && (
+        <EditUser
+          key={editing.id}
+          user={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
+      )}
       <DeleteUser
         user={deleting}
         onClose={() => setDeleting(null)}
@@ -188,49 +241,73 @@ function AddUser({
   );
 }
 
-function ResetPassword({ user, onClose }: { user: User | null; onClose: () => void }) {
+function EditUser({
+  user,
+  onClose,
+  onSaved,
+}: {
+  user: User;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [username, setUsername] = useState(user.username);
+  const [displayName, setDisplayName] = useState(user.displayName ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user) return;
     setError(null);
+    const change: { username?: string; displayName?: string; password?: string } = {};
+    if (username.trim() !== user.username) change.username = username.trim();
+    if (displayName.trim() !== (user.displayName ?? "")) change.displayName = displayName.trim();
+    if (password) change.password = password;
     try {
-      await api.updateUser(user.id, { password });
-      setPassword("");
-      onClose();
+      if (Object.keys(change).length) await api.updateUser(user.id, change);
+      onSaved();
     } catch (err) {
-      setError(message(err, "The password couldn't be changed."));
+      setError(message(err, "The changes couldn't be saved."));
     }
   };
 
   return (
-    <Dialog
-      open={user !== null}
-      onClose={onClose}
-      title={`New password for ${user?.username ?? ""}`}
-    >
+    <Dialog open onClose={onClose} title={`Edit ${user.displayName ?? user.username}`}>
       <form className="admin-form" onSubmit={(e) => void submit(e)}>
-        <p className="ta-secondary">
-          They are signed out everywhere and sign in again with this password.
-        </p>
+        <TextField
+          label="Username"
+          hint="What they sign in with."
+          autoComplete="off"
+          autoCapitalize="none"
+          required
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <TextField
+          label="Display name"
+          hint="Shown in place of the username. Leave empty to use the username."
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+        />
         <TextField
           label="New password"
           type="password"
           autoComplete="new-password"
           minLength={8}
-          required
+          hint="Leave empty to keep the current one. A new password signs them out everywhere."
           value={password}
-          error={error}
           onChange={(e) => setPassword(e.target.value)}
         />
+        {error && (
+          <p className="admin-error" role="alert">
+            {error}
+          </p>
+        )}
         <div className="admin-row admin-row--end">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" variant="primary">
-            Set password
+            Save changes
           </Button>
         </div>
       </form>

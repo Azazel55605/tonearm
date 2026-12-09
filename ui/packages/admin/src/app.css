@@ -356,3 +356,10 @@
 .admin-library-tabs .ta-tabs__panel {
   overflow: visible;
 }
+
+.admin-user {
+  display: grid;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

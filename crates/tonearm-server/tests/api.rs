@@ -1379,3 +1379,112 @@ async fn lyrics_come_from_a_sidecar_lrc_file() {
         .await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn admins_see_and_edit_profiles() {
+    let s = Server::new().await;
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username": "admin", "password": "correct horse"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let created = s
+        .call(
+            "POST",
+            "/api/v1/users",
+            Some(&admin),
+            Some(json!({"username": "lena", "password": "listen closely", "role": "user"})),
+            &[],
+        )
+        .await
+        .json();
+    let id = created["id"].as_i64().unwrap();
+    let login = |name: &'static str| {
+        s.call(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"username": name, "password": "listen closely"})),
+            &[],
+        )
+    };
+    let lena = login("lena").await.json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // The list shows activity and sign-ins.
+    let users = s.get("/api/v1/users", &admin).await.json();
+    let row = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(row["sessions"], 1);
+    assert!(row["lastSeenAt"].is_i64(), "{row}");
+
+    // Users set their own display name.
+    let me = s
+        .call(
+            "PATCH",
+            "/api/v1/auth/me",
+            Some(&lena),
+            Some(json!({"displayName": "  Lena O.  "})),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(me["displayName"], "Lena O.");
+
+    // Admins rename; the old name no longer signs in.
+    let renamed = s
+        .call(
+            "PATCH",
+            &format!("/api/v1/users/{id}"),
+            Some(&admin),
+            Some(json!({"username": "lena.osk", "displayName": ""})),
+            &[],
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK);
+    let renamed = renamed.json();
+    assert_eq!(renamed["username"], "lena.osk");
+    assert!(renamed["displayName"].is_null());
+    assert_eq!(login("lena").await.status, StatusCode::UNAUTHORIZED);
+    let taken = s
+        .call(
+            "PATCH",
+            &format!("/api/v1/users/{id}"),
+            Some(&admin),
+            Some(json!({"username": "admin"})),
+            &[],
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+
+    // Sign out everywhere ends the session.
+    let out = s
+        .call(
+            "POST",
+            &format!("/api/v1/users/{id}/sign-out"),
+            Some(&admin),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        s.get("/api/v1/auth/me", &lena).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}

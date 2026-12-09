@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", username, role, created_at FROM users ORDER BY username",
+  "query": "SELECT id AS \"id!\", username, display_name, role, created_at FROM users WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -26,8 +26,19 @@
         }
       },
       {
-        "name": "role",
+        "name": "display_name",
         "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,14 +60,15 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "a97f06faf57e7471fa62d29573f3dfac6758654aa6b5742cdbcbe0e7b1bf9b39"
+  "hash": "7bc63da30bd43527d3739d16b6425eab3d60c8da367b8af853dd9d7b17491d04"
 }

@@ -10,8 +10,32 @@ use crate::auth::{Role, Scope};
 pub struct User {
     pub id: i64,
     pub username: String,
+    /// Shown instead of the username when set.
+    pub display_name: Option<String>,
     pub role: Role,
     pub created_at: i64,
+}
+
+/// An account as admins see it in the user list.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSummary {
+    #[serde(flatten)]
+    pub user: User,
+    /// The last time any of the user's sessions or tokens was used.
+    pub last_seen_at: Option<i64>,
+    /// Signed-in sessions (browsers and apps).
+    pub sessions: i64,
+    /// API tokens.
+    pub tokens: i64,
+}
+
+/// What a user may change about themselves.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileUpdate {
+    /// Empty clears it.
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -349,6 +373,10 @@ pub struct UserUpdate {
     pub role: Option<Role>,
     /// Sets a new password and signs the user out everywhere.
     pub password: Option<String>,
+    /// Renames the account (the user signs in with the new name).
+    pub username: Option<String>,
+    /// Empty clears it.
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

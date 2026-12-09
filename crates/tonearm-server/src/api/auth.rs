@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::dto::{
     ApiToken, CreatedApiToken, Credentials, LoginResponse, Me, NewApiToken, PasswordChange,
-    SetupStatus, User,
+    ProfileUpdate, SetupStatus, User,
 };
 use crate::AppState;
 use crate::auth::{
@@ -27,7 +27,7 @@ fn session_cookie(token: &str, max_age_secs: i64) -> HeaderValue {
 
 pub(crate) async fn load_user(state: &AppState, id: i64) -> ApiResult<User> {
     let r = sqlx::query!(
-        r#"SELECT id AS "id!", username, role, created_at FROM users WHERE id = ?"#,
+        r#"SELECT id AS "id!", username, display_name, role, created_at FROM users WHERE id = ?"#,
         id
     )
     .fetch_optional(&state.db)
@@ -36,6 +36,7 @@ pub(crate) async fn load_user(state: &AppState, id: i64) -> ApiResult<User> {
     Ok(User {
         id: r.id,
         username: r.username,
+        display_name: r.display_name,
         role: Role::parse(&r.role)?,
         created_at: r.created_at,
     })
@@ -170,6 +171,46 @@ pub async fn logout(State(state): State<AppState>, p: Principal) -> ApiResult<Re
     responses((status = 200, body = Me), (status = 401, body = ErrorBody)),
     security(("bearer" = []), ("cookie" = [])))]
 pub async fn me(State(state): State<AppState>, p: Principal) -> ApiResult<Json<Me>> {
+    Ok(Json(me_for(&state, &p).await?))
+}
+
+/// A display name: trimmed, up to 80 characters; empty means none.
+pub(crate) fn clean_display_name(name: &str) -> ApiResult<Option<String>> {
+    let n = name.trim();
+    if n.chars().any(char::is_control) {
+        return Err(ApiError::BadRequest(
+            "Names can't contain control characters.".into(),
+        ));
+    }
+    if n.chars().count() > 80 {
+        return Err(ApiError::BadRequest(
+            "Use a name of up to 80 characters.".into(),
+        ));
+    }
+    Ok((!n.is_empty()).then(|| n.to_owned()))
+}
+
+/// Changes your own profile.
+#[utoipa::path(patch, path = "/auth/me", tag = "auth", request_body = ProfileUpdate,
+    responses((status = 200, body = Me), (status = 400, body = ErrorBody)),
+    security(("bearer" = []), ("cookie" = [])))]
+pub async fn update_me(
+    State(state): State<AppState>,
+    p: Principal,
+    Json(body): Json<ProfileUpdate>,
+) -> ApiResult<Json<Me>> {
+    if let Some(name) = body.display_name {
+        let name = clean_display_name(&name)?;
+        let now = now();
+        sqlx::query!(
+            "UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?",
+            name,
+            now,
+            p.user_id
+        )
+        .execute(&state.db)
+        .await?;
+    }
     Ok(Json(me_for(&state, &p).await?))
 }
 

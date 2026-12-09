@@ -8,8 +8,17 @@ export type Scope = "read" | "stream" | "scan" | "admin";
 export interface User {
   id: number;
   username: string;
+  /** Shown instead of the username when set. */
+  displayName: string | null;
   role: Role;
   createdAt: number;
+}
+
+/** A user as the admin list shows them. */
+export interface UserSummary extends User {
+  lastSeenAt: number | null;
+  sessions: number;
+  tokens: number;
 }
 
 export interface Me extends User {
@@ -245,11 +254,14 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<CreatedApiToken>("POST", "/auth/tokens", { name, scopes, expiresInDays }),
     deleteToken: (id: number) => request<undefined>("DELETE", `/auth/tokens/${id}`),
 
-    users: () => request<User[]>("GET", "/users"),
+    users: () => request<UserSummary[]>("GET", "/users"),
+    signOutUser: (id: number) => request<undefined>("POST", `/users/${id}/sign-out`),
     createUser: (username: string, password: string, role: Role) =>
       request<User>("POST", "/users", { username, password, role }),
-    updateUser: (id: number, change: { role?: Role; password?: string }) =>
-      request<User>("PATCH", `/users/${id}`, change),
+    updateUser: (
+      id: number,
+      change: { role?: Role; password?: string; username?: string; displayName?: string },
+    ) => request<User>("PATCH", `/users/${id}`, change),
     deleteUser: (id: number) => request<undefined>("DELETE", `/users/${id}`),
 
     stats: () => request<LibraryStats>("GET", "/library/stats"),
