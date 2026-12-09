@@ -17,8 +17,10 @@ env:
 jobs:
   linux:
     name: Linux (.deb, .rpm, .tar.xz)
-    # The oldest supported runner: packages built here run on newer distributions.
-    runs-on: ubuntu-22.04
+    # 24.04: older runners lack the PipeWire headers the native output needs.
+    # Packages run on distributions from 2024 on (Ubuntu 24.04, Debian 13,
+    # Fedora 40) and newer.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: System libraries

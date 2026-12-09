@@ -336,7 +336,8 @@ Things that need real hardware are listed in
 ### Installers from CI
 
 The **Release app** workflow builds `.deb`, `.rpm` and `.tar.xz` (Linux) and
-`.exe`/`.msi` (Windows). Run it by hand from the Actions tab to get them as
+`.exe`/`.msi` (Windows). Linux packages are built on Ubuntu 24.04 and need a
+distribution of that age or newer. Run it by hand from the Actions tab to get them as
 artifacts, or push a `v<version>` tag to attach them to a release.
 
 ### Arch Linux
