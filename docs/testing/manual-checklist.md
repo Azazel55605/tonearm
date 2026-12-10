@@ -427,3 +427,21 @@ outline and the right arrow advanced playback by one second.
 - [ ] Play and Shuffle on a folder include its subfolders; on an artist they
       play every album.
 - [ ] Show in folder opens the Folders view at the track's folder.
+
+### Downloads (preview)
+
+Downloads are simulated: nothing is stored yet, so these check the interface.
+
+- [ ] Download an album from its menu: the Library header button shows a
+      progress ring; its panel shows the album with progress, Pause and
+      Cancel; Pause all stops it and Resume all continues.
+- [ ] When it finishes, the album card and its tracks show the downloaded
+      icon, and the menu offers Remove download.
+- [ ] Download a track of that album: it's done at once (already stored).
+      Removing the album keeps that track marked.
+- [ ] Settings → Downloads → Storage limit 5 GB: downloading more than fits
+      says how much is needed and how much is left.
+- [ ] Manage downloads: sorting by size, Show tracks, Remove all (asks
+      first). Downloads survive restarting the app.
+- [ ] Phone: the header button, the panel as a sheet, and Settings →
+      Downloads with "Download over Wi-Fi only".
