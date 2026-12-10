@@ -664,7 +664,10 @@ body {
   inset: 0;
   background: var(--ta-ground);
   translate: var(--detail-pull, 0px) 0;
-  transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+  /* The background eases like the window behind it, for album and theme changes. */
+  transition:
+    translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard),
+    background-color var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
   animation: app-browse-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
 .app-mobile__content > .app-scroll--detail[data-dismissed] {
