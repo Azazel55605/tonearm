@@ -166,7 +166,7 @@ You need:
 
 - Android SDK with platform tools, a recent platform and build tools
   (Android Studio's SDK Manager, or `sdkmanager`);
-- the NDK (any recent version; use the folder name below);
+- the NDK and Android SDK CMake 4.1.2 for the native AAudio output;
 - JDK 17 or 21;
 - the Rust Android targets:
 

@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PcmFormatsTest {
-    @Test fun bluetoothKeepsSourceRateAndTriesWideContainersBefore16Bit() {
+    @Test fun sourceMatchedModesTryWideContainersBefore16Bit() {
         val formats = playbackFormats(192000, 24, false, true, 48000,
             listOf(PcmFormat(48000, ENCODING_PCM_16BIT)), false)
         val preferred = formats.take(3)
@@ -37,9 +37,33 @@ class PcmFormatsTest {
         assertTrue(formats.indexOf(PcmFormat(192000, ENCODING_PCM_32BIT)) < formats.indexOf(primary))
     }
 
+    @Test fun automaticAndSharedBluetoothUseMixerPcmForSystemAndNamedRoutes() {
+        val wide = PcmFormat(192000, ENCODING_PCM_32BIT)
+        for (mode in listOf(OutputMode.AUTO, OutputMode.SHARED, OutputMode.AAUDIO)) {
+            val formats = outputFormats(mode, false, true, 0, 384000, 32, false, true, 48000, listOf(wide))
+            assertEquals(listOf(PcmFormat(48000, ENCODING_PCM_16BIT), PcmFormat(44100, ENCODING_PCM_16BIT)), formats)
+        }
+        val high = outputFormats(OutputMode.HIRES, false, true, 0, 384000, 32, false, true, 48000, listOf(wide))
+        assertEquals(wide, high.first())
+        assertFalse(high.any { it.rate == 384000 })
+    }
+
+    @Test fun usbRateLimitPreservesSupportedPairsAndLowerSourceRates() {
+        val usb = listOf(96000, 192000, 384000).map { PcmFormat(it, ENCODING_PCM_24BIT_PACKED) }
+        for (mode in listOf(OutputMode.AUTO, OutputMode.HIRES, OutputMode.AAUDIO)) {
+            for (cap in listOf(96000, 192000)) {
+                val formats = outputFormats(mode, true, false, cap, 384000, 24, false, true, 48000, usb)
+                assertEquals(PcmFormat(cap, ENCODING_PCM_24BIT_PACKED), formats.first())
+                assertTrue(formats.all { it.rate <= cap })
+                assertEquals(96000, outputFormats(mode, true, false, cap, 96000, 24, false, true, 48000, usb).first().rate)
+            }
+        }
+        assertEquals(48000, outputFormats(OutputMode.SHARED, true, false, 0, 384000, 32, false, true, 48000, usb).first().rate)
+    }
+
     @Test fun streamBufferScalesWithPcmThroughputAndRespectsThePlatformMinimum() {
-        assertEquals(57600, playbackBufferBytes(48000, 4, 1024, false))
-        assertEquals(276480, playbackBufferBytes(384000, 8, -2, true))
-        assertEquals(300006, playbackBufferBytes(96000, 6, 300001, true))
+        assertEquals(76800, playbackBufferBytes(48000, 4, 1024))
+        assertEquals(614400, playbackBufferBytes(192000, 8, -2))
+        assertEquals(300006, playbackBufferBytes(96000, 6, 300001))
     }
 }

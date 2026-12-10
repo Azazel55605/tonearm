@@ -8,6 +8,7 @@ import {
   useSystemReducedTransparency,
   type SignalPath,
 } from "@tonearm/design";
+import { AndroidAudioDiagnostics } from "./AndroidAudio";
 import { appInfo, engineSelfTest, inTauri, type AppInfo } from "./bridge";
 
 /** Webview features the design relies on. Missing ones degrade gracefully. */
@@ -90,6 +91,8 @@ export function Diagnostics() {
           What this device and webview support, and a check that the Rust side is reachable.
         </p>
       </header>
+
+      {info && info !== "loading" && info.os === "android" && <AndroidAudioDiagnostics />}
 
       <Glass level="regular" className="diag-card">
         <h2 className="ta-title">App</h2>

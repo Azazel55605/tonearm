@@ -168,6 +168,20 @@ pub fn snapshot() -> Option<Value> {
     }))
 }
 
+pub(super) fn playback_diagnostics() -> Value {
+    let s = session();
+    let source = s
+        .path
+        .stages
+        .iter()
+        .find(|stage| stage.kind == tonearm_core::signal_path::StageKind::Source);
+    json!({
+        "state": s.state, "source": source.map(|stage| &stage.summary),
+        "networkAheadMs": s.buffered.map(|end| end.saturating_sub(s.position)),
+        "error": s.error,
+    })
+}
+
 pub fn has_queue() -> bool {
     !session().ids.is_empty()
 }

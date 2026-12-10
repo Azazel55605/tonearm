@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(tonearm_aaudio LANGUAGES CXX)
+find_package(oboe REQUIRED CONFIG)
+add_library(tonearm_aaudio SHARED aaudio.cpp)
+target_compile_features(tonearm_aaudio PRIVATE cxx_std_17)
+target_link_libraries(tonearm_aaudio PRIVATE oboe::oboe)

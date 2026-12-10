@@ -10,7 +10,7 @@ pub use media::{
 use std::sync::OnceLock;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
-use jni::objects::{Global, JByteArray, JObject, JString};
+use jni::objects::{Global, JByteBuffer, JObject, JString};
 use jni::{Env, EnvUnowned, JavaVM, jni_mangle, jni_sig, jni_str};
 use serde::Deserialize;
 use tonearm_core::signal_path::{
@@ -146,6 +146,56 @@ pub fn devices() -> Vec<OutputDevice> {
     list
 }
 
+fn read_json(method: &jni::strings::JNIStr) -> std::result::Result<serde_json::Value, String> {
+    let json = with_bridge(|env, bridge| {
+        let value = env
+            .call_method(bridge, method, jni_sig!(() -> JString), &[])?
+            .l()?;
+        string(env, value)
+    })
+    .map_err(|e| e.to_string())?;
+    serde_json::from_str(&json).map_err(|e| e.to_string())
+}
+
+pub fn settings() -> std::result::Result<serde_json::Value, String> {
+    read_json(jni_str!("settings"))
+}
+
+pub fn configure(mode: &str, max_rate: i32) -> std::result::Result<bool, String> {
+    with_bridge(|env, bridge| {
+        let mode = env.new_string(mode)?;
+        env.call_method(
+            bridge,
+            jni_str!("configure"),
+            jni_sig!((JString, int) -> boolean),
+            &[(&mode).into(), max_rate.into()],
+        )?
+        .z()
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub fn copy_audio_report(report: &str) -> std::result::Result<(), String> {
+    with_bridge(|env, bridge| {
+        let text = env.new_string(report)?;
+        env.call_method(
+            bridge,
+            jni_str!("copyAudioReport"),
+            jni_sig!((JString) -> void),
+            &[(&text).into()],
+        )?
+        .v()
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub fn diagnostics(casting: bool) -> std::result::Result<serde_json::Value, String> {
+    let mut report = read_json(jni_str!("diagnostics"))?;
+    report["playback"] = media::playback_diagnostics();
+    report["casting"] = casting.into();
+    Ok(report)
+}
+
 pub fn prepare() -> std::result::Result<(), String> {
     with_bridge(|env, bridge| {
         env.call_method(bridge, jni_str!("prepare"), jni_sig!(() -> void), &[])?
@@ -218,7 +268,6 @@ impl AudioOutput for AndroidOutput {
             },
             stream,
             container,
-            bytes: Vec::new(),
             transfer: None,
             report_changed: false,
             route_changed: false,
@@ -230,8 +279,7 @@ struct Session {
     format: AudioFormat,
     container: u8,
     stream: Object,
-    bytes: Vec<i8>,
-    transfer: Option<(Global<JByteArray<'static>>, usize)>,
+    transfer: Option<(Global<JByteBuffer<'static>>, usize)>,
     report_changed: bool,
     route_changed: bool,
 }
@@ -252,13 +300,24 @@ impl Drop for Session {
 }
 
 #[derive(Deserialize)]
+struct HardwarePcm {
+    rate: u32,
+    bits: u8,
+    channels: u16,
+    floating: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Route {
     name: String,
     usb_mixer: Option<String>,
     bluetooth: bool,
     buffer_ms: u64,
-    underruns: u32,
+    underruns: Option<u32>,
+    backend: String,
+    sharing: String,
+    hardware: Option<HardwarePcm>,
     rate: u32,
     bits: u8,
     channels: u16,
@@ -274,30 +333,43 @@ impl OutputSession for Session {
     }
 
     fn write(&mut self, samples: Samples<'_>) -> Result<()> {
-        crate::android_pcm::pack(
-            &mut self.bytes,
-            self.format.bit_depth,
-            self.container,
-            samples,
-        );
+        let len = samples.len() * usize::from(self.container / 8);
+        let size =
+            i32::try_from(len).map_err(|_| Error::Device("PCM block is too large".into()))?;
+        if len == 0 {
+            return Ok(());
+        }
         let change = with_bridge(|env, _| {
-            let len = self.bytes.len();
             if self
                 .transfer
                 .as_ref()
                 .is_none_or(|(_, capacity)| *capacity < len)
             {
-                let array = JByteArray::new(env, len)?;
-                self.transfer = Some((env.new_global_ref(array)?, len));
+                let obj = env
+                    .call_static_method(
+                        jni_str!("java/nio/ByteBuffer"),
+                        jni_str!("allocateDirect"),
+                        jni_sig!((int) -> java.nio.ByteBuffer),
+                        &[size.into()],
+                    )?
+                    .l()?;
+                let buffer = env.cast_local::<JByteBuffer>(obj)?;
+                self.transfer = Some((env.new_global_ref(buffer)?, len));
             }
-            let (array, _) = self.transfer.as_ref().expect("transfer buffer initialized");
-            let array: &JByteArray = array.as_ref();
-            array.set_region(env, 0, &self.bytes)?;
+            let (buffer, _) = self.transfer.as_ref().expect("transfer buffer initialized");
+            let buffer: &JByteBuffer = buffer.as_ref();
+            let address = env.get_direct_buffer_address(buffer)?;
+            // SAFETY: this JVM-owned direct buffer has at least len bytes and is held by a
+            // global reference. Only this engine thread accesses its bytes. The synchronous
+            // Android write finishes before the next fill and never retains the slice.
+            #[allow(unsafe_code)]
+            let bytes = unsafe { std::slice::from_raw_parts_mut(address, len) };
+            crate::android_pcm::pack(bytes, self.format.bit_depth, self.container, samples);
             env.call_method(
                 &self.stream,
                 jni_str!("write"),
-                jni_sig!((byte[], int) -> int),
-                &[array.into(), i32::try_from(len).unwrap_or(i32::MAX).into()],
+                jni_sig!((java.nio.ByteBuffer, int) -> int),
+                &[buffer.into(), size.into()],
             )?
             .i()
         })?;
@@ -368,16 +440,30 @@ impl OutputSession for Session {
                     Some(route.channels.to_string()),
                 ),
             ];
-            stage.properties.push(StageProperty::new(
-                "outputBufferMs",
-                None::<String>,
-                Some(route.buffer_ms.to_string()),
-            ));
-            stage.properties.push(StageProperty::new(
-                "underruns",
-                None::<String>,
-                Some(route.underruns.to_string()),
-            ));
+            let reported =
+                |key, value: String| StageProperty::new(key, None::<String>, Some(value));
+            stage.properties.extend([
+                reported("outputBufferMs", route.buffer_ms.to_string()),
+                reported("backend", route.backend),
+                reported("sharing", route.sharing.clone()),
+                StageProperty::new(
+                    "underruns",
+                    None::<String>,
+                    route.underruns.map(|n| n.to_string()),
+                ),
+            ]);
+            let mut hardware_differs = false;
+            if let Some(hw) = route.hardware {
+                hardware_differs = hw.rate != route.rate
+                    || hw.channels != route.channels
+                    || hw.bits != route.bits
+                    || hw.floating != (self.format.encoding == SampleEncoding::PcmFloat);
+                stage.properties.extend([
+                    reported("hardwareSampleRate", hw.rate.to_string()),
+                    reported("hardwareContainerBits", hw.bits.to_string()),
+                    reported("hardwareChannels", hw.channels.to_string()),
+                ]);
+            }
             if let Some(mode) = &route.usb_mixer {
                 stage.properties.push(StageProperty::new(
                     "usbMixer",
@@ -393,11 +479,16 @@ impl OutputSession for Session {
                     ..self.format
                 });
             } else {
-                stage.status = StageStatus::Modified;
+                stage.status =
+                    if route.sharing == "Exclusive" && !hardware_differs && !route.bluetooth {
+                        StageStatus::Unknown
+                    } else {
+                        StageStatus::Modified
+                    };
                 stage.notes.push(if route.bluetooth {
-                    "AudioTrack reports PCM sent to Android. Android negotiates the Bluetooth codec and wireless format with the headphones."
+                    "The stream format is PCM sent to Android. Android negotiates the wireless codec and format with the headphones."
                 } else {
-                    "AudioTrack reports PCM sent to Android. The shared mixer controls the final device format and volume."
+                    "The stream format is PCM sent to Android. Android has not confirmed a bit-perfect path to this device."
                 }.into());
             }
         }

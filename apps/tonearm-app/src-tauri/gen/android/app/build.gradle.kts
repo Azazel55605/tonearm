@@ -18,6 +18,7 @@ android {
     compileSdk = 37
     namespace = "io.github.azazel55605.tonearm"
     defaultConfig {
+        externalNativeBuild.cmake.arguments("-DANDROID_STL=c++_shared")
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "io.github.azazel55605.tonearm"
         minSdk = 24
@@ -56,6 +57,11 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        prefab = true
+    }
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "4.1.2"
     }
 }
 
@@ -83,6 +89,7 @@ repositories {
 }
 
 dependencies {
+    implementation("com.google.oboe:oboe:1.11.2")
     implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")

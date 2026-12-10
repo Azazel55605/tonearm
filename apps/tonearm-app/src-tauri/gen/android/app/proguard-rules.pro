@@ -23,4 +23,5 @@
 # These methods are called by the Rust player through JNI.
 -keep class io.github.azazel55605.tonearm.AudioBridge { *; }
 -keep class io.github.azazel55605.tonearm.PcmStream { *; }
+-keep class io.github.azazel55605.tonearm.AAudioNative { *; }
 -keep class org.rustls.platformverifier.** { *; }

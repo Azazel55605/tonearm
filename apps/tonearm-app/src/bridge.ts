@@ -200,7 +200,63 @@ export function artUrl(id: number | null | undefined, size = 512): string | unde
   return id == null ? undefined : convertFileSrc(`${id}/${size}`, "art");
 }
 
+export type AndroidAudioMode = "auto" | "shared" | "hires" | "aaudio";
+export interface AndroidAudioSettings {
+  mode: AndroidAudioMode;
+  maxRate: number;
+  aaudioAvailable: boolean;
+}
+
+interface AndroidPcm {
+  rate: number;
+  bits: number;
+  channels: number;
+  floating: boolean;
+}
+
+export interface AndroidAudioReport {
+  settings: AndroidAudioSettings;
+  playback: {
+    state: string;
+    source?: string | null;
+    networkAheadMs?: number | null;
+    error?: string | null;
+  };
+  casting: boolean;
+  focus: string;
+  volume: number;
+  maxVolume: number;
+  muted: boolean;
+  outputError?: string;
+  stream?: AndroidPcm & {
+    active: boolean;
+    mode: AndroidAudioMode;
+    backend: string;
+    requested: string;
+    name: string;
+    deviceId?: number;
+    routes?: { name: string; id: number }[];
+    transport?: string;
+    sharing: string;
+    usbMixer?: string;
+    hardware?: AndroidPcm;
+    burstFrames?: number;
+    bufferMs: number;
+    capacityMs: number;
+    queuedMs: number;
+    underruns?: number;
+    maxFeedGapMs: number;
+    writtenFrames: number;
+    playedFrames: number;
+  };
+}
+
 export const outputs = {
+  androidSettings: () => invoke<AndroidAudioSettings>("android_audio_settings"),
+  configureAndroid: (mode: AndroidAudioMode, maxRate: number) =>
+    invoke<AndroidAudioSettings>("android_configure_audio", { mode, maxRate }),
+  diagnostics: () => invoke<AndroidAudioReport>("android_audio_diagnostics"),
+  copyAudioReport: (report: string) => invoke<undefined>("android_copy_audio_report", { report }),
   onAndroidChange: (refresh: () => void) => listen("android-outputs", refresh),
   list: () => invoke<{ devices: OutputDevice[]; selected: string }>("output_devices"),
   select: (id: string) => invoke<undefined>("output_select", { id }),

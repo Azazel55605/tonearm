@@ -322,6 +322,17 @@ body {
   gap: var(--ta-space-3);
 }
 
+.app-android-output {
+  display: grid;
+  gap: var(--ta-space-3);
+  max-inline-size: 60ch;
+  margin-block: var(--ta-space-4);
+}
+
+.app-android-output p {
+  margin: 0;
+}
+
 .app-device.app-receivers-link {
   margin-block-start: var(--ta-space-2);
   border-block-start: 1px solid var(--ta-color-line-hairline);

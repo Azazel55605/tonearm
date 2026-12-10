@@ -1,4 +1,5 @@
 /** Screens of the app when connected to a server. */
+import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import {
   memo,
@@ -1433,7 +1434,15 @@ export function OutputList({
                     <span>{d.name}</span>
                     <span className="ta-data ta-tertiary">{d.id}</span>
                   </span>
-                  <span className="ta-tertiary">{d.direct ? "Direct" : "Shared"}</span>
+                  <span className="ta-tertiary">
+                    {android
+                      ? d.direct
+                        ? "USB mixer available"
+                        : undefined
+                      : d.direct
+                        ? "Direct"
+                        : "Shared"}
+                  </span>
                   {selected && <span className="app-device__selected">In use</span>}
                 </button>
               </li>
@@ -1441,6 +1450,7 @@ export function OutputList({
           })}
         </ul>
       )}
+      {android && <AndroidOutputSettings />}
       {onReceivers && (
         <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
           <Cast size={18} aria-hidden="true" />

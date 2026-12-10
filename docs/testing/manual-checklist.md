@@ -203,15 +203,28 @@ minutes and AudioTrack counted zero underruns. The virtual speaker mixed at
 48 kHz. With a 32-bit/384 kHz source, the shared AudioTrack accepted 32-bit
 PCM at 192 kHz and Signal Path reported the conversion.
 
+With the emulator screen on, High-resolution AudioTrack and AAudio each played
+a server-hosted 24-bit/384 kHz stereo FLAC at 192 kHz for over five minutes.
+Both reported zero underruns and a 400 ms buffer. AAudio reported 48 kHz/16-bit
+hardware on the shared virtual speaker. A virtual SBC receiver decoded the
+997 Hz test tone through both Android system output and the named Bluetooth
+device. The 96 kHz cap, settings persistence and copying the live report were
+also exercised in the installed app.
+
 - [ ] On the Xiaomi 17T Pro, stream a long 24-bit/192 kHz track over Wi-Fi.
       Lock the screen for at least five minutes. Listen for slowing or dropouts
       and compare elapsed time, play position and the Signal Path underrun count.
-- [ ] Select the MOONDROP Pudding in Output. Compare the source and AudioTrack
-      formats in Signal Path with the active Bluetooth codec, sample rate and
-      bit depth in Android developer options while music is playing.
-- [ ] Select the DUSK DSP USB output. Play tracks at 96, 192 and 384 kHz
-      where supported. Compare the PCM container and USB mixer in Signal Path
-      with the rate reported by the DAC, if available.
+- [ ] With the MOONDROP Pudding connected, play a known track through Android
+      system output and then the named headphones in Automatic. Listen on both
+      routes and copy the Android audio report from Diagnostics. Compare the
+      source and stream PCM with the active Bluetooth codec, sample rate and
+      bit depth in Android developer options.
+- [ ] With the DUSK DSP cable and the screen on, play the same 384 kHz file for
+      five minutes in High-resolution AudioTrack and AAudio. Try the system
+      output and the named USB DAC. Compare no rate limit, 192 kHz and 96 kHz.
+      Record the actual PCM rate, USB mixer or sharing mode, device queue,
+      underruns, longest feed gap, network read-ahead and the rate on the DAC
+      if available. Check pause, seek and switching modes during playback.
 
 #### Android touch controls
 

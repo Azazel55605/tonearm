@@ -59,10 +59,31 @@ internal fun playbackFormats(
     }.distinct()
 }
 
-internal fun playbackBufferBytes(rate: Int, frameBytes: Int, minimum: Int, hiResRoute: Boolean): Int {
-    // At 100 ms Android may automatically request a deep-buffer mixer. Keep the hardware
-    // request below that for hi-res routes, where this can select the primary 48 kHz mixer.
-    val ms = if (hiResRoute) 90 else 300
-    val frames = maxOf((minimum.coerceAtLeast(0) + frameBytes - 1) / frameBytes, rate * ms / 1000, 1)
+internal enum class OutputMode(val key: String) {
+    AUTO("auto"), SHARED("shared"), HIRES("hires"), AAUDIO("aaudio");
+
+    companion object {
+        fun from(key: String) = entries.first { it.key == key }
+    }
+}
+
+internal fun outputFormats(
+    mode: OutputMode, usb: Boolean, bluetooth: Boolean, maxRate: Int,
+    rate: Int, bits: Int, floating: Boolean, wideIntegers: Boolean, primary: Int, advertised: Collection<PcmFormat>
+): List<PcmFormat> {
+    // A Bluetooth audio profile describes the endpoint. Feeding packed high-rate PCM to a
+    // shared AudioTrack can succeed even on Android implementations that then render silence.
+    val shared = listOf(primary, 48000, 44100).filter { it == 48000 || it == 44100 }
+        .distinct().map { PcmFormat(it, AudioFormat.ENCODING_PCM_16BIT) }
+    if (mode == OutputMode.SHARED || (mode == OutputMode.AUTO && !usb)) return shared
+    val candidates = playbackFormats(rate, bits, floating, wideIntegers, primary, advertised, usb || bluetooth)
+    val formats = if (bluetooth) {
+        if (mode == OutputMode.AAUDIO) shared else candidates.filter { it in advertised } + shared
+    } else candidates
+    return formats.distinct().filter { maxRate == 0 || it.rate <= maxRate }
+}
+
+internal fun playbackBufferBytes(rate: Int, frameBytes: Int, minimum: Int): Int {
+    val frames = maxOf((minimum.coerceAtLeast(0) + frameBytes - 1) / frameBytes, rate * 2 / 5, 1)
     return frames * frameBytes
 }

@@ -30,6 +30,8 @@ import java.util.concurrent.Future
 /** The session and its callbacks live outside the activity. The Rust player owns the clock and queue. */
 class PlaybackService : Service() {
     companion object {
+        @Volatile var audioFocus = "Idle"
+            private set
         private const val CHANNEL = "playback"
         private const val NOTIFICATION = 1
         private val main = Handler(Looper.getMainLooper())
@@ -146,6 +148,12 @@ class PlaybackService : Service() {
     private var focused = false
     private var foreground = false
     private val loss = AudioManager.OnAudioFocusChangeListener { change ->
+        audioFocus = when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> "Granted"
+            AudioManager.AUDIOFOCUS_LOSS -> "Lost"
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "Ducking requested"
+            else -> "Interrupted"
+        }
         if (castMode == null && change < 0) AudioBridge.control("pause")
     }
     private val focusRequest by lazy {
@@ -206,6 +214,7 @@ class PlaybackService : Service() {
             val result = if (Build.VERSION.SDK_INT >= 26) manager.requestAudioFocus(focusRequest!!)
                 else manager.requestAudioFocus(loss, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
             focused = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            audioFocus = if (focused) "Granted" else "Denied"
         }
         return focused
     }
@@ -216,6 +225,7 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(focusRequest!!)
         else manager.abandonAudioFocus(loss)
         focused = false
+        if (audioFocus == "Granted") audioFocus = "Released"
     }
 
     private fun promote() {

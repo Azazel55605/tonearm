@@ -4,6 +4,7 @@
 //! token), the audio engine and the output device; the UI calls commands and
 //! listens to `player` events. Artwork is served to the webview through the
 //! `art:` URL scheme so image requests carry the session without exposing it.
+//! On Android a single scoped unsafe slice fills the engine-owned direct JNI buffer.
 
 // Tauri commands receive `State`, `AppHandle` and arguments by value.
 #![allow(clippy::needless_pass_by_value)]
@@ -188,15 +189,19 @@ fn output_devices(state: tauri::State<'_, AppState>) -> Outputs {
     }
 }
 
-/// Switches the output. Playback stops; the queue is started again by the UI.
+/// Switches the local output and restores the current queue and transport state.
 #[tauri::command]
 fn output_select(app: tauri::AppHandle, state: tauri::State<'_, AppState>, id: String) {
+    switch_output(&app, &state, id, false);
+}
+
+fn switch_output(app: &tauri::AppHandle, state: &AppState, id: String, force: bool) {
     let mut guard = state.playback();
-    if guard.output() == id {
+    if !force && guard.output() == id {
         return;
     }
     let resume = guard.resume_point();
-    let old = std::mem::replace(&mut *guard, start_playback(&app, &id));
+    let old = std::mem::replace(&mut *guard, start_playback(app, &id));
     drop(guard);
     // Stop the old player and release its device (outside the lock, since
     // that waits for its buffer) before the new one starts writing.
@@ -367,6 +372,41 @@ fn android_player_snapshot() -> Option<serde_json::Value> {
     android::snapshot()
 }
 
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn android_audio_settings() -> Result<serde_json::Value, String> {
+    android::settings()
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn android_configure_audio(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    mode: String,
+    max_rate: i32,
+) -> Result<serde_json::Value, String> {
+    if android::configure(&mode, max_rate)? && !state.cast_system.active() {
+        let id = state.playback().output().to_owned();
+        switch_output(&app, &state, id, true);
+    }
+    android::settings()
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn android_audio_diagnostics(
+    state: tauri::State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    android::diagnostics(state.cast_system.active())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn android_copy_audio_report(report: String) -> Result<(), String> {
+    android::copy_audio_report(&report)
+}
+
 /// Parses `art:` URLs: `art://localhost/<id>/<size>` (or `http://art.localhost/…`
 /// on Windows and Android), with the path possibly percent-encoded.
 fn parse_art_path(path: &str) -> Option<(i64, Option<u32>)> {
@@ -462,6 +502,14 @@ pub fn run() {
             engine_self_test,
             #[cfg(target_os = "android")]
             android_player_snapshot,
+            #[cfg(target_os = "android")]
+            android_audio_settings,
+            #[cfg(target_os = "android")]
+            android_configure_audio,
+            #[cfg(target_os = "android")]
+            android_audio_diagnostics,
+            #[cfg(target_os = "android")]
+            android_copy_audio_report,
             server_status,
             server_connect,
             server_disconnect,
