@@ -1,5 +1,4 @@
 /** Screens of the app when connected to a server. */
-import { CastOutputs } from "./CastOutputs";
 import type { CastRoute } from "./useCastPlayer";
 import {
   memo,
@@ -16,6 +15,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  Cast,
   ChevronRight,
   ListPlus,
   ListStart,
@@ -70,7 +70,7 @@ import {
 
 import { BrowseCache, folderKey, parentFolders, useLibraryData } from "./useLibraryData";
 
-function Problem({ message }: { message: string }) {
+export function Problem({ message }: { message: string }) {
   return (
     <p className="app-error" role="alert">
       {message}
@@ -78,7 +78,15 @@ function Problem({ message }: { message: string }) {
   );
 }
 
-function Head({ label, title, children }: { label?: string; title: string; children?: ReactNode }) {
+export function Head({
+  label,
+  title,
+  children,
+}: {
+  label?: string;
+  title: string;
+  children?: ReactNode;
+}) {
   return (
     <header className="app-head">
       {label && <span className="ta-label">{label}</span>}
@@ -1288,14 +1296,60 @@ export function SearchResults({
 export function DevicesScreen({
   android = false,
   castRoute,
+  onReceivers,
 }: {
   android?: boolean;
   castRoute?: CastRoute;
+  onReceivers?: () => void;
 }) {
   return (
     <>
       <Head label="Playback" title="Output device" />
-      <OutputList android={android} castRoute={castRoute} />
+      <OutputList android={android} castRoute={castRoute} onReceivers={onReceivers} />
+    </>
+  );
+}
+
+/**
+ * Mobile: the Output tab chooses between this device's outputs and receivers,
+ * so neither list has to scroll past the other.
+ */
+export function OutputHub({
+  outputName,
+  receiversText,
+  onDevice,
+  onReceivers,
+}: {
+  outputName: string;
+  receiversText: string;
+  onDevice: () => void;
+  onReceivers: () => void;
+}) {
+  return (
+    <>
+      <Head label="Playback" title="Output" />
+      <ul className="app-devices app-output-hub" aria-label="Output">
+        <li>
+          <button type="button" className="app-device" onClick={onDevice}>
+            <Speaker size={20} aria-hidden="true" />
+            <span className="app-device__text">
+              <span>This device</span>
+              <span className="ta-tertiary">{outputName}</span>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </li>
+        <li>
+          <button type="button" className="app-device" onClick={onReceivers}>
+            <Cast size={20} aria-hidden="true" />
+            <span className="app-device__text">
+              <span>Receivers</span>
+              <span className="ta-tertiary">{receiversText}</span>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </li>
+      </ul>
     </>
   );
 }
@@ -1305,10 +1359,13 @@ export function OutputList({
   onChosen,
   castRoute,
   android = false,
+  onReceivers,
 }: {
   onChosen?: (id: string) => void;
   castRoute?: CastRoute | undefined;
   android?: boolean;
+  /** Adds a row that opens the Receivers screen. */
+  onReceivers?: (() => void) | undefined;
 }) {
   const [list, setList] = useState<{ devices: OutputDevice[]; selected: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1384,7 +1441,16 @@ export function OutputList({
           })}
         </ul>
       )}
-      {castRoute && <CastOutputs route={castRoute} {...(onChosen ? { onChosen } : {})} />}
+      {onReceivers && (
+        <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
+          <Cast size={18} aria-hidden="true" />
+          <span className="app-device__text">
+            <span>Receivers</span>
+            <span className="ta-tertiary">Chromecast and UPnP / DLNA devices</span>
+          </span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}
     </>
   );
 }

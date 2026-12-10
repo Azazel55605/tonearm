@@ -160,7 +160,8 @@ export function useCastPlayer(local: Player) {
     const previous = selected.current;
     try {
       let s = await cast.join(t);
-      if (!previous && local.playing && local.queue.length && !s.queue.length) {
+      // Play here / Take over: an idle receiver starts this app's queue, even if paused here.
+      if (!previous && local.queue.length && !s.queue.length) {
         remember(local.queue);
         s = await cast.command(
           t,

@@ -471,6 +471,8 @@ pub fn run() {
             casting_system::cast_observe,
             casting_system::cast_current,
             casting::cast_probe,
+            casting::cast_check,
+            casting::cast_check_saved,
             casting::cast_attach,
             casting::cast_direct,
             casting::cast_shared,

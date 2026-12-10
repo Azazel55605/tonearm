@@ -272,20 +272,51 @@ body {
 }
 
 .app-folders,
-.app-cast {
-  display: grid;
-  gap: var(--ta-space-5);
+.app-receiver[data-offline] {
+  opacity: 0.6;
+}
+
+.app-receiver .ta-receiver-status,
+.app-receiver .app-device__selected {
+  flex: none;
+}
+
+.app-receiver-find,
+.app-receiver-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
   margin-block: var(--ta-space-4);
 }
 
-.app-cast section {
-  display: grid;
-  justify-items: start;
-  gap: var(--ta-space-2);
-  min-inline-size: 0;
+.app-receiver-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-3);
+  margin: 0;
 }
 
-.app-cast .app-devices {
+.app-receiver-remote {
+  display: grid;
+  gap: var(--ta-space-3);
+  max-inline-size: calc(var(--ta-space-20) * 8);
+}
+
+.app-receiver-volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+
+.app-device.app-receivers-link {
+  margin-block-start: var(--ta-space-2);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-devices {
   inline-size: 100%;
 }
 

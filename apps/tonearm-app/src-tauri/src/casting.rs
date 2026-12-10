@@ -228,6 +228,29 @@ pub(super) async fn cast_probe(protocol: Protocol, address: String) -> Result<De
         .map_err(|e| e.to_string())?
 }
 
+/// Checks a receiver this app found itself (server receivers are checked by the server).
+#[tauri::command]
+pub(super) async fn cast_check(device: Device) -> Result<tonearm_cast::Availability, String> {
+    tauri::async_runtime::spawn_blocking(move || device.check())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Asks the server to check one of its saved receivers now.
+#[tauri::command]
+pub(super) async fn cast_check_saved(
+    app: tauri::AppHandle,
+    id: i64,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |s| {
+        s.server
+            .client()?
+            .post_json(&format!("cast/devices/{id}/check"), &serde_json::json!({}))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 #[tauri::command]
 pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result<Snapshot, String> {
     let s = app.state::<AppState>();

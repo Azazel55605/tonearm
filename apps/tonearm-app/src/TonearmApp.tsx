@@ -11,8 +11,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
+import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Receivers";
 import {
   Activity,
+  Cast,
   Disc3,
   Library,
   LogOut,
@@ -70,6 +72,7 @@ import {
   ArtistScreen,
   Connect,
   DevicesScreen,
+  OutputHub,
   LibraryScreen,
   OutputList,
   type FolderPlace,
@@ -86,6 +89,9 @@ type Screen =
   | { kind: "album"; album: Album }
   | { kind: "artist"; artist: Artist }
   | { kind: "devices" }
+  | { kind: "outputs" }
+  | { kind: "receivers" }
+  | { kind: "receiver"; key: string }
   | { kind: "diagnostics" }
   | { kind: "settings" };
 
@@ -383,6 +389,22 @@ function Connected({
     [navigate],
   );
   const toggleNow = (open: boolean) => navigate(() => setNowOpen(open));
+  const playbackScreen = ["devices", "outputs", "receivers", "receiver"].includes(screen.kind);
+  const receivers = useReceivers(route, playbackScreen || outputOpen);
+  const openReceivers = () => (narrow ? push({ kind: "receivers" }) : root({ kind: "receivers" }));
+  // The output label in the player bar opens the receiver in use, if any.
+  const openOutput = () => {
+    if (!route.target) {
+      setOutputOpen(true);
+      return;
+    }
+    const key = receiverKey(route.target);
+    navigate(() => {
+      setDirection("forward");
+      setStack([{ kind: "receivers" }, { kind: "receiver", key }]);
+      setNowOpen(false);
+    });
+  };
   const openAlbum = useCallback(
     (album: Album) => {
       if (narrow)
@@ -512,6 +534,38 @@ function Connected({
       onShuffleLibrary={actions.shuffleLibrary}
     />
   );
+  const ready = receivers.entries.filter(
+    (e) => e.status === "available" || e.status === "playing",
+  ).length;
+  const receiversSummary = !receivers.loaded
+    ? "Checking…"
+    : receivers.entries.length === 0
+      ? "None added yet"
+      : `${ready} available`;
+  const receiverEntry = (key: string) => {
+    const entry = receivers.entries.find((e) => receiverKey(e.target) === key);
+    if (!entry) {
+      return receivers.loaded ? (
+        <EmptyState
+          title="This receiver is no longer listed"
+          body="It may have been removed in the server admin. Go back to see the receivers."
+        />
+      ) : (
+        <p className="ta-secondary">Looking for this receiver…</p>
+      );
+    }
+    return (
+      <ReceiverPage
+        entry={entry}
+        route={route}
+        receivers={receivers}
+        queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+        nowPlaying={
+          entry.connected && p.current ? `${p.current.title} · ${p.current.artist.name}` : null
+        }
+      />
+    );
+  };
   const renderScreen = (screen: Screen) =>
     screen.kind === "album" ? (
       <AlbumScreen
@@ -525,7 +579,21 @@ function Connected({
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <DevicesScreen android={android} castRoute={route} />
+      <DevicesScreen android={android} castRoute={route} onReceivers={openReceivers} />
+    ) : screen.kind === "outputs" ? (
+      <OutputHub
+        outputName={route.target ? `Playing on ${route.target.device.name}` : outputName}
+        receiversText={receiversSummary}
+        onDevice={() => push({ kind: "devices" })}
+        onReceivers={() => push({ kind: "receivers" })}
+      />
+    ) : screen.kind === "receivers" ? (
+      <ReceiversScreen
+        receivers={receivers}
+        onOpen={(e) => push({ kind: "receiver", key: receiverKey(e.target) })}
+      />
+    ) : screen.kind === "receiver" ? (
+      receiverEntry(screen.key)
     ) : screen.kind === "settings" ? (
       <Settings artUrl={track.artUrl} />
     ) : screen.kind === "diagnostics" ? (
@@ -655,8 +723,8 @@ function Connected({
               <TabItem
                 icon={<Speaker size={20} />}
                 label="Output"
-                active={screen.kind === "devices"}
-                onSelect={() => root({ kind: "devices" })}
+                active={playbackScreen}
+                onSelect={() => root({ kind: "outputs" })}
               />
               <TabItem
                 icon={<Activity size={20} />}
@@ -719,6 +787,12 @@ function Connected({
                 onSelect={() => root({ kind: "devices" })}
               />
               <NavItem
+                icon={<Cast size={18} />}
+                label="Receivers"
+                active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
+                onSelect={() => root({ kind: "receivers" })}
+              />
+              <NavItem
                 icon={<Activity size={18} />}
                 label="Diagnostics"
                 active={!nowOpen && screen.kind === "diagnostics"}
@@ -749,7 +823,7 @@ function Connected({
             signalPath={p.signalPath}
             onOpenSignalPath={() => setSignalOpen(true)}
             outputName={route.target?.device.name ?? outputName}
-            onOpenOutput={() => setOutputOpen(true)}
+            onOpenOutput={openOutput}
             onOpenNowPlaying={() => toggleNow(!nowOpen)}
             artTransitionName={nowOpen ? undefined : "now-art"}
           />
@@ -798,6 +872,10 @@ function Connected({
             onChosen={() => {
               setOutputVersion((v) => v + 1);
               setOutputOpen(false);
+            }}
+            onReceivers={() => {
+              setOutputOpen(false);
+              root({ kind: "receivers" });
             }}
           />
         )}
