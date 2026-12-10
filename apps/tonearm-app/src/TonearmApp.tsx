@@ -1,5 +1,6 @@
 /** The app inside Tauri: a real server library played by the Rust engine. */
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -175,37 +176,77 @@ function details(t: Track | null): TrackDetailsData {
   };
 }
 
-/** The queue: played tracks, the current one, and what comes next, which can be
- * reordered, removed or cleared. Entry ids are queue positions. */
-function QueueList({ p }: { p: Player }) {
-  if (p.queue.length === 0) {
-    return <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />;
-  }
-  const item = (t: Track, i: number): QueueItem => ({
-    id: `q${i}`,
-    title: t.title,
-    artist: t.artist.name,
-    album: t.album.name,
-    artUrl: artUrl(t.artworkId, 96),
-    durationSec: t.durationMs / 1000,
+/** Player actions that keep their identity across renders, so memoised screens
+ * and lists skip the re-render that every position update (4× a second) causes. */
+type Actions = Pick<
+  Player,
+  "playTracks" | "enqueue" | "shuffleLibrary" | "move" | "removeAt" | "jump" | "clearUpcoming"
+>;
+
+function useStableActions(p: Player): Actions {
+  const latest = useRef(p);
+  useLayoutEffect(() => {
+    latest.current = p;
   });
-  const at = (id: string) => Number(id.slice(1));
-  const upcoming = p.queue.slice(p.index + 1).map((t, k) => item(t, p.index + 1 + k));
-  return (
-    <QueueView
-      queue={{
-        history: p.queue.slice(0, p.index).map(item),
-        upNext: [],
-        context: { label: "your queue", items: upcoming },
-      }}
-      onMoveUpNext={() => {}}
-      onMoveContext={(from, to) => p.move(p.index + 1 + from, p.index + 1 + to)}
-      onRemove={(id) => p.removeAt(at(id))}
-      onPlay={(id) => p.jump(at(id))}
-      onClear={p.clearUpcoming}
-    />
+  return useMemo(
+    () => ({
+      playTracks: (...a) => latest.current.playTracks(...a),
+      enqueue: (...a) => latest.current.enqueue(...a),
+      shuffleLibrary: () => latest.current.shuffleLibrary(),
+      move: (...a) => latest.current.move(...a),
+      removeAt: (...a) => latest.current.removeAt(...a),
+      jump: (...a) => latest.current.jump(...a),
+      clearUpcoming: () => latest.current.clearUpcoming(),
+    }),
+    [],
   );
 }
+
+/** The queue: played tracks, the current one, and what comes next, which can be
+ * reordered, removed or cleared. Entry ids are queue positions. Memoised: it only
+ * re-renders when the queue or the current track changes. */
+const QueueList = memo(function QueueList({
+  queue,
+  index,
+  actions,
+}: {
+  queue: Track[];
+  index: number;
+  actions: Actions;
+}) {
+  const value = useMemo(() => {
+    const item = (t: Track, i: number): QueueItem => ({
+      id: `q${i}`,
+      title: t.title,
+      artist: t.artist.name,
+      album: t.album.name,
+      artUrl: artUrl(t.artworkId, 96),
+      durationSec: t.durationMs / 1000,
+    });
+    return {
+      history: queue.slice(0, index).map(item),
+      upNext: [],
+      context: {
+        label: "your queue",
+        items: queue.slice(index + 1).map((t, k) => item(t, index + 1 + k)),
+      },
+    };
+  }, [queue, index]);
+  const handlers = useMemo(() => {
+    const at = (id: string) => Number(id.slice(1));
+    return {
+      onMoveUpNext: () => {},
+      onMoveContext: (from: number, to: number) => actions.move(index + 1 + from, index + 1 + to),
+      onRemove: (id: string) => actions.removeAt(at(id)),
+      onPlay: (id: string) => actions.jump(at(id)),
+      onClear: actions.clearUpcoming,
+    };
+  }, [actions, index]);
+  if (queue.length === 0) {
+    return <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />;
+  }
+  return <QueueView queue={value} {...handlers} />;
+});
 
 function Connected({
   info,
@@ -218,6 +259,7 @@ function Connected({
 }) {
   const local = usePlayer(android);
   const { p, route } = useCastPlayer(local);
+  const actions = useStableActions(p);
   const track = nowPlaying(p.current);
   const fallbackArt = useMemo(
     () => generatedCover(`${track.artist} — ${track.album}`),
@@ -465,9 +507,9 @@ function Connected({
       onQuery={setQuery}
       mobileTools={mobileTools}
       currentId={currentId}
-      onPlay={p.playTracks}
-      onQueue={p.enqueue}
-      onShuffleLibrary={p.shuffleLibrary}
+      onPlay={actions.playTracks}
+      onQueue={actions.enqueue}
+      onShuffleLibrary={actions.shuffleLibrary}
     />
   );
   const renderScreen = (screen: Screen) =>
@@ -476,8 +518,8 @@ function Connected({
         album={screen.album}
         mobile={narrow}
         currentId={currentId}
-        onPlay={p.playTracks}
-        onQueue={p.enqueue}
+        onPlay={actions.playTracks}
+        onQueue={actions.enqueue}
         onBack={back}
       />
     ) : screen.kind === "artist" ? (
@@ -570,7 +612,7 @@ function Connected({
             signalPath={p.signalPath}
             lyrics={currentLyrics}
             details={details(p.current)}
-            queue={<QueueList p={p} />}
+            queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
             onSeek={p.seek}
             onPlayPause={p.playPause}
             onPrevious={p.previous}
@@ -722,7 +764,7 @@ function Connected({
             signalPath={p.signalPath}
             lyrics={currentLyrics}
             details={details(p.current)}
-            queue={<QueueList p={p} />}
+            queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
             onSeek={p.seek}
             onClose={() => toggleNow(false)}
             tab={tab}
@@ -741,7 +783,7 @@ function Connected({
         title="Signal path"
         variant="sheet"
       >
-        <SignalPathPanel path={p.signalPath} hideLabel />
+        {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
       </Dialog>
       <Dialog
         open={outputOpen}
