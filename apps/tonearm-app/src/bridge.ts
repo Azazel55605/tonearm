@@ -178,6 +178,15 @@ export const library = {
   artists: (offset = 0, limit = 500) =>
     server.get<Page<Artist>>(`artists?offset=${offset}&limit=${limit}`),
   artist: (id: number) => server.get<ArtistDetail>(`artists/${id}`),
+  /** All of an artist's tracks, album by album. */
+  artistTracks: (id: number) => server.get<Track[]>(`artists/${id}/tracks`),
+  /** Every track in a folder and its subfolders. */
+  folderTracks: (at: FolderRef) =>
+    server.get<Track[]>(
+      `library/folders/tracks?${new URLSearchParams({ root: String(at.rootId), path: at.path }).toString()}`,
+    ),
+  /** The library folder a track is in. */
+  trackFolder: (id: number) => server.get<FolderRef>(`tracks/${id}/folder`),
   /** Tracks from the whole library in random order. */
   random: (limit = 300) => server.get<Track[]>(`tracks/random?limit=${limit}`),
   lyrics: (trackId: number) =>

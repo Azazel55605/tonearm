@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
+import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
 import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Receivers";
 import {
   Activity,
@@ -49,7 +50,6 @@ import {
   type NowPlayingTab,
   type QueueItem,
   type NowPlayingTrack,
-  type TrackDetailsData,
   generatedCover,
 } from "@tonearm/design";
 import {
@@ -155,30 +155,6 @@ function nowPlaying(t: Track | null): NowPlayingTrack {
     album: t.album.name,
     artUrl: artUrl(t.artworkId, 768),
     durationSec: t.durationMs / 1000,
-  };
-}
-
-function details(t: Track | null): TrackDetailsData {
-  return {
-    title: t?.title ?? "",
-    artist: t?.artist.name ?? "",
-    album: t?.album.name ?? "",
-    albumArtist: t?.albumArtist.name,
-    year: t?.year ?? undefined,
-    trackNumber: t?.trackNumber ?? undefined,
-    discNumber: t?.discNumber ?? undefined,
-    genre: t?.genre ?? undefined,
-    credits: [],
-    file: {
-      path: t?.fileName ?? "",
-      codec: t?.format.codec.toUpperCase() ?? "",
-      container: t?.fileName.split(".").pop()?.toUpperCase() ?? "",
-      sizeBytes: t?.fileSize ?? 0,
-      bitrateKbps: t?.format.bitrateKbps ?? 0,
-      sampleRate: t?.format.sampleRate ?? 0,
-      bitDepth: t?.format.bitDepth ?? 0,
-      channels: t?.format.channels ?? 0,
-    },
   };
 }
 
@@ -654,6 +630,18 @@ function Connected({
     </>
   );
 
+  const menuHandlers: MenuHandlers = {
+    playTracks: actions.playTracks,
+    enqueue: actions.enqueue,
+    openAlbum,
+    openArtist,
+    showFolder: (at) => {
+      root({ kind: "library" });
+      changeView("folders");
+      changeFolder({ ...folders, at });
+    },
+  };
+
   const errorBanner = p.error && (
     <p className="app-error" role="alert">
       {p.error}
@@ -664,7 +652,7 @@ function Connected({
     const previous = p.queue[p.index - 1];
     const next = p.queue[p.index + 1];
     return (
-      <>
+      <ItemMenuHost narrow handlers={menuHandlers}>
         <AmbientBackdrop src={track.artUrl} />
         <div className="app-mobile-player">
           <MobileNowPlaying
@@ -684,7 +672,7 @@ function Connected({
             position={positionSec}
             signalPath={p.signalPath}
             lyrics={currentLyrics}
-            details={details(p.current)}
+            details={trackDetails(p.current)}
             queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
             onSeek={p.seek}
             onPlayPause={p.playPause}
@@ -746,12 +734,12 @@ function Connected({
             </TabBar>
           </div>
         </div>
-      </>
+      </ItemMenuHost>
     );
   }
 
   return (
-    <>
+    <ItemMenuHost narrow={false} handlers={menuHandlers}>
       <AmbientBackdrop src={track.artUrl} />
       <AppShell
         sidebar={
@@ -842,7 +830,7 @@ function Connected({
             position={positionSec}
             signalPath={p.signalPath}
             lyrics={currentLyrics}
-            details={details(p.current)}
+            details={trackDetails(p.current)}
             queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
             onSeek={p.seek}
             onClose={() => toggleNow(false)}
@@ -885,7 +873,7 @@ function Connected({
           />
         )}
       </Dialog>
-    </>
+    </ItemMenuHost>
   );
 }
 

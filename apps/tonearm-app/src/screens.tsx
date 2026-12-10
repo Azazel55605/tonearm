@@ -1,6 +1,7 @@
 /** Screens of the app when connected to a server. */
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
+import { useItemMenu, type MenuApi } from "./ItemMenu";
 import {
   memo,
   useCallback,
@@ -34,6 +35,9 @@ import {
 } from "lucide-react";
 import {
   AlbumCard,
+  MenuButton,
+  useMenuTrigger,
+  type MenuPoint,
   AlbumGrid,
   Breadcrumbs,
   Artwork,
@@ -104,6 +108,7 @@ function trackRows(
   numbered: (t: Track, i: number) => number,
   onQueue?: PlayProps["onQueue"],
   tiles = false,
+  menu: MenuApi | null = null,
 ) {
   return tracks.map((t, i) => (
     <TrackRow
@@ -125,21 +130,37 @@ function trackRows(
       format={formatBadge(t.format)}
       current={t.id === currentId}
       onPlay={() => onPlay(i)}
+      onMenu={
+        menu
+          ? (at) => menu.open({ kind: "track", track: t, list: tracks, index: i }, at)
+          : undefined
+      }
       trailing={
-        onQueue && (
+        (onQueue || menu) && (
           <span className="app-row-actions">
-            <IconButton
-              size="sm"
-              label={`Play ${t.title} next`}
-              icon={<ListStart size={16} />}
-              onClick={() => onQueue([t], "next")}
-            />
-            <IconButton
-              size="sm"
-              label={`Add ${t.title} to the queue`}
-              icon={<ListPlus size={16} />}
-              onClick={() => onQueue([t], "end")}
-            />
+            {onQueue && !menu?.narrow && (
+              <>
+                <IconButton
+                  size="sm"
+                  label={`Play ${t.title} next`}
+                  icon={<ListStart size={16} />}
+                  onClick={() => onQueue([t], "next")}
+                />
+                <IconButton
+                  size="sm"
+                  label={`Add ${t.title} to the queue`}
+                  icon={<ListPlus size={16} />}
+                  onClick={() => onQueue([t], "end")}
+                />
+              </>
+            )}
+            {menu && (
+              <MenuButton
+                label={`More for ${t.title}`}
+                reveal={!menu.narrow}
+                onMenu={(at) => menu.open({ kind: "track", track: t, list: tracks, index: i }, at)}
+              />
+            )}
           </span>
         )
       }
@@ -638,6 +659,7 @@ function AlbumPages({
   onSort: (s: AlbumSort) => void;
   onOpen: (a: Album) => void;
 }) {
+  const menu = useItemMenu();
   const { data: first, error: firstError } = useLibraryData(`albums/${sort}`, () =>
     library.albums(sort, 0, PAGE),
   );
@@ -724,6 +746,7 @@ function AlbumPages({
             artUrl={artUrl(a.artwork?.id, 384)}
             badge={formatBadge(a.format)}
             onOpen={() => onOpen(a)}
+            onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
           />
         ))}
       </AlbumGrid>
@@ -743,6 +766,7 @@ function plural(n: number, one: string, many: string) {
 }
 
 function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
+  const menu = useItemMenu();
   const { data, error } = useLibraryData("artists", () => library.artists());
   if (error) return <Problem message={error} />;
   if (!data)
@@ -763,6 +787,7 @@ function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
           artist={plural(a.albumCount, "album", "albums")}
           artUrl={artUrl(a.artworkId, 384)}
           onOpen={() => onOpen(a)}
+          onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
         />
       ))}
     </AlbumGrid>
@@ -779,6 +804,7 @@ export const ArtistScreen = memo(function ArtistScreen({
   onOpenAlbum: (a: Album) => void;
   onBack: () => void;
 }) {
+  const menu = useItemMenu();
   const { data, error } = useLibraryData(`artist/${artist.id}`, () => library.artist(artist.id));
   const summary = data ?? artist;
   return (
@@ -790,6 +816,12 @@ export const ArtistScreen = memo(function ArtistScreen({
         <p className="ta-secondary">
           {plural(summary.albumCount, "album", "albums")} ·{" "}
           {plural(summary.trackCount, "track", "tracks")}
+          {menu && (
+            <MenuButton
+              label={`More for ${summary.name}`}
+              onMenu={(at) => menu.open({ kind: "artist", artist: summary }, at)}
+            />
+          )}
         </p>
       </Head>
       {error && <Problem message={error} />}
@@ -807,6 +839,7 @@ export const ArtistScreen = memo(function ArtistScreen({
             artUrl={artUrl(a.artwork?.id, 384)}
             badge={formatBadge(a.format)}
             onOpen={() => onOpenAlbum(a)}
+            onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
           />
         ))}
       </AlbumGrid>
@@ -944,6 +977,37 @@ function FolderPath({
   );
 }
 
+/** A folder in the list layout; right-click, long-press or "⋯" opens its menu. */
+function FolderRow({ folder: f, onOpen }: { folder: FolderEntry; onOpen: () => void }) {
+  const menu = useItemMenu();
+  const onMenu = menu ? (at: MenuPoint) => menu.open({ kind: "folder", folder: f }, at) : undefined;
+  const trigger = useMenuTrigger(onMenu);
+  return (
+    <li className="app-folder-item">
+      <button
+        type="button"
+        className="app-folder"
+        data-browse-link=""
+        onClick={onOpen}
+        {...trigger}
+      >
+        {f.artworkId != null ? (
+          <img className="app-folder__art" src={artUrl(f.artworkId, 96)} alt="" />
+        ) : (
+          <span className="app-folder__art app-folder__art--empty" aria-hidden="true">
+            <Folder size={18} />
+          </span>
+        )}
+        <span className="app-folder__name">{f.name}</span>
+        <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
+      </button>
+      {onMenu && !menu?.narrow && (
+        <MenuButton label={`More for ${f.name}`} reveal onMenu={onMenu} />
+      )}
+    </li>
+  );
+}
+
 function FoldersView({
   place,
   onPlace,
@@ -956,6 +1020,7 @@ function FoldersView({
   onPlace: (p: FolderPlace) => void;
   mobileTools?: MobileLibraryTools | undefined;
 }) {
+  const menu = useItemMenu();
   const { data, error } = useLibraryData(folderKey(place.at), () =>
     library.folders(place.at ?? undefined),
   );
@@ -1031,33 +1096,16 @@ function FoldersView({
                       artist={tracksLabel(f.trackCount)}
                       artUrl={artUrl(f.artworkId, 384)}
                       onOpen={() => open(f)}
+                      onMenu={
+                        menu ? (at) => menu.open({ kind: "folder", folder: f }, at) : undefined
+                      }
                     />
                   ))}
                 </AlbumGrid>
               ) : (
                 <ul className="app-folders" aria-label="Folders">
                   {data.folders.map((f) => (
-                    <li key={`${f.rootId}:${f.path}`}>
-                      <button
-                        type="button"
-                        className="app-folder"
-                        data-browse-link=""
-                        onClick={() => open(f)}
-                      >
-                        {f.artworkId != null ? (
-                          <img className="app-folder__art" src={artUrl(f.artworkId, 96)} alt="" />
-                        ) : (
-                          <span
-                            className="app-folder__art app-folder__art--empty"
-                            aria-hidden="true"
-                          >
-                            <Folder size={18} />
-                          </span>
-                        )}
-                        <span className="app-folder__name">{f.name}</span>
-                        <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
-                      </button>
-                    </li>
+                    <FolderRow key={`${f.rootId}:${f.path}`} folder={f} onOpen={() => open(f)} />
                   ))}
                 </ul>
               ))}
@@ -1089,6 +1137,14 @@ function FoldersView({
                         >
                           Play folder
                         </Button>
+                        {menu && (
+                          <MenuButton
+                            label={`More for ${data.folder.name}`}
+                            onMenu={(at) =>
+                              data.folder && menu.open({ kind: "folder", folder: data.folder }, at)
+                            }
+                          />
+                        )}
                       </div>
                     </div>
                   </header>
@@ -1104,6 +1160,7 @@ function FoldersView({
                     (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
                     onQueue,
                     trackTiles,
+                    menu,
                   )}
                 </TrackList>
               </section>
@@ -1123,6 +1180,7 @@ export const AlbumScreen = memo(function AlbumScreen({
   onQueue,
   onBack,
 }: PlayProps & { album: Album; mobile: boolean; onBack: () => void }) {
+  const menu = useItemMenu();
   const { data, error } = useLibraryData(`album/${album.id}`, () => library.album(album.id));
   const a = data ?? album;
   const tracks = data?.tracks ?? [];
@@ -1166,6 +1224,12 @@ export const AlbumScreen = memo(function AlbumScreen({
                 Add to queue
               </Button>
             )}
+            {menu && (
+              <MenuButton
+                label={`More for ${a.title}`}
+                onMenu={(at) => menu.open({ kind: "album", album: a }, at)}
+              />
+            )}
           </div>
         </div>
       </header>
@@ -1182,6 +1246,8 @@ export const AlbumScreen = memo(function AlbumScreen({
           (i) => onPlay(tracks, i),
           (t, i) => t.trackNumber ?? i + 1,
           onQueue,
+          false,
+          menu,
         )}
       </TrackList>
     </>
@@ -1203,6 +1269,7 @@ export function SearchResults({
   onOpenAlbum: (a: Album) => void;
   onOpenArtist: (a: Artist) => void;
 }) {
+  const menu = useItemMenu();
   const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1252,6 +1319,7 @@ export function SearchResults({
                 artist={plural(a.albumCount, "album", "albums")}
                 artUrl={artUrl(a.artworkId, 384)}
                 onOpen={() => onOpenArtist(a)}
+                onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
               />
             ))}
           </AlbumGrid>
@@ -1269,6 +1337,7 @@ export function SearchResults({
                 artUrl={artUrl(a.artwork?.id, 384)}
                 badge={formatBadge(a.format)}
                 onOpen={() => onOpenAlbum(a)}
+                onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
               />
             ))}
           </AlbumGrid>
@@ -1284,6 +1353,8 @@ export function SearchResults({
               (i) => onPlay(results.tracks, i),
               (_, i) => i + 1,
               onQueue,
+              false,
+              menu,
             )}
           </TrackList>
         </section>

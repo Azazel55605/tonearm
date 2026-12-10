@@ -936,3 +936,21 @@ body {
 .app-library-head__tools > .app-library-search {
   flex: 1 1 16rem;
 }
+
+/* Folder list rows: the "⋯" sits beside the row and shows on hover or focus. */
+.app-folder-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+}
+
+.app-folder-item > .app-folder {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+@media (hover: hover) {
+  .app-folder-item:not(:hover, :focus-within) > .ta-menu-button[data-reveal] {
+    opacity: 0;
+  }
+}

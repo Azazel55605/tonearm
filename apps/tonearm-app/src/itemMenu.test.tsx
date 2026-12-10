@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Album, Artist, Folder, Track } from "./bridge";
+import type { MenuItem } from "./ItemMenu";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: unknown) => invoke(cmd, args) as Promise<unknown>,
+  convertFileSrc: (p: string) => p,
+}));
+
+const { menuActions, shuffled } = await import("./ItemMenu");
+
+afterEach(() => invoke.mockReset());
+
+const ref = { id: 1, name: "Kito & Rhee" };
+function track(id: number): Track {
+  return {
+    id,
+    title: `Track ${id}`,
+    artist: ref,
+    album: { id: 7, name: "Slow Signal" },
+    albumArtist: ref,
+    trackNumber: id,
+    discNumber: null,
+    year: 2020,
+    genre: null,
+    durationMs: 1000,
+    startMs: 0,
+    endMs: null,
+    format: {
+      codec: "flac",
+      sampleRate: 96000,
+      bitDepth: 24,
+      channels: 2,
+      bitrateKbps: null,
+      lossless: true,
+    },
+    fileSize: 1,
+    fileName: `${id}.flac`,
+    artworkId: null,
+  };
+}
+const album: Album = {
+  id: 7,
+  title: "Slow Signal",
+  artist: ref,
+  year: 2020,
+  trackCount: 2,
+  durationMs: 2000,
+  format: null,
+  artwork: null,
+};
+const artist: Artist = { ...ref, albumCount: 1, trackCount: 2, artworkId: null };
+const folder: Folder = {
+  rootId: 3,
+  path: "Kito & Rhee",
+  name: "Kito & Rhee",
+  trackCount: 2,
+  artworkId: null,
+};
+
+function setup(item: MenuItem) {
+  const h = {
+    playTracks: vi.fn(),
+    enqueue: vi.fn(),
+    openAlbum: vi.fn(),
+    openArtist: vi.fn(),
+    showFolder: vi.fn(),
+  };
+  const pending: Promise<void>[] = [];
+  const failures: string[] = [];
+  const groups = menuActions(
+    item,
+    h,
+    (title, f) => pending.push(f().catch(() => void failures.push(title))),
+    vi.fn(),
+  );
+  const labels = groups.map((g) => g.map((a) => a.label));
+  const select = async (label: string) => {
+    groups
+      .flat()
+      .find((a) => a.label === label)
+      ?.onSelect();
+    await Promise.all(pending);
+  };
+  return { h, labels, select, failures };
+}
+
+/** Answers `api_get` by path. */
+function serve(paths: Record<string, unknown>) {
+  invoke.mockImplementation((cmd: string, args?: { path: string }) =>
+    cmd === "api_get" && args && args.path in paths
+      ? Promise.resolve(paths[args.path])
+      : Promise.reject(new Error(`unexpected ${cmd} ${args?.path ?? ""}`)),
+  );
+}
+
+describe("item menu actions", () => {
+  it("gives each kind of item its own actions", () => {
+    expect(setup({ kind: "track", track: track(1) }).labels).toEqual([
+      ["Play", "Play next", "Add to queue"],
+      ["Go to album", "Go to artist", "Show in folder"],
+      ["Download", "Info"],
+    ]);
+    expect(setup({ kind: "album", album }).labels).toEqual([
+      ["Play", "Shuffle", "Play next", "Add to queue"],
+      ["Go to artist", "Show in folder"],
+      ["Download", "Info"],
+    ]);
+    expect(setup({ kind: "artist", artist }).labels[1]).toEqual([]);
+    expect(setup({ kind: "folder", folder }).labels[1]).toEqual([]);
+  });
+
+  it("keeps Download disabled until downloads exist", () => {
+    const groups = menuActions({ kind: "album", album }, {} as never, vi.fn(), vi.fn());
+    expect(groups[2]?.[0]).toMatchObject({ label: "Download", disabled: true });
+  });
+
+  it("plays a track from its place in the list it was opened from", async () => {
+    const list = [track(1), track(2), track(3)];
+    const { h, select } = setup({ kind: "track", track: list[1] as Track, list, index: 1 });
+    await select("Play");
+    expect(h.playTracks).toHaveBeenCalledWith(list, 1);
+  });
+
+  it("plays everything in a folder, subfolders included", async () => {
+    const tracks = [track(1), track(2)];
+    serve({ "library/folders/tracks?root=3&path=Kito+%26+Rhee": tracks });
+    const { h, select } = setup({ kind: "folder", folder });
+    await select("Play");
+    expect(h.playTracks).toHaveBeenCalledWith(tracks, 0);
+  });
+
+  it("queues an artist's tracks next", async () => {
+    const tracks = [track(1), track(2)];
+    serve({ "artists/1/tracks": tracks });
+    const { h, select } = setup({ kind: "artist", artist });
+    await select("Play next");
+    expect(h.enqueue).toHaveBeenCalledWith(tracks, "next");
+  });
+
+  it("shows a track's folder", async () => {
+    const place = { rootId: 3, path: "Kito & Rhee/Slow Signal", name: "Slow Signal" };
+    serve({ "tracks/1/folder": place });
+    const { h, select } = setup({ kind: "track", track: track(1) });
+    await select("Show in folder");
+    expect(h.showFolder).toHaveBeenCalledWith(place);
+  });
+
+  it("reports a failure with what it was doing", async () => {
+    serve({});
+    const { failures, select } = setup({ kind: "album", album });
+    await select("Shuffle");
+    expect(failures).toEqual(["Couldn't shuffle Slow Signal"]);
+  });
+
+  it("shuffles every item exactly once", () => {
+    const out = shuffled([1, 2, 3, 4, 5], () => 0.3);
+    expect(out.slice().sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+});

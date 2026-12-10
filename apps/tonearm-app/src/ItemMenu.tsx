@@ -1,0 +1,373 @@
+/** The item menu: what can be done with a track, album, artist or folder. */
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  Disc3,
+  Download,
+  Folder as FolderIcon,
+  Info,
+  ListPlus,
+  ListStart,
+  Play,
+  Shuffle,
+  User,
+} from "lucide-react";
+import {
+  Dialog,
+  ItemMenu,
+  TrackDetails,
+  formatDuration,
+  type MenuAction,
+  type MenuPoint,
+  type TrackDetailsData,
+} from "@tonearm/design";
+import {
+  artUrl,
+  errorText,
+  formatBadge,
+  library,
+  type Album,
+  type Artist,
+  type Folder,
+  type FolderRef,
+  type Track,
+} from "./bridge";
+
+export type MenuItem =
+  /** `list` and `index`: Play starts at this track in the list it was opened from. */
+  | { kind: "track"; track: Track; list?: Track[]; index?: number }
+  | { kind: "album"; album: Album }
+  | { kind: "artist"; artist: Artist }
+  | { kind: "folder"; folder: Folder };
+
+export interface MenuApi {
+  open: (item: MenuItem, at: MenuPoint) => void;
+  /** Phone layout: menus open as sheets and track rows show only "⋯". */
+  narrow: boolean;
+}
+
+const MenuContext = createContext<MenuApi | null>(null);
+
+/** Opens item menus; null outside an `ItemMenuHost` (menus are then left out). */
+export const useItemMenu = () => useContext(MenuContext);
+
+export interface MenuHandlers {
+  playTracks: (tracks: Track[], start: number) => void;
+  enqueue: (tracks: Track[], where: "next" | "end") => void;
+  openAlbum: (album: Album) => void;
+  openArtist: (artist: Artist) => void;
+  showFolder: (at: FolderRef) => void;
+}
+
+const count = (n: number, one: string, many: string) =>
+  `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** The Now playing details for a track. */
+export function trackDetails(t: Track | null): TrackDetailsData {
+  return {
+    title: t?.title ?? "",
+    artist: t?.artist.name ?? "",
+    album: t?.album.name ?? "",
+    albumArtist: t?.albumArtist.name,
+    year: t?.year ?? undefined,
+    trackNumber: t?.trackNumber ?? undefined,
+    discNumber: t?.discNumber ?? undefined,
+    genre: t?.genre ?? undefined,
+    credits: [],
+    file: {
+      path: t?.fileName ?? "",
+      codec: t?.format.codec.toUpperCase() ?? "",
+      container: t?.fileName.split(".").pop()?.toUpperCase() ?? "",
+      sizeBytes: t?.fileSize ?? 0,
+      bitrateKbps: t?.format.bitrateKbps ?? 0,
+      sampleRate: t?.format.sampleRate ?? 0,
+      bitDepth: t?.format.bitDepth ?? 0,
+      channels: t?.format.channels ?? 0,
+    },
+  };
+}
+
+/** Title, subtitle and cover for the menu's header and the Info dialog. */
+export function describe(item: MenuItem) {
+  switch (item.kind) {
+    case "track": {
+      const t = item.track;
+      return {
+        title: t.title,
+        subtitle: `${t.artist.name} · ${t.album.name}`,
+        art: artUrl(t.artworkId, 192),
+        seed: `${t.albumArtist.name} — ${t.album.name}`,
+      };
+    }
+    case "album": {
+      const a = item.album;
+      return {
+        title: a.title,
+        subtitle: a.year ? `${a.artist.name} · ${a.year}` : a.artist.name,
+        art: artUrl(a.artwork?.id, 192),
+        seed: `${a.artist.name} — ${a.title}`,
+      };
+    }
+    case "artist": {
+      const a = item.artist;
+      return {
+        title: a.name,
+        subtitle: count(a.albumCount, "album", "albums"),
+        art: artUrl(a.artworkId, 192),
+        seed: a.name,
+      };
+    }
+    case "folder": {
+      const f = item.folder;
+      return {
+        title: f.name,
+        subtitle: count(f.trackCount, "track", "tracks"),
+        art: artUrl(f.artworkId, 192),
+        seed: f.name,
+      };
+    }
+  }
+}
+
+/** Every track an item stands for, in playing order. */
+export async function tracksOf(item: MenuItem): Promise<Track[]> {
+  switch (item.kind) {
+    case "track":
+      return [item.track];
+    case "album":
+      return (await library.album(item.album.id)).tracks;
+    case "artist":
+      return library.artistTracks(item.artist.id);
+    case "folder":
+      return library.folderTracks(item.folder);
+  }
+}
+
+export function shuffled<T>(items: T[], random = Math.random): T[] {
+  const out = items.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j] as T, out[i] as T];
+  }
+  return out;
+}
+
+/** The menu's actions for an item, in groups: playing, going somewhere, and the rest. */
+export function menuActions(
+  item: MenuItem,
+  h: MenuHandlers,
+  run: (failed: string, f: () => Promise<void>) => void,
+  showInfo: () => void,
+): MenuAction[][] {
+  const { title } = describe(item);
+  const withTracks = (failed: string, use: (tracks: Track[]) => void) => () =>
+    run(failed, async () => {
+      const tracks = await tracksOf(item);
+      if (!tracks.length) throw new Error("There's nothing to play here.");
+      use(tracks);
+    });
+  const play: MenuAction[] = [
+    {
+      label: "Play",
+      icon: <Play size={16} />,
+      onSelect:
+        item.kind === "track"
+          ? () =>
+              item.list ? h.playTracks(item.list, item.index ?? 0) : h.playTracks([item.track], 0)
+          : withTracks(`Couldn't play ${title}`, (t) => h.playTracks(t, 0)),
+    },
+    ...(item.kind === "track"
+      ? []
+      : [
+          {
+            label: "Shuffle",
+            icon: <Shuffle size={16} />,
+            onSelect: withTracks(`Couldn't shuffle ${title}`, (t) => h.playTracks(shuffled(t), 0)),
+          },
+        ]),
+    {
+      label: "Play next",
+      icon: <ListStart size={16} />,
+      onSelect: withTracks(`Couldn't queue ${title}`, (t) => h.enqueue(t, "next")),
+    },
+    {
+      label: "Add to queue",
+      icon: <ListPlus size={16} />,
+      onSelect: withTracks(`Couldn't queue ${title}`, (t) => h.enqueue(t, "end")),
+    },
+  ];
+
+  const go: MenuAction[] = [];
+  if (item.kind === "track") {
+    const t = item.track;
+    go.push({
+      label: "Go to album",
+      icon: <Disc3 size={16} />,
+      onSelect: () =>
+        run(`Couldn't open ${t.album.name}`, async () =>
+          h.openAlbum(await library.album(t.album.id)),
+        ),
+    });
+  }
+  const artistId =
+    item.kind === "track"
+      ? item.track.albumArtist.id
+      : item.kind === "album"
+        ? item.album.artist.id
+        : null;
+  if (artistId !== null) {
+    go.push({
+      label: "Go to artist",
+      icon: <User size={16} />,
+      onSelect: () =>
+        run("Couldn't open the artist", async () => h.openArtist(await library.artist(artistId))),
+    });
+  }
+  if (item.kind === "track" || item.kind === "album") {
+    go.push({
+      label: "Show in folder",
+      icon: <FolderIcon size={16} />,
+      onSelect: () =>
+        run("Couldn't find the folder", async () => {
+          const trackId =
+            item.kind === "track"
+              ? item.track.id
+              : (await library.album(item.album.id)).tracks[0]?.id;
+          if (trackId === undefined) throw new Error("This album has no tracks.");
+          h.showFolder(await library.trackFolder(trackId));
+        }),
+    });
+  }
+
+  return [
+    play,
+    go,
+    [
+      {
+        label: "Download",
+        icon: <Download size={16} />,
+        onSelect: () => {},
+        disabled: true,
+        hint: "Coming later",
+      },
+      { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
+    ],
+  ];
+}
+
+function Rows({ rows }: { rows: [string, ReactNode, boolean?][] }) {
+  return (
+    <div className="ta-details">
+      <section className="ta-details__section">
+        <dl>
+          {rows.map(([term, value, data]) => (
+            <div className="ta-details__row" key={term}>
+              <dt>{term}</dt>
+              <dd className={data ? "ta-data" : undefined}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    </div>
+  );
+}
+
+const length = (ms: number) => formatDuration(ms / 1000);
+
+/** What the Info dialog shows for an item. */
+export function ItemInfo({ item }: { item: MenuItem }) {
+  switch (item.kind) {
+    case "track":
+      return <TrackDetails details={trackDetails(item.track)} />;
+    case "album": {
+      const a = item.album;
+      const format = a.format
+        ? [a.format.codec.toUpperCase(), formatBadge(a.format)].filter(Boolean).join(" · ")
+        : null;
+      return (
+        <Rows
+          rows={[
+            ["Artist", a.artist.name],
+            ...(a.year ? ([["Year", a.year, true]] as [string, ReactNode, boolean][]) : []),
+            ["Tracks", a.trackCount, true],
+            ["Length", length(a.durationMs), true],
+            ...(format ? ([["Format", format, true]] as [string, ReactNode, boolean][]) : []),
+          ]}
+        />
+      );
+    }
+    case "artist":
+      return (
+        <Rows
+          rows={[
+            ["Albums", item.artist.albumCount, true],
+            ["Tracks", item.artist.trackCount, true],
+          ]}
+        />
+      );
+    case "folder":
+      return (
+        <Rows
+          rows={[
+            ["Location", item.folder.path || item.folder.name],
+            ["Tracks", item.folder.trackCount, true],
+          ]}
+        />
+      );
+  }
+}
+
+/** Holds the one item menu and its Info and error dialogs; screens open it with `useItemMenu`. */
+export function ItemMenuHost({
+  narrow,
+  handlers,
+  children,
+}: {
+  narrow: boolean;
+  handlers: MenuHandlers;
+  children: ReactNode;
+}) {
+  // Kept after closing, so the compact menu closes in place and focus returns to the item.
+  const [menu, setMenu] = useState<{ item: MenuItem; at: MenuPoint; open: boolean } | null>(null);
+  const [info, setInfo] = useState<MenuItem | null>(null);
+  const [failure, setFailure] = useState<{ title: string; message: string } | null>(null);
+  const open = useCallback(
+    (item: MenuItem, at: MenuPoint) => setMenu({ item, at, open: true }),
+    [],
+  );
+  const api = useMemo(() => ({ open, narrow }), [open, narrow]);
+
+  const run = (failed: string, f: () => Promise<void>) => {
+    f().catch((e: unknown) => setFailure({ title: failed, message: errorText(e) }));
+  };
+  const shown = menu ? describe(menu.item) : null;
+  const infoShown = info ? describe(info) : null;
+
+  return (
+    <MenuContext.Provider value={api}>
+      {children}
+      <ItemMenu
+        open={menu?.open ?? false}
+        onClose={() => setMenu((m) => m && { ...m, open: false })}
+        title={shown?.title ?? ""}
+        subtitle={shown?.subtitle}
+        artUrl={shown?.art}
+        seed={shown?.seed}
+        at={menu?.at ?? null}
+        sheet={narrow}
+        groups={menu ? menuActions(menu.item, handlers, run, () => setInfo(menu.item)) : []}
+      />
+      <Dialog
+        open={info !== null}
+        onClose={() => setInfo(null)}
+        title={infoShown?.title ?? ""}
+        variant="sheet"
+        swipeToClose
+      >
+        {info && <ItemInfo item={info} />}
+      </Dialog>
+      <Dialog open={failure !== null} onClose={() => setFailure(null)} title={failure?.title ?? ""}>
+        <p>{failure?.message}</p>
+      </Dialog>
+    </MenuContext.Provider>
+  );
+}
