@@ -1405,7 +1405,7 @@ export function OutputList({
     <>
       <p className="ta-secondary app-measure">
         {android ? (
-          "System output follows your phone’s audio route. Select a connected USB DAC to request bit-perfect playback on Android 14 or later. Signal path shows the mode used for each track."
+          "System output follows your phone’s audio route. You can also select your Bluetooth headphones or USB DAC. Signal path shows the PCM format and whether Android confirmed a bit-perfect USB mixer."
         ) : (
           <>
             Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but

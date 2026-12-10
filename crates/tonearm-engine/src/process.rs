@@ -129,7 +129,16 @@ impl Converter {
     /// # Errors
     /// Fails if the resampler can't be built for these rates.
     pub fn new(from: AudioFormat, to: AudioFormat) -> tonearm_core::Result<Self> {
-        let channels = usize::from(from.channels.max(1));
+        if from.channels == 0
+            || from.channels != to.channels
+            || from.sample_rate == 0
+            || to.sample_rate == 0
+        {
+            return Err(tonearm_core::Error::UnsupportedFormat(
+                "Unsupported output channel count or sample rate".into(),
+            ));
+        }
+        let channels = usize::from(from.channels);
         let resampler = if from.sample_rate == to.sample_rate {
             None
         } else {

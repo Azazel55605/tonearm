@@ -92,6 +92,16 @@ pub trait OutputSession: Send {
         Ok(())
     }
 
+    /// True once when a running output learns its route or its reported parameters change.
+    fn take_report_change(&mut self) -> bool {
+        false
+    }
+
+    /// True when a system-routed stream moved to a different device and should negotiate again.
+    fn needs_reopen(&self) -> bool {
+        false
+    }
+
     /// Builds the Output stage of the Signal Path from configured and
     /// reported values.
     fn signal_path_stage(&self) -> Stage;

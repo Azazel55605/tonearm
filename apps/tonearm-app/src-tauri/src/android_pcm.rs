@@ -2,7 +2,7 @@
 
 use tonearm_engine::Samples;
 
-pub fn pack(bytes: &mut Vec<u8>, bits: u8, container: u8, samples: Samples<'_>) {
+pub fn pack(bytes: &mut Vec<i8>, bits: u8, container: u8, samples: Samples<'_>) {
     bytes.clear();
     match samples {
         Samples::Int(values) => {
@@ -10,13 +10,17 @@ pub fn pack(bytes: &mut Vec<u8>, bits: u8, container: u8, samples: Samples<'_>) 
             let padding = container - bits;
             bytes.reserve(values.len() * width);
             for value in values {
-                bytes.extend_from_slice(&(value << padding).to_le_bytes()[..width]);
+                bytes.extend_from_slice(
+                    &(value << padding)
+                        .to_le_bytes()
+                        .map(|b| i8::from_ne_bytes([b]))[..width],
+                );
             }
         }
         Samples::Float(values) => {
             bytes.reserve(values.len() * 4);
             for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
+                bytes.extend_from_slice(&value.to_le_bytes().map(|b| i8::from_ne_bytes([b])));
             }
         }
     }
@@ -40,7 +44,8 @@ mod tests {
         ] {
             let samples = tonearm_engine::testing::signal(4096, 2, bits, 7);
             pack(&mut bytes, bits, container, Samples::Int(&samples));
-            let decoded: Vec<_> = bytes
+            let unsigned: Vec<u8> = bytes.iter().map(|b| b.to_ne_bytes()[0]).collect();
+            let decoded: Vec<_> = unsigned
                 .chunks_exact(usize::from(container / 8))
                 .map(|b| {
                     let mut value = [if b[b.len() - 1] & 0x80 == 0 { 0 } else { 0xff }; 4];
@@ -57,7 +62,7 @@ mod tests {
             Samples::Float(&[-1.0, -0.0, 0.125, 1.0]),
         );
         assert_eq!(
-            bytes,
+            bytes.iter().map(|b| b.to_ne_bytes()[0]).collect::<Vec<_>>(),
             [-1.0_f32, -0.0, 0.125, 1.0].map(f32::to_le_bytes).concat()
         );
     }

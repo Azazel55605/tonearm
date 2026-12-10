@@ -1,0 +1,68 @@
+package io.github.azazel55605.tonearm
+
+import android.media.AudioFormat
+
+internal data class PcmFormat(val rate: Int, val encoding: Int)
+
+internal fun containerBits(encoding: Int) = when (encoding) {
+    AudioFormat.ENCODING_PCM_16BIT -> 16
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+    AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+    else -> 0
+}
+
+/** Keep rates and encodings paired as advertised. A USB mixer can expose different depths at each rate. */
+internal fun playbackFormats(
+    rate: Int, bits: Int, floating: Boolean, wideIntegers: Boolean, primaryRate: Int,
+    advertised: Collection<PcmFormat>, preferDeviceModes: Boolean
+): List<PcmFormat> {
+    val encodings = buildList {
+        add(AudioFormat.ENCODING_PCM_16BIT)
+        if (wideIntegers) {
+            add(AudioFormat.ENCODING_PCM_24BIT_PACKED)
+            add(AudioFormat.ENCODING_PCM_32BIT)
+        }
+        add(AudioFormat.ENCODING_PCM_FLOAT)
+    }
+    fun precision(e: Int) = if (e == AudioFormat.ENCODING_PCM_FLOAT) 24 else containerBits(e)
+    val encOrder = encodings.sortedWith(compareBy<Int>(
+        { if (floating && it == AudioFormat.ENCODING_PCM_FLOAT) 0 else 1 },
+        { (bits - precision(it)).coerceAtLeast(0) },
+        { if (!floating && it == AudioFormat.ENCODING_PCM_FLOAT) 1 else 0 },
+        { containerBits(it) }
+    ))
+    val pairs = advertised.filter { it.rate > 0 && it.encoding in encOrder }.distinct()
+        .sortedWith(compareBy<PcmFormat>(
+            { if (it.rate == rate) 0 else 1 },
+            { if (maxOf(it.rate, rate) % minOf(it.rate, rate) == 0) 0 else 1 },
+            { kotlin.math.abs(it.rate.toLong() - rate) },
+            { encOrder.indexOf(it.encoding) }
+        ))
+    val sourceRate = encOrder.map { PcmFormat(rate, it) }
+    val wide = encOrder.filter { precision(it) >= minOf(bits, 24) }
+    val bestSource = wide.map { PcmFormat(rate, it) }
+    return buildList {
+        // Prefer an actual USB device mode over a shared AudioTrack that only accepts the input rate.
+        if (preferDeviceModes) addAll(pairs)
+        addAll(pairs.filter { it in bestSource && precision(it.encoding) >= bits })
+        addAll(bestSource)
+        // A shared route can accept 192 kHz PCM even if it rejects 384 kHz and
+        // only lists the primary mixer. Try lower rates in the same family first.
+        var fallback = rate
+        while (fallback % 2 == 0 && fallback / 2 >= 44100) {
+            fallback /= 2
+            addAll(wide.map { PcmFormat(fallback, it) })
+        }
+        addAll(pairs)
+        addAll(sourceRate)
+        addAll(encOrder.map { PcmFormat(primaryRate, it) })
+    }.distinct()
+}
+
+internal fun playbackBufferBytes(rate: Int, frameBytes: Int, minimum: Int, hiResRoute: Boolean): Int {
+    // At 100 ms Android may automatically request a deep-buffer mixer. Keep the hardware
+    // request below that for hi-res routes, where this can select the primary 48 kHz mixer.
+    val ms = if (hiResRoute) 90 else 300
+    val frames = maxOf((minimum.coerceAtLeast(0) + frameBytes - 1) / frameBytes, rate * ms / 1000, 1)
+    return frames * frameBytes
+}

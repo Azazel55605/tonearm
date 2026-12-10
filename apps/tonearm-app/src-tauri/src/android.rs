@@ -10,14 +10,14 @@ pub use media::{
 use std::sync::OnceLock;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
-use jni::objects::{Global, JObject, JString};
+use jni::objects::{Global, JByteArray, JObject, JString};
 use jni::{Env, EnvUnowned, JavaVM, jni_mangle, jni_sig, jni_str};
 use serde::Deserialize;
 use tonearm_core::signal_path::{
     AudioFormat, SampleEncoding, Stage, StageKind, StageProperty, StageStatus,
 };
 use tonearm_core::{Error, Result};
-use tonearm_engine::{AudioOutput, OutputRequest, OutputSession, Samples, process::Capabilities};
+use tonearm_engine::{AudioOutput, OutputRequest, OutputSession, Samples};
 
 use crate::playback::OutputDevice;
 
@@ -131,17 +131,17 @@ pub fn devices() -> Vec<OutputDevice> {
         name: "Android system output".into(),
         direct: false,
     }];
-    let usb = with_bridge(|env, bridge| {
+    let outputs = with_bridge(|env, bridge| {
         let json = env
             .call_method(bridge, jni_str!("devices"), jni_sig!(() -> JString), &[])?
             .l()?;
         string(env, json)
     });
-    if let Some(usb) = usb
+    if let Some(outputs) = outputs
         .ok()
         .and_then(|json| serde_json::from_str::<Vec<OutputDevice>>(&json).ok())
     {
-        list.extend(usb);
+        list.extend(outputs);
     }
     list
 }
@@ -178,36 +178,51 @@ impl AudioOutput for AndroidOutput {
             let bits = env
                 .call_method(&stream, jni_str!("getBits"), jni_sig!(() -> int), &[])?
                 .i()?;
-            Ok(Some((env.new_global_ref(stream)?, bits)))
+            let rate = env
+                .call_method(&stream, jni_str!("getRate"), jni_sig!(() -> int), &[])?
+                .i()?;
+            let floating = env
+                .call_method(
+                    &stream,
+                    jni_str!("getFloating"),
+                    jni_sig!(() -> boolean),
+                    &[],
+                )?
+                .z()?;
+            Ok(Some((env.new_global_ref(stream)?, bits, rate, floating)))
         })?;
-        let Some((stream, bits)) = stream else {
+        let Some((stream, bits, rate, floating)) = stream else {
             return Err(Error::UnsupportedFormat(
                 "Android refused this PCM format".into(),
             ));
         };
         let container = u8::try_from(bits)
             .ok()
-            .filter(|b| matches!(b, 16 | 24 | 32) && *b >= f.bit_depth)
+            .filter(|b| matches!(b, 16 | 24 | 32))
             .ok_or_else(|| Error::Device("Android returned an invalid PCM container".into()))?;
         Ok(Box::new(Session {
-            format: f,
+            format: AudioFormat {
+                sample_rate: u32::try_from(rate)
+                    .map_err(|_| Error::Device("Invalid Android sample rate".into()))?,
+                encoding: if floating {
+                    SampleEncoding::PcmFloat
+                } else {
+                    SampleEncoding::PcmInt
+                },
+                bit_depth: if floating || f.encoding == SampleEncoding::PcmFloat {
+                    container
+                } else {
+                    container.min(f.bit_depth)
+                },
+                ..f
+            },
             stream,
             container,
             bytes: Vec::new(),
+            transfer: None,
+            report_changed: false,
+            route_changed: false,
         }))
-    }
-
-    fn capabilities(&mut self, _: u16) -> Option<Capabilities> {
-        let rate = with_bridge(|env, bridge| {
-            env.call_method(bridge, jni_str!("systemRate"), jni_sig!(() -> int), &[])?
-                .i()
-        })
-        .ok()?;
-        Some(Capabilities {
-            rates: vec![u32::try_from(rate).ok()?],
-            int_bits: vec![16],
-            float: false,
-        })
     }
 }
 
@@ -215,7 +230,10 @@ struct Session {
     format: AudioFormat,
     container: u8,
     stream: Object,
-    bytes: Vec<u8>,
+    bytes: Vec<i8>,
+    transfer: Option<(Global<JByteArray<'static>>, usize)>,
+    report_changed: bool,
+    route_changed: bool,
 }
 
 impl Session {
@@ -234,9 +252,13 @@ impl Drop for Session {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Route {
     name: String,
-    exact: bool,
+    usb_mixer: Option<String>,
+    bluetooth: bool,
+    buffer_ms: u64,
+    underruns: u32,
     rate: u32,
     bits: u8,
     channels: u16,
@@ -258,16 +280,38 @@ impl OutputSession for Session {
             self.container,
             samples,
         );
-        with_bridge(|env, _| {
-            let bytes = env.byte_array_from_slice(&self.bytes)?;
+        let change = with_bridge(|env, _| {
+            let len = self.bytes.len();
+            if self
+                .transfer
+                .as_ref()
+                .is_none_or(|(_, capacity)| *capacity < len)
+            {
+                let array = JByteArray::new(env, len)?;
+                self.transfer = Some((env.new_global_ref(array)?, len));
+            }
+            let (array, _) = self.transfer.as_ref().expect("transfer buffer initialized");
+            let array: &JByteArray = array.as_ref();
+            array.set_region(env, 0, &self.bytes)?;
             env.call_method(
                 &self.stream,
                 jni_str!("write"),
-                jni_sig!((byte[]) -> void),
-                &[(&bytes).into()],
+                jni_sig!((byte[], int) -> int),
+                &[array.into(), i32::try_from(len).unwrap_or(i32::MAX).into()],
             )?
-            .v()
-        })
+            .i()
+        })?;
+        self.report_changed |= change == 1;
+        self.route_changed |= change == 2;
+        Ok(())
+    }
+
+    fn take_report_change(&mut self) -> bool {
+        std::mem::take(&mut self.report_changed)
+    }
+
+    fn needs_reopen(&self) -> bool {
+        self.route_changed
     }
 
     fn set_paused(&mut self, paused: bool) -> Result<()> {
@@ -324,21 +368,37 @@ impl OutputSession for Session {
                     Some(route.channels.to_string()),
                 ),
             ];
-            if route.exact {
+            stage.properties.push(StageProperty::new(
+                "outputBufferMs",
+                None::<String>,
+                Some(route.buffer_ms.to_string()),
+            ));
+            stage.properties.push(StageProperty::new(
+                "underruns",
+                None::<String>,
+                Some(route.underruns.to_string()),
+            ));
+            if let Some(mode) = &route.usb_mixer {
+                stage.properties.push(StageProperty::new(
+                    "usbMixer",
+                    Some(mode.as_str()),
+                    Some(mode.as_str()),
+                ));
+            }
+            if route.usb_mixer.as_deref() == Some("Bit-perfect") {
                 stage.status = StageStatus::BitPerfect;
                 stage.output = Some(AudioFormat {
                     sample_rate: route.rate,
                     channels: route.channels,
                     ..self.format
                 });
-                stage.properties.push(StageProperty::new(
-                    "usbMixer",
-                    Some("Bit-perfect"),
-                    Some("Bit-perfect"),
-                ));
             } else {
                 stage.status = StageStatus::Modified;
-                stage.notes.push("Android uses shared audio. The system mixer controls the final format and volume.".into());
+                stage.notes.push(if route.bluetooth {
+                    "AudioTrack reports PCM sent to Android. Android negotiates the Bluetooth codec and wireless format with the headphones."
+                } else {
+                    "AudioTrack reports PCM sent to Android. The shared mixer controls the final device format and volume."
+                }.into());
             }
         }
         stage

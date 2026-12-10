@@ -769,59 +769,46 @@ impl Engine {
     /// Makes sure an output for `format` is open: as it is if the device takes
     /// it, otherwise converted to the closest format the device supports.
     fn ensure_session(&mut self, format: AudioFormat) -> tonearm_core::Result<()> {
-        if self.sink.as_ref().is_some_and(|k| k.source == format) {
+        if self
+            .sink
+            .as_ref()
+            .is_some_and(|k| k.source == format && !k.session.needs_reopen())
+        {
             return Ok(());
         }
         if let Some(mut old) = self.sink.take() {
             old.drain()?;
         }
-        let direct = self
-            .output
-            .open(OutputRequest {
-                format,
-                exclusive: true,
-            })
-            .and_then(|s| {
-                if s.accepted_format() == format {
-                    Ok(s)
-                } else {
-                    Err(tonearm_core::Error::UnsupportedFormat(format!(
-                        "the device took {} instead",
-                        report::describe(&s.accepted_format())
-                    )))
-                }
-            });
-        let sink = match direct {
-            Ok(session) => Sink {
-                source: format,
-                session,
-                converter: None,
-                reason: String::new(),
-            },
-            Err(tonearm_core::Error::UnsupportedFormat(why)) => {
-                let caps = self.output.capabilities(format.channels);
-                let target = caps
-                    .as_ref()
-                    .and_then(|c| choose_format(format, c))
-                    .filter(|t| *t != format)
-                    .ok_or(tonearm_core::Error::UnsupportedFormat(why))?;
-                let session = self.output.open(OutputRequest {
-                    format: target,
-                    exclusive: true,
-                })?;
-                Sink {
-                    source: format,
-                    converter: Some(Converter::new(format, session.accepted_format())?),
-                    session,
-                    reason: format!(
-                        "The output device doesn't accept {}.",
-                        report::describe(&format)
-                    ),
-                }
-            }
-            Err(e) => return Err(e),
+        let request = |format| OutputRequest {
+            format,
+            exclusive: true,
         };
-        self.sink = Some(sink);
+        let session = match self.output.open(request(format)) {
+            Ok(session) => session,
+            Err(tonearm_core::Error::UnsupportedFormat(why)) => {
+                let target = self
+                    .output
+                    .capabilities(format.channels)
+                    .and_then(|caps| choose_format(format, &caps))
+                    .filter(|target| *target != format)
+                    .ok_or(tonearm_core::Error::UnsupportedFormat(why))?;
+                self.output.open(request(target))?
+            }
+            Err(error) => return Err(error),
+        };
+        let accepted = session.accepted_format();
+        let converter = (accepted != format)
+            .then(|| Converter::new(format, accepted))
+            .transpose()?;
+        self.sink = Some(Sink {
+            source: format,
+            session,
+            converter,
+            reason: format!(
+                "The output device doesn't accept {}.",
+                report::describe(&format)
+            ),
+        });
         self.report();
         Ok(())
     }
@@ -849,6 +836,13 @@ impl Engine {
                     self.current = None;
                     self.set_state(PlaybackState::Stopped);
                     return;
+                }
+                if self
+                    .sink
+                    .as_mut()
+                    .is_some_and(|k| k.session.take_report_change())
+                {
+                    self.report();
                 }
                 let ms = self.position_ms();
                 if self

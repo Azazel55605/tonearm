@@ -124,6 +124,24 @@ class PlaybackService : Service() {
 
     private lateinit var session: MediaSession
     private lateinit var wake: PowerManager.WakeLock
+    // On Android 14+ the former high-performance Wi-Fi lock only works with the
+    // screen on. The stream's read-ahead and the CPU wake lock serve screen-off playback.
+    @Suppress("DEPRECATION")
+    private val wifi by lazy {
+        if (Build.VERSION.SDK_INT >= 34) null else
+            (applicationContext.getSystemService(WIFI_SERVICE) as? android.net.wifi.WifiManager)
+                ?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Tonearm:stream")
+                ?.apply { setReferenceCounted(false) }
+    }
+
+    private fun keepPlaybackAwake(active: Boolean) {
+        if (active && !wake.isHeld) wake.acquire()
+        if (!active && wake.isHeld) wake.release()
+        wifi?.let {
+            if (active && !it.isHeld) it.acquire()
+            if (!active && it.isHeld) it.release()
+        }
+    }
     private val manager get() = getSystemService(AudioManager::class.java)
     private var focused = false
     private var foreground = false
@@ -194,7 +212,6 @@ class PlaybackService : Service() {
 
     @Suppress("DEPRECATION")
     private fun releaseFocus() {
-        if (wake.isHeld) wake.release()
         if (!focused) return
         if (Build.VERSION.SDK_INT >= 26) manager.abandonAudioFocusRequest(focusRequest!!)
         else manager.abandonAudioFocus(loss)
@@ -211,23 +228,22 @@ class PlaybackService : Service() {
         when (state) {
             "playing", "loading" -> {
                 if (!foreground) promote() else notifyPlayer()
+                keepPlaybackAwake(castMode != "shared")
                 if (state == "playing") {
                     if (castMode != null) {
                         if (focused) releaseFocus()
-                        if (castMode == "direct" && !wake.isHeld) wake.acquire()
-                        if (castMode == "shared" && wake.isHeld) wake.release()
-                    } else if (takeFocus()) {
-                        if (!wake.isHeld) wake.acquire()
-                    } else AudioBridge.control("pause")
+                    } else if (!takeFocus()) AudioBridge.control("pause")
                 }
             }
             "paused" -> {
+                keepPlaybackAwake(false)
                 releaseFocus()
                 if (foreground) stopForeground(STOP_FOREGROUND_DETACH)
                 foreground = false
                 notifyPlayer()
             }
             else -> {
+                keepPlaybackAwake(false)
                 releaseFocus()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
@@ -298,6 +314,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         instance = null
+        keepPlaybackAwake(false)
         releaseFocus()
         unregisterReceiver(noisy)
         session.release()

@@ -544,6 +544,90 @@ fn next_track_opens_while_the_current_one_plays() {
     assert_eq!(slow.opened.lock().unwrap().len(), 1, "opened twice");
 }
 
+/// Android may open a different route format on the first attempt. The samples
+/// written to that one session must match the negotiated rate for the whole track.
+#[test]
+fn negotiated_output_preserves_duration_and_reports_conversion() {
+    use tonearm_engine::{AudioOutput, OutputRequest, OutputSession};
+    struct Negotiated(MemoryOutput);
+    impl AudioOutput for Negotiated {
+        fn open(
+            &mut self,
+            mut request: OutputRequest,
+        ) -> tonearm_core::Result<Box<dyn OutputSession>> {
+            request.format.sample_rate = 96_000;
+            self.0.open(request)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.wav");
+    write_wav(&path, 192_000, 24, 2, &signal(192_000, 2, 24, 17));
+    let out = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(Negotiated(out.clone())));
+    player.send(Command::Load {
+        queue: vec![spec("music", path)],
+        start: 0,
+        play: true,
+    });
+    let seen = until_ended(&events);
+    drop(player);
+    let log = out.log();
+    assert_eq!(log.opened.len(), 1);
+    assert_eq!(log.int.len(), 96_000 * 2);
+    assert!(seen.iter().any(|e| matches!(e, Event::SignalPath(p) if p.stages.iter()
+        .any(|s| s.kind == tonearm_core::signal_path::StageKind::Processing && s.status == StageStatus::Modified))));
+}
+
+#[test]
+fn a_route_change_renegotiates_without_losing_samples() {
+    use tonearm_core::signal_path::{AudioFormat, Stage};
+    use tonearm_engine::{AudioOutput, OutputRequest, OutputSession, Samples};
+
+    struct Routed(MemoryOutput, bool);
+    struct Changed(Box<dyn OutputSession>);
+    impl AudioOutput for Routed {
+        fn open(&mut self, r: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
+            let session = self.0.open(r)?;
+            if std::mem::take(&mut self.1) {
+                Ok(Box::new(Changed(session)))
+            } else {
+                Ok(session)
+            }
+        }
+    }
+    impl OutputSession for Changed {
+        fn accepted_format(&self) -> AudioFormat {
+            self.0.accepted_format()
+        }
+        fn signal_path_stage(&self) -> Stage {
+            self.0.signal_path_stage()
+        }
+        fn write(&mut self, samples: Samples<'_>) -> tonearm_core::Result<()> {
+            self.0.write(samples)
+        }
+        fn needs_reopen(&self) -> bool {
+            true
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("route.wav");
+    let samples = signal(96_000, 2, 24, 23);
+    write_wav(&path, 96_000, 24, 2, &samples);
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(Routed(output.clone(), true)));
+    player.send(Command::Load {
+        queue: vec![spec("music", path)],
+        start: 0,
+        play: true,
+    });
+    until_ended(&events);
+    drop(player);
+    let log = output.log();
+    assert_eq!(log.opened.len(), 2);
+    assert_eq!(log.int, samples);
+}
+
 /// A device that only runs at 48 kHz/16-bit gets a resampled stream, the
 /// Signal Path says so, and albums stay gapless through the converter.
 #[test]

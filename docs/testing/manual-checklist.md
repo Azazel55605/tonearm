@@ -195,6 +195,24 @@ the screen-off playback and server transport checks.
 - [ ] Disconnect the DAC during playback, select Android system output, and
       resume. Reconnect the DAC and check that it reappears in Output.
 
+#### Android background and high-resolution audio
+
+On the Android 17 emulator, a stereo 24-bit/192 kHz WAV streamed from the
+server for five minutes with the screen off. The media position advanced five
+minutes and AudioTrack counted zero underruns. The virtual speaker mixed at
+48 kHz. With a 32-bit/384 kHz source, the shared AudioTrack accepted 32-bit
+PCM at 192 kHz and Signal Path reported the conversion.
+
+- [ ] On the Xiaomi 17T Pro, stream a long 24-bit/192 kHz track over Wi-Fi.
+      Lock the screen for at least five minutes. Listen for slowing or dropouts
+      and compare elapsed time, play position and the Signal Path underrun count.
+- [ ] Select the MOONDROP Pudding in Output. Compare the source and AudioTrack
+      formats in Signal Path with the active Bluetooth codec, sample rate and
+      bit depth in Android developer options while music is playing.
+- [ ] Select the DUSK DSP USB output. Play tracks at 96, 192 and 384 kHz
+      where supported. Compare the PCM container and USB mixer in Signal Path
+      with the rate reported by the DAC, if available.
+
 #### Android touch controls
 
 The Android 16 emulator passed library swipes, breadcrumb navigation, search,
