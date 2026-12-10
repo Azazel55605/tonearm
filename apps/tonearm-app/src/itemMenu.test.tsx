@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 const { menuActions, shuffled } = await import("./ItemMenu");
+const { serverSource } = await import("./sources");
 
 afterEach(() => invoke.mockReset());
 
@@ -193,5 +194,40 @@ describe("item menu actions", () => {
   it("shuffles every item exactly once", () => {
     const out = shuffled([1, 2, 3, 4, 5], () => 0.3);
     expect(out.slice().sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("item menu by source", () => {
+  const groupsFor = (kind: "offline" | "device", item: MenuItem) =>
+    menuActions(
+      item,
+      {
+        playTracks: vi.fn(),
+        enqueue: vi.fn(),
+        openAlbum: vi.fn(),
+        openArtist: vi.fn(),
+        showFolder: vi.fn(),
+      },
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      { ...serverSource, kind },
+    ).flat();
+
+  it("offline, disables what needs the server", () => {
+    const actions = groupsFor("offline", { kind: "album", album });
+    for (const label of ["Download", "Show in folder"]) {
+      expect(actions.find((a) => a.label === label)).toMatchObject({
+        disabled: true,
+        hint: "Needs the server",
+      });
+    }
+    expect(actions.find((a) => a.label === "Play")?.disabled).toBeFalsy();
+  });
+
+  it("leaves Download out for music on this device", () => {
+    const labels = groupsFor("device", { kind: "track", track: track(-4) }).map((a) => a.label);
+    expect(labels).not.toContain("Download");
+    expect(labels).toContain("Show in folder");
   });
 });

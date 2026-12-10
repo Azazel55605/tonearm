@@ -773,10 +773,15 @@ body {
 .app-mobile .ta-album-card__title {
   font-size: var(--ta-font-size-small);
 }
+/* One line: the artist truncates, so a downloaded mark never pushes the
+   format onto a line of its own and cards stay level. */
 .app-mobile .ta-album-card__meta {
-  flex-wrap: wrap;
-  gap: 0 var(--ta-space-1);
+  gap: var(--ta-space-1);
   font-size: var(--ta-font-size-caption);
+}
+.app-mobile .ta-album-card__badges {
+  flex: none;
+  gap: var(--ta-space-1);
 }
 .app-mobile .app-album {
   flex-wrap: nowrap;
@@ -1141,5 +1146,166 @@ body {
 }
 
 .app-dl-settings h2 {
+  margin: 0;
+}
+
+/* Library sources and connection ------------------------------------------- */
+.app-library-head__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-3) var(--ta-space-5);
+}
+
+.app-library-head__title > .app-head {
+  margin-block-end: 0;
+}
+
+.app-source-picker {
+  display: inline-flex;
+  gap: var(--ta-space-1);
+  padding: var(--ta-space-1);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-hairline);
+}
+
+.app-source-picker .ta-button {
+  border-radius: var(--ta-radius-pill);
+}
+
+.app-source-picker [aria-pressed="true"] {
+  background: var(--ta-color-accent-wash);
+  color: var(--ta-color-text-primary);
+}
+
+.app-source-row {
+  margin: var(--ta-space-2) var(--browse-inset-end) 0 var(--browse-inset-start);
+}
+
+.app-source-row .app-source-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.app-source-notice + .app-library-tabs {
+  margin-block-start: var(--ta-space-3);
+}
+
+.app-source-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  margin: var(--ta-space-3) 0 0;
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+
+.app-library-mobile > .app-source-notice,
+.app-library-mobile > .ta-empty {
+  margin-inline: var(--browse-inset-start) var(--browse-inset-end);
+}
+
+.app-library-head ~ .ta-empty {
+  margin-block-start: var(--ta-space-8);
+}
+
+.app-spin {
+  animation: app-spin 1.2s linear infinite;
+}
+
+@keyframes app-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-spin {
+    animation: none;
+  }
+}
+
+.app-offline-pill.ta-button {
+  min-block-size: 32px;
+  margin-inline-end: var(--ta-space-1);
+  border-radius: var(--ta-radius-pill);
+}
+
+.app-connection-sheet {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+
+.app-connection-sheet p {
+  margin: 0;
+}
+
+.app-connection-sheet__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-2);
+}
+
+.app-account__offline {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-1);
+}
+
+.app-account__state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  color: var(--ta-color-text-primary);
+}
+
+.app-device-folders {
+  display: grid;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-device-folders li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+  padding-block: var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-device-folders__text {
+  display: grid;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+}
+
+.app-device-folders__text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-device-folders__name {
+  font-weight: var(--ta-font-weight-semibold);
+}
+
+.app-device-folders__text > .ta-tertiary {
+  font-size: var(--ta-font-size-small);
+}
+
+.app-connect__alt {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-3);
+  padding-block-start: var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-connect__alt p {
   margin: 0;
 }

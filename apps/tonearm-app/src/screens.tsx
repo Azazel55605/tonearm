@@ -33,6 +33,7 @@ import {
   Server,
   Speaker,
   Shuffle,
+  HardDrive,
 } from "lucide-react";
 import {
   AlbumCard,
@@ -62,7 +63,6 @@ import {
   artUrl,
   errorText,
   formatBadge,
-  library,
   outputs,
   server,
   type Album,
@@ -76,6 +76,7 @@ import {
 } from "./bridge";
 
 import { BrowseCache, folderKey, parentFolders, useLibraryData } from "./useLibraryData";
+import { useLibrarySource } from "./sources";
 
 export function Problem({ message }: { message: string }) {
   const marks = useDownloadMarks();
@@ -181,7 +182,14 @@ function trackRows(
 
 // Connect --------------------------------------------------------------------
 
-export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void }) {
+export function Connect({
+  onConnected,
+  onWithoutServer,
+}: {
+  onConnected: (s: ServerInfo) => void;
+  /** Opens the library of music on this device instead. */
+  onWithoutServer?: () => void;
+}) {
   const [url, setUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -257,6 +265,16 @@ export function Connect({ onConnected }: { onConnected: (s: ServerInfo) => void 
             {busy ? "Connecting…" : "Connect"}
           </Button>
         </form>
+        {onWithoutServer && (
+          <div className="app-connect__alt">
+            <p className="ta-secondary">
+              No server? Play music stored on this device. You can connect one later in Settings.
+            </p>
+            <Button icon={<HardDrive size={16} />} onClick={onWithoutServer}>
+              Use without a server
+            </Button>
+          </div>
+        )}
       </Glass>
     </main>
   );
@@ -298,7 +316,13 @@ export const LibraryScreen = memo(function LibraryScreen({
   onQuery,
   mobileTools,
   onShuffleLibrary,
+  shuffleLabel = "Shuffle library",
   downloadsButton,
+  sourceLabel = "Server",
+  sourcePicker,
+  connection,
+  notice,
+  empty,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -312,8 +336,19 @@ export const LibraryScreen = memo(function LibraryScreen({
   mobileTools?: MobileLibraryTools | undefined;
   /** Plays the whole library in random order. */
   onShuffleLibrary?: (() => void) | undefined;
+  shuffleLabel?: string;
   /** The Downloads button for the header. */
   downloadsButton?: ReactNode;
+  /** Names the library above its title on desktop. */
+  sourceLabel?: string;
+  /** Server · This device. */
+  sourcePicker?: ReactNode;
+  /** The Offline pill on phones. */
+  connection?: ReactNode;
+  /** A line under the header: scan progress, Back online. */
+  notice?: ReactNode;
+  /** Replaces the tabs when the library has nothing to show yet. */
+  empty?: ReactNode;
 }) {
   const [sort, setSort] = useState<AlbumSort>(() => {
     try {
@@ -377,6 +412,10 @@ export const LibraryScreen = memo(function LibraryScreen({
         onFolders={onFolders}
         tools={mobileTools}
         downloadsButton={downloadsButton}
+        sourcePicker={sourcePicker}
+        connection={connection}
+        notice={notice}
+        empty={empty}
         search={search}
         results={results}
         filters={
@@ -456,18 +495,22 @@ export const LibraryScreen = memo(function LibraryScreen({
   return (
     <>
       <div className="app-library-head">
-        <Head label="Server" title="Library" />
+        <div className="app-library-head__title">
+          <Head label={sourceLabel} title="Library" />
+          {sourcePicker}
+        </div>
         <div className="app-library-head__tools">
           {downloadsButton}
-          {onShuffleLibrary && (
+          {onShuffleLibrary && !empty && (
             <Button variant="ghost" icon={<Shuffle size={16} />} onClick={onShuffleLibrary}>
-              Shuffle library
+              {shuffleLabel}
             </Button>
           )}
-          {search}
+          {!empty && search}
         </div>
       </div>
-      {results ?? (
+      {notice}
+      {empty ?? results ?? (
         <Tabs<LibraryView>
           label="Browse by"
           className="app-library-tabs"
@@ -488,6 +531,10 @@ function MobileLibrary({
   onFolders,
   tools,
   downloadsButton,
+  sourcePicker,
+  connection,
+  notice,
+  empty,
   search,
   results,
   filters,
@@ -499,6 +546,10 @@ function MobileLibrary({
   onFolders: (place: FolderPlace) => void;
   tools: MobileLibraryTools;
   downloadsButton?: ReactNode;
+  sourcePicker?: ReactNode;
+  connection?: ReactNode;
+  notice?: ReactNode;
+  empty?: ReactNode;
   search: ReactNode;
   results: ReactNode;
   filters: ReactNode;
@@ -580,10 +631,11 @@ function MobileLibrary({
       style={{ "--browse-index": index } as CSSProperties}
     >
       <div className="app-library-head">
-        <Head title={results ? "Search" : (tabs[index]?.label ?? "Albums")} />
+        <Head title={empty ? "Library" : results ? "Search" : (tabs[index]?.label ?? "Albums")} />
         <div className="app-library-actions">
+          {connection}
           {downloadsButton}
-          {view !== "artists" && (
+          {!empty && view !== "artists" && (
             <IconButton
               label="Library filters"
               icon={<SlidersHorizontal size={20} />}
@@ -592,12 +644,14 @@ function MobileLibrary({
               onClick={() => tools.select("filters")}
             />
           )}
-          <IconButton
-            label={searchOpen ? "Close search" : "Search the library"}
-            icon={searchOpen ? <X size={20} /> : <SearchIcon size={20} />}
-            aria-expanded={searchOpen}
-            onClick={() => tools.select(searchOpen ? null : "search")}
-          />
+          {!empty && (
+            <IconButton
+              label={searchOpen ? "Close search" : "Search the library"}
+              icon={searchOpen ? <X size={20} /> : <SearchIcon size={20} />}
+              aria-expanded={searchOpen}
+              onClick={() => tools.select(searchOpen ? null : "search")}
+            />
+          )}
         </div>
         <div
           className="app-tool-reveal"
@@ -609,10 +663,13 @@ function MobileLibrary({
           <div>{search}</div>
         </div>
       </div>
-      <div className="app-browse-tabs" ref={bar} {...tabSwipe}>
+      {sourcePicker && <div className="app-source-row">{sourcePicker}</div>}
+      {notice}
+      {empty}
+      <div className="app-browse-tabs" ref={bar} hidden={!!empty} {...tabSwipe}>
         <TabList base={base} label="Browse by" value={view} onChange={choose} tabs={tabs} />
       </div>
-      <div className="app-browse-viewport" {...pageSwipe}>
+      <div className="app-browse-viewport" hidden={!!empty} {...pageSwipe}>
         <div className="app-browse-rail" ref={rail} hidden={!!results}>
           {tabs.map((t) => (
             <div
@@ -680,6 +737,7 @@ function AlbumPages({
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const library = useLibrarySource();
   const { data: first, error: firstError } = useLibraryData(`albums/${sort}`, () =>
     library.albums(sort, 0, PAGE),
   );
@@ -705,7 +763,7 @@ function AlbumPages({
         pending.current = false;
         setLoading(false);
       });
-  }, [sort, albums.length]);
+  }, [library, sort, albums.length]);
   const more = total !== null && albums.length < total;
   useEffect(() => {
     const el = sentinel.current;
@@ -789,6 +847,7 @@ function plural(n: number, one: string, many: string) {
 function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const library = useLibrarySource();
   const { data, error } = useLibraryData("artists", () => library.artists());
   if (error) return <Problem message={error} />;
   if (!data)
@@ -829,6 +888,7 @@ export const ArtistScreen = memo(function ArtistScreen({
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const library = useLibrarySource();
   const { data, error } = useLibraryData(`artist/${artist.id}`, () => library.artist(artist.id));
   const summary = data ?? artist;
   return (
@@ -1049,6 +1109,7 @@ function FoldersView({
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const library = useLibrarySource();
   const { data, error } = useLibraryData(folderKey(place.at), () =>
     library.folders(place.at ?? undefined),
   );
@@ -1212,6 +1273,7 @@ export const AlbumScreen = memo(function AlbumScreen({
 }: PlayProps & { album: Album; mobile: boolean; onBack: () => void }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const library = useLibrarySource();
   const { data, error } = useLibraryData(`album/${album.id}`, () => library.album(album.id));
   const a = data ?? album;
   const tracks = data?.tracks ?? [];
@@ -1303,6 +1365,7 @@ export function SearchResults({
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const library = useLibrarySource();
   const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1326,7 +1389,7 @@ export function SearchResults({
       live = false;
       clearTimeout(t);
     };
-  }, [query]);
+  }, [library, query]);
 
   if (error) return <Problem message={error} />;
   if (!results) return null;

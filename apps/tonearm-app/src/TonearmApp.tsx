@@ -11,7 +11,38 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
-import { DownloadStore, DownloadsStoreProvider } from "./downloads";
+import {
+  DownloadStore,
+  DownloadsStoreProvider,
+  useDownloadMarks,
+  useDownloadStore,
+  type DownloadEntry,
+} from "./downloads";
+import {
+  ConnectionMonitor,
+  ConnectionProvider,
+  useConnection,
+  useConnectionMonitor,
+} from "./connection";
+import { DeviceStore, DeviceStoreProvider } from "./device";
+import {
+  offlineSource,
+  serverSource,
+  SourceProvider,
+  type LibrarySource,
+  type OfflineData,
+} from "./sources";
+import {
+  AccountFooter,
+  ConnectionPill,
+  ConnectServerSection,
+  DeviceFoldersSection,
+  ScanNotice,
+  SourcePicker,
+  useBackOnline,
+  useDeviceEmpty,
+  type SourceChoice,
+} from "./Sources";
 import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
 import {
   DownloadSettingsSection,
@@ -26,7 +57,6 @@ import {
   Disc3,
   Library,
   LogOut,
-  ShieldAlert,
   Settings as SettingsIcon,
   Speaker,
 } from "lucide-react";
@@ -62,9 +92,12 @@ import {
 import {
   appInfo,
   artUrl,
+  deviceLibrary,
   errorText,
   library,
+  makeLibrary,
   media,
+  onDevice,
   outputs,
   server,
   type Album,
@@ -238,15 +271,70 @@ const QueueList = memo(function QueueList({
   return <QueueView queue={value} {...handlers} />;
 });
 
+const deviceSource: LibrarySource = { kind: "device", ...deviceLibrary };
+const defaultPlace: FolderPlace = { at: null, layout: "tiles", order: "number" };
+
+/** The library to show: the chosen source, or downloads while the server is away. */
+function useActiveSource(info: ServerInfo | null, choice: SourceChoice): LibrarySource {
+  const { status } = useConnection();
+  const monitor = useConnectionMonitor();
+  const store = useDownloadStore();
+  const marks = useDownloadMarks();
+  // Server requests that can't get through tell the monitor, which checks and
+  // switches the library to downloads.
+  const online = useMemo<LibrarySource>(
+    () =>
+      monitor
+        ? {
+            kind: "server",
+            ...makeLibrary(<T,>(path: string) =>
+              server.get<T>(path).catch((e: unknown) => {
+                monitor.report(e);
+                throw e;
+              }),
+            ),
+          }
+        : serverSource,
+    [monitor],
+  );
+  // Rebuilt when a download finishes or is removed.
+  const offline = useMemo(
+    () =>
+      offlineSource(async (): Promise<OfflineData> => {
+        const entries = store
+          .getSnapshot()
+          .entries.filter((e: DownloadEntry) => e.tracks.some((t) => marks.tracks.has(t.id)))
+          .sort((a, b) => b.addedAt - a.addedAt);
+        const tracks = new Map<string, Track[]>();
+        for (const e of entries) tracks.set(e.key, await store.playable(e.key));
+        return { entries, tracks };
+      }),
+    [store, marks],
+  );
+  if (!info || choice === "device") return deviceSource;
+  return status === "offline" ? offline : online;
+}
+
 function Connected({
   info,
   android,
   onDisconnect,
+  onConnect,
 }: {
-  info: ServerInfo;
+  info: ServerInfo | null;
   android: boolean;
   onDisconnect: () => void;
+  /** Without a server: opens the Connect screen. */
+  onConnect: () => void;
 }) {
+  const account = info ? JSON.stringify([info.url, info.username]) : "device";
+  const [choice, setChoice] = useRemembered<SourceChoice>(
+    `tonearm.library.source.${account}`,
+    "server",
+  );
+  const source = useActiveSource(info, choice);
+  const backOnline = useBackOnline();
+  const deviceEmpty = useDeviceEmpty();
   const local = usePlayer(android);
   const { p, route } = useCastPlayer(local);
   const actions = useStableActions(p);
@@ -263,15 +351,27 @@ function Connected({
   // so Back returns to where you were. The library stays mounted underneath.
   const [stack, setStack] = useState<Screen[]>([{ kind: "library" }]);
   const screen = stack[stack.length - 1] ?? { kind: "library" };
-  const [browseCache] = useState(() => new LibraryCache());
+  // Each source has its own cache: IDs and folder places only mean something within one.
+  const [caches, setCaches] = useState(() => ({ source, cache: new LibraryCache() }));
+  if (caches.source !== source) setCaches({ source, cache: new LibraryCache() });
+  // Setting state while rendering re-renders at once, so the old cache is never committed.
+  const browseCache = caches.cache;
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
-  const [folders, setFolders] = useRemembered<FolderPlace>("tonearm.library.folders", {
-    at: null,
-    layout: "tiles",
-    order: "number",
-  });
+  const [serverFolders, setServerFolders] = useRemembered<FolderPlace>(
+    "tonearm.library.folders",
+    defaultPlace,
+  );
+  // Offline and device folders start at the top; their places aren't remembered.
+  const [otherFolders, setOtherFolders] = useState<FolderPlace>(defaultPlace);
+  const [placeSource, setPlaceSource] = useState(source);
+  if (placeSource !== source) {
+    setPlaceSource(source);
+    setOtherFolders((f) => ({ ...f, at: null }));
+  }
+  const folders = source.kind === "server" ? serverFolders : otherFolders;
+  const setFolders = source.kind === "server" ? setServerFolders : setOtherFolders;
   const [tab, setTab] = useState<NowPlayingTab>("queue");
   const [query, setQuery] = useState("");
   const [tool, setTool] = useState<LibraryTool>(null);
@@ -299,7 +399,7 @@ function Connected({
   useEffect(() => {
     if (trackId === undefined) return;
     let live = true;
-    library.lyrics(trackId).then(
+    (onDevice(trackId) ? deviceLibrary : library).lyrics(trackId).then(
       (l) => {
         if (live) setLyrics({ id: trackId, value: { lines: l.lines, source: l.source } });
       },
@@ -318,11 +418,9 @@ function Connected({
     if (!current || route.target) return;
     void media.metadata(current).catch(() => {});
   }, [current, route.target]);
-  useServerReports(local, outputName, !android);
-  useResume(
-    local,
-    android ? `tonearm.resume.${JSON.stringify([info.url, info.username])}` : undefined,
-  );
+  const { status } = useConnection();
+  useServerReports(local, outputName, !!info && !android && status !== "offline");
+  useResume(local, android ? `tonearm.resume.${account}` : undefined);
 
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {
@@ -396,20 +494,20 @@ function Connected({
   const openAlbum = useCallback(
     (album: Album) => {
       if (narrow)
-        void browseCache.load(`album/${album.id}`, () => library.album(album.id)).catch(() => {});
+        void browseCache.load(`album/${album.id}`, () => source.album(album.id)).catch(() => {});
       push({ kind: "album", album });
     },
-    [narrow, browseCache, push],
+    [narrow, browseCache, push, source],
   );
   const openArtist = useCallback(
     (artist: Artist) => {
       if (narrow)
         void browseCache
-          .load(`artist/${artist.id}`, () => library.artist(artist.id))
+          .load(`artist/${artist.id}`, () => source.artist(artist.id))
           .catch(() => {});
       push({ kind: "artist", artist });
     },
-    [narrow, browseCache, push],
+    [narrow, browseCache, push, source],
   );
   const changeFolder = useCallback(
     (next: FolderPlace) => {
@@ -420,12 +518,12 @@ function Connected({
         setDirection(up ? "back" : "forward");
         if (narrow)
           void browseCache
-            .load(folderKey(next.at), () => library.folders(next.at ?? undefined))
+            .load(folderKey(next.at), () => source.folders(next.at ?? undefined))
             .catch(() => {});
       }
       setFolders(next);
     },
-    [folders.at, setFolders, browseCache, narrow],
+    [folders.at, setFolders, browseCache, narrow, source],
   );
   const currentId = p.current?.id ?? null;
 
@@ -506,9 +604,32 @@ function Connected({
     },
   });
   const openDownloads = () => (narrow ? push({ kind: "downloads" }) : root({ kind: "downloads" }));
-  const downloadsButton = <DownloadsButton />;
+  const downloadsButton = info ? <DownloadsButton /> : undefined;
+  const chooseSource = (next: SourceChoice) => {
+    setChoice(next);
+    setQuery("");
+    setStack([{ kind: "library" }]);
+  };
+  const device = source.kind === "device";
   const libraryEl = (
     <LibraryScreen
+      key={source.kind}
+      sourceLabel={device ? "This device" : source.kind === "offline" ? "Downloads" : "Server"}
+      sourcePicker={
+        info ? <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} /> : null
+      }
+      connection={
+        info && narrow ? (
+          <ConnectionPill
+            info={info}
+            onDisconnect={onDisconnect}
+            onSettings={() => root({ kind: "settings" })}
+          />
+        ) : null
+      }
+      notice={backOnline ?? (device ? <ScanNotice /> : null)}
+      empty={device ? deviceEmpty : null}
+      shuffleLabel={source.kind === "offline" ? "Shuffle downloads" : "Shuffle library"}
       view={view}
       onView={changeView}
       folders={folders}
@@ -521,7 +642,14 @@ function Connected({
       currentId={currentId}
       onPlay={actions.playTracks}
       onQueue={actions.enqueue}
-      onShuffleLibrary={actions.shuffleLibrary}
+      onShuffleLibrary={() =>
+        void source.random().then(
+          (tracks) => {
+            if (tracks.length) actions.playTracks(tracks, 0);
+          },
+          () => {},
+        )
+      }
       downloadsButton={downloadsButton}
     />
   );
@@ -581,7 +709,7 @@ function Connected({
     ) : screen.kind === "receivers" ? (
       <ReceiversScreen
         receivers={receivers}
-        canManage={info.role === "admin"}
+        canManage={info?.role === "admin"}
         onOpen={(e) => push({ kind: "receiver", key: receiverKey(e.target) })}
       />
     ) : screen.kind === "receiver" ? (
@@ -591,12 +719,16 @@ function Connected({
     ) : screen.kind === "settings" ? (
       <Settings
         artUrl={track.artUrl}
-        downloads={<DownloadSettingsSection android={android} onManage={openDownloads} />}
+        server={info ? null : <ConnectServerSection onConnect={onConnect} />}
+        device={<DeviceFoldersSection />}
+        downloads={
+          info ? <DownloadSettingsSection android={android} onManage={openDownloads} /> : null
+        }
       />
     ) : screen.kind === "diagnostics" ? (
       <>
         <Diagnostics playback={route.target ? undefined : local} outputName={outputName} />
-        {narrow && (
+        {narrow && info && (
           <section className="app-account" aria-label="Server connection">
             <span>
               {info.username} · {info.url}
@@ -668,246 +800,247 @@ function Connected({
     const previous = p.queue[p.index - 1];
     const next = p.queue[p.index + 1];
     return (
-      <DownloadsProvider onManage={openDownloads}>
-        <ItemMenuHost narrow handlers={menuHandlers}>
-          <AmbientBackdrop src={track.artUrl} />
-          <div className="app-mobile-player">
-            <MobileNowPlaying
-              open={nowOpen}
-              shuffle={p.shuffle}
-              onShuffle={p.toggleShuffle}
-              repeat={p.repeat}
-              onRepeat={p.cycleRepeat}
-              queueIndex={p.index}
-              previousTrack={previous ? nowPlaying(previous) : null}
-              nextTrack={next ? nowPlaying(next) : null}
-              seeking={p.seekTargetMs !== null}
-              buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-              track={track}
-              palette={palette}
-              playing={p.playing}
-              position={positionSec}
-              signalPath={p.signalPath}
-              lyrics={currentLyrics}
-              details={trackDetails(p.current)}
-              queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
-              onSeek={p.seek}
-              onPlayPause={p.playPause}
-              onPrevious={p.previous}
-              onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
-              onNext={p.next}
-              onClose={() => toggleNow(false)}
-              artTransitionName="now-art"
-            />
-          </div>
-          <div
-            className="app-mobile"
-            inert={nowOpen}
-            aria-hidden={nowOpen}
-            data-direction={direction}
-          >
-            <main
-              className="app-mobile__content app-mobile__content--panes"
-              {...(screen.kind !== "library" ? detailSwipe : {})}
-            >
-              <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
-            </main>
-            <div className="app-mobile__dock" ref={dock}>
-              {errorBanner}
-              <MiniPlayer
+      <SourceProvider value={source}>
+        <DownloadsProvider onManage={openDownloads}>
+          <ItemMenuHost narrow handlers={menuHandlers}>
+            <AmbientBackdrop src={track.artUrl} />
+            <div className="app-mobile-player">
+              <MobileNowPlaying
+                open={nowOpen}
+                shuffle={p.shuffle}
+                onShuffle={p.toggleShuffle}
+                repeat={p.repeat}
+                onRepeat={p.cycleRepeat}
+                queueIndex={p.index}
+                previousTrack={previous ? nowPlaying(previous) : null}
+                nextTrack={next ? nowPlaying(next) : null}
+                seeking={p.seekTargetMs !== null}
+                buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                 track={track}
+                palette={palette}
                 playing={p.playing}
                 position={positionSec}
-                onPlayPause={p.playPause}
-                onExpand={() => toggleNow(true)}
                 signalPath={p.signalPath}
+                lyrics={currentLyrics}
+                details={trackDetails(p.current)}
+                queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+                onSeek={p.seek}
+                onPlayPause={p.playPause}
+                onPrevious={p.previous}
+                onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
+                onNext={p.next}
+                onClose={() => toggleNow(false)}
                 artTransitionName="now-art"
               />
-              <TabBar label="Main">
-                <TabItem
-                  icon={<Library size={20} />}
-                  label="Library"
-                  active={onLibrary}
-                  onSelect={() => root({ kind: "library" })}
-                />
-                <TabItem
-                  icon={<Speaker size={20} />}
-                  label="Output"
-                  active={playbackScreen}
-                  onSelect={() => root({ kind: "outputs" })}
-                />
-                <TabItem
-                  icon={<Activity size={20} />}
-                  label="Diagnostics"
-                  active={screen.kind === "diagnostics"}
-                  onSelect={() => root({ kind: "diagnostics" })}
-                />
-                <TabItem
-                  icon={<SettingsIcon size={20} />}
-                  label="Settings"
-                  active={screen.kind === "settings"}
-                  onSelect={() => root({ kind: "settings" })}
-                />
-              </TabBar>
             </div>
-          </div>
-        </ItemMenuHost>
-      </DownloadsProvider>
+            <div
+              className="app-mobile"
+              inert={nowOpen}
+              aria-hidden={nowOpen}
+              data-direction={direction}
+            >
+              <main
+                className="app-mobile__content app-mobile__content--panes"
+                {...(screen.kind !== "library" ? detailSwipe : {})}
+              >
+                <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+              </main>
+              <div className="app-mobile__dock" ref={dock}>
+                {errorBanner}
+                <MiniPlayer
+                  track={track}
+                  playing={p.playing}
+                  position={positionSec}
+                  onPlayPause={p.playPause}
+                  onExpand={() => toggleNow(true)}
+                  signalPath={p.signalPath}
+                  artTransitionName="now-art"
+                />
+                <TabBar label="Main">
+                  <TabItem
+                    icon={<Library size={20} />}
+                    label="Library"
+                    active={onLibrary}
+                    onSelect={() => root({ kind: "library" })}
+                  />
+                  <TabItem
+                    icon={<Speaker size={20} />}
+                    label="Output"
+                    active={playbackScreen}
+                    onSelect={() => root({ kind: "outputs" })}
+                  />
+                  <TabItem
+                    icon={<Activity size={20} />}
+                    label="Diagnostics"
+                    active={screen.kind === "diagnostics"}
+                    onSelect={() => root({ kind: "diagnostics" })}
+                  />
+                  <TabItem
+                    icon={<SettingsIcon size={20} />}
+                    label="Settings"
+                    active={screen.kind === "settings"}
+                    onSelect={() => root({ kind: "settings" })}
+                  />
+                </TabBar>
+              </div>
+            </div>
+          </ItemMenuHost>
+        </DownloadsProvider>
+      </SourceProvider>
     );
   }
 
   return (
-    <DownloadsProvider onManage={openDownloads}>
-      <ItemMenuHost narrow={false} handlers={menuHandlers}>
-        <AmbientBackdrop src={track.artUrl} />
-        <AppShell
-          sidebar={
-            <Sidebar
-              label="Main"
-              header={<span className="app-wordmark">Tonearm</span>}
-              footer={
-                <div className="app-account">
-                  <span className="ta-secondary">
-                    {info.username} · {info.url.replace(/^https?:\/\//, "")}
-                  </span>
-                  {!info.checkCertificate && (
-                    <span className="app-account__warning">
-                      <ShieldAlert size={14} aria-hidden="true" /> Certificate not checked
-                    </span>
-                  )}
-                  <NavItem icon={<LogOut size={18} />} label="Disconnect" onSelect={onDisconnect} />
-                </div>
-              }
-            >
-              <NavItem
-                icon={<Library size={18} />}
-                label="Library"
-                active={!nowOpen && onLibrary}
-                onSelect={() => root({ kind: "library" })}
-              />
-              <NavItem
-                icon={<Disc3 size={18} />}
-                label="Now playing"
-                active={nowOpen}
-                onSelect={() => toggleNow(!nowOpen)}
-              />
-              <NavSection title="Playback">
+    <SourceProvider value={source}>
+      <DownloadsProvider onManage={openDownloads}>
+        <ItemMenuHost narrow={false} handlers={menuHandlers}>
+          <AmbientBackdrop src={track.artUrl} />
+          <AppShell
+            sidebar={
+              <Sidebar
+                label="Main"
+                header={<span className="app-wordmark">Tonearm</span>}
+                footer={
+                  <AccountFooter info={info} onDisconnect={onDisconnect} onConnect={onConnect} />
+                }
+              >
                 <NavItem
-                  icon={<Speaker size={18} />}
-                  label="Output device"
-                  active={!nowOpen && screen.kind === "devices"}
-                  onSelect={() => root({ kind: "devices" })}
+                  icon={<Library size={18} />}
+                  label="Library"
+                  active={!nowOpen && onLibrary}
+                  onSelect={() => root({ kind: "library" })}
                 />
                 <NavItem
-                  icon={<Cast size={18} />}
-                  label="Receivers"
-                  active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
-                  onSelect={() => root({ kind: "receivers" })}
+                  icon={<Disc3 size={18} />}
+                  label="Now playing"
+                  active={nowOpen}
+                  onSelect={() => toggleNow(!nowOpen)}
                 />
+                <NavSection title="Playback">
+                  <NavItem
+                    icon={<Speaker size={18} />}
+                    label="Output device"
+                    active={!nowOpen && screen.kind === "devices"}
+                    onSelect={() => root({ kind: "devices" })}
+                  />
+                  <NavItem
+                    icon={<Cast size={18} />}
+                    label="Receivers"
+                    active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
+                    onSelect={() => root({ kind: "receivers" })}
+                  />
+                  <NavItem
+                    icon={<Activity size={18} />}
+                    label="Diagnostics"
+                    active={!nowOpen && screen.kind === "diagnostics"}
+                    onSelect={() => root({ kind: "diagnostics" })}
+                  />
+                </NavSection>
                 <NavItem
-                  icon={<Activity size={18} />}
-                  label="Diagnostics"
-                  active={!nowOpen && screen.kind === "diagnostics"}
-                  onSelect={() => root({ kind: "diagnostics" })}
+                  icon={<SettingsIcon size={18} />}
+                  label="Settings"
+                  active={!nowOpen && screen.kind === "settings"}
+                  onSelect={() => root({ kind: "settings" })}
                 />
-              </NavSection>
-              <NavItem
-                icon={<SettingsIcon size={18} />}
-                label="Settings"
-                active={!nowOpen && screen.kind === "settings"}
-                onSelect={() => root({ kind: "settings" })}
+              </Sidebar>
+            }
+            player={
+              <PlayerBar
+                buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
+                track={track}
+                playing={p.playing}
+                shuffle={p.shuffle}
+                onShuffle={p.toggleShuffle}
+                repeat={p.repeat}
+                onRepeat={p.cycleRepeat}
+                onPlayPause={p.playPause}
+                onPrevious={p.previous}
+                onNext={p.next}
+                position={positionSec}
+                onSeek={p.seek}
+                signalPath={p.signalPath}
+                onOpenSignalPath={() => setSignalOpen(true)}
+                outputName={route.target?.device.name ?? outputName}
+                onOpenOutput={openOutput}
+                onOpenNowPlaying={() => toggleNow(!nowOpen)}
+                artTransitionName={nowOpen ? undefined : "now-art"}
               />
-            </Sidebar>
-          }
-          player={
-            <PlayerBar
-              buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-              track={track}
-              playing={p.playing}
-              shuffle={p.shuffle}
-              onShuffle={p.toggleShuffle}
-              repeat={p.repeat}
-              onRepeat={p.cycleRepeat}
-              onPlayPause={p.playPause}
-              onPrevious={p.previous}
-              onNext={p.next}
-              position={positionSec}
-              onSeek={p.seek}
-              signalPath={p.signalPath}
-              onOpenSignalPath={() => setSignalOpen(true)}
-              outputName={route.target?.device.name ?? outputName}
-              onOpenOutput={openOutput}
-              onOpenNowPlaying={() => toggleNow(!nowOpen)}
-              artTransitionName={nowOpen ? undefined : "now-art"}
-            />
-          }
-        >
-          {nowOpen && (
-            <NowPlayingView
-              track={track}
-              palette={palette}
-              playing={p.playing}
-              position={positionSec}
-              signalPath={p.signalPath}
-              lyrics={currentLyrics}
-              details={trackDetails(p.current)}
-              queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
-              onSeek={p.seek}
-              onClose={() => toggleNow(false)}
-              tab={tab}
-              onTabChange={setTab}
-              artTransitionName="now-art"
-            />
-          )}
-          <Glass
-            level="thin"
-            flat
-            as="section"
-            className="app-pane app-pane--panes"
-            hidden={nowOpen}
+            }
           >
-            {errorBanner}
-            <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
-          </Glass>
-        </AppShell>
-        <Dialog
-          open={signalOpen}
-          onClose={() => setSignalOpen(false)}
-          title="Signal path"
-          variant="sheet"
-        >
-          {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
-        </Dialog>
-        <Dialog
-          open={outputOpen}
-          onClose={() => setOutputOpen(false)}
-          title="Output device"
-          variant="sheet"
-        >
-          {outputOpen && (
-            <OutputList
-              castRoute={route}
-              android={android}
-              onChosen={() => {
-                setOutputVersion((v) => v + 1);
-                setOutputOpen(false);
-              }}
-              onReceivers={() => {
-                setOutputOpen(false);
-                root({ kind: "receivers" });
-              }}
-            />
-          )}
-        </Dialog>
-      </ItemMenuHost>
-    </DownloadsProvider>
+            {nowOpen && (
+              <NowPlayingView
+                track={track}
+                palette={palette}
+                playing={p.playing}
+                position={positionSec}
+                signalPath={p.signalPath}
+                lyrics={currentLyrics}
+                details={trackDetails(p.current)}
+                queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+                onSeek={p.seek}
+                onClose={() => toggleNow(false)}
+                tab={tab}
+                onTabChange={setTab}
+                artTransitionName="now-art"
+              />
+            )}
+            <Glass
+              level="thin"
+              flat
+              as="section"
+              className="app-pane app-pane--panes"
+              hidden={nowOpen}
+            >
+              {errorBanner}
+              <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+            </Glass>
+          </AppShell>
+          <Dialog
+            open={signalOpen}
+            onClose={() => setSignalOpen(false)}
+            title="Signal path"
+            variant="sheet"
+          >
+            {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
+          </Dialog>
+          <Dialog
+            open={outputOpen}
+            onClose={() => setOutputOpen(false)}
+            title="Output device"
+            variant="sheet"
+          >
+            {outputOpen && (
+              <OutputList
+                castRoute={route}
+                android={android}
+                onChosen={() => {
+                  setOutputVersion((v) => v + 1);
+                  setOutputOpen(false);
+                }}
+                onReceivers={() => {
+                  setOutputOpen(false);
+                  root({ kind: "receivers" });
+                }}
+              />
+            )}
+          </Dialog>
+        </ItemMenuHost>
+      </DownloadsProvider>
+    </SourceProvider>
   );
 }
+
+const DEVICE_ONLY = "tonearm.deviceOnly";
 
 export function TonearmApp() {
   const [info, setInfo] = useState<ServerInfo | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [android, setAndroid] = useState(false);
+  const [deviceOnly, setDeviceOnly] = useState(() => remembered(DEVICE_ONLY, false));
+  const chooseDeviceOnly = (on: boolean) => {
+    setDeviceOnly(on);
+    remember(DEVICE_ONLY, on);
+  };
 
   useEffect(() => {
     Promise.all([appInfo(), server.status()]).then(
@@ -927,33 +1060,56 @@ export function TonearmApp() {
     );
   }
   if (info === undefined) return null;
-  if (info === null) return <Connect onConnected={setInfo} />;
+  if (info === null && !deviceOnly)
+    return (
+      <Connect
+        onConnected={(connected) => {
+          chooseDeviceOnly(false);
+          setInfo(connected);
+        }}
+        onWithoutServer={() => chooseDeviceOnly(true)}
+      />
+    );
   return (
-    <OfflineLibrary
-      key={JSON.stringify([info.url, info.username])}
+    <Stores
+      key={info ? JSON.stringify([info.url, info.username]) : "device"}
       info={info}
       android={android}
       disconnect={() => {
         void server.disconnect().finally(() => setInfo(null));
       }}
+      connect={() => chooseDeviceOnly(false)}
     />
   );
 }
 
-function OfflineLibrary({
+/** Downloads, server reachability and device folders for one signed-in account. */
+function Stores({
   info,
   android,
   disconnect,
+  connect,
 }: {
-  info: ServerInfo;
+  info: ServerInfo | null;
   android: boolean;
   disconnect: () => void;
+  connect: () => void;
 }) {
-  const [store] = useState(() => new DownloadStore(JSON.stringify([info.url, info.username])));
-  useEffect(() => store.start(), [store]);
+  const [store] = useState(
+    () => new DownloadStore(info ? JSON.stringify([info.url, info.username]) : ""),
+  );
+  const [monitor] = useState(() => (info ? new ConnectionMonitor() : null));
+  const [device] = useState(() => new DeviceStore());
+  useEffect(() => (info ? store.start() : undefined), [store, info]);
+  useEffect(() => monitor?.start(), [monitor]);
+  useEffect(() => device.start(), [device]);
   return (
     <DownloadsStoreProvider value={store}>
-      <Connected info={info} android={android} onDisconnect={disconnect} />
+      <ConnectionProvider value={monitor}>
+        <DeviceStoreProvider value={device}>
+          <Connected info={info} android={android} onDisconnect={disconnect} onConnect={connect} />
+        </DeviceStoreProvider>
+      </ConnectionProvider>
     </DownloadsStoreProvider>
   );
 }

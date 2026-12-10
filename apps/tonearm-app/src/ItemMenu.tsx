@@ -25,13 +25,13 @@ import {
   artUrl,
   errorText,
   formatBadge,
-  library,
   type Album,
   type Artist,
   type Folder,
   type FolderRef,
   type Track,
 } from "./bridge";
+import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
   downloadKey,
   entryDone,
@@ -159,7 +159,10 @@ export function describe(item: MenuItem) {
 }
 
 /** Every track an item stands for, in playing order. */
-export async function tracksOf(item: MenuItem): Promise<Track[]> {
+export async function tracksOf(
+  item: MenuItem,
+  library: LibrarySource = serverSource,
+): Promise<Track[]> {
   switch (item.kind) {
     case "track":
       return [item.track];
@@ -188,11 +191,13 @@ export function menuActions(
   run: (failed: string, f: () => Promise<void>) => void,
   showInfo: () => void,
   dl: DownloadInfo = notDownloaded,
+  library: LibrarySource = serverSource,
 ): MenuAction[][] {
   const { title } = describe(item);
+  const offline = library.kind === "offline";
   const withTracks = (failed: string, use: (tracks: Track[]) => void | Promise<void>) => () =>
     run(failed, async () => {
-      const tracks = await tracksOf(item);
+      const tracks = await tracksOf(item, library);
       if (!tracks.length) throw new Error("There's nothing to play here.");
       await use(tracks);
     });
@@ -257,6 +262,7 @@ export function menuActions(
     go.push({
       label: "Show in folder",
       icon: <FolderIcon size={16} />,
+      ...(offline ? { disabled: true, hint: NEEDS_SERVER } : {}),
       onSelect: () =>
         run("Couldn't find the folder", async () => {
           const trackId =
@@ -273,7 +279,8 @@ export function menuActions(
     play,
     go,
     [
-      downloadAction(item, h, dl, withTracks),
+      // Device music is already here; offline, only finished downloads can be removed.
+      ...(library.kind === "device" ? [] : [downloadAction(item, h, dl, withTracks, offline)]),
       { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
     ],
   ];
@@ -284,6 +291,7 @@ function downloadAction(
   h: MenuHandlers,
   dl: DownloadInfo,
   withTracks: (failed: string, use: (tracks: Track[]) => void | Promise<void>) => () => void,
+  offline = false,
 ): MenuAction {
   const e = dl.entry;
   if (e?.state === "done")
@@ -310,6 +318,14 @@ function downloadAction(
       onSelect: () => {},
       disabled: true,
       hint: "Part of another download",
+    };
+  if (offline)
+    return {
+      label: "Download",
+      icon: <Download size={16} />,
+      onSelect: () => {},
+      disabled: true,
+      hint: NEEDS_SERVER,
     };
   return {
     label: "Download",
@@ -430,6 +446,7 @@ export function ItemMenuHost({
         !entry && item.kind === "track" && downloads.stored[item.track.id] !== undefined,
     };
   };
+  const library = useLibrarySource();
   const shown = menu ? describe(menu.item) : null;
   const infoShown = info ? describe(info) : null;
 
@@ -453,6 +470,7 @@ export function ItemMenuHost({
                 run,
                 () => setInfo(menu.item),
                 downloadInfo(menu.item),
+                library,
               )
             : []
         }
