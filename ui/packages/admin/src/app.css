@@ -1,3 +1,9 @@
+html,
+body {
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+}
+
 .admin-wordmark {
   font-family: var(--ta-font-family-display);
   font-weight: var(--ta-font-weight-semibold);

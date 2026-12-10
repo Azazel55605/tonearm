@@ -16,7 +16,11 @@
         "width": 1280,
         "height": 820,
         "minWidth": 380,
-        "minHeight": 600
+        "minHeight": 600,
+        "browserAcceleratorKeys": false,
+        "zoomHotkeysEnabled": false,
+        "allowLinkPreview": false,
+        "devtools": false
       }
     ],
     "security": {

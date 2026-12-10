@@ -477,13 +477,37 @@ fn art_response(
 fn tune_webview(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|webview| {
         use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-        if let Some(settings) = webview.inner().settings() {
+        let view = webview.inner();
+        view.connect_context_menu(|_, _, _, _| true);
+        view.connect_zoom_level_notify(|view| {
+            if (view.zoom_level() - 1.0).abs() > f64::EPSILON {
+                view.set_zoom_level(1.0);
+            }
+        });
+        if let Some(settings) = view.settings() {
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
         }
     });
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn tune_webview(window: &tauri::WebviewWindow) {
+    let _ = window.with_webview(|webview| {
+        // SAFETY: Tauri supplies a live WebView2 controller on its owning UI thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            if let Ok(settings) = webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|view| view.Settings())
+            {
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+            }
+        }
+    });
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn tune_webview(_window: &tauri::WebviewWindow) {}
 
 /// Entry point shared by the desktop binary and the mobile libraries.

@@ -1,3 +1,9 @@
+html,
+body {
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+}
+
 /* App layout only; components come from @tonearm/design. */
 html,
 body,
@@ -441,7 +447,7 @@ body {
 .app-scroll--detail > .app-scroll {
   min-inline-size: 0;
   overflow-x: hidden;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   overscroll-behavior-x: contain;
   padding: calc(max(env(safe-area-inset-top), var(--ta-space-6)) + var(--ta-space-2))
     max(env(safe-area-inset-right), var(--ta-space-4))
@@ -660,7 +666,7 @@ body {
   margin-inline: var(--browse-inset-start) var(--browse-inset-end);
 }
 .app-browse-tabs {
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   margin-block: var(--ta-space-1) var(--ta-space-2);
 }
 .app-browse-tabs .ta-tabs__list {
@@ -697,7 +703,7 @@ body {
 .app-search-results {
   min-inline-size: 0;
   flex: 0 0 100%;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   block-size: 100%;
   overflow: hidden auto;
   overscroll-behavior-x: contain;

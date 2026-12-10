@@ -44,6 +44,10 @@ Open the gallery (`pnpm --filter @tonearm/design build`, then serve
 - [ ] Queue: drag a row by its handle; with the handle focused, arrow keys move it
       and a screen reader announces the new position.
 
+In the player and server admin, right-click the page and try F5, Ctrl/Cmd+R,
+Ctrl/Cmd+plus and Ctrl/Cmd+wheel while editing a field. Check that the edit,
+normal scrolling and keyboard paste still work.
+
 ### App skeleton on devices
 
 Build as described in [development.md](../development.md#desktop-and-mobile-app-skeleton),
@@ -247,6 +251,9 @@ Tonearm restored 96 kHz/24-bit. The emulator's Bluetooth audio driver rejected
       then reconnect the headphones and check that their profile is reapplied.
 
 #### Android touch controls
+
+- [ ] Pinch and double-tap in the library, then swipe between views and drag
+      the seek slider. The page should retain its scale.
 
 The Android 16 emulator passed library swipes, breadcrumb navigation, search,
 filters and switching between tiles and rows in a folder containing only tracks.

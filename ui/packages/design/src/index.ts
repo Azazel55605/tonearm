@@ -1,3 +1,4 @@
+export { installAppInteractions } from "./appInteractions";
 export * from "./art/palette";
 export * from "./components/Ambient";
 export * from "./components/AppShell";
