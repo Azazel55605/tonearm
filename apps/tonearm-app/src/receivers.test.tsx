@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReceiverStatus } from "@tonearm/design";
 import type { ReceiverEntry as Entry, Receivers } from "./Receivers";
 import type { CastRoute as Route } from "./useCastPlayer";
@@ -9,10 +9,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => p,
 }));
 
-const { ReceiverPage, sortReceivers } = await import("./Receivers");
+const { ReceiverPage, ReceiversScreen, sortReceivers, useReceivers } = await import("./Receivers");
+const { cast } = await import("./castBridge");
 const { OutputHub } = await import("./screens");
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function entry(name: string, status: ReceiverStatus, extra: Partial<Entry> = {}): Entry {
   return {
@@ -50,6 +54,60 @@ function page(e: Entry, r = route()) {
 }
 
 describe("receivers list", () => {
+  it("lets a server admin save an app-discovered address and shows the verified server entry", async () => {
+    const device = {
+      id: "upnp:console",
+      name: "Xbox",
+      protocol: "upnp" as const,
+      address: "http://192.0.2.1:10243/unique/description.xml",
+    };
+    const saved = {
+      id: 8,
+      device,
+      active: false,
+      status: "available" as const,
+      checkedAt: 1,
+      lastSeen: 1,
+    };
+    let finishPoll!: (rows: (typeof saved)[]) => void;
+    vi.spyOn(cast, "saved")
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPoll = resolve;
+          }),
+      );
+    vi.spyOn(cast, "discover").mockResolvedValue([device]);
+    vi.spyOn(cast, "check").mockResolvedValue("available");
+    const register = vi
+      .spyOn(cast, "save")
+      .mockRejectedValueOnce("The server could not reach the console.")
+      .mockResolvedValue(saved);
+    const player = route();
+    function List({ admin, watch }: { admin: boolean; watch: boolean }) {
+      const state = useReceivers(player, watch);
+      return <ReceiversScreen canManage={admin} receivers={state} onOpen={() => {}} />;
+    }
+
+    const { rerender } = render(<List admin={false} watch />);
+    fireEvent.click(screen.getByRole("button", { name: "Scan this network" }));
+    await screen.findByText(/From this app/);
+    expect(screen.queryByRole("button", { name: "Save Xbox to server" })).toBeNull();
+    rerender(<List admin watch={false} />);
+    rerender(<List admin watch />);
+    fireEvent.click(screen.getByRole("button", { name: "Save Xbox to server" }));
+    await screen.findByText("The server could not reach the console.");
+    fireEvent.click(screen.getByRole("button", { name: "Save Xbox to server" }));
+    await screen.findByText(/Via server/);
+    await act(async () => finishPoll([]));
+    expect(register).toHaveBeenCalledWith(device);
+    expect(screen.getAllByText("Xbox")).toHaveLength(1);
+    expect(screen.queryByText(/From this app/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save Xbox to server" })).toBeNull();
+    expect(player.choose).not.toHaveBeenCalled();
+  });
+
   it("puts the connected receiver first and offline ones last", () => {
     const sorted = sortReceivers([
       entry("Offline", "offline"),

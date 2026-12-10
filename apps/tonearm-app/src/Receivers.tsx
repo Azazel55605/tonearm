@@ -65,6 +65,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const foundRef = useRef(found);
+  const savedRevision = useRef(0);
   useEffect(() => {
     foundRef.current = found;
   }, [found]);
@@ -86,18 +87,20 @@ export function useReceivers(route: CastRoute, watching: boolean) {
   useEffect(() => {
     if (!watching) return;
     let live = true;
-    const load = () =>
+    const load = () => {
+      const revision = savedRevision.current;
       void cast.saved().then(
         (list) => {
-          if (live) {
+          if (live && revision === savedRevision.current) {
             setSaved(list);
             setError(null);
           }
         },
         (e: unknown) => {
-          if (live) setError(errorText(e));
+          if (live && revision === savedRevision.current) setError(errorText(e));
         },
       );
+    };
     load();
     void checkFound(foundRef.current);
     const savedTimer = setInterval(load, SAVED_EVERY_MS);
@@ -137,6 +140,18 @@ export function useReceivers(route: CastRoute, watching: boolean) {
     }
   };
 
+  const save = async (device: Receiver) => {
+    const receiver = await cast.save(device);
+    // An in-flight poll may have read the registry just before this save.
+    savedRevision.current++;
+    setSaved((list) => [...(list ?? []).filter((s) => s.id !== receiver.id), receiver]);
+  };
+  const isSaved = (device: Receiver) =>
+    (saved ?? []).some(
+      (s) =>
+        s.device.id === device.id ||
+        (s.device.protocol === device.protocol && s.device.address === device.address),
+    );
   const target = route.target;
   const entries: ReceiverEntry[] = [
     ...(saved ?? []).map((s): ReceiverEntry => {
@@ -151,7 +166,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
       };
     }),
     ...found
-      .filter((d) => !(saved ?? []).some((s) => s.device.id === d.id))
+      .filter((d) => !isSaved(d))
       .map((device): ReceiverEntry => {
         const t: Target = { kind: "direct", device };
         const connected = sameTarget(target, t);
@@ -186,6 +201,8 @@ export function useReceivers(route: CastRoute, watching: boolean) {
     scan,
     add,
     check,
+    save,
+    isSaved,
   };
 }
 
@@ -200,15 +217,29 @@ export const receiverKey = (t: Target) =>
 export function ReceiversScreen({
   receivers,
   onOpen,
+  canManage,
 }: {
   receivers: Receivers;
   onOpen: (entry: ReceiverEntry) => void;
+  canManage: boolean;
 }) {
   const [manual, setManual] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
   const { entries, loaded, scanning } = receivers;
-  const error = addError ?? receivers.error;
+  const error = actionError ?? receivers.error;
+  const save = async (device: Receiver) => {
+    setSaving(device.id);
+    setActionError(null);
+    try {
+      await receivers.save(device);
+    } catch (e) {
+      setActionError(errorText(e));
+    } finally {
+      setSaving(null);
+    }
+  };
   return (
     <>
       <Head label="Playback" title="Receivers" />
@@ -221,7 +252,7 @@ export function ReceiversScreen({
       )}
       <ul className="app-devices" aria-label="Receivers">
         {entries.map((e) => (
-          <li key={receiverKey(e.target)}>
+          <li className="app-receiver-row" key={receiverKey(e.target)}>
             <button
               type="button"
               className="app-device app-receiver"
@@ -238,11 +269,27 @@ export function ReceiversScreen({
               <ReceiverStatusBadge status={e.status} checked={e.checked} />
               <ChevronRight size={16} aria-hidden="true" />
             </button>
+            {canManage && loaded && e.source === "app" && !receivers.isSaved(e.target.device) && (
+              <Button
+                variant="ghost"
+                disabled={saving !== null}
+                aria-label={`Save ${e.target.device.name} to server`}
+                onClick={() => void save(e.target.device)}
+              >
+                {saving === e.target.device.id ? "Saving…" : "Save to server"}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
       <div className="app-receiver-find">
-        <Button disabled={scanning} onClick={() => void receivers.scan()}>
+        <Button
+          disabled={scanning}
+          onClick={() => {
+            setActionError(null);
+            void receivers.scan();
+          }}
+        >
           {scanning ? "Scanning…" : "Scan this network"}
         </Button>
         <Button onClick={() => setManual(!manual)} aria-expanded={manual}>
@@ -255,12 +302,12 @@ export function ReceiversScreen({
           disabled={adding}
           onSubmit={async (protocol, address) => {
             setAdding(true);
-            setAddError(null);
+            setActionError(null);
             try {
               receivers.add([await cast.probe(protocol, address)]);
               setManual(false);
             } catch (e) {
-              setAddError(errorText(e));
+              setActionError(errorText(e));
             } finally {
               setAdding(false);
             }

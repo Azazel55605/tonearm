@@ -28,21 +28,36 @@ files, stream from the server, and send audio to network renderers.
 
 ## Casting
 
-In the server admin, open **Cast receivers**. Scan the server network and add a
-receiver, or enter its UPnP device description URL or Chromecast host and port
-(default 8009). In either app, open **Output device → Server receivers**. Anyone
-with streaming access can select a receiver to join its queue and control
-playback. Selecting a local output leaves the hosted session playing.
+In the server admin, choose **Cast receivers → Scan server network**, then **Add**
+beside a receiver. The scan reads each UPnP device's advertised description,
+including Sonos and IKEA SYMFONISK speakers and DLNA consoles. It also looks for
+Chromecast receivers. You can still add a UPnP description URL or a Chromecast
+host and port (default 8009) under **Add by address**. Open **Receivers** on desktop
+or **Output → Receivers** on mobile. Anyone with streaming access can select a saved receiver
+to join its queue and control playback. Selecting a local output leaves the
+hosted session playing.
 
-For a receiver on the phone or computer's network, choose **Output device →
-Cast from this app → Scan this network**. The app relays the audio from the signed-in
-server and needs to stay connected. The receiver only gets a URL for the active
-track. Stopping or replacing the track revokes that URL.
+For a receiver on the phone or computer's network, choose **Receivers → Scan
+this network**. Playing directly from the app relays audio from the signed-in
+server and requires the app to stay connected. The receiver only gets a URL for
+the active track. Stopping or replacing the track revokes that URL.
 
-On Linux Docker hosts, multicast discovery works with host networking. With
-port mapping or a reverse proxy, set `TONEARM_CAST_BASE_URL` to an HTTP(S) base
-URL the receiver can reach. The full server image includes ffmpeg for standalone
-CUE tracks and Chromecast compatibility conversion. Saved receivers survive
+The Compose example uses host networking on Linux so the server can exchange
+discovery packets on the same LAN as the receivers.
+If you copied the earlier example with `8350:8350`, replace the `ports:` block
+under `tonearm` with `network_mode: host` and run `docker compose up -d tonearm`.
+Keep your existing volume mounts. If you used a different published port, set
+`TONEARM_PORT` to that port. [Compose example](docker-compose.example.yml)
+
+If you keep Docker bridge networking and a receiver shows up only in an app,
+a server admin can choose **Save to server** beside it in the app's scan results.
+The server checks the advertised address before saving it. For playback through
+a port mapping or reverse proxy, set `TONEARM_CAST_BASE_URL` to a URL the speaker
+or console can reach, such as `http://192.168.1.10:8350` with your server's LAN
+address. This setting controls the audio URL. Discovery uses multicast.
+
+The full server image includes ffmpeg for standalone CUE tracks and Chromecast
+compatibility conversion. Saved receivers survive
 server restarts. Active queues belong to the running server or app.
 
 ## Design
@@ -63,7 +78,7 @@ cargo test --workspace
 pnpm install && pnpm test
 pnpm --filter @tonearm/design dev   # design gallery
 cd apps/tonearm-app && pnpm tauri dev   # Linux player; see docs for Android
-docker build -t tonearm . && docker run -p 8350:8350 -v "$PWD/config:/config" \
+docker build -t tonearm . && docker run --network host -v "$PWD/config:/config" \
   -v /path/to/music:/music:ro tonearm   # then open http://localhost:8350
 ```
 

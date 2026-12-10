@@ -101,6 +101,16 @@ export function CastDevices() {
             </Button>
           </div>
         ))}
+        {found !== null && (
+          <details>
+            <summary>Missing a receiver?</summary>
+            <p className="ta-secondary">
+              In the desktop or mobile app, sign in as a server admin, open Receivers, choose Scan
+              this network, then Save to server. For server scans on Linux, Docker host networking
+              lets discovery reach the LAN.
+            </p>
+          </details>
+        )}
       </Glass>
       <Glass as="section" className="admin-panel">
         <h2 className="ta-title">Add by address</h2>

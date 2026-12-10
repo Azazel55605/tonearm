@@ -305,7 +305,7 @@ TONEARM_SERVER=http://nas.local:8350 pnpm --filter @tonearm/admin dev   # use an
 ```sh
 docker build -t tonearm .                    # with ffmpeg
 docker build -t tonearm:slim --target slim . # without ffmpeg
-docker run --rm -p 8350:8350 -e PUID=$(id -u) -e PGID=$(id -g) \
+docker run --rm --network host -e PUID=$(id -u) -e PGID=$(id -g) \
   -v "$PWD/config:/config" -v /path/to/music:/music:ro tonearm
 ```
 
@@ -315,8 +315,9 @@ the Rust build itself is cross-compiled).
 
 See `docker-compose.example.yml` for a Compose setup. The image builds the
 admin UI itself and compiles SQL from `.sqlx/`, so it needs neither Node nor a
-database on the build machine. mDNS discovery only works with
-`network_mode: host`; otherwise apps connect by address.
+database on the build machine. The Linux example uses host networking for
+SSDP and mDNS. See [Casting](../README.md#casting) for bridge networking,
+receiver registration from a phone or desktop, and the media return address.
 
 ## Checks (same as CI)
 

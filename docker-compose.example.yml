@@ -1,20 +1,21 @@
-# Example Compose file. Copy to docker-compose.yml and adjust paths and ids.
+# Linux Docker Engine example. Copy to docker-compose.yml and adjust paths and ids.
 services:
   tonearm:
     image: ghcr.io/azazel55605/tonearm:latest
     # build: .            # or build locally from this repository
     container_name: tonearm
     restart: unless-stopped
-    ports:
-      - "8350:8350"
-    # On Linux, replace the ports mapping with host networking for LAN
-    # discovery (Tonearm, Chromecast mDNS and UPnP SSDP).
-    # network_mode: host
+    # Lets SSDP and mDNS discovery use the host's LAN interfaces.
+    network_mode: host
+    # To use a bridge, remove network_mode above and uncomment these lines.
+    # ports:
+    #   - "8350:8350"
     environment:
       # Run as this user/group. Match the owner of your music files (`id` on the host).
       PUID: "1000"
       PGID: "1000"
       TONEARM_LOG: info
+      # TONEARM_PORT: "8350"  # HTTP listening port in host mode
       # With a port mapping or reverse proxy, use the address receivers can reach.
       # TONEARM_CAST_BASE_URL: http://nas.local:8350
       # Optional: create the first admin on start instead of in the browser.

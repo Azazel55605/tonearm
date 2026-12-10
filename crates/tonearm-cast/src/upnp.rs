@@ -103,6 +103,13 @@ impl Renderer {
             .descendants()
             .filter(|n| n.tag_name().name() == "device")
         {
+            // Media servers can expose AVTransport for sending audio. Keep looking
+            // for a renderer in the same root description (e.g. a Sonos ZonePlayer).
+            if child(node, "deviceType")
+                .is_some_and(|kind| kind.starts_with("urn:schemas-upnp-org:device:MediaServer:"))
+            {
+                continue;
+            }
             let services = node
                 .children()
                 .find(|n| n.tag_name().name() == "serviceList");

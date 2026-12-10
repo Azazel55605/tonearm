@@ -29,6 +29,8 @@ export type Command =
 
 export const cast = {
   saved: () => server.get<SavedReceiver[]>("cast/devices"),
+  save: ({ protocol, address }: Receiver) =>
+    invoke<SavedReceiver>("cast_save_receiver", { protocol, address }),
   /** Checks a server receiver now. */
   checkSaved: (id: number) => invoke<SavedReceiver>("cast_check_saved", { id }),
   /** Checks a receiver this app found itself. */

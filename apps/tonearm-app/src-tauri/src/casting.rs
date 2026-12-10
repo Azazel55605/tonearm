@@ -228,6 +228,25 @@ pub(super) async fn cast_probe(protocol: Protocol, address: String) -> Result<De
         .map_err(|e| e.to_string())?
 }
 
+/// Registers an app-discovered address through the server's admin-only receiver endpoint.
+#[tauri::command]
+pub(super) async fn cast_save_receiver(
+    app: tauri::AppHandle,
+    protocol: Protocol,
+    address: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |s| {
+        s.server
+            .client()?
+            .post_json(
+                "cast/devices",
+                &serde_json::json!({ "protocol": protocol, "address": address }),
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// Checks a receiver this app found itself (server receivers are checked by the server).
 #[tauri::command]
 pub(super) async fn cast_check(device: Device) -> Result<tonearm_cast::Availability, String> {

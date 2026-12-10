@@ -281,6 +281,17 @@ body {
   flex: none;
 }
 
+.app-receiver-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.app-receiver-row > .app-receiver {
+  flex: 1 1 18rem;
+  min-inline-size: 0;
+}
+
 .app-receiver-find,
 .app-receiver-actions {
   display: flex;

@@ -590,6 +590,7 @@ function Connected({
     ) : screen.kind === "receivers" ? (
       <ReceiversScreen
         receivers={receivers}
+        canManage={info.role === "admin"}
         onOpen={(e) => push({ kind: "receiver", key: receiverKey(e.target) })}
       />
     ) : screen.kind === "receiver" ? (

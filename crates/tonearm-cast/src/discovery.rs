@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashSet};
-use std::net::{SocketAddr, UdpSocket};
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
+use url::Url;
 
 use super::{Device, Protocol, Result, http_url, socket_address};
 
@@ -51,76 +52,137 @@ fn chromecasts() -> Result<Vec<Device>> {
     result
 }
 
-const SEARCH: &str = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n";
+const SSDP_MULTICAST: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900);
+const RECEIVER_TYPES: [&str; 3] = [
+    "urn:schemas-upnp-org:device:MediaRenderer",
+    "urn:schemas-upnp-org:device:ZonePlayer",
+    "urn:schemas-upnp-org:service:AVTransport",
+];
+const RETRY_AFTER: Duration = Duration::from_millis(650);
+const MAX_LOCATIONS: usize = 32;
 
-fn search_socket(ip: std::net::Ipv4Addr, to: std::net::SocketAddrV4) -> std::io::Result<UdpSocket> {
+fn send_searches(socket: &UdpSocket, to: SocketAddrV4, broad_target: &str) -> std::io::Result<()> {
+    let send = |target: &str| {
+        let query = format!(
+            "M-SEARCH * HTTP/1.1\r\nHOST: {SSDP_MULTICAST}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {target}\r\n\r\n"
+        );
+        socket.send_to(query.as_bytes(), to)
+    };
+    for kind in RECEIVER_TYPES {
+        send(&format!("{kind}:1"))?;
+    }
+    send(broad_target)?;
+    Ok(())
+}
+
+fn search_socket(ip: Ipv4Addr, to: SocketAddrV4) -> std::io::Result<UdpSocket> {
     let socket = UdpSocket::bind((ip, 0))?;
     socket2::SockRef::from(&socket).set_multicast_if_v4(&ip)?;
     socket.set_nonblocking(true)?;
-    socket.send_to(SEARCH.as_bytes(), to)?;
+    send_searches(&socket, to, "upnp:rootdevice")?;
     Ok(socket)
 }
 
-fn location(reply: &[u8], peer: SocketAddr) -> Option<String> {
-    let reply = std::str::from_utf8(reply).ok()?;
-    let (_, address) = reply
-        .lines()
-        .filter_map(|line| line.split_once(':'))
-        .find(|(k, _)| k.eq_ignore_ascii_case("location"))?;
-    let url = http_url(address).ok()?;
+fn location(reply: &[u8]) -> Option<(Url, bool)> {
+    let mut lines = std::str::from_utf8(reply).ok()?.lines();
+    let mut status = lines.next()?.split_ascii_whitespace();
+    if !matches!(status.next()?, "HTTP/1.0" | "HTTP/1.1") || status.next()? != "200" {
+        return None;
+    }
+    let mut url = None;
+    let mut receiver = false;
+    for (name, value) in lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|l| l.split_once(':'))
+    {
+        if name.trim().eq_ignore_ascii_case("location") {
+            url = http_url(value).ok();
+        } else if name.trim().eq_ignore_ascii_case("st")
+            && let Some((kind, _version)) = value.trim().rsplit_once(':')
+        {
+            receiver = RECEIVER_TYPES
+                .iter()
+                .any(|ty| kind.eq_ignore_ascii_case(ty));
+        }
+    }
+    Some((url?, receiver))
+}
+
+fn probe_location(url: &Url, sender: IpAddr) -> Option<Device> {
+    // A reply may only advertise a description on its own host. Resolve names
+    // once per candidate, off the UDP receive loop.
     let addr = socket_address(url.host_str()?, url.port_or_known_default()?).ok()?;
-    (addr.ip() == peer.ip()).then(|| url.to_string())
+    if addr.ip() != sender {
+        return None;
+    }
+    Device::probe(Protocol::Upnp, url.as_str()).ok()
 }
 
 fn ssdp() -> Result<Vec<Device>> {
-    let multicast = std::net::SocketAddrV4::new(std::net::Ipv4Addr::new(239, 255, 255, 250), 1900);
     let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
     let mut sockets: Vec<_> = interfaces
         .into_iter()
         .filter(|i| i.is_oper_up() && !i.is_loopback())
         .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(ip) => search_socket(ip, multicast).ok(),
-            std::net::IpAddr::V6(_) => None,
+            IpAddr::V4(ip) => search_socket(ip, SSDP_MULTICAST).ok(),
+            IpAddr::V6(_) => None,
         })
         .collect();
     if sockets.is_empty() {
-        sockets.push(
-            search_socket(std::net::Ipv4Addr::UNSPECIFIED, multicast).map_err(|e| e.to_string())?,
-        );
+        sockets
+            .push(search_socket(Ipv4Addr::UNSPECIFIED, SSDP_MULTICAST).map_err(|e| e.to_string())?);
     }
-    Ok(read_ssdp(&sockets, WINDOW))
+    Ok(read_ssdp(&sockets, SSDP_MULTICAST, WINDOW))
 }
 
-fn read_ssdp(sockets: &[UdpSocket], window: Duration) -> Vec<Device> {
-    let until = Instant::now() + window;
-    let mut urls = HashSet::new();
+fn read_ssdp(sockets: &[UdpSocket], to: SocketAddrV4, window: Duration) -> Vec<Device> {
+    let start = Instant::now();
+    let mut retried = false;
+    let mut receivers = BTreeSet::new();
+    let mut other_devices = BTreeSet::new();
     let mut buf = [0; 8192];
-    while Instant::now() < until && urls.len() < 32 {
+    while start.elapsed() < window {
+        if !retried && start.elapsed() >= RETRY_AFTER {
+            for socket in sockets {
+                let _ = send_searches(socket, to, "ssdp:all");
+            }
+            retried = true;
+        }
         for socket in sockets {
             for _ in 0..32 {
                 let Ok((size, peer)) = socket.recv_from(&mut buf) else {
                     break;
                 };
-                if let Some(url) = location(&buf[..size], peer) {
-                    urls.insert(url);
-                }
-                if urls.len() >= 32 {
-                    break;
+                if let Some((url, receiver)) = location(&buf[..size]) {
+                    let candidates = if receiver {
+                        &mut receivers
+                    } else {
+                        &mut other_devices
+                    };
+                    if candidates.len() < MAX_LOCATIONS {
+                        candidates.insert((url, peer.ip()));
+                    }
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(60));
     }
-    let urls: Vec<_> = urls.into_iter().collect();
+    // A busy network can advertise many unrelated services before a speaker replies.
+    other_devices.retain(|candidate| !receivers.contains(candidate));
+    let urls: Vec<_> = receivers
+        .into_iter()
+        .chain(other_devices)
+        .take(MAX_LOCATIONS)
+        .collect();
     let mut result = Vec::new();
     for batch in urls.chunks(8) {
         result.extend(std::thread::scope(|s| {
             batch
                 .iter()
-                .map(|u| s.spawn(|| Device::probe(Protocol::Upnp, u)))
+                .map(|(url, sender)| s.spawn(|| probe_location(url, *sender)))
                 .collect::<Vec<_>>()
                 .into_iter()
-                .filter_map(|j| j.join().ok()?.ok())
+                .filter_map(|j| j.join().ok().flatten())
                 .collect::<Vec<_>>()
         }));
     }
@@ -150,11 +212,13 @@ pub fn discover() -> Result<Vec<Device>> {
     })
 }
 
+#[cfg(all(test, feature = "testing"))]
+#[path = "discovery_tests.rs"]
+mod network_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "testing")]
-    use std::net::{Ipv4Addr, SocketAddrV4};
     #[test]
     fn resolved_cast_uses_advertised_port_name_and_stable_id() {
         let info = mdns_sd::ServiceInfo::new(
@@ -200,7 +264,11 @@ mod tests {
                 SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
             )
             .unwrap();
-            read_ssdp(&[socket], Duration::from_millis(300))
+            read_ssdp(
+                &[socket],
+                SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+                Duration::from_millis(300),
+            )
         })
         .await
         .unwrap();
