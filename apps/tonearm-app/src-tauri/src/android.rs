@@ -175,6 +175,82 @@ pub fn configure(mode: &str, max_rate: i32) -> std::result::Result<bool, String>
     .map_err(|e| e.to_string())
 }
 
+pub fn canonical_device_id(id: &str) -> String {
+    with_bridge(|env, bridge| {
+        let id = env.new_string(id)?;
+        let value = env
+            .call_method(
+                bridge,
+                jni_str!("canonicalDeviceId"),
+                jni_sig!((JString) -> JString),
+                &[(&id).into()],
+            )?
+            .l()?;
+        string(env, value)
+    })
+    .unwrap_or_else(|_| id.to_owned())
+}
+
+pub fn bluetooth_settings(id: &str) -> std::result::Result<serde_json::Value, String> {
+    let json = with_bridge(|env, bridge| {
+        let id = env.new_string(id)?;
+        let value = env
+            .call_method(
+                bridge,
+                jni_str!("bluetoothSettings"),
+                jni_sig!((JString) -> JString),
+                &[(&id).into()],
+            )?
+            .l()?;
+        string(env, value)
+    })
+    .map_err(|e| e.to_string())?;
+    serde_json::from_str(&json).map_err(|e| e.to_string())
+}
+
+pub fn configure_bluetooth(id: &str, policy: &str) -> std::result::Result<(), String> {
+    let message = with_bridge(|env, bridge| {
+        let id = env.new_string(id)?;
+        let policy = env.new_string(policy)?;
+        let value = env
+            .call_method(
+                bridge,
+                jni_str!("configureBluetooth"),
+                jni_sig!((JString,JString) -> JString),
+                &[(&id).into(), (&policy).into()],
+            )?
+            .l()?;
+        string(env, value)
+    })
+    .map_err(|e| e.to_string())?;
+    if message.is_empty() {
+        Ok(())
+    } else {
+        Err(message)
+    }
+}
+
+pub fn authorize_usb(id: &str) -> std::result::Result<(), String> {
+    let message = with_bridge(|env, bridge| {
+        let id = env.new_string(id)?;
+        let value = env
+            .call_method(
+                bridge,
+                jni_str!("authorizeUsb"),
+                jni_sig!((JString) -> JString),
+                &[(&id).into()],
+            )?
+            .l()?;
+        string(env, value)
+    })
+    .map_err(|e| e.to_string())?;
+    if message.is_empty() {
+        Ok(())
+    } else {
+        Err(message)
+    }
+}
+
 pub fn copy_audio_report(report: &str) -> std::result::Result<(), String> {
     with_bridge(|env, bridge| {
         let text = env.new_string(report)?;
@@ -239,9 +315,23 @@ impl AudioOutput for AndroidOutput {
                     &[],
                 )?
                 .z()?;
-            Ok(Some((env.new_global_ref(stream)?, bits, rate, floating)))
+            let precision = env
+                .call_method(
+                    &stream,
+                    jni_str!("getPrecisionBits"),
+                    jni_sig!(() -> int),
+                    &[],
+                )?
+                .i()?;
+            Ok(Some((
+                env.new_global_ref(stream)?,
+                bits,
+                precision,
+                rate,
+                floating,
+            )))
         })?;
-        let Some((stream, bits, rate, floating)) = stream else {
+        let Some((stream, bits, precision, rate, floating)) = stream else {
             return Err(Error::UnsupportedFormat(
                 "Android refused this PCM format".into(),
             ));
@@ -250,6 +340,10 @@ impl AudioOutput for AndroidOutput {
             .ok()
             .filter(|b| matches!(b, 16 | 24 | 32))
             .ok_or_else(|| Error::Device("Android returned an invalid PCM container".into()))?;
+        let precision = u8::try_from(precision)
+            .ok()
+            .filter(|b| (1..=container).contains(b))
+            .ok_or_else(|| Error::Device("Invalid Android PCM precision".into()))?;
         Ok(Box::new(Session {
             format: AudioFormat {
                 sample_rate: u32::try_from(rate)
@@ -260,9 +354,9 @@ impl AudioOutput for AndroidOutput {
                     SampleEncoding::PcmInt
                 },
                 bit_depth: if floating || f.encoding == SampleEncoding::PcmFloat {
-                    container
+                    precision
                 } else {
-                    container.min(f.bit_depth)
+                    precision.min(f.bit_depth)
                 },
                 ..f
             },
@@ -285,6 +379,22 @@ struct Session {
 }
 
 impl Session {
+    fn route(&self) -> Option<Route> {
+        with_bridge(|env, _| {
+            let json = env
+                .call_method(
+                    &self.stream,
+                    jni_str!("report"),
+                    jni_sig!(() -> JString),
+                    &[],
+                )?
+                .l()?;
+            string(env, json)
+        })
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+    }
+
     fn simple(&self, method: &jni::strings::JNIStr) -> Result<()> {
         with_bridge(|env, _| {
             env.call_method(&self.stream, method, jni_sig!(() -> void), &[])?
@@ -308,10 +418,24 @@ struct HardwarePcm {
 }
 
 #[derive(Deserialize)]
+struct WirelessFormat {
+    name: String,
+    rate: Option<u32>,
+    bits: Option<u8>,
+}
+
+#[derive(Deserialize)]
+struct WirelessLink {
+    active: Option<WirelessFormat>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Route {
     name: String,
     usb_mixer: Option<String>,
+    usb_unity_gain: Option<bool>,
+    wireless: Option<WirelessLink>,
     bluetooth: bool,
     buffer_ms: u64,
     underruns: Option<u32>,
@@ -405,23 +529,9 @@ impl OutputSession for Session {
     }
 
     fn signal_path_stage(&self) -> Stage {
-        let json = with_bridge(|env, _| {
-            let json = env
-                .call_method(
-                    &self.stream,
-                    jni_str!("report"),
-                    jni_sig!(() -> JString),
-                    &[],
-                )?
-                .l()?;
-            string(env, json)
-        });
         let mut stage = Stage::new(StageKind::Output, StageStatus::Unknown, "Android audio");
         stage.input = Some(self.format);
-        if let Some(route) = json
-            .ok()
-            .and_then(|s| serde_json::from_str::<Route>(&s).ok())
-        {
+        if let Some(route) = self.route() {
             stage.summary = route.name;
             stage.properties = vec![
                 StageProperty::new(
@@ -452,6 +562,21 @@ impl OutputSession for Session {
                     route.underruns.map(|n| n.to_string()),
                 ),
             ]);
+            if let Some(active) = route.wireless.and_then(|link| link.active) {
+                stage
+                    .properties
+                    .push(reported("wirelessCodec", active.name));
+                if let Some(rate) = active.rate {
+                    stage
+                        .properties
+                        .push(reported("wirelessSampleRate", rate.to_string()));
+                }
+                if let Some(bits) = active.bits {
+                    stage
+                        .properties
+                        .push(reported("wirelessBitDepth", bits.to_string()));
+                }
+            }
             let mut hardware_differs = false;
             if let Some(hw) = route.hardware {
                 hardware_differs = hw.rate != route.rate
@@ -471,7 +596,9 @@ impl OutputSession for Session {
                     Some(mode.as_str()),
                 ));
             }
-            if route.usb_mixer.as_deref() == Some("Bit-perfect") {
+            if route.usb_mixer.as_deref() == Some("Bit-perfect")
+                || route.usb_unity_gain == Some(true)
+            {
                 stage.status = StageStatus::BitPerfect;
                 stage.output = Some(AudioFormat {
                     sample_rate: route.rate,
@@ -485,7 +612,9 @@ impl OutputSession for Session {
                     } else {
                         StageStatus::Modified
                     };
-                stage.notes.push(if route.bluetooth {
+                stage.notes.push(if route.usb_unity_gain == Some(false) {
+                    "Tonearm applies the phone’s media volume before sending PCM directly to the USB DAC."
+                } else if route.bluetooth {
                     "The stream format is PCM sent to Android. Android negotiates the wireless codec and format with the headphones."
                 } else {
                     "The stream format is PCM sent to Android. Android has not confirmed a bit-perfect path to this device."

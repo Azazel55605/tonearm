@@ -1391,7 +1391,10 @@ export function OutputList({
     };
   }, [android]);
 
+  const [choosing, setChoosing] = useState(false);
   const choose = async (id: string) => {
+    setChoosing(true);
+    setError(null);
     try {
       await outputs.select(id);
       await castRoute?.leave();
@@ -1399,6 +1402,8 @@ export function OutputList({
       onChosen?.(id);
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setChoosing(false);
     }
   };
 
@@ -1406,7 +1411,7 @@ export function OutputList({
     <>
       <p className="ta-secondary app-measure">
         {android ? (
-          "System output follows your phone’s audio route. You can also select your Bluetooth headphones or USB DAC. Signal path shows the PCM format and whether Android confirmed a bit-perfect USB mixer."
+          "System output follows your phone’s audio route. Select your headphones to save a Bluetooth codec profile, or choose USB exclusive to give Tonearm direct access to a DAC."
         ) : (
           <>
             Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but
@@ -1426,7 +1431,7 @@ export function OutputList({
                   type="button"
                   className="app-device"
                   aria-pressed={selected}
-                  disabled={castRoute?.busy}
+                  disabled={choosing || castRoute?.busy}
                   onClick={() => void choose(d.id)}
                 >
                   <Speaker size={18} aria-hidden="true" />
@@ -1436,9 +1441,11 @@ export function OutputList({
                   </span>
                   <span className="ta-tertiary">
                     {android
-                      ? d.direct
-                        ? "USB mixer available"
-                        : undefined
+                      ? d.id.startsWith("usb-host:")
+                        ? "USB exclusive"
+                        : d.direct
+                          ? "USB mixer available"
+                          : undefined
                       : d.direct
                         ? "Direct"
                         : "Shared"}
@@ -1450,7 +1457,7 @@ export function OutputList({
           })}
         </ul>
       )}
-      {android && <AndroidOutputSettings />}
+      {android && <AndroidOutputSettings selectedId={list?.selected} />}
       {onReceivers && (
         <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
           <Cast size={18} aria-hidden="true" />

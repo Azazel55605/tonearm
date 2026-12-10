@@ -4,6 +4,8 @@ import {
   outputs,
   errorText,
   type AndroidAudioMode,
+  type AndroidBluetoothSettings,
+  type BluetoothPolicy,
   type AndroidAudioReport,
   type AndroidAudioSettings,
 } from "./bridge";
@@ -24,7 +26,69 @@ const modeDescriptions: Record<AndroidAudioMode, string> = {
     "Uses Android’s native AAudio backend. Tonearm requests exclusive access on USB. Diagnostics shows the sharing mode Android granted.",
 };
 
-export function AndroidOutputSettings() {
+function BluetoothSettings({ id }: { id: string }) {
+  const [config, setConfig] = useState<AndroidBluetoothSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    const refresh = () => {
+      void outputs.androidBluetoothSettings(id).then(
+        (next) => {
+          if (live) setConfig(next);
+        },
+        (e: unknown) => {
+          if (live) setError(errorText(e));
+        },
+      );
+    };
+    const off = outputs.onAndroidChange(refresh);
+    refresh();
+    return () => {
+      live = false;
+      void off.then((f) => f());
+    };
+  }, [id]);
+  const change = async (value: BluetoothPolicy) => {
+    setSaving(true);
+    setError("");
+    try {
+      setConfig(await outputs.configureBluetooth(id, value));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      {config?.available && (
+        <>
+          <SelectField
+            label="Bluetooth codec profile"
+            value={config.policy || "system"}
+            disabled={saving}
+            options={[
+              { value: "system", label: "Android chooses" },
+              { value: "match", label: "Match the track" },
+              { value: "highest", label: "Highest supported" },
+            ]}
+            onChange={(e) => void change(e.target.value as BluetoothPolicy)}
+          />
+          <p className="ta-secondary">
+            {saving
+              ? "Finish the headphone prompt in Android."
+              : `Tonearm saves this profile for ${config.device || "these headphones"} and reapplies it during playback. Diagnostics shows the codec Android confirms.`}
+          </p>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+export function AndroidOutputSettings({ selectedId }: { selectedId?: string | undefined }) {
+  const exclusiveUsb = selectedId?.startsWith("usb-host:") === true;
   const [settings, setSettings] = useState<AndroidAudioSettings | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -57,16 +121,25 @@ export function AndroidOutputSettings() {
     <section className="app-android-output" aria-label="Local playback settings">
       {settings && (
         <>
-          <SelectField
-            label="Playback mode"
-            value={settings.mode}
-            disabled={saving}
-            options={Object.entries(modeNames)
-              .filter(([id]) => id !== "aaudio" || settings.aaudioAvailable)
-              .map(([value, label]) => ({ value, label }))}
-            onChange={(e) => void save(e.target.value as AndroidAudioMode, settings.maxRate)}
-          />
-          <p className="ta-secondary">{modeDescriptions[settings.mode]}</p>
+          {exclusiveUsb ? (
+            <p className="ta-secondary">
+              USB exclusive sends PCM directly to the DAC. The phone’s media volume controls
+              playback.
+            </p>
+          ) : (
+            <>
+              <SelectField
+                label="Playback mode"
+                value={settings.mode}
+                disabled={saving}
+                options={Object.entries(modeNames)
+                  .filter(([id]) => id !== "aaudio" || settings.aaudioAvailable)
+                  .map(([value, label]) => ({ value, label }))}
+                onChange={(e) => void save(e.target.value as AndroidAudioMode, settings.maxRate)}
+              />
+              <p className="ta-secondary">{modeDescriptions[settings.mode]}</p>
+            </>
+          )}
           <SelectField
             label="Maximum PCM rate"
             value={String(settings.maxRate)}
@@ -80,6 +153,7 @@ export function AndroidOutputSettings() {
           />
         </>
       )}
+      {selectedId && !exclusiveUsb && <BluetoothSettings key={selectedId} id={selectedId} />}
       {error && <p role="alert">{error}</p>}
     </section>
   );
@@ -122,7 +196,10 @@ export function AndroidAudioDiagnostics() {
     const { playback, stream, settings } = data;
     rows.push(
       ["Playback", data.casting ? "Casting" : playback.state],
-      ["Selected mode", modeNames[settings.mode]],
+      [
+        "Selected mode",
+        stream?.active && stream.mode === "usb" ? "USB exclusive" : modeNames[settings.mode],
+      ],
       ["Rate limit", settings.maxRate ? `${settings.maxRate / 1000} kHz` : "No limit"],
     );
     if (!data.casting) {
@@ -154,8 +231,34 @@ export function AndroidAudioDiagnostics() {
             "Simultaneous routes",
             stream.routes.map((r) => `${r.name} (ID ${r.id})`).join(", "),
           ]);
-        if (stream.transport === "Bluetooth")
-          rows.push(["Wireless codec", "See Android developer options while playing"]);
+        if (stream.transport === "Bluetooth") {
+          const format = (f: { name: string; rate?: number; bits?: number }) =>
+            [f.name, f.rate && `${f.rate / 1000} kHz`, f.bits && `${f.bits}-bit`]
+              .filter(Boolean)
+              .join(" · ");
+          rows.push([
+            "Wireless codec",
+            stream.wireless?.active ? format(stream.wireless.active) : "Unreported by Android",
+          ]);
+          if (stream.wireless?.requested)
+            rows.push(["Requested wireless format", format(stream.wireless.requested)]);
+          if (stream.wireless?.status) rows.push(["Codec profile", stream.wireless.status]);
+          if (stream.wireless?.selectable?.length)
+            rows.push([
+              "Selectable wireless formats",
+              stream.wireless.selectable
+                .map((codec) =>
+                  [
+                    codec.name,
+                    codec.rates.length ? codec.rates.map((hz) => hz / 1000).join("/") + " kHz" : "",
+                    codec.bits.length ? codec.bits.join("/") + "-bit" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                )
+                .join(" / "),
+            ]);
+        }
         rows.push(
           [
             "Device queue",
@@ -171,6 +274,8 @@ export function AndroidAudioDiagnostics() {
             `${stream.writtenFrames.toLocaleString()} / ${stream.playedFrames.toLocaleString()}`,
           ],
         );
+        if (stream.usbUnityGain != null)
+          rows.push(["USB volume", stream.usbUnityGain ? "Unity gain" : "Media volume applied"]);
         if (stream.burstFrames) rows.push(["Stream burst", `${stream.burstFrames} frames`]);
       }
       if (playback.networkAheadMs != null)
@@ -178,6 +283,8 @@ export function AndroidAudioDiagnostics() {
           "Server audio buffered ahead",
           `${(playback.networkAheadMs / 1000).toFixed(1)} s`,
         ]);
+      if (!stream?.active && data.wirelessSetup?.status)
+        rows.push(["Wireless setup", data.wirelessSetup.status]);
       if (data.outputError || playback.error)
         rows.push(["Last playback error", data.outputError || playback.error || ""]);
     }

@@ -69,13 +69,19 @@ internal enum class OutputMode(val key: String) {
 
 internal fun outputFormats(
     mode: OutputMode, usb: Boolean, bluetooth: Boolean, maxRate: Int,
-    rate: Int, bits: Int, floating: Boolean, wideIntegers: Boolean, primary: Int, advertised: Collection<PcmFormat>
+    rate: Int, bits: Int, floating: Boolean, wideIntegers: Boolean, primary: Int, advertised: Collection<PcmFormat>,
+    wirelessPcm: PcmFormat? = null
 ): List<PcmFormat> {
     // A Bluetooth audio profile describes the endpoint. Feeding packed high-rate PCM to a
     // shared AudioTrack can succeed even on Android implementations that then render silence.
     val shared = listOf(primary, 48000, 44100).filter { it == 48000 || it == 44100 }
         .distinct().map { PcmFormat(it, AudioFormat.ENCODING_PCM_16BIT) }
-    if (mode == OutputMode.SHARED || (mode == OutputMode.AUTO && !usb)) return shared
+    if (mode == OutputMode.SHARED) return shared
+    if (bluetooth && wirelessPcm != null && (maxRate == 0 || wirelessPcm.rate <= maxRate)) {
+        // Float is a widely supported Android input for 24-bit precision. Keep a safe mixer fallback.
+        return (listOf(wirelessPcm, PcmFormat(wirelessPcm.rate,AudioFormat.ENCODING_PCM_FLOAT)) + shared).distinct()
+    }
+    if (mode == OutputMode.AUTO && !usb) return shared
     val candidates = playbackFormats(rate, bits, floating, wideIntegers, primary, advertised, usb || bluetooth)
     val formats = if (bluetooth) {
         if (mode == OutputMode.AAUDIO) shared else candidates.filter { it in advertised } + shared

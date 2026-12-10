@@ -226,6 +226,26 @@ also exercised in the installed app.
       underruns, longest feed gap, network read-ahead and the rate on the DAC
       if available. Check pause, seek and switching modes during playback.
 
+On Android 17, the USB host permission dialog granted access to a virtual UAC1
+DAC. A streamed 384 kHz FLAC played through its fixed 48 kHz/16-bit endpoint.
+The virtual LHDC V5 headphones started at 48 kHz. After Android granted the
+per-headphone association, Tonearm requested 96 kHz and Android reported
+96 kHz/24-bit. The receiver got LHDC media packets. With **Match the track**,
+changing tracks switched the link from 44.1 to 96 kHz. During playback, forcing
+48 kHz in Android developer options briefly changed the link to 48 kHz, then
+Tonearm restored 96 kHz/24-bit. The emulator's Bluetooth audio driver rejected
+192 kHz after the Bluetooth stack acknowledged the request.
+
+- [ ] Select the DUSK output labelled **USB exclusive**, allow USB access, and
+      play a 384 kHz track with **Maximum PCM rate** set to **No limit**. Check
+      the reported DAC clock, significant bits and stream container. Check
+      mute, volume, pause, seek, unplug and switching back to the Android output.
+- [ ] Select the Pudding and set **Bluetooth codec profile** to **Highest
+      supported**. Grant access to the named headphones. Compare the requested
+      and active wireless codec, rate and depth in Diagnostics with Android
+      developer options. Try **Match the track** across different sample rates,
+      then reconnect the headphones and check that their profile is reapplied.
+
 #### Android touch controls
 
 The Android 16 emulator passed library swipes, breadcrumb navigation, search,

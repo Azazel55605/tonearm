@@ -41,6 +41,12 @@ it("distinguishes Android PCM, Bluetooth codec and measured zero underruns in a 
       requested: "Android system output",
       name: "Test headphones",
       transport: "Bluetooth",
+      wireless: {
+        policy: "highest",
+        requested: { name: "LHDC V5", rate: 192000, bits: 32 },
+        active: { name: "LHDC V5", rate: 96000, bits: 24 },
+        status: "Requested. Waiting for Android to confirm.",
+      },
       rate: 48000,
       bits: 16,
       channels: 2,
@@ -59,6 +65,12 @@ it("distinguishes Android PCM, Bluetooth codec and measured zero underruns in a 
   const copy = vi.spyOn(outputs, "copyAudioReport").mockResolvedValue(undefined);
   render(<AndroidAudioDiagnostics />);
   await screen.findByText("48 kHz · 16-bit · 2 ch");
+  expect(screen.getByText("Wireless codec").nextElementSibling?.textContent).toBe(
+    "LHDC V5 · 96 kHz · 24-bit",
+  );
+  expect(screen.getByText("Requested wireless format").nextElementSibling?.textContent).toBe(
+    "LHDC V5 · 192 kHz · 32-bit",
+  );
   expect(screen.getByText("Underruns").nextElementSibling?.textContent).toBe("0");
   expect(screen.getByText("Hardware PCM").nextElementSibling?.textContent).toBe(
     "Unreported by Android",
@@ -72,4 +84,29 @@ it("distinguishes Android PCM, Bluetooth codec and measured zero underruns in a 
     name: "Audio report",
   })) as HTMLTextAreaElement;
   expect(JSON.parse(fallback.value)).toEqual(report);
+});
+
+it("lets the active headphones save a profile and keeps the USB driver independent", async () => {
+  vi.spyOn(outputs, "androidSettings").mockResolvedValue({
+    mode: "auto",
+    maxRate: 0,
+    aaudioAvailable: true,
+  });
+  vi.spyOn(outputs, "onAndroidChange").mockResolvedValue(() => {});
+  vi.spyOn(outputs, "androidBluetoothSettings").mockResolvedValue({
+    available: true,
+    policy: "system",
+    device: "Pudding",
+  });
+  const set = vi
+    .spyOn(outputs, "configureBluetooth")
+    .mockResolvedValue({ available: true, policy: "highest", authorized: true });
+  const view = render(<AndroidOutputSettings selectedId="bluetooth:14" />);
+  fireEvent.click(await screen.findByRole("combobox", { name: "Bluetooth codec profile" }));
+  fireEvent.click(screen.getByRole("option", { name: "Highest supported" }));
+  await waitFor(() => expect(set).toHaveBeenCalledWith("bluetooth:14", "highest"));
+  view.rerender(<AndroidOutputSettings selectedId="usb-host:example" />);
+  expect(screen.queryByLabelText("Bluetooth codec profile")).toBeNull();
+  expect(screen.queryByLabelText("Playback mode")).toBeNull();
+  expect(screen.getByLabelText("Maximum PCM rate")).toBeTruthy();
 });

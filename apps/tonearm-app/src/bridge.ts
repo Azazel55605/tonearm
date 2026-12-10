@@ -201,6 +201,18 @@ export function artUrl(id: number | null | undefined, size = 512): string | unde
 }
 
 export type AndroidAudioMode = "auto" | "shared" | "hires" | "aaudio";
+export type BluetoothPolicy = "system" | "match" | "highest";
+export interface AndroidBluetoothSettings {
+  available: boolean;
+  device?: string;
+  authorized?: boolean;
+  policy?: BluetoothPolicy;
+}
+interface BluetoothFormat {
+  name: string;
+  rate?: number;
+  bits?: number;
+}
 export interface AndroidAudioSettings {
   mode: AndroidAudioMode;
   maxRate: number;
@@ -212,6 +224,14 @@ interface AndroidPcm {
   bits: number;
   channels: number;
   floating: boolean;
+}
+
+interface WirelessReport {
+  policy: BluetoothPolicy;
+  selectable?: { name: string; rates: number[]; bits: number[] }[];
+  requested?: BluetoothFormat;
+  active?: BluetoothFormat;
+  status: string;
 }
 
 export interface AndroidAudioReport {
@@ -228,9 +248,12 @@ export interface AndroidAudioReport {
   maxVolume: number;
   muted: boolean;
   outputError?: string;
+  wirelessSetup?: WirelessReport;
   stream?: AndroidPcm & {
     active: boolean;
-    mode: AndroidAudioMode;
+    mode: AndroidAudioMode | "usb";
+    wireless?: WirelessReport;
+    usbUnityGain?: boolean;
     backend: string;
     requested: string;
     name: string;
@@ -253,6 +276,10 @@ export interface AndroidAudioReport {
 
 export const outputs = {
   androidSettings: () => invoke<AndroidAudioSettings>("android_audio_settings"),
+  androidBluetoothSettings: (id: string) =>
+    invoke<AndroidBluetoothSettings>("android_bluetooth_settings", { id }),
+  configureBluetooth: (id: string, policy: BluetoothPolicy) =>
+    invoke<AndroidBluetoothSettings>("android_bluetooth_configure", { id, policy }),
   configureAndroid: (mode: AndroidAudioMode, maxRate: number) =>
     invoke<AndroidAudioSettings>("android_configure_audio", { mode, maxRate }),
   diagnostics: () => invoke<AndroidAudioReport>("android_audio_diagnostics"),

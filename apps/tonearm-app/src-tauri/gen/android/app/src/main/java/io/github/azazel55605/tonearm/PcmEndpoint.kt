@@ -25,7 +25,7 @@ internal interface PcmEndpoint {
 internal data class EndpointStats(
     val routes: List<AudioDeviceInfo>, val readFrames: Long, val buffer: Int, val capacity: Int, val underruns: Int?,
     val mixer: String? = null, val sharing: String = "Shared", val hardware: JSONObject? = null,
-    val burst: Int? = null
+    val burst: Int? = null, val usbName: String? = null, val unityGain: Boolean? = null
 )
 
 internal class TrackEndpoint(

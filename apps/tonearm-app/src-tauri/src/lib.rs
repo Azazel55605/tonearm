@@ -191,8 +191,16 @@ fn output_devices(state: tauri::State<'_, AppState>) -> Outputs {
 
 /// Switches the local output and restores the current queue and transport state.
 #[tauri::command]
-fn output_select(app: tauri::AppHandle, state: tauri::State<'_, AppState>, id: String) {
-    switch_output(&app, &state, id, false);
+async fn output_select(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    blocking(app.clone(), move |state| {
+        #[cfg(target_os = "android")]
+        if id.starts_with("usb-host:") {
+            android::authorize_usb(&id)?;
+        }
+        switch_output(&app, state, id, false);
+        Ok(())
+    })
+    .await
 }
 
 fn switch_output(app: &tauri::AppHandle, state: &AppState, id: String, force: bool) {
@@ -395,6 +403,30 @@ fn android_configure_audio(
 
 #[cfg(target_os = "android")]
 #[tauri::command]
+fn android_bluetooth_settings(id: String) -> Result<serde_json::Value, String> {
+    android::bluetooth_settings(&id)
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn android_bluetooth_configure(
+    app: tauri::AppHandle,
+    id: String,
+    policy: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app.clone(), move |state| {
+        android::configure_bluetooth(&id, &policy)?;
+        let selected = state.playback().output().to_owned();
+        if selected == id && !state.cast_system.active() {
+            switch_output(&app, state, id.clone(), true);
+        }
+        android::bluetooth_settings(&id)
+    })
+    .await
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
 fn android_audio_diagnostics(
     state: tauri::State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
@@ -474,6 +506,7 @@ pub fn run() {
             #[cfg(target_os = "android")]
             let output = {
                 android::initialize(app.handle());
+                let output = android::canonical_device_id(output.trim());
                 if playback::devices().iter().any(|d| d.id == output.trim()) {
                     output
                 } else {
@@ -508,6 +541,10 @@ pub fn run() {
             android_configure_audio,
             #[cfg(target_os = "android")]
             android_audio_diagnostics,
+            #[cfg(target_os = "android")]
+            android_bluetooth_settings,
+            #[cfg(target_os = "android")]
+            android_bluetooth_configure,
             #[cfg(target_os = "android")]
             android_copy_audio_report,
             server_status,
