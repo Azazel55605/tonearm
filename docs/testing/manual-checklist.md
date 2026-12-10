@@ -460,3 +460,35 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
       first). Downloads survive restarting the app.
 - [ ] Phone: the header button, the panel as a sheet, and Settings →
       Downloads with "Download over Wi-Fi only".
+
+## Offline mode and music on this device
+
+The interface is in place. Device folders need the native `local_*`
+commands, and Android folder access needs a device test, before these can
+pass.
+
+- [ ] With a saved server that is switched off, the app opens straight into
+      the library, which shows downloads only ("Downloads" above the title,
+      "Shuffle downloads").
+- [ ] Desktop footer: "Offline · showing downloads" with a countdown; Try now
+      checks at once. Phone: the Offline pill opens a sheet with Try now,
+      Server settings and Disconnect.
+- [ ] Start the server again: within a minute (or on Try now, returning to
+      the app, or a network change) "Back online" shows and the full library
+      returns without leaving the current screen.
+- [ ] Offline, an album's menu shows Download and Show in folder disabled
+      with "Needs the server"; Play and Shuffle work for downloaded tracks.
+- [ ] Revoke the session on the server: the app asks to sign in again and
+      doesn't keep retrying.
+- [ ] Connect screen → Use without a server opens the This device library;
+      Settings → Server → Connect to a server returns to the Connect screen.
+- [ ] Settings → Music on this device → Add folder opens the system folder
+      picker (desktop dialog; Android Storage Access Framework). The folder
+      is listed with its track count; Scan again and Remove work, and files
+      are never changed.
+- [ ] While scanning, "Scanning… N tracks" shows under the Library header and
+      new albums appear.
+- [ ] Android: a folder picked from the SD card or internal storage still
+      plays after restarting the phone.
+- [ ] Play a local track: Signal Path's transport reads "Local file". Cast a
+      local track to a receiver on the network through the app's relay.

@@ -157,6 +157,33 @@ LAN. Receivers hosted by the server can't reach device files; casting a
 local track to one is disabled with the hint "Choose a receiver on this
 network".
 
+## Native contract
+
+The interface is built against these Tauri commands and events; the
+TypeScript side is in `apps/tonearm-app/src/device.ts` and `bridge.ts`.
+
+- `local_state` returns the picked folders (`id`, `name`, `location`,
+  `trackCount`, `scannedAt`, `scanning`) and `scan: { found }` while a scan
+  runs.
+- `local_action({ action })` takes `addFolder` (opens the system picker and
+  resolves when it closes), `removeFolder { id }` and `rescan { id }`.
+- Event `local-library-changed` whenever folders or scan progress change.
+- `local_get({ path })` answers the server's library API paths (`albums?…`,
+  `albums/{id}`, `artists…`, `library/folders?…`, `tracks/random…`,
+  `search?q=…`, `tracks/{id}/lyrics`, `tracks/{id}/folder`) from the device
+  index, with the same JSON shapes.
+- **Every device ID is negative**: tracks, albums, artists, artwork and
+  folder roots. Server IDs are positive, so caches, queue entries, download
+  marks and `art:` URLs never collide. `player_load` and the cast relay open
+  a negative track ID from the device index; the `art` handler serves a
+  negative artwork ID from the device's artwork.
+- Until these commands exist, the app shows "Music on this device isn't
+  available yet" in the device library and in Settings.
+
+Offline mode needs no new commands. Reachability is checked with
+`api_get("auth/me")`: "Can't reach the server…" means offline, "Sign in to
+the server again." means signed out, and any other answer means online.
+
 ## Testing
 
 - Unit: the offline grouping of stored tracks into albums and artists, the
