@@ -343,18 +343,22 @@ function Connected({
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {
     let live = true;
-    outputs.list().then(
-      (l) => {
-        if (live) setOutputName(l.devices.find((d) => d.id === l.selected)?.name ?? l.selected);
-      },
-      () => {
-        if (live) setOutputName("Unknown output");
-      },
-    );
+    const refresh = () =>
+      void outputs.list().then(
+        (l) => {
+          if (live) setOutputName(l.devices.find((d) => d.id === l.selected)?.name ?? l.selected);
+        },
+        () => {
+          if (live) setOutputName("Unknown output");
+        },
+      );
+    const off = android ? outputs.onAndroidChange(refresh) : null;
+    refresh();
     return () => {
       live = false;
+      void off?.then((release) => release());
     };
-  }, [screen.kind, outputVersion]);
+  }, [android, screen.kind, outputVersion]);
 
   const navigate = useCallback(
     (change: () => void) => {

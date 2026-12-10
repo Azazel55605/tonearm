@@ -206,6 +206,8 @@ pub(super) async fn cast_focus(
     let s = app.state::<AppState>();
     let Some(focus) = focus else {
         s.cast_system.clear();
+        #[cfg(target_os = "android")]
+        crate::android::refresh_outputs();
         return Ok(());
     };
     let client = s.server.client()?;

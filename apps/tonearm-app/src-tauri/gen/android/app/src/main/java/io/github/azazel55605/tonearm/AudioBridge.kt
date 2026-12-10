@@ -11,7 +11,6 @@ import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.media.AudioTrack
 import android.os.Build
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal val AudioDeviceInfo.isUsb: Boolean get() = when (type) {
@@ -23,8 +22,10 @@ internal val AudioDeviceInfo.isBluetooth: Boolean get() = when (type) {
     AudioDeviceInfo.TYPE_BLE_BROADCAST -> true
     else -> false
 }
-private val AudioDeviceInfo.legacyId get() = (if (isUsb) "usb:" else "bluetooth:") + id
-private val AudioDeviceInfo.outputId: String get() {
+internal val AudioDeviceInfo.isWiredHeadphone: Boolean get() =
+    type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+internal val AudioDeviceInfo.legacyId get() = (if (isUsb) "usb:" else if (isWiredHeadphone) "wired:" else "bluetooth:") + id
+internal val AudioDeviceInfo.outputId: String get() {
     if (Build.VERSION.SDK_INT >= 28 && type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
         android.bluetooth.BluetoothAdapter.checkBluetoothAddress(address.uppercase()) && address != "02:00:00:00:00:00") {
         // Audio policy may replace the numbered port when the wireless codec changes.
@@ -52,30 +53,25 @@ object AudioBridge {
             addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         androidx.core.content.ContextCompat.registerReceiver(this.context, object : android.content.BroadcastReceiver() {
-            override fun onReceive(c: Context, i: android.content.Intent) = outputsChanged()
+            override fun onReceive(c: Context, i: android.content.Intent) = AndroidOutputs.refresh()
         }, usbChanges, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         manager.registerAudioDeviceCallback(object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = outputsChanged()
-            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = outputsChanged()
-        }, null)
+            override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = AndroidOutputs.refresh()
+            override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = AndroidOutputs.refresh(900)
+        }, AndroidOutputs.handler)
     }
 
     private external fun nativeInit(context: Context)
-    private external fun outputsChanged()
+    external fun outputsChanged()
     external fun control(command: String, positionMs: Long = 0)
     external fun loadArtwork(connectionEpoch: Long, id: Long): ByteArray?
 
-    private fun outputs() = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isUsb || it.isBluetooth }
-
-    fun devices(): String = JSONArray().apply {
-        for (device in outputs()) {
-            val direct = Build.VERSION.SDK_INT >= 34 && device.isUsb && manager.getSupportedMixerAttributes(device)
-                .any { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
-            put(JSONObject().put("id", device.outputId).put("name", device.productName.toString())
-                .put("direct", direct))
-        }
-        UsbAudio.append(this)
-    }.toString()
+    internal fun outputs() = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isUsb || it.isBluetooth || it.isWiredHeadphone }
+    fun devices() = AndroidOutputs.devices()
+    fun startRouting(previous: String) = AndroidOutputs.start(previous)
+    fun automaticOutput(current: String) = AndroidOutputs.automatic(current)
+    fun selectOutput(id: String, manual: Boolean) = AndroidOutputs.select(id, manual)
+    fun refreshOutputs() = AndroidOutputs.refresh(0)
 
     fun authorizeUsb(id: String): String = UsbAudio.authorize(id).orEmpty()
 
@@ -95,22 +91,29 @@ object AudioBridge {
         android.provider.Settings.Global.getString(context.contentResolver, "device_name") ?: Build.MODEL
 
     private val preferences get() = context.getSharedPreferences("audio-output", Context.MODE_PRIVATE)
-    private val mode get() = OutputMode.from(preferences.getString("mode", "auto") ?: "auto")
-    private val maxRate get() = preferences.getInt("maxRate", 0)
+    private fun mode(profile: OutputProfile) = OutputMode.from(preferences.getString("mode.${profile.key}", null)
+        ?: preferences.getString("mode.${profile.fallback}", null)
+        ?: preferences.getString("mode", "auto") ?: "auto")
+    private fun maxRate(profile: OutputProfile) = preferences.getInt("maxRate.${profile.key}",
+        preferences.getInt("maxRate.${profile.fallback}", preferences.getInt("maxRate", 0)))
     private val hasAAudio get() = Build.VERSION.SDK_INT >= 27
     @Volatile internal var lastStream: String? = null
     @Volatile internal var failedWireless: String? = null
     @Volatile internal var lastError: String? = null
 
-    fun settings() = JSONObject().put("mode", mode.key).put("maxRate", maxRate)
-        .put("aaudioAvailable", hasAAudio).toString()
+    fun settings(id: String): String {
+        val profile = AndroidOutputs.profile(id)
+        return JSONObject().put("mode", mode(profile).key).put("maxRate", maxRate(profile))
+            .put("aaudioAvailable", hasAAudio).toString()
+    }
 
-    fun configure(key: String, ceiling: Int): Boolean {
+    fun configure(id: String, key: String, ceiling: Int): Boolean {
         val next = OutputMode.from(key)
         require(next != OutputMode.AAUDIO || hasAAudio) { "AAudio needs Android 8.1 or later." }
         require(ceiling in listOf(0, 96000, 192000)) { "Unsupported PCM rate limit." }
-        if (next == mode && ceiling == maxRate) return false
-        preferences.edit().putString("mode", next.key).putInt("maxRate", ceiling).apply()
+        val profile = AndroidOutputs.profile(id)
+        if (next == mode(profile) && ceiling == maxRate(profile)) return false
+        preferences.edit().putString("mode.${profile.key}", next.key).putInt("maxRate.${profile.key}", ceiling).apply()
         return true
     }
 
@@ -119,7 +122,7 @@ object AudioBridge {
             .setPrimaryClip(ClipData.newPlainText("Tonearm audio report", report))
     }
 
-    fun diagnostics() = JSONObject().put("settings", JSONObject(settings()))
+    fun diagnostics() = JSONObject().put("settings", JSONObject(settings(AndroidOutputs.selected)))
         .put("stream", lastStream?.let { JSONObject(it) }).put("outputError", lastError)
         .put("wirelessSetup", failedWireless?.let { JSONObject(it) })
         .put("focus", PlaybackService.audioFocus)
@@ -165,13 +168,15 @@ object AudioBridge {
 
     private fun openStream(id: String, rate: Int, bits: Int, channels: Int, floating: Boolean): PcmStream? {
         if (rate <= 0 || bits !in 1..32) return null
+        val profile = AndroidOutputs.profile(id)
+        val maxRate = maxRate(profile)
         if (id.startsWith("usb-host:")) return UsbAudio.open(id, rate, bits, channels, maxRate)
         val selectedBefore = if (id == "android") null else routeFor(id)
             ?: error("The selected audio output was disconnected. Choose another output.")
         val systemRoutes = if (Build.VERSION.SDK_INT >= 33) manager.getAudioDevicesForAttributes(attributes) else emptyList()
         val system = systemRoutes.singleOrNull() ?: systemRoutes.filter { it.isUsb || it.isBluetooth }.singleOrNull()
         val before = selectedBefore ?: system
-        val driver = mode
+        val driver = mode(profile)
         val wireless = if (Build.VERSION.SDK_INT >= 33) BluetoothAudio.open(before,rate,bits,maxRate,driver != OutputMode.SHARED) else null
         val device = if (Build.VERSION.SDK_INT >= 33 && wireless != null && before != null) wireless.settle(before) else before
         val selected = if (selectedBefore == null) null else device

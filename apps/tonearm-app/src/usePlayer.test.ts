@@ -110,10 +110,16 @@ describe("player state", () => {
     expect(s.signalPath).toBe(emptyPath);
   });
 
-  it("stops when the output changes", () => {
-    let s = reduce(initialPlayer, { type: "event", event: { type: "state", state: "playing" } });
-    s = reduce(s, { type: "event", event: { type: "output", id: "hw:CARD=DAC,DEV=0" } });
-    expect(s.state).toBe("stopped");
+  it("retains transport, queue and read-ahead during an output change", () => {
+    const before = {
+      ...initialPlayer,
+      queue: [track(1)],
+      state: "playing" as const,
+      positionMs: 4400,
+      bufferedMs: 30000,
+    };
+    const after = reduce(before, { type: "event", event: { type: "output", id: "usb:12" } });
+    expect(after).toEqual({ ...before, signalPath: emptyPath });
   });
 });
 

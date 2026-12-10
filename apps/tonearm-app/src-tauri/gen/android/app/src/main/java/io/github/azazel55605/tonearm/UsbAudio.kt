@@ -14,10 +14,9 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import java.nio.ByteBuffer
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal object UsbIso {
@@ -80,37 +79,78 @@ internal object UsbAudio {
             }
         }
 
-    fun append(list: JSONArray) {
-        for (d in devices()) list.put(
-            JSONObject()
-                .put("id", id(d))
-                .put("name", d.productName ?: "USB audio device")
-                .put("direct", true)
-        )
-    }
+    fun outputs(): List<AttachedOutput> =
+        devices().map { d ->
+            val address = id(d)
+            val model = "usb:${d.vendorId}:${d.productId}"
+            val granted = manager.hasPermission(d)
+            val serial =
+                if (granted) runCatching { d.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() }
+                else null
+            val profile =
+                serial?.let { "$model:${UUID.nameUUIDFromBytes(it.toByteArray())}" } ?: model
+            AttachedOutput(
+                address,
+                d.productName ?: "USB audio device",
+                profile,
+                address,
+                direct = true,
+                usbHost = true,
+                granted = granted,
+                fallbackProfile = model,
+            )
+        }
 
     private fun device(id: String) =
         devices().firstOrNull { id(it) == id } ?: error("The selected USB DAC is disconnected.")
 
-    // This runs on the Tauri blocking pool, never the main thread or the playback thread.
-    @Synchronized
+    private val pendingAccess = ConcurrentHashMap<String, CompletableFuture<String?>>()
+
+    fun cancelPending() {
+        pendingAccess.values.forEach { it.complete("USB authorization closed.") }
+    }
+
     fun authorize(id: String): String? {
         val d = device(id)
         if (manager.hasPermission(d)) return null
+        val result = CompletableFuture<String?>()
+        val prior = pendingAccess.putIfAbsent(id, result)
+        // Both manual and automatic requests wait on workers. Consent may take as long as the user
+        // needs.
+        val error =
+            if (prior != null) prior.get()
+            else
+                try {
+                    requestAccess(d, result)
+                } catch (e: Exception) {
+                    result.completeExceptionally(e)
+                    throw e
+                } finally {
+                    pendingAccess.remove(id, result)
+                }
+        return error ?: if (manager.hasPermission(d)) null else "USB access was not granted."
+    }
+
+    private fun requestAccess(d: UsbDevice, result: CompletableFuture<String?>): String? {
         val action = "${context.packageName}.USB_ACCESS.${UUID.randomUUID()}"
-        val latch = CountDownLatch(1)
         val receiver =
             object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
-                    if (i.action == action) latch.countDown()
+                    when (i.action) {
+                        action -> result.complete(null)
+                        UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                            val removed =
+                                androidx.core.content.IntentCompat.getParcelableExtra(
+                                    i,
+                                    UsbManager.EXTRA_DEVICE,
+                                    UsbDevice::class.java,
+                                )
+                            if (removed?.deviceName == d.deviceName)
+                                result.complete("The USB DAC was disconnected.")
+                        }
+                    }
                 }
             }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(action),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
         val pending =
             PendingIntent.getBroadcast(
                 context,
@@ -118,10 +158,20 @@ internal object UsbAudio {
                 Intent(action).setPackage(context.packageName),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT,
             )
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(action).apply { addAction(UsbManager.ACTION_USB_DEVICE_DETACHED) },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         return try {
-            manager.requestPermission(d, pending)
-            if (latch.await(90, TimeUnit.SECONDS) && manager.hasPermission(d)) null
-            else "USB access was not granted."
+            when {
+                !manager.deviceList.containsKey(d.deviceName) ->
+                    result.complete("The USB DAC was disconnected.")
+                manager.hasPermission(d) -> result.complete(null)
+                !result.isDone -> manager.requestPermission(d, pending)
+            }
+            result.get()
         } finally {
             pending.cancel()
             context.unregisterReceiver(receiver)
@@ -162,6 +212,7 @@ internal object UsbAudio {
             val ranges = mutableMapOf<Pair<Int, Int>, List<UsbRateRange>>()
             // Class requests address the AudioControl interface. Claim only the function being
             // probed.
+            val selectors = mutableMapOf<Pair<Int, Int>, Int?>()
             for (m in modes) {
                 val clock =
                     if (m.uac2) {
@@ -174,7 +225,11 @@ internal object UsbAudio {
                             claimed.add(ac)
                         }
                         layout.clock(m) { selector ->
-                            c.readClass(1, 0x100, selector * 256 + m.control, 1)?.u(0)
+                            val key = m.control to selector
+                            if (key !in selectors)
+                                selectors[key] =
+                                    c.readClass(1, 0x100, selector * 256 + m.control, 1)?.u(0)
+                            selectors[key]
                         } ?: continue
                     } else null
                 val supported =
@@ -200,7 +255,12 @@ internal object UsbAudio {
                     { it.mode.bytes },
                 )
             var failure = "The DAC did not advertise a usable PCM clock rate."
+            val refusedClocks = mutableSetOf<Triple<Int, Int, Int>>()
+            val started = SystemClock.elapsedRealtime()
             for ((m, hz, clock) in candidates.sortedWith(order)) {
+                if (SystemClock.elapsedRealtime() - started > 4000) break
+                val setting = clock?.let { Triple(m.control, it.id, hz) }
+                if (setting in refusedClocks) continue
                 val alt =
                     interfaces.firstOrNull { it.id == m.iface && it.alternateSetting == m.alt }
                         ?: continue
@@ -226,6 +286,7 @@ internal object UsbAudio {
                     continue
                 }
                 if (clock != null && !configureClock(c, m.control, clock, hz)) {
+                    setting?.let(refusedClocks::add)
                     failure = "The USB clock did not confirm $hz Hz."
                     continue
                 }
@@ -320,7 +381,8 @@ internal object UsbAudio {
         if (!clock.writable || c.controlTransfer(0x21, 1, 0x100, index, data, 4, 500) != 4)
             return false
         repeat(5) {
-            if (get() == hz) return true
+            val confirmed = get() ?: return false
+            if (confirmed == hz) return true
             SystemClock.sleep(10)
         }
         return false

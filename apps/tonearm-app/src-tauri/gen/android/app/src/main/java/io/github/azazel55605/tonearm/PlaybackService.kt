@@ -163,7 +163,10 @@ class PlaybackService : Service() {
     }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (castMode == null && intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) AudioBridge.control("pause")
+            // Claiming a USB interface removes its Android mixer port. The USB host inventory
+            // reports an actual unplug separately and pauses playback before changing outputs.
+            if (castMode == null && intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                !AndroidOutputs.selected.startsWith("usb-host:")) AudioBridge.control("pause")
         }
     }
 

@@ -170,8 +170,13 @@ pub enum Event {
 /// Handle to the player thread. Dropping it stops playback.
 #[derive(Debug)]
 pub struct Player {
-    tx: Option<Sender<Command>>,
+    tx: Option<Sender<PlayerMessage>>,
     thread: Option<JoinHandle<()>>,
+}
+
+enum PlayerMessage {
+    Control(Command),
+    Output(Box<dyn AudioOutput>),
 }
 
 impl Player {
@@ -199,7 +204,14 @@ impl Player {
     /// Sends a command. Commands after the thread stopped are ignored.
     pub fn send(&self, command: Command) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(command);
+            let _ = tx.send(PlayerMessage::Control(command));
+        }
+    }
+
+    /// Hands the current decoder and queue over to another output on the audio thread.
+    pub fn set_output(&self, output: Box<dyn AudioOutput>) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(PlayerMessage::Output(output));
         }
     }
 }
@@ -341,7 +353,7 @@ impl Engine {
         }
     }
 
-    fn run(mut self, rx: &Receiver<Command>) {
+    fn run(mut self, rx: &Receiver<PlayerMessage>) {
         loop {
             let command = if self.state == PlaybackState::Playing {
                 match rx.try_recv() {
@@ -356,7 +368,8 @@ impl Engine {
                 }
             };
             match command {
-                Some(c) => self.handle(c),
+                Some(PlayerMessage::Control(c)) => self.handle(c),
+                Some(PlayerMessage::Output(output)) => self.change_output(output),
                 None => self.pump(),
             }
         }
@@ -364,6 +377,15 @@ impl Engine {
         if let Some(mut k) = self.sink.take() {
             let _ = k.drain();
         }
+    }
+
+    fn change_output(&mut self, output: Box<dyn AudioOutput>) {
+        if let Some(mut old) = self.sink.take()
+            && self.state == PlaybackState::Playing
+        {
+            let _ = old.drain();
+        }
+        self.output = output;
     }
 
     fn handle(&mut self, command: Command) {
@@ -833,8 +855,15 @@ impl Engine {
                         index: Some(self.index),
                         message: e.to_string(),
                     });
-                    self.current = None;
-                    self.set_state(PlaybackState::Stopped);
+                    if matches!(e, tonearm_core::Error::Device(_)) {
+                        // A disconnected device can fail before the platform reports its removal.
+                        // Keep the decoder and queue ready for Play on the replacement output.
+                        self.sink.take();
+                        self.set_state(PlaybackState::Paused);
+                    } else {
+                        self.current = None;
+                        self.set_state(PlaybackState::Stopped);
+                    }
                     return;
                 }
                 if self
@@ -959,5 +988,40 @@ mod queue_tests {
         assert_eq!(moved_index(2, 0, 3), 1); // a moves past C
         assert_eq!(moved_index(2, 4, 0), 3); // e moves before C
         assert_eq!(moved_index(2, 3, 4), 2); // d and e swap after C
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    use crate::MemoryOutput;
+    use crate::testing::{signal, write_wav};
+
+    #[test]
+    fn a_handoff_preserves_every_sample_and_the_queued_decoder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("handoff.wav");
+        let samples = signal(96_000, 2, 24, 4);
+        write_wav(&path, 96_000, 24, 2, &samples);
+        let old = MemoryOutput::new();
+        let new = MemoryOutput::new();
+        let (tx, _) = mpsc::channel();
+        let mut engine = Engine::new(Box::new(old.clone()), tx);
+        engine.handle(Command::Load {
+            queue: vec![TrackSpec::file("track", &path)],
+            start: 0,
+            play: true,
+        });
+        engine.pump();
+        let boundary = old.log().int.len();
+        assert!(boundary > 0 && boundary < samples.len());
+        // Even if the source disappears there is no second file open or seek.
+        std::fs::rename(&path, dir.path().join("moved.wav")).unwrap();
+        engine.change_output(Box::new(new.clone()));
+        while engine.state == PlaybackState::Playing {
+            engine.pump();
+        }
+        assert_eq!(old.log().int, samples[..boundary]);
+        assert_eq!(new.log().int, samples[boundary..]);
     }
 }

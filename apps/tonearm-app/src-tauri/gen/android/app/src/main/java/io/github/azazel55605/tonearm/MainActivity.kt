@@ -37,5 +37,12 @@ class MainActivity : TauriActivity() {
     webView.settings.displayZoomControls = false
   }
 
-  override fun onDestroy() { bluetoothAccess.detach(); super.onDestroy() }
+  override fun onResume() { super.onResume(); AndroidOutputs.foreground(true) }
+  override fun onPause() { AndroidOutputs.foreground(false); super.onPause() }
+
+  override fun onDestroy() {
+    if (isFinishing && !isChangingConfigurations) UsbAudio.cancelPending()
+    bluetoothAccess.detach()
+    super.onDestroy()
+  }
 }

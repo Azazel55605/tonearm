@@ -157,55 +157,87 @@ fn read_json(method: &jni::strings::JNIStr) -> std::result::Result<serde_json::V
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
-pub fn settings() -> std::result::Result<serde_json::Value, String> {
-    read_json(jni_str!("settings"))
+fn read_for_output(method: &jni::strings::JNIStr, id: &str) -> std::result::Result<String, String> {
+    with_bridge(|env, bridge| {
+        let id = env.new_string(id)?;
+        let value = env
+            .call_method(
+                bridge,
+                method,
+                jni_sig!((JString) -> JString),
+                &[(&id).into()],
+            )?
+            .l()?;
+        string(env, value)
+    })
+    .map_err(|e| e.to_string())
 }
 
-pub fn configure(mode: &str, max_rate: i32) -> std::result::Result<bool, String> {
+pub fn settings(id: &str) -> std::result::Result<serde_json::Value, String> {
+    serde_json::from_str(&read_for_output(jni_str!("settings"), id)?).map_err(|e| e.to_string())
+}
+
+pub fn configure(id: &str, mode: &str, max_rate: i32) -> std::result::Result<bool, String> {
     with_bridge(|env, bridge| {
+        let id = env.new_string(id)?;
         let mode = env.new_string(mode)?;
         env.call_method(
             bridge,
             jni_str!("configure"),
-            jni_sig!((JString, int) -> boolean),
-            &[(&mode).into(), max_rate.into()],
+            jni_sig!((JString, JString, int) -> boolean),
+            &[(&id).into(), (&mode).into(), max_rate.into()],
         )?
         .z()
     })
     .map_err(|e| e.to_string())
 }
 
-pub fn canonical_device_id(id: &str) -> String {
+pub fn automatic_output(current: &str) -> std::result::Result<String, String> {
+    read_for_output(jni_str!("automaticOutput"), current)
+}
+
+pub fn start_routing(previous: &str) {
+    let _ = with_bridge(|env, bridge| {
+        let id = env.new_string(previous)?;
+        env.call_method(
+            bridge,
+            jni_str!("startRouting"),
+            jni_sig!((JString) -> void),
+            &[(&id).into()],
+        )?
+        .v()
+    });
+}
+
+pub fn refresh_outputs() {
+    let _ = with_bridge(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("refreshOutputs"),
+            jni_sig!(() -> void),
+            &[],
+        )?
+        .v()
+    });
+}
+
+pub fn select_output(id: &str, manual: bool) -> std::result::Result<(), String> {
     with_bridge(|env, bridge| {
         let id = env.new_string(id)?;
-        let value = env
-            .call_method(
-                bridge,
-                jni_str!("canonicalDeviceId"),
-                jni_sig!((JString) -> JString),
-                &[(&id).into()],
-            )?
-            .l()?;
-        string(env, value)
+        env.call_method(
+            bridge,
+            jni_str!("selectOutput"),
+            jni_sig!((JString, boolean) -> void),
+            &[(&id).into(), manual.into()],
+        )?
+        .v()
     })
-    .unwrap_or_else(|_| id.to_owned())
+    .map_err(|e| e.to_string())
 }
 
 pub fn bluetooth_settings(id: &str) -> std::result::Result<serde_json::Value, String> {
-    let json = with_bridge(|env, bridge| {
-        let id = env.new_string(id)?;
-        let value = env
-            .call_method(
-                bridge,
-                jni_str!("bluetoothSettings"),
-                jni_sig!((JString) -> JString),
-                &[(&id).into()],
-            )?
-            .l()?;
-        string(env, value)
-    })
-    .map_err(|e| e.to_string())?;
-    serde_json::from_str(&json).map_err(|e| e.to_string())
+    serde_json::from_str(&read_for_output(jni_str!("bluetoothSettings"), id)?)
+        .map_err(|e| e.to_string())
 }
 
 pub fn configure_bluetooth(id: &str, policy: &str) -> std::result::Result<(), String> {

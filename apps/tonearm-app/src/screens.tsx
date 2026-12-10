@@ -1391,9 +1391,9 @@ export function OutputList({
     };
   }, [android]);
 
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosing] = useState<string | null>(null);
   const choose = async (id: string) => {
-    setChoosing(true);
+    setChoosing(id);
     setError(null);
     try {
       await outputs.select(id);
@@ -1403,7 +1403,7 @@ export function OutputList({
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setChoosing(false);
+      setChoosing(null);
     }
   };
 
@@ -1411,7 +1411,7 @@ export function OutputList({
     <>
       <p className="ta-secondary app-measure">
         {android ? (
-          "System output follows your phone’s audio route. Select your headphones to save a Bluetooth codec profile, or choose USB exclusive to give Tonearm direct access to a DAC."
+          "Tonearm selects connected headphones and DACs automatically and remembers their playback settings. Choose USB exclusive for direct DAC access, or Android system output to use the system route until the next connection."
         ) : (
           <>
             Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but
@@ -1431,7 +1431,7 @@ export function OutputList({
                   type="button"
                   className="app-device"
                   aria-pressed={selected}
-                  disabled={choosing || castRoute?.busy}
+                  disabled={choosing !== null || castRoute?.busy}
                   onClick={() => void choose(d.id)}
                 >
                   <Speaker size={18} aria-hidden="true" />
@@ -1450,14 +1450,22 @@ export function OutputList({
                         ? "Direct"
                         : "Shared"}
                   </span>
-                  {selected && <span className="app-device__selected">In use</span>}
+                  {choosing === d.id ? (
+                    <span className="app-device__selected" role="status">
+                      {d.id.startsWith("usb-host:") ? "Connecting to USB…" : "Switching…"}
+                    </span>
+                  ) : (
+                    selected && <span className="app-device__selected">In use</span>
+                  )}
                 </button>
               </li>
             );
           })}
         </ul>
       )}
-      {android && <AndroidOutputSettings selectedId={list?.selected} />}
+      {android && list && list.selected !== "silent" && (
+        <AndroidOutputSettings selectedId={list.selected} />
+      )}
       {onReceivers && (
         <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
           <Cast size={18} aria-hidden="true" />

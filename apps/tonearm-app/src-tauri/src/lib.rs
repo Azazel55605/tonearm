@@ -197,29 +197,25 @@ async fn output_select(app: tauri::AppHandle, id: String) -> Result<(), String> 
         if id.starts_with("usb-host:") {
             android::authorize_usb(&id)?;
         }
-        switch_output(&app, state, id, false);
+        let mut player = state.playback();
+        #[cfg(target_os = "android")]
+        android::select_output(&id, true)?;
+        if player.output() != id {
+            switch_output(&app, &mut player, &id);
+        }
+        let _ = std::fs::write(state.config_dir.join("output.txt"), &id);
+        #[cfg(target_os = "android")]
+        android::refresh_outputs();
         Ok(())
     })
     .await
 }
 
-fn switch_output(app: &tauri::AppHandle, state: &AppState, id: String, force: bool) {
-    let mut guard = state.playback();
-    if !force && guard.output() == id {
-        return;
-    }
-    let resume = guard.resume_point();
-    let old = std::mem::replace(&mut *guard, start_playback(app, &id));
-    drop(guard);
-    // Stop the old player and release its device (outside the lock, since
-    // that waits for its buffer) before the new one starts writing.
-    drop(old);
-    let _ = std::fs::write(state.config_dir.join("output.txt"), &id);
-    let _ = app.emit("player", playback::PlayerEvent::Output { id });
-    // Carry on with the same queue, track and position on the new output.
-    if let Some(r) = resume {
-        state.playback().resume(r);
-    }
+fn switch_output(app: &tauri::AppHandle, player: &mut playback::Playback, id: &str) {
+    #[cfg(target_os = "android")]
+    android::output(id);
+    let _ = app.emit("player", playback::PlayerEvent::Output { id: id.into() });
+    player.set_output(id);
 }
 
 #[tauri::command]
@@ -280,12 +276,12 @@ fn player_queue(
     index: Option<usize>,
     to: Option<usize>,
 ) -> Result<(), String> {
-    let mut p = state.playback();
+    let p = state.playback();
     match (action.as_str(), index, to) {
-        ("remove", Some(i), _) => p.remove(i),
-        ("move", Some(from), Some(to)) => p.move_track(from, to),
+        ("remove", Some(i), _) => p.send(tonearm_engine::Command::Remove(i)),
+        ("move", Some(from), Some(to)) => p.send(tonearm_engine::Command::Move { from, to }),
         ("jump", Some(i), _) => p.send(tonearm_engine::Command::Jump(i)),
-        ("clearUpcoming", _, _) => p.clear_upcoming(),
+        ("clearUpcoming", _, _) => p.send(tonearm_engine::Command::ClearUpcoming),
         _ => return Err(format!("unknown queue action {action:?}")),
     }
     Ok(())
@@ -337,10 +333,10 @@ fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
 fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
     let handle = app.clone();
     #[cfg(target_os = "android")]
-    let generation = android::output(output);
+    android::output(output);
     playback::Playback::start(output, move |e| {
         #[cfg(target_os = "android")]
-        android::event(generation, &e);
+        android::event(&e);
         #[cfg(target_os = "linux")]
         if !handle
             .try_state::<AppState>()
@@ -382,29 +378,41 @@ fn android_player_snapshot() -> Option<serde_json::Value> {
 
 #[cfg(target_os = "android")]
 #[tauri::command]
-fn android_audio_settings() -> Result<serde_json::Value, String> {
-    android::settings()
+async fn android_audio_settings(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |_| android::settings(&id)).await
 }
 
 #[cfg(target_os = "android")]
 #[tauri::command]
-fn android_configure_audio(
+async fn android_configure_audio(
     app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+    id: String,
     mode: String,
     max_rate: i32,
 ) -> Result<serde_json::Value, String> {
-    if android::configure(&mode, max_rate)? && !state.cast_system.active() {
-        let id = state.playback().output().to_owned();
-        switch_output(&app, &state, id, true);
-    }
-    android::settings()
+    blocking(app.clone(), move |state| {
+        let mut player = state.playback();
+        if android::configure(&id, &mode, max_rate)?
+            && player.output() == id
+            && !state.cast_system.active()
+        {
+            switch_output(&app, &mut player, &id);
+        }
+        android::settings(&id)
+    })
+    .await
 }
 
 #[cfg(target_os = "android")]
 #[tauri::command]
-fn android_bluetooth_settings(id: String) -> Result<serde_json::Value, String> {
-    android::bluetooth_settings(&id)
+async fn android_bluetooth_settings(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |_| android::bluetooth_settings(&id)).await
 }
 
 #[cfg(target_os = "android")]
@@ -416,9 +424,9 @@ async fn android_bluetooth_configure(
 ) -> Result<serde_json::Value, String> {
     blocking(app.clone(), move |state| {
         android::configure_bluetooth(&id, &policy)?;
-        let selected = state.playback().output().to_owned();
-        if selected == id && !state.cast_system.active() {
-            switch_output(&app, state, id.clone(), true);
+        let mut player = state.playback();
+        if player.output() == id && !state.cast_system.active() {
+            switch_output(&app, &mut player, &id);
         }
         android::bluetooth_settings(&id)
     })
@@ -427,10 +435,11 @@ async fn android_bluetooth_configure(
 
 #[cfg(target_os = "android")]
 #[tauri::command]
-fn android_audio_diagnostics(
-    state: tauri::State<'_, AppState>,
-) -> Result<serde_json::Value, String> {
-    android::diagnostics(state.cast_system.active())
+async fn android_audio_diagnostics(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    blocking(app, |state| {
+        android::diagnostics(state.cast_system.active())
+    })
+    .await
 }
 
 #[cfg(target_os = "android")]
@@ -528,11 +537,12 @@ pub fn run() {
                 .filter(|id| !id.trim().is_empty())
                 .unwrap_or_else(playback::default_device);
             #[cfg(target_os = "android")]
+            let previous_output = output;
+            #[cfg(target_os = "android")]
             let output = {
                 android::initialize(app.handle());
-                let output = android::canonical_device_id(output.trim());
-                if playback::devices().iter().any(|d| d.id == output.trim()) {
-                    output
+                if previous_output.trim() == playback::SILENT {
+                    playback::SILENT.into()
                 } else {
                     playback::default_device()
                 }
@@ -547,6 +557,8 @@ pub fn run() {
                 playback: Mutex::new(playback),
                 config_dir,
             });
+            #[cfg(target_os = "android")]
+            android::start_routing(previous_output.trim());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {

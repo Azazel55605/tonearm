@@ -238,6 +238,16 @@ internal object BluetoothAudio {
             it.deviceMacAddress?.toString().equals(d.address, true)
         } == true
 
+    fun profileId(route: AudioDeviceInfo): String? = runCatching {
+        device(route)?.address
+    }
+        .getOrNull()
+        ?.let {
+            "bluetooth:${java.util.UUID.nameUUIDFromBytes(it.uppercase().toByteArray(Charsets.US_ASCII))}"
+        }
+
+    fun portRecoveryMs(): Long = synchronized(lock) { session?.portRecoveryMs() ?: 0L }
+
     private fun policy(addr: String?) =
         if (addr == null) "system" else prefs.getString("policy.$addr", "system") ?: "system"
 
@@ -372,13 +382,19 @@ internal object BluetoothAudio {
 
         private val retries = CodecRetries()
         private var nextRead = 0L
-        private var requestedAt = -1L
+        @Volatile private var requestedAt = -1L
         private var settledAt = -1L
         private val withdrawnRate
             get() = prefs.getInt("withdrawn.$address", 0).takeIf { it > 0 }
 
         val settling
             get() = requestedAt != settledAt
+
+        fun portRecoveryMs(): Long {
+            val requested = requestedAt
+            return if (requested < 0) 0
+            else (requested + 2500 - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+        }
 
         private var wanted: WirelessFormat? = null
         var actual: WirelessFormat? = null

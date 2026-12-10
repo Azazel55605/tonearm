@@ -1,7 +1,7 @@
 //! The engine's player, the chosen output device, and events for the UI.
 
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tonearm_core::signal_path::SignalPath;
@@ -221,78 +221,25 @@ impl From<Event> for PlayerEvent {
     }
 }
 
-/// Owns the player. Changing the output replaces it.
+/// The engine owns the decoder, queue and output session on its player thread.
 pub struct Playback {
     player: Player,
     output: String,
-    /// The last queue loaded, so switching outputs can carry on with it.
-    queue: Vec<TrackSpec>,
-    status: Arc<Mutex<Status>>,
-    /// The queue order the engine last reported (after edits or shuffling).
-    order: Arc<Mutex<Option<Vec<String>>>>,
-}
-
-/// Where playback is, as the engine last reported it.
-#[derive(Debug, Clone, Copy, Default)]
-struct Status {
-    index: usize,
-    position_ms: u64,
-    playing: bool,
-    ended: bool,
-}
-
-/// What to pick up on a new output.
-#[derive(Debug, Clone)]
-pub struct Resume {
-    queue: Vec<TrackSpec>,
-    status: Status,
-}
-
-impl std::fmt::Debug for Playback {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Playback")
-            .field("output", &self.output)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Playback {
-    /// Starts a player on `output`; `forward` receives every event.
     pub fn start(output: &str, forward: impl Fn(PlayerEvent) + Send + 'static) -> Self {
         let (player, events) = Player::spawn(open_output(output));
-        let status = Arc::new(Mutex::new(Status::default()));
-        let order = Arc::new(Mutex::new(None));
-        spawn_forwarder(events, Arc::clone(&status), Arc::clone(&order), forward);
+        spawn_forwarder(events, forward);
         Self {
             player,
             output: output.to_owned(),
-            queue: Vec::new(),
-            status,
-            order,
         }
     }
 
-    /// The queue in the order the engine plays it: after shuffling or edits,
-    /// that's the order of its last queue event.
-    fn ordered_queue(&self) -> Vec<TrackSpec> {
-        let order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(ids) = order.as_ref() else {
-            return self.queue.clone();
-        };
-        let mut pool: Vec<Option<TrackSpec>> = self.queue.iter().cloned().map(Some).collect();
-        ids.iter()
-            .filter_map(|id| {
-                pool.iter_mut()
-                    .find(|t| t.as_ref().is_some_and(|t| &t.id == id))
-                    .and_then(Option::take)
-            })
-            .collect()
-    }
-
-    /// Makes the local copy follow the engine's order before an edit by position.
-    fn sync_order(&mut self) {
-        self.queue = self.ordered_queue();
-        *self.order.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    pub fn set_output(&mut self, id: &str) {
+        self.player.set_output(open_output(id));
+        id.clone_into(&mut self.output);
     }
 
     /// Sets shuffle and repeat.
@@ -305,30 +252,6 @@ impl Playback {
         }
     }
 
-    /// The queue and position to carry over to another output.
-    pub fn resume_point(&self) -> Option<Resume> {
-        let status = *self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        (!self.queue.is_empty() && !status.ended).then(|| Resume {
-            queue: self.ordered_queue(),
-            status,
-        })
-    }
-
-    /// Loads `r` and continues where it was: playing if it was, at the same
-    /// position.
-    pub fn resume(&mut self, r: Resume) {
-        let start = r.status.index.min(r.queue.len().saturating_sub(1));
-        self.queue.clone_from(&r.queue);
-        self.player.send(Command::Load {
-            queue: r.queue,
-            start,
-            play: r.status.playing,
-        });
-        if r.status.position_ms > 0 {
-            self.player.send(Command::Seek(r.status.position_ms));
-        }
-    }
-
     pub fn output(&self) -> &str {
         &self.output
     }
@@ -338,48 +261,17 @@ impl Playback {
     }
 
     /// Puts server tracks into the queue before `at`.
-    pub fn insert(&mut self, at: usize, items: Vec<QueueItem>) {
-        self.sync_order();
-        let specs = to_specs(items);
-        let at = at.min(self.queue.len());
-        self.queue.splice(at..at, specs.clone());
-        self.player.send(Command::Insert { at, tracks: specs });
-    }
-
-    pub fn remove(&mut self, index: usize) {
-        self.sync_order();
-        if index < self.queue.len() {
-            self.queue.remove(index);
-        }
-        self.player.send(Command::Remove(index));
-    }
-
-    pub fn move_track(&mut self, from: usize, to: usize) {
-        self.sync_order();
-        if from < self.queue.len() && to < self.queue.len() {
-            let t = self.queue.remove(from);
-            self.queue.insert(to, t);
-        }
-        self.player.send(Command::Move { from, to });
-    }
-
-    pub fn clear_upcoming(&mut self) {
-        self.sync_order();
-        let index = self
-            .status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .index;
-        self.queue.truncate(index + 1);
-        self.player.send(Command::ClearUpcoming);
+    pub fn insert(&self, at: usize, items: Vec<QueueItem>) {
+        self.send(Command::Insert {
+            at,
+            tracks: to_specs(items),
+        });
     }
 
     /// Replaces the queue with server tracks, playing from `start` (or ready
     /// to, paused) at `position_ms` into that track.
-    pub fn load(&mut self, queue: Vec<QueueItem>, start: usize, play: bool, position_ms: u64) {
+    pub fn load(&self, queue: Vec<QueueItem>, start: usize, play: bool, position_ms: u64) {
         let specs = to_specs(queue);
-        self.queue.clone_from(&specs);
-        *self.order.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.player.send(Command::Load {
             queue: specs,
             start,
@@ -403,36 +295,12 @@ fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
         .collect()
 }
 
-fn spawn_forwarder(
-    events: Receiver<Event>,
-    status: Arc<Mutex<Status>>,
-    order: Arc<Mutex<Option<Vec<String>>>>,
-    forward: impl Fn(PlayerEvent) + Send + 'static,
-) {
+fn spawn_forwarder(events: Receiver<Event>, forward: impl Fn(PlayerEvent) + Send + 'static) {
     std::thread::Builder::new()
         .name("tonearm-events".into())
         .spawn(move || {
             // Ends when the player (and so its sender) is dropped.
             for e in events {
-                {
-                    let mut s = status.lock().unwrap_or_else(PoisonError::into_inner);
-                    match &e {
-                        Event::Track { index, .. } => {
-                            s.index = *index;
-                            s.position_ms = 0;
-                            s.ended = false;
-                        }
-                        Event::Position { ms } => s.position_ms = *ms,
-                        Event::State(st) => s.playing = *st == PlaybackState::Playing,
-                        Event::QueueEnded => s.ended = true,
-                        Event::Queue { ids, index } => {
-                            s.index = *index;
-                            *order.lock().unwrap_or_else(PoisonError::into_inner) =
-                                Some(ids.clone());
-                        }
-                        _ => {}
-                    }
-                }
                 forward(e.into());
             }
         })
@@ -517,31 +385,19 @@ mod tests {
                 break;
             }
         }
-        let resume = first.resume_point().expect("something to resume");
-        drop(first);
-
-        let (tx2, rx2) = std::sync::mpsc::channel();
-        let mut second = Playback::start(SILENT, move |e| {
-            let _ = tx2.send(e);
-        });
-        second.resume(resume);
-        let mut track = None;
-        let mut position = None;
-        let mut playing = false;
-        while let Ok(e) = rx2.recv_timeout(std::time::Duration::from_secs(5)) {
-            match e {
-                PlayerEvent::Track { index, .. } => track = Some(index),
-                PlayerEvent::State { state } => playing |= state == "playing",
-                PlayerEvent::Position { ms } if ms > 0 => {
-                    position = Some(ms);
-                    break;
+        first.set_output(SILENT);
+        let mut path_changed = false;
+        while let Ok(event) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            match event {
+                PlayerEvent::Track { .. } | PlayerEvent::State { .. } => {
+                    panic!("transport restarted during handoff")
                 }
+                PlayerEvent::SignalPath { .. } => path_changed = true,
+                PlayerEvent::Position { ms } if path_changed && ms > 500 => return,
                 _ => {}
             }
         }
-        assert_eq!(track, Some(1), "the same track");
-        assert!(playing, "still playing");
-        assert!(position.is_some_and(|ms| ms >= 400), "{position:?}");
+        panic!("no playback position on the new output");
     }
 
     #[test]

@@ -16,7 +16,6 @@ use crate::AppState;
 use crate::playback::{PlayerEvent, QueueTrack};
 
 struct Session {
-    generation: u64,
     connection_epoch: u64,
     cast_art: Option<i64>,
     active: bool,
@@ -50,7 +49,6 @@ impl Session {
 
 static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
     Mutex::new(Session {
-        generation: 0,
         connection_epoch: 0,
         cast_art: None,
         active: false,
@@ -112,15 +110,15 @@ pub fn initialize(app: &tauri::AppHandle) {
     });
 }
 
-pub fn output(id: &str) -> u64 {
+pub fn output(id: &str) {
     let name = super::devices()
         .into_iter()
         .find(|d| d.id == id)
         .map_or_else(|| id.into(), |d| d.name);
     let mut s = session();
     s.output = name;
-    s.generation += 1;
-    s.generation
+    s.error = None;
+    s.path = SignalPath::default();
 }
 
 pub fn remember<'a>(tracks: impl Iterator<Item = &'a QueueTrack>, replace: bool) {
@@ -255,14 +253,29 @@ fn publish(event: &Value) {
 }
 
 pub fn outputs_changed() {
-    if let Some(app) = APP.get() {
+    if let Some(app) = APP.get()
+        && let Some(state) = app.try_state::<AppState>()
+    {
+        // Called on the Android inventory worker after publishing its immutable snapshot.
+        let mut player = state.playback();
+        if !state.cast_system.active()
+            && let Ok(id) = super::automatic_output(player.output())
+            && id != player.output()
+            && super::select_output(&id, false).is_ok()
+        {
+            if id == super::SYSTEM || player.output().starts_with("usb-host:") {
+                player.send(Command::Pause);
+            }
+            crate::switch_output(app, &mut player, &id);
+        }
+        drop(player);
         let _ = app.emit("android-outputs", ());
     }
 }
 
-pub fn event(generation: u64, event: &PlayerEvent) {
+pub fn event(event: &PlayerEvent) {
     let mut s = session();
-    if generation != s.generation || (s.ids.is_empty() && s.last_track_id.is_none()) {
+    if s.ids.is_empty() && s.last_track_id.is_none() {
         return;
     }
     let notification = match event {
@@ -300,6 +313,7 @@ pub fn event(generation: u64, event: &PlayerEvent) {
         }
         PlayerEvent::SignalPath { path } => {
             s.path.clone_from(path);
+            s.error = None;
             None
         }
         PlayerEvent::Queue { ids, index } => {

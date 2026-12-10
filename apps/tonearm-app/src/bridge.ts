@@ -275,13 +275,13 @@ export interface AndroidAudioReport {
 }
 
 export const outputs = {
-  androidSettings: () => invoke<AndroidAudioSettings>("android_audio_settings"),
+  androidSettings: (id: string) => invoke<AndroidAudioSettings>("android_audio_settings", { id }),
   androidBluetoothSettings: (id: string) =>
     invoke<AndroidBluetoothSettings>("android_bluetooth_settings", { id }),
   configureBluetooth: (id: string, policy: BluetoothPolicy) =>
     invoke<AndroidBluetoothSettings>("android_bluetooth_configure", { id, policy }),
-  configureAndroid: (mode: AndroidAudioMode, maxRate: number) =>
-    invoke<AndroidAudioSettings>("android_configure_audio", { mode, maxRate }),
+  configureAndroid: (id: string, mode: AndroidAudioMode, maxRate: number) =>
+    invoke<AndroidAudioSettings>("android_configure_audio", { id, mode, maxRate }),
   diagnostics: () => invoke<AndroidAudioReport>("android_audio_diagnostics"),
   copyAudioReport: (report: string) => invoke<undefined>("android_copy_audio_report", { report }),
   onAndroidChange: (refresh: () => void) => listen("android-outputs", refresh),

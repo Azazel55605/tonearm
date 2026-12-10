@@ -137,7 +137,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
             seekTargetMs: e.ms === s.seekTargetMs ? null : s.seekTargetMs,
           };
         case "signalPath":
-          return { ...s, signalPath: safePath(e.path) };
+          return { ...s, signalPath: safePath(e.path), error: null };
         case "error":
           return { ...s, error: e.message, seekTargetMs: null };
         case "queueEnded":
@@ -154,14 +154,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         case "modes":
           return { ...s, shuffle: e.shuffle, repeat: e.repeat };
         case "output":
-          return {
-            ...s,
-            state: "stopped",
-            positionMs: 0,
-            bufferedMs: null,
-            seekTargetMs: null,
-            signalPath: emptyPath,
-          };
+          return { ...s, signalPath: emptyPath, error: null };
       }
     }
   }

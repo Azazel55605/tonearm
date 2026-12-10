@@ -250,6 +250,19 @@ Tonearm restored 96 kHz/24-bit. The emulator's Bluetooth audio driver rejected
       developer options. Try **Match the track** across different sample rates,
       then reconnect the headphones and check that their profile is reapplied.
 
+On the Android 17 emulator, attaching a virtual USB DAC during a 96 kHz FLAC
+opened Android's permission dialog while playback continued. Granting access
+switched to USB exclusive with zero reported underruns. Unplugging paused the
+track. Reconnecting on a different USB address restored the DAC's 96 kHz cap
+and kept the same queue and position. A paired Bluetooth headset also regained
+its saved shared mode and 192 kHz cap after Android assigned it a new port.
+
+- [ ] On the Xiaomi, connect the DUSK during playback, select USB exclusive,
+      and move between screens during the handoff. Unplug and reconnect it,
+      check its saved rate cap and resume the same track. Repeat with the
+      Pudding and its Bluetooth profile. Connecting either device while casting
+      should keep the receiver in control.
+
 #### Android touch controls
 
 - [ ] Pinch and double-tap in the library, then swipe between views and drag

@@ -87,14 +87,22 @@ function BluetoothSettings({ id }: { id: string }) {
   );
 }
 
-export function AndroidOutputSettings({ selectedId }: { selectedId?: string | undefined }) {
+export function AndroidOutputSettings({
+  selectedId = "android",
+}: {
+  selectedId?: string | undefined;
+}) {
+  return <DeviceSettings key={selectedId} selectedId={selectedId} />;
+}
+
+function DeviceSettings({ selectedId }: { selectedId: string }) {
   const exclusiveUsb = selectedId?.startsWith("usb-host:") === true;
   const [settings, setSettings] = useState<AndroidAudioSettings | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     let live = true;
-    void outputs.androidSettings().then(
+    void outputs.androidSettings(selectedId).then(
       (s) => {
         if (live) setSettings(s);
       },
@@ -105,12 +113,12 @@ export function AndroidOutputSettings({ selectedId }: { selectedId?: string | un
     return () => {
       live = false;
     };
-  }, []);
+  }, [selectedId]);
   const save = async (mode: AndroidAudioMode, maxRate: number) => {
     setSaving(true);
     setError("");
     try {
-      setSettings(await outputs.configureAndroid(mode, maxRate));
+      setSettings(await outputs.configureAndroid(selectedId, mode, maxRate));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -153,7 +161,9 @@ export function AndroidOutputSettings({ selectedId }: { selectedId?: string | un
           />
         </>
       )}
-      {selectedId && !exclusiveUsb && <BluetoothSettings key={selectedId} id={selectedId} />}
+      {(selectedId === "android" || selectedId.startsWith("bluetooth:")) && (
+        <BluetoothSettings key={selectedId} id={selectedId} />
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

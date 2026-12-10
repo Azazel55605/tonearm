@@ -14,12 +14,12 @@ it("restores the saved driver and changes the rate cap without losing it", async
   const configure = vi
     .spyOn(outputs, "configureAndroid")
     .mockResolvedValue({ ...saved, maxRate: 96000 });
-  render(<AndroidOutputSettings />);
+  render(<AndroidOutputSettings selectedId="usb:42" />);
   const driver = await screen.findByLabelText("Playback mode");
   expect(driver.textContent).toContain("High-resolution AudioTrack");
   fireEvent.click(screen.getByRole("combobox", { name: "Maximum PCM rate" }));
   fireEvent.click(screen.getByRole("option", { name: "96 kHz" }));
-  await waitFor(() => expect(configure).toHaveBeenCalledWith("hires", 96000));
+  await waitFor(() => expect(configure).toHaveBeenCalledWith("usb:42", "hires", 96000));
   await waitFor(() =>
     expect(screen.getByLabelText("Maximum PCM rate").textContent).toContain("96 kHz"),
   );
@@ -108,5 +108,18 @@ it("lets the active headphones save a profile and keeps the USB driver independe
   view.rerender(<AndroidOutputSettings selectedId="usb-host:example" />);
   expect(screen.queryByLabelText("Bluetooth codec profile")).toBeNull();
   expect(screen.queryByLabelText("Playback mode")).toBeNull();
-  expect(screen.getByLabelText("Maximum PCM rate")).toBeTruthy();
+  expect(await screen.findByLabelText("Maximum PCM rate")).toBeTruthy();
+});
+
+it("loads the saved mode and rate for each newly selected device", async () => {
+  vi.spyOn(outputs, "androidSettings").mockImplementation(async (id) => ({
+    mode: id === "usb:2" ? "hires" : "shared",
+    maxRate: id === "usb:2" ? 192000 : 96000,
+    aaudioAvailable: true,
+  }));
+  const view = render(<AndroidOutputSettings selectedId="usb:2" />);
+  expect((await screen.findByLabelText("Maximum PCM rate")).textContent).toContain("192 kHz");
+  view.rerender(<AndroidOutputSettings selectedId="wired:8" />);
+  expect((await screen.findByLabelText("Playback mode")).textContent).toContain("Android shared");
+  expect(screen.getByLabelText("Maximum PCM rate").textContent).toContain("96 kHz");
 });
