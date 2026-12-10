@@ -29,9 +29,8 @@ fn reply(stream: &mut impl Write, request: &Frame, ns: &str, body: &Value) {
     stream.flush().unwrap();
 }
 
-#[test]
 #[allow(deprecated)] // Same ring provider as the native sender.
-fn default_receiver_tls_playback_and_finished_event() {
+fn accept_receiver(listener: &TcpListener) -> StreamOwned<ServerConnection, TcpStream> {
     let cert = generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
     let config =
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -43,12 +42,36 @@ fn default_receiver_tls_playback_and_finished_event() {
                 PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into(),
             )
             .unwrap();
+    let socket = listener.accept().unwrap().0;
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), socket)
+}
+
+pub(crate) fn answer_status(kind: &'static str) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let mut stream = accept_receiver(&listener);
+        assert_eq!(frame(&mut stream).1["type"], "CONNECT");
+        let (f, body) = frame(&mut stream);
+        assert_eq!(f.namespace, RECEIVER);
+        assert_eq!(body["type"], "GET_STATUS");
+        reply(
+            &mut stream,
+            &f,
+            RECEIVER,
+            &json!({"type":kind, "requestId":body["requestId"], "status":{}}),
+        );
+    });
+    (addr, handle)
+}
+
+#[test]
+fn default_receiver_tls_playback_and_finished_event() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let device = std::thread::spawn(move || {
-        let socket = listener.accept().unwrap().0;
-        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
-        let mut stream = StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), socket);
+        let mut stream = accept_receiver(&listener);
         let mut loaded = String::new();
         let mut app = false;
         for expected in [

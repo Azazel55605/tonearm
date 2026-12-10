@@ -30,8 +30,11 @@ files, stream from the server, and send audio to network renderers.
 
 In the server admin, choose **Cast receivers → Scan server network**, then **Add**
 beside a receiver. The scan reads each UPnP device's advertised description,
-including Sonos and IKEA SYMFONISK speakers and DLNA consoles. It also looks for
-Chromecast receivers. You can still add a UPnP description URL or a Chromecast
+including Sonos and IKEA SYMFONISK speakers and DLNA consoles. It finds Chromecast
+receivers via mDNS. If a Google TV Streamer or another receiver advertises DIAL over
+SSDP, Tonearm can also find it by checking its Cast service on port 8009.
+Receivers already in your list appear as **Saved** in the scan results.
+You can still add a UPnP description URL or a Chromecast
 host and port (default 8009) under **Add by address**. Open **Receivers** on desktop
 or **Output → Receivers** on mobile. Anyone with streaming access can select a saved receiver
 to join its queue and control playback. Selecting a local output leaves the

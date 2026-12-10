@@ -13,7 +13,7 @@ pub(super) struct Renderer {
     volume: Option<Service>,
 }
 
-fn child<'a>(node: Node<'a, '_>, tag: &str) -> Option<&'a str> {
+pub(super) fn child<'a>(node: Node<'a, '_>, tag: &str) -> Option<&'a str> {
     node.children()
         .find(|c| c.tag_name().name() == tag)?
         .text()
@@ -61,42 +61,55 @@ fn control_url(location: &Url, base: &Url, path: &str) -> Option<Url> {
     (candidate.host() == location.host()).then_some(candidate)
 }
 
+pub(super) fn fetch_description(location: &Url) -> Result<(ureq::Agent, String)> {
+    #[allow(deprecated)] // Same TLS provider as the library client, including on Android.
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let http: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .max_redirects(0)
+        .proxy(None)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .unversioned_rustls_crypto_provider(provider)
+                .build(),
+        )
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut res = http
+        .get(location.as_str())
+        .call()
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!(
+            "Device description returned HTTP {}.",
+            res.status()
+        ));
+    }
+    let xml = res
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    Ok((http, xml))
+}
+
 impl Renderer {
     pub(super) fn probe(address: &str) -> Result<(Device, Self)> {
         let location = http_url(address)?;
-        #[allow(deprecated)] // Same TLS provider as the library client, including on Android.
-        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-        let http: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .max_redirects(0)
-            .proxy(None)
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .unversioned_rustls_crypto_provider(provider)
-                    .build(),
-            )
-            .http_status_as_error(false)
-            .build()
-            .into();
-        let mut res = http
-            .get(location.as_str())
-            .call()
-            .map_err(|e| e.to_string())?;
-        if !res.status().is_success() {
-            return Err(format!(
-                "Device description returned HTTP {}.",
-                res.status()
-            ));
-        }
-        let xml = res
-            .body_mut()
-            .with_config()
-            .limit(512 * 1024)
-            .read_to_string()
-            .map_err(|e| e.to_string())?;
+        let (http, xml) = fetch_description(&location)?;
         let doc = Document::parse(&xml).map_err(|_| "Invalid UPnP device description.")?;
-        let base = value(&doc, "URLBase")
+        Self::from_description(http, &location, &doc)
+    }
+
+    pub(super) fn from_description(
+        http: ureq::Agent,
+        location: &Url,
+        doc: &Document<'_>,
+    ) -> Result<(Device, Self)> {
+        let base = value(doc, "URLBase")
             .and_then(|v| http_url(v.trim()).ok())
             .unwrap_or_else(|| location.clone());
         for node in doc
@@ -120,7 +133,7 @@ impl Renderer {
                     kind.strip_prefix(&prefix)?.parse::<u16>().ok()?;
                     Some(Service {
                         kind: kind.into(),
-                        url: control_url(&location, &base, child(s, "controlURL")?)?,
+                        url: control_url(location, &base, child(s, "controlURL")?)?,
                     })
                 })
             };

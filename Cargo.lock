@@ -5469,6 +5469,7 @@ dependencies = [
  "ureq",
  "url",
  "utoipa",
+ "uuid",
 ]
 
 [[package]]

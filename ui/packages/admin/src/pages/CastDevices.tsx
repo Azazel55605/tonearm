@@ -31,9 +31,6 @@ export function CastDevices() {
       setBusy(false);
     }
   };
-  const available = found?.filter(
-    (d) => !saved?.some((s) => s.device.id === d.id || s.device.address === d.address),
-  );
   return (
     <div className="admin-stack">
       {error && (
@@ -80,8 +77,8 @@ export function CastDevices() {
           Scan server network
         </Button>
         {busy && <p role="status">Contacting receivers…</p>}
-        {available?.length === 0 && <p>No new receivers found.</p>}
-        {available?.map((d) => (
+        {found?.length === 0 && <p>No receivers found.</p>}
+        {found?.map((d) => (
           <div className="admin-cast-row" key={d.id}>
             <div>
               <strong>{d.name}</strong>
@@ -89,16 +86,24 @@ export function CastDevices() {
                 {protocolName(d.protocol)} · {d.address}
               </p>
             </div>
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await api.addCastDevice(d.protocol, d.address);
-                })
-              }
-            >
-              Add
-            </Button>
+            {saved?.some(
+              ({ device }) =>
+                device.protocol === d.protocol &&
+                (device.id === d.id || device.address === d.address),
+            ) ? (
+              <span className="ta-secondary">Saved</span>
+            ) : (
+              <Button
+                disabled={busy || saved === null}
+                onClick={() =>
+                  void run(async () => {
+                    await api.addCastDevice(d.protocol, d.address);
+                  })
+                }
+              >
+                Add
+              </Button>
+            )}
           </div>
         ))}
         {found !== null && (

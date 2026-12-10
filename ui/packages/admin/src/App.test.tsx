@@ -86,6 +86,9 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Add$/ }));
     await screen.findByRole("button", { name: "Remove Kitchen" });
     expect(saved[0]?.device.name).toBe("Kitchen");
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getAllByText("Kitchen")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /^Add$/ })).toBeNull();
     fireEvent.change(screen.getByLabelText("Device description URL"), {
       target: { value: "http://speaker.local/description.xml" },
     });
@@ -99,6 +102,36 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Kitchen" }));
     await screen.findByRole("button", { name: /^Add$/ });
     expect(saved.map((s) => s.device.name)).toEqual(["Den"]);
+  });
+
+  it("shows a previously added Chromecast in the server scan under its advertised name", async () => {
+    const receiver = {
+      id: "cast:123",
+      name: "Living room TV",
+      protocol: "chromecast",
+      address: "192.0.2.1:8009",
+    };
+    const saved = {
+      id: 1,
+      device: { ...receiver, id: `cast@${receiver.address}`, name: "My streamer" },
+      active: false,
+      status: "available",
+      checkedAt: 1,
+      lastSeen: 1,
+    };
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [200, [saved]],
+      "POST /api/v1/cast/discover": () => [200, [receiver]],
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    await screen.findByRole("button", { name: "Remove My streamer" });
+    fireEvent.click(screen.getByRole("button", { name: "Scan server network" }));
+    await screen.findByText("Living room TV");
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Add$/ })).toBeNull();
   });
 
   it("asks for the admin account on first run", async () => {

@@ -6,6 +6,40 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const SONOS_PATH: &str = "/xml/device_description.xml";
 const CONSOLE_PATH: &str = "/upnp/console/descriptor-47.xml";
 
+#[test]
+fn finds_the_description_of_a_receiver_that_only_answers_dial_searches() {
+    let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let to = SocketAddrV4::new(Ipv4Addr::LOCALHOST, receiver.local_addr().unwrap().port());
+    let url = "http://127.0.0.1:8008/ssdp/device-desc.xml";
+    let responder = std::thread::spawn(move || {
+        let mut buf = [0; 512];
+        loop {
+            let (len, peer) = receiver.recv_from(&mut buf).unwrap();
+            if std::str::from_utf8(&buf[..len])
+                .unwrap()
+                .lines()
+                .any(|l| l == "ST: urn:dial-multiscreen-org:service:dial:1")
+            {
+                let reply =
+                    format!("HTTP/1.1 200 OK\r\nST: {DIAL_SERVICE}:1\r\nLOCATION: {url}\r\n\r\n");
+                assert!(location(reply.as_bytes()).unwrap().1);
+                receiver.send_to(reply.as_bytes(), peer).unwrap();
+                break;
+            }
+        }
+    });
+    let socket = search_socket(Ipv4Addr::LOCALHOST, to).unwrap();
+    let locations = read_ssdp(&[socket], to, Duration::from_millis(300));
+    responder.join().unwrap();
+    assert_eq!(
+        locations,
+        [(Url::parse(url).unwrap(), IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    );
+}
+
 fn renderer(name: &str, udn: &str) -> String {
     format!(
         "<device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
@@ -91,7 +125,8 @@ async fn discovers_zoneplayers_and_root_only_consoles_using_their_advertised_loc
 
     let mut found = tokio::task::spawn_blocking(move || {
         let socket = search_socket(Ipv4Addr::LOCALHOST, to).unwrap();
-        read_ssdp(&[socket], to, Duration::from_secs(2))
+        let locations = read_ssdp(&[socket], to, Duration::from_secs(2));
+        resolve_devices(Vec::new(), &locations)
     })
     .await
     .unwrap();
@@ -103,6 +138,6 @@ async fn discovers_zoneplayers_and_root_only_consoles_using_their_advertised_loc
     assert_eq!(found[1].name, "Xbox");
     assert_eq!(found[1].address, format!("{base}{CONSOLE_PATH}"));
     let sonos_url = Url::parse(&found[0].address).unwrap();
-    assert!(probe_location(&sonos_url, Ipv4Addr::new(127, 0, 0, 2).into()).is_none());
+    assert!(probe_location(&sonos_url, Ipv4Addr::new(127, 0, 0, 2).into(), &[]).is_err());
     assert_eq!(reads.load(Ordering::SeqCst), 1);
 }

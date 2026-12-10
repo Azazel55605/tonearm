@@ -77,6 +77,7 @@ impl ServerCertVerifier for ReceiverCertificate {
 
 pub(super) struct Connection {
     stream: StreamOwned<ClientConnection, TcpStream>,
+    timeout: Duration,
     request_id: u32,
     destination: String,
     media_id: Option<i64>,
@@ -85,10 +86,14 @@ pub(super) struct Connection {
 
 impl Connection {
     pub(super) fn connect(addr: SocketAddr) -> Result<Self> {
-        let socket = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
+        Self::connect_timeout(addr, TIMEOUT)
+    }
+
+    pub(super) fn connect_timeout(addr: SocketAddr, timeout: Duration) -> Result<Self> {
+        let socket = TcpStream::connect_timeout(&addr, timeout).map_err(|e| e.to_string())?;
         socket
-            .set_read_timeout(Some(TIMEOUT))
-            .and_then(|()| socket.set_write_timeout(Some(TIMEOUT)))
+            .set_read_timeout(Some(timeout))
+            .and_then(|()| socket.set_write_timeout(Some(timeout)))
             .map_err(|e| e.to_string())?;
         #[allow(deprecated)] // The workspace uses the ring provider on every native target.
         let provider = rustls::crypto::ring::default_provider();
@@ -103,6 +108,7 @@ impl Connection {
             ClientConnection::new(Arc::new(config), addr.ip().into()).map_err(|e| e.to_string())?;
         let mut connection = Self {
             stream: StreamOwned::new(tls, socket),
+            timeout,
             request_id: 0,
             destination: String::new(),
             media_id: None,
@@ -156,7 +162,7 @@ impl Connection {
         self.request_id = self.request_id.wrapping_add(1).max(1);
         body["requestId"] = self.request_id.into();
         self.send(to, ns, &body)?;
-        let deadline = Instant::now() + TIMEOUT * 2;
+        let deadline = Instant::now() + self.timeout * 2;
         while Instant::now() < deadline {
             let (frame, body) = self.receive()?;
             if frame.namespace == HEARTBEAT && body["type"] == "PING" {
@@ -305,7 +311,7 @@ impl Connection {
 
 #[cfg(test)]
 #[path = "chromecast_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 fn idle(reason: &Value) -> Observation {
     match reason.as_str() {

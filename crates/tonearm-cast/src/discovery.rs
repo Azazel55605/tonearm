@@ -3,12 +3,21 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
 use mdns_sd::{ServiceDaemon, ServiceEvent};
+use roxmltree::Document;
 use url::Url;
 
-use super::{Device, Protocol, Result, http_url, socket_address};
+use super::{CAST_PORT, Device, Protocol, Result, chromecast, http_url, socket_address, upnp};
 
 const CAST: &str = "_googlecast._tcp.local.";
 const WINDOW: Duration = Duration::from_secs(3);
+const DIAL_SERVICE: &str = "urn:dial-multiscreen-org:service:dial";
+const DIAL_DEVICE: &str = "urn:dial-multiscreen-org:device:dial";
+const DIAL_STATUS_TIMEOUT: Duration = Duration::from_millis(1500);
+
+fn cast_uuid(raw: &str) -> Option<String> {
+    let uuid = uuid::Uuid::try_parse(raw).ok()?;
+    Some(format!("cast:{}", uuid.simple()))
+}
 
 fn cast_device(info: &mdns_sd::ResolvedService) -> Option<Device> {
     let ip = info
@@ -20,7 +29,11 @@ fn cast_device(info: &mdns_sd::ResolvedService) -> Option<Device> {
     Some(Device {
         id: info
             .get_property_val_str("id")
-            .map_or_else(|| format!("cast@{addr}"), |id| format!("cast:{id}")),
+            .filter(|id| !id.is_empty())
+            .map_or_else(
+                || format!("cast@{addr}"),
+                |id| cast_uuid(id).unwrap_or_else(|| format!("cast:{id}")),
+            ),
         name: info
             .get_property_val_str("fn")
             .unwrap_or(info.get_hostname())
@@ -53,10 +66,11 @@ fn chromecasts() -> Result<Vec<Device>> {
 }
 
 const SSDP_MULTICAST: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900);
-const RECEIVER_TYPES: [&str; 3] = [
+const RECEIVER_TYPES: [&str; 4] = [
     "urn:schemas-upnp-org:device:MediaRenderer",
     "urn:schemas-upnp-org:device:ZonePlayer",
     "urn:schemas-upnp-org:service:AVTransport",
+    DIAL_SERVICE,
 ];
 const RETRY_AFTER: Duration = Duration::from_millis(650);
 const MAX_LOCATIONS: usize = 32;
@@ -108,17 +122,74 @@ fn location(reply: &[u8]) -> Option<(Url, bool)> {
     Some((url?, receiver))
 }
 
-fn probe_location(url: &Url, sender: IpAddr) -> Option<Device> {
-    // A reply may only advertise a description on its own host. Resolve names
-    // once per candidate, off the UDP receive loop.
-    let addr = socket_address(url.host_str()?, url.port_or_known_default()?).ok()?;
-    if addr.ip() != sender {
+fn probe_dial(doc: &Document<'_>, addr: SocketAddr, mdns: &[Device]) -> Option<Device> {
+    let matches_type = |value: &str, kind: &str| {
+        value
+            .rsplit_once(':')
+            .is_some_and(|(ty, _)| ty.eq_ignore_ascii_case(kind))
+    };
+    let node = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("device"))
+        .find(|node| {
+            upnp::child(*node, "deviceType").is_some_and(|ty| matches_type(ty, DIAL_DEVICE))
+                || node
+                    .children()
+                    .filter(|n| n.has_tag_name("serviceList"))
+                    .flat_map(|list| list.children().filter(|n| n.has_tag_name("service")))
+                    .filter_map(|s| upnp::child(s, "serviceType"))
+                    .any(|ty| matches_type(ty, DIAL_SERVICE))
+        })?;
+    let id = upnp::child(node, "UDN")
+        .and_then(|udn| udn.split_once(':'))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("uuid"))
+        .and_then(|(_, id)| cast_uuid(id))
+        .unwrap_or_else(|| format!("cast@{addr}"));
+    let address = addr.to_string();
+    if mdns.iter().any(|d| d.id == id || d.address == address) {
         return None;
     }
-    Device::probe(Protocol::Upnp, url.as_str()).ok()
+    // DIAL is also advertised by TVs with no Cast support. Confirm the sender
+    // speaks Cast before listing it. A status request leaves playback alone.
+    chromecast::Connection::connect_timeout(addr, DIAL_STATUS_TIMEOUT)
+        .and_then(|mut connection| connection.receiver_status())
+        .ok()?;
+    let name = ["friendlyName", "modelName"]
+        .into_iter()
+        .filter_map(|tag| upnp::child(node, tag))
+        .find(|value| !value.is_empty());
+    Some(Device {
+        id,
+        name: name.map_or_else(|| addr.ip().to_string(), str::to_owned),
+        protocol: Protocol::Chromecast,
+        address,
+    })
 }
 
-fn ssdp() -> Result<Vec<Device>> {
+fn probe_location(url: &Url, sender: IpAddr, mdns: &[Device]) -> Result<Vec<Device>> {
+    // A reply may only advertise a description on its own host. Resolve names
+    // once per candidate, off the UDP receive loop.
+    let addr = socket_address(
+        url.host_str().ok_or("Missing description host.")?,
+        url.port_or_known_default()
+            .ok_or("Missing description port.")?,
+    )?;
+    if addr.ip() != sender {
+        return Err("The description host differs from its SSDP sender.".into());
+    }
+    let (http, xml) = upnp::fetch_description(url)?;
+    let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
+    let mut devices = Vec::new();
+    if let Ok((renderer, _)) = upnp::Renderer::from_description(http, url, &doc) {
+        devices.push(renderer);
+    }
+    if let Some(receiver) = probe_dial(&doc, SocketAddr::new(sender, CAST_PORT), mdns) {
+        devices.push(receiver);
+    }
+    Ok(devices)
+}
+
+fn ssdp() -> Result<Vec<(Url, IpAddr)>> {
     let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
     let mut sockets: Vec<_> = interfaces
         .into_iter()
@@ -135,7 +206,7 @@ fn ssdp() -> Result<Vec<Device>> {
     Ok(read_ssdp(&sockets, SSDP_MULTICAST, WINDOW))
 }
 
-fn read_ssdp(sockets: &[UdpSocket], to: SocketAddrV4, window: Duration) -> Vec<Device> {
+fn read_ssdp(sockets: &[UdpSocket], to: SocketAddrV4, window: Duration) -> Vec<(Url, IpAddr)> {
     let start = Instant::now();
     let mut retried = false;
     let mut receivers = BTreeSet::new();
@@ -169,24 +240,36 @@ fn read_ssdp(sockets: &[UdpSocket], to: SocketAddrV4, window: Duration) -> Vec<D
     }
     // A busy network can advertise many unrelated services before a speaker replies.
     other_devices.retain(|candidate| !receivers.contains(candidate));
-    let urls: Vec<_> = receivers
+    receivers
         .into_iter()
         .chain(other_devices)
         .take(MAX_LOCATIONS)
-        .collect();
-    let mut result = Vec::new();
-    for batch in urls.chunks(8) {
-        result.extend(std::thread::scope(|s| {
+        .collect()
+}
+
+fn resolve_devices(mdns: Vec<Device>, locations: &[(Url, IpAddr)]) -> Vec<Device> {
+    let mut devices: BTreeMap<_, _> = BTreeMap::new();
+    for batch in locations.chunks(8) {
+        let found = std::thread::scope(|s| {
             batch
                 .iter()
-                .map(|(url, sender)| s.spawn(|| probe_location(url, *sender)))
+                .map(|(url, sender)| s.spawn(|| probe_location(url, *sender, &mdns)))
                 .collect::<Vec<_>>()
                 .into_iter()
-                .filter_map(|j| j.join().ok().flatten())
+                .filter_map(|j| j.join().ok()?.ok())
+                .flatten()
                 .collect::<Vec<_>>()
-        }));
+        });
+        for device in found {
+            devices.insert(device.id.clone(), device);
+        }
     }
-    result
+    for device in mdns {
+        devices.insert(device.id.clone(), device);
+    }
+    let mut devices: Vec<_> = devices.into_values().collect();
+    devices.sort_by_key(|d| d.name.to_lowercase());
+    devices
 }
 
 /// Discovers renderers on the calling host's LAN without starting playback.
@@ -195,20 +278,15 @@ fn read_ssdp(sockets: &[UdpSocket], to: SocketAddrV4, window: Duration) -> Vec<D
 pub fn discover() -> Result<Vec<Device>> {
     std::thread::scope(|s| {
         let cast = s.spawn(chromecasts);
-        let upnp = ssdp();
+        let locations = ssdp();
         let cast = cast.join().map_err(|_| "Cast discovery failed.")?;
-        if let (Err(a), Err(b)) = (&upnp, &cast) {
+        if let (Err(a), Err(b)) = (&locations, &cast) {
             return Err(format!("Discovery failed: {a}; {b}"));
         }
-        let devices: BTreeMap<_, _> = upnp
-            .into_iter()
-            .flatten()
-            .chain(cast.into_iter().flatten())
-            .map(|d| (d.id.clone(), d))
-            .collect();
-        let mut devices: Vec<_> = devices.into_values().collect();
-        devices.sort_by_key(|d| d.name.to_lowercase());
-        Ok(devices)
+        Ok(resolve_devices(
+            cast.unwrap_or_default(),
+            &locations.unwrap_or_default(),
+        ))
     })
 }
 
@@ -219,6 +297,73 @@ mod network_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    const STREAMER: &str = "<root xmlns='urn:schemas-upnp-org:device-1-0'><device>
+        <deviceType>urn:dial-multiscreen-org:device:dial:1</deviceType>
+        <friendlyName>Living room</friendlyName><modelName>Google TV Streamer</modelName>
+        <UDN>uuid:9C54D0ED-4183-4BA2-ACB3-569FF85D0171</UDN></device></root>";
+
+    #[test]
+    fn dial_receiver_requires_cast_status_and_uses_the_same_uuid_as_mdns() {
+        let doc = Document::parse(STREAMER).unwrap();
+        let (addr, responder) = chromecast::tests::answer_status("RECEIVER_STATUS");
+        let receiver = probe_dial(&doc, addr, &[]).unwrap();
+        responder.join().unwrap();
+        assert_eq!(receiver.name, "Living room");
+        assert_eq!(receiver.protocol, Protocol::Chromecast);
+        assert_eq!(receiver.address, addr.to_string());
+        assert_eq!(receiver.id, "cast:9c54d0ed41834ba2acb3569ff85d0171");
+
+        let (addr, responder) = chromecast::tests::answer_status("INVALID_REQUEST");
+        assert!(probe_dial(&doc, addr, &[]).is_none());
+        responder.join().unwrap();
+    }
+
+    #[test]
+    fn known_mdns_id_or_endpoint_skips_the_dial_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let doc = Document::parse(STREAMER).unwrap();
+        for (port, id) in [
+            (addr.port() - 1, "9c54d0ed41834ba2acb3569ff85d0171"),
+            (addr.port(), "different"),
+        ] {
+            let info = mdns_sd::ServiceInfo::new(
+                CAST,
+                "Living room",
+                "unit.local.",
+                "127.0.0.1",
+                port,
+                &[("id", id)][..],
+            )
+            .unwrap();
+            let known = cast_device(&info.as_resolved_service()).unwrap();
+            assert!(probe_dial(&doc, addr, &[known]).is_none());
+        }
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn embedded_dial_service_without_a_uuid_uses_its_own_name_and_the_senders_address() {
+        let doc = Document::parse(
+            "<root><device><friendlyName>Root device</friendlyName><deviceList><device>
+             <deviceType>urn:vendor:device:TV:1</deviceType><friendlyName> </friendlyName>
+             <modelName>Bedroom TV</modelName><serviceList><service>
+             <serviceType>urn:dial-multiscreen-org:service:dial:1</serviceType>
+             </service></serviceList></device></deviceList></device></root>",
+        )
+        .unwrap();
+        let (addr, responder) = chromecast::tests::answer_status("RECEIVER_STATUS");
+        let receiver = probe_dial(&doc, addr, &[]).unwrap();
+        responder.join().unwrap();
+        assert_eq!(receiver.name, "Bedroom TV");
+        assert_eq!(receiver.id, format!("cast@{addr}"));
+        assert_eq!(receiver.address, addr.to_string());
+    }
+
     #[test]
     fn resolved_cast_uses_advertised_port_name_and_stable_id() {
         let info = mdns_sd::ServiceInfo::new(
@@ -264,11 +409,12 @@ mod tests {
                 SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
             )
             .unwrap();
-            read_ssdp(
+            let locations = read_ssdp(
                 &[socket],
                 SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
                 Duration::from_millis(300),
-            )
+            );
+            resolve_devices(Vec::new(), &locations)
         })
         .await
         .unwrap();

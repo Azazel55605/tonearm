@@ -21,6 +21,7 @@ pub use session::{Command, Control, Host, Repeat, Snapshot, State};
 
 pub type Result<T> = std::result::Result<T, String>;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const CAST_PORT: u16 = 8009;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -68,7 +69,7 @@ fn cast_address(address: &str) -> Result<(String, u16)> {
             .unwrap_or_default()
             .trim_matches(['[', ']'])
             .to_ascii_lowercase(),
-        url.port().unwrap_or(8009),
+        url.port().unwrap_or(CAST_PORT),
     ))
 }
 
