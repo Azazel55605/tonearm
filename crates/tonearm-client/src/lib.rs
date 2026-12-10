@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
-/// How much of a track each Range request fetches.
+/// Cache and seek granularity. Playback can consume each piece as it arrives.
 const CHUNK: u64 = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -346,8 +346,7 @@ impl Client {
         Ok((bytes, mime))
     }
 
-    /// Opens a track's original file for reading. Nothing is downloaded until
-    /// the first read.
+    /// Opens a track's original file and primes the reader with its first range.
     ///
     /// # Errors
     /// Fails if the server can't be reached or refuses the stream.
@@ -368,19 +367,26 @@ impl Client {
 /// dropped.
 pub struct RangeReader {
     shared: Arc<Shared>,
+    fetcher: Option<Fetcher>,
+    seek_pending: bool,
     len: u64,
     pos: u64,
 }
 
-/// Chunks fetched ahead of the read position (with 256 KiB chunks, 16 MiB:
-/// over a minute of 24/192 FLAC).
-const AHEAD: u64 = 64;
+/// At most 32 MiB ahead per reader, about eleven seconds of stereo 32/384 PCM.
+const AHEAD: u64 = 128;
+/// Amortize request latency without making the decoder wait for the full 2 MiB.
+const REQUEST_CHUNKS: u64 = 8;
 
 #[derive(Default)]
 struct State {
     chunks: BTreeMap<u64, Arc<Vec<u8>>>,
     /// The chunk the reader needs next.
     want: u64,
+    /// Piece the background socket is currently waiting for.
+    fetching: Option<u64>,
+    /// Piece being fetched by the decoder after a seek.
+    demand: Option<u64>,
     /// A chunk that failed to download, with the reason.
     error: Option<(u64, String)>,
     closed: bool,
@@ -388,9 +394,25 @@ struct State {
 
 impl State {
     fn next_chunk(&self, count: u64) -> Option<u64> {
-        let failed = self.error.as_ref().map(|(chunk, _)| *chunk);
-        (self.want..self.want.saturating_add(AHEAD).min(count))
-            .find(|c| !self.chunks.contains_key(c) && Some(*c) != failed)
+        let next = (self.want..self.want.saturating_add(AHEAD).min(count))
+            .find(|c| !self.chunks.contains_key(c))?;
+        (self.demand != Some(next) && self.error.as_ref().is_none_or(|(c, _)| *c != next))
+            .then_some(next)
+    }
+
+    fn store(&mut self, index: u64, bytes: Vec<u8>) {
+        let lo = self.want.saturating_sub(2);
+        let hi = self.want.saturating_add(AHEAD);
+        self.chunks.retain(|c, _| (lo..hi).contains(c));
+        self.chunks.insert(index, Arc::new(bytes));
+    }
+
+    fn next_request(&self, count: u64) -> Option<u64> {
+        let next = self.next_chunk(count)?;
+        let room = self.want.saturating_add(AHEAD).min(count) - next;
+        // Refill in bursts. A seek or a nearly empty buffer always takes priority.
+        (next - self.want < REQUEST_CHUNKS || room >= REQUEST_CHUNKS || next + room == count)
+            .then_some(next)
     }
 }
 
@@ -414,12 +436,23 @@ impl std::fmt::Debug for RangeReader {
     }
 }
 
-/// Parses the total length from `Content-Range: bytes 0-0/12345`.
-fn total_from_content_range(v: &str) -> Option<u64> {
-    v.rsplit('/').next()?.trim().parse().ok()
+/// Byte bounds in an HTTP 206 response are inclusive.
+fn content_range(response: &ureq::http::Response<ureq::Body>) -> Result<(u64, u64, u64)> {
+    response
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_range)
+        .ok_or_else(|| ClientError::Decode("Missing or invalid Content-Range.".into()))
 }
 
-/// What the background thread needs to fetch chunks.
+fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
+    let (bounds, total) = value.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = bounds.split_once('-')?;
+    let (start, end, total) = (start.parse().ok()?, end.parse().ok()?, total.parse().ok()?);
+    (start <= end && end < total).then_some((start, end, total))
+}
+
 #[derive(Clone)]
 struct Fetcher {
     agent: Agent,
@@ -427,17 +460,8 @@ struct Fetcher {
     auth: Option<String>,
 }
 
-/// One response: the bytes, whether the server honoured the range, and the
-/// file's total length if it said.
-struct Fetched {
-    bytes: Vec<u8>,
-    partial: bool,
-    total: Option<u64>,
-}
-
 impl Fetcher {
-    fn fetch(&self, start: u64) -> Result<Fetched> {
-        let end = start + CHUNK - 1;
+    fn request(&self, start: u64, end: u64) -> Result<ureq::http::Response<ureq::Body>> {
         let mut req = self
             .agent
             .get(&self.url)
@@ -445,32 +469,76 @@ impl Fetcher {
         if let Some(a) = &self.auth {
             req = req.header("Authorization", a);
         }
-        let mut res = check(req.call().map_err(|e| network(&e))?)?;
-        let partial = res.status().as_u16() == 206;
-        let header = |name: &str| {
-            res.headers()
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
+        check(req.call().map_err(|e| network(&e))?)
+    }
+
+    /// A server may cap a batch. Consume every complete cache piece it returned.
+    fn range(&self, start: u64, end: u64, len: u64) -> Result<(ureq::Body, u64)> {
+        let res = self.request(start, end)?;
+        let (from, through, total) = content_range(&res)?;
+        let next = through + 1;
+        if res.status().as_u16() != 206
+            || from != start
+            || total != len
+            || through > end
+            || next < start.saturating_add(CHUNK).min(len)
+        {
+            return Err(ClientError::Decode(
+                "The server returned a different byte range.".into(),
+            ));
+        }
+        Ok((res.into_body(), next))
+    }
+
+    fn read_piece(body: &mut impl Read, chunk: u64, len: u64) -> Result<Vec<u8>> {
+        let size = usize::try_from(CHUNK.min(len - chunk * CHUNK)).expect("bounded cache chunk");
+        let mut bytes = vec![0; size];
+        body.read_exact(&mut bytes)
+            .map_err(|e| ClientError::Network(e.to_string()))?;
+        Ok(bytes)
+    }
+
+    fn fill(&self, shared: &Shared, first: u64, len: u64) -> Result<()> {
+        let count = len.div_ceil(CHUNK);
+        let limit = {
+            let mut st = shared.lock();
+            if st.closed || st.next_chunk(count) != Some(first) {
+                return Ok(());
+            }
+            st.fetching = Some(first);
+            shared.changed.notify_all();
+            (first + REQUEST_CHUNKS)
+                .min(st.want.saturating_add(AHEAD))
+                .min(count)
         };
-        let total = if partial {
-            header("content-range")
-                .as_deref()
-                .and_then(total_from_content_range)
-        } else {
-            header("content-length").and_then(|v| v.parse().ok())
-        };
-        let bytes = res
-            .body_mut()
-            .with_config()
-            .limit(if partial { CHUNK } else { u64::MAX })
-            .read_to_vec()
-            .map_err(|e| network(&e))?;
-        Ok(Fetched {
-            bytes,
-            partial,
-            total,
-        })
+        if first >= limit {
+            return Ok(());
+        }
+        let start = first * CHUNK;
+        let end = limit.saturating_mul(CHUNK).min(len) - 1;
+        let (body, next) = self.range(start, end, len)?;
+        let mut body = body.into_reader();
+        let pieces = if next == len { count } else { next / CHUNK };
+        for index in first..pieces {
+            {
+                let mut st = shared.lock();
+                if st.closed || st.next_chunk(count) != Some(index) {
+                    break;
+                }
+                if st.fetching != Some(index) {
+                    st.fetching = Some(index);
+                    shared.changed.notify_all();
+                }
+            }
+            let bytes = Self::read_piece(&mut body, index, len)?;
+            let mut st = shared.lock();
+            if st.closed || st.next_chunk(count) != Some(index) {
+                break;
+            }
+            st.store(index, bytes);
+            shared.changed.notify_all();
+        }
+        Ok(())
     }
 }
 
@@ -482,8 +550,9 @@ fn fetch_with_retries(
     shared: &Shared,
     fetcher: &Fetcher,
     chunk: u64,
-    count: u64,
-) -> Option<Result<Fetched>> {
+    len: u64,
+) -> Option<Result<()>> {
+    let count = len.div_ceil(CHUNK);
     let mut last = None;
     for delay in RETRY_DELAYS_MS {
         // A seek or close can abandon a failed speculative request immediately.
@@ -502,11 +571,12 @@ fn fetch_with_retries(
                 return None;
             }
         }
-        match fetcher.fetch(chunk * CHUNK) {
-            Ok(f) => return Some(Ok(f)),
+        match fetcher.fill(shared, chunk, len) {
+            Ok(()) => return Some(Ok(())),
             // A missing track or lost permission won't fix itself.
             Err(
                 e @ (ClientError::Unauthorized
+                | ClientError::Decode(_)
                 | ClientError::Server {
                     status: 400..=499, ..
                 }),
@@ -521,7 +591,8 @@ fn fetch_with_retries(
     ))
 }
 
-fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
+fn worker(shared: &Shared, fetcher: &Fetcher, len: u64) {
+    let chunks = len.div_ceil(CHUNK);
     loop {
         let target = {
             let mut st = shared.lock();
@@ -529,7 +600,7 @@ fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
                 if st.closed {
                     return;
                 }
-                if let Some(t) = st.next_chunk(chunks) {
+                if let Some(t) = st.next_request(chunks) {
                     break t;
                 }
                 st = shared
@@ -538,21 +609,14 @@ fn worker(shared: &Arc<Shared>, fetcher: &Fetcher, chunks: u64) {
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let Some(result) = fetch_with_retries(shared, fetcher, target, chunks) else {
-            continue;
-        };
+        let result = fetch_with_retries(shared, fetcher, target, len);
         let mut st = shared.lock();
-        match result {
-            Ok(f) => {
-                st.chunks.insert(target, Arc::new(f.bytes));
-                if st.error.as_ref().is_some_and(|(c, _)| *c == target) {
-                    st.error = None;
-                }
-                // Keep a little behind the reader for small backward seeks.
-                let (lo, hi) = (st.want.saturating_sub(2), st.want + AHEAD + 2);
-                st.chunks.retain(|c, _| (lo..=hi).contains(c));
-            }
-            Err(e) => st.error = Some((target, e.to_string())),
+        st.fetching = None;
+        if let Some(Err(error)) = result
+            && !st.closed
+            && st.next_chunk(chunks) == Some(target)
+        {
+            st.error = Some((target, error.to_string()));
         }
         shared.changed.notify_all();
     }
@@ -563,35 +627,66 @@ impl RangeReader {
         let fetcher = Fetcher { agent, url, auth };
         // The first chunk also tells us the file's length and surfaces errors
         // (missing track, no permission) right away.
-        let first = fetcher.fetch(0)?;
-        let len = first.total.unwrap_or(first.bytes.len() as u64);
-        let count = len.div_ceil(CHUNK);
+        let mut first = fetcher.request(0, CHUNK - 1)?;
+        let partial = first.status().as_u16() == 206;
         let mut state = State::default();
-        if first.partial {
-            state.chunks.insert(0, Arc::new(first.bytes));
-        } else {
-            // A server that ignores Range sent the whole file: keep it all.
-            for (i, c) in first
-                .bytes
-                .chunks(usize::try_from(CHUNK).unwrap_or(usize::MAX))
-                .enumerate()
-            {
-                state.chunks.insert(i as u64, Arc::new(c.to_vec()));
+        let len = if partial {
+            let (start, end, len) = content_range(&first)?;
+            if len == 0 || start != 0 || end != len.min(CHUNK) - 1 {
+                return Err(ClientError::Decode("Invalid initial byte range.".into()));
             }
-        }
+            let bytes = first
+                .body_mut()
+                .with_config()
+                .limit(CHUNK)
+                .read_to_vec()
+                .map_err(|e| network(&e))?;
+            if bytes.len() as u64 != end + 1 {
+                return Err(ClientError::Network(
+                    "Incomplete initial byte range.".into(),
+                ));
+            }
+            state.chunks.insert(0, Arc::new(bytes));
+            len
+        } else if first.status().as_u16() == 200 {
+            // Compatibility with servers that only return the whole file.
+            let mut body = first.body_mut().as_reader();
+            let mut len = 0;
+            loop {
+                let mut bytes = Vec::new();
+                (&mut body)
+                    .take(CHUNK)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| ClientError::Network(e.to_string()))?;
+                if bytes.is_empty() {
+                    break;
+                }
+                let index = len / CHUNK;
+                len += bytes.len() as u64;
+                state.chunks.insert(index, Arc::new(bytes));
+            }
+            len
+        } else {
+            return Err(ClientError::Decode(format!(
+                "Unexpected stream status {}.",
+                first.status()
+            )));
+        };
         let shared = Arc::new(Shared {
             state: Mutex::new(state),
             changed: Condvar::new(),
         });
-        if first.partial && count > 1 {
-            let (s, f) = (Arc::clone(&shared), fetcher);
+        if partial && len > CHUNK {
+            let (s, f) = (Arc::clone(&shared), fetcher.clone());
             std::thread::Builder::new()
                 .name("tonearm-read-ahead".into())
-                .spawn(move || worker(&s, &f, count))
+                .spawn(move || worker(&s, &f, len))
                 .map_err(|e| ClientError::Network(e.to_string()))?;
         }
         Ok(Self {
             shared,
+            fetcher: partial.then_some(fetcher),
+            seek_pending: false,
             len,
             pos: 0,
         })
@@ -660,6 +755,7 @@ impl Read for RangeReader {
                 st.want = chunk;
                 self.shared.changed.notify_all();
             }
+            let mut urgent = std::mem::take(&mut self.seek_pending);
             loop {
                 if let Some(b) = st.chunks.get(&chunk) {
                     break Arc::clone(b);
@@ -672,6 +768,27 @@ impl Read for RangeReader {
                     st.error = None;
                     self.shared.changed.notify_all();
                     return Err(io::Error::other(e));
+                }
+                // A seek outside a stalled read-ahead request can start one independent fetch.
+                if urgent
+                    && st.fetching.is_some_and(|c| c != chunk)
+                    && let Some(fetcher) = &self.fetcher
+                {
+                    urgent = false;
+                    st.demand = Some(chunk);
+                    drop(st);
+                    let start = chunk * CHUNK;
+                    let end = start.saturating_add(CHUNK).min(self.len) - 1;
+                    let piece = fetcher.range(start, end, self.len).and_then(|(body, _)| {
+                        Fetcher::read_piece(&mut body.into_reader(), chunk, self.len)
+                    });
+                    st = self.shared.lock();
+                    st.demand = None;
+                    if let Ok(bytes) = piece {
+                        st.store(chunk, bytes);
+                    }
+                    self.shared.changed.notify_all();
+                    continue;
                 }
                 st = self
                     .shared
@@ -703,6 +820,7 @@ impl Seek for RangeReader {
         let chunk = self.pos.min(self.len) / CHUNK;
         let mut st = self.shared.lock();
         if st.want != chunk {
+            self.seek_pending = true;
             st.want = chunk;
             self.shared.changed.notify_all();
         }
@@ -727,6 +845,8 @@ mod tests {
         }
         let mut reader = RangeReader {
             shared,
+            fetcher: None,
+            seek_pending: false,
             len,
             pos: 0,
         };
@@ -755,9 +875,14 @@ mod tests {
     #[test]
     fn reads_total_length_from_content_range() {
         assert_eq!(
-            total_from_content_range("bytes 0-524287/9876543"),
-            Some(9_876_543)
+            parse_range("bytes 0-524287/9876543"),
+            Some((0, 524_287, 9_876_543))
         );
-        assert_eq!(total_from_content_range("bytes */12"), Some(12));
+        assert_eq!(parse_range("bytes */12"), None);
+        assert_eq!(parse_range("bytes 3-2/12"), None);
+        assert_eq!(parse_range("bytes 0-12/12"), None);
     }
 }
+
+#[cfg(test)]
+mod range_tests;
