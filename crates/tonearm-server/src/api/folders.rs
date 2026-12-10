@@ -16,7 +16,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use super::dto::{
-    Folder, FolderListing, FolderRef, LibraryExclude, NewRoot, ServerDir, ServerDirListing,
+    Folder, FolderListing, FolderRef, LibraryExclude, NewRoot, ServerDir, ServerDirListing, Track,
 };
 use super::library::{TrackRow, track_dto};
 use crate::AppState;
@@ -283,6 +283,102 @@ pub async fn list_folders(
         parents,
         folders,
         tracks: rows.into_iter().map(|t| track_dto(t, admin)).collect(),
+    }))
+}
+
+/// Most tracks returned for one folder with everything below it.
+const MAX_FOLDER_TRACKS: i64 = 5000;
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FolderTracksQuery {
+    /// Library folder id.
+    pub root: i64,
+    /// Path inside the library folder. Leave out for all of it.
+    pub path: Option<String>,
+}
+
+/// Every track in a folder and its subfolders, in folder then album order,
+/// for playing or queueing a whole folder. At most 5000.
+#[utoipa::path(get, path = "/library/folders/tracks", tag = "library", params(FolderTracksQuery),
+    responses((status = 200, body = Vec<Track>), (status = 400, body = ErrorBody),
+              (status = 404, body = ErrorBody)),
+    security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn folder_tracks(
+    State(state): State<AppState>,
+    p: Principal,
+    Query(q): Query<FolderTracksQuery>,
+) -> ApiResult<Json<Vec<Track>>> {
+    p.require(Scope::Read)?;
+    let root_path: String = sqlx::query_scalar("SELECT path FROM library_roots WHERE id = ?")
+        .bind(q.root)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("library folder"))?;
+    let rel = clean_relative(q.path.as_deref().unwrap_or(""))?;
+    let base = dir_prefix(&root_path);
+    let prefix = if rel.is_empty() {
+        base
+    } else {
+        format!("{base}{rel}/")
+    };
+    let end = subtree_end(&prefix);
+    let rows: Vec<TrackRow> = sqlx::query_as(
+        "SELECT td.* FROM track_details td JOIN files f ON f.id = td.file_id
+         WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ?
+         ORDER BY f.dir, td.album_title COLLATE NOCASE, td.album_id,
+                  COALESCE(td.disc_number, 1), COALESCE(td.track_number, 1000000),
+                  td.start_ms, td.path
+         LIMIT ?",
+    )
+    .bind(q.root)
+    .bind(&prefix)
+    .bind(&end)
+    .bind(MAX_FOLDER_TRACKS)
+    .fetch_all(&state.db)
+    .await?;
+    if rows.is_empty() && !rel.is_empty() {
+        return Err(ApiError::NotFound("folder"));
+    }
+    let admin = p.role == Role::Admin;
+    Ok(Json(
+        rows.into_iter().map(|t| track_dto(t, admin)).collect(),
+    ))
+}
+
+/// The library folder a track's file is in, for "Show in folder".
+#[utoipa::path(get, path = "/tracks/{id}/folder", tag = "library", params(("id" = i64, Path)),
+    responses((status = 200, body = FolderRef), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn track_folder(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<FolderRef>> {
+    p.require(Scope::Read)?;
+    let (root_id, dir, root): (i64, String, String) = sqlx::query_as(
+        "SELECT f.root_id, f.dir, r.path FROM tracks t JOIN files f ON f.id = t.file_id
+           JOIN library_roots r ON r.id = f.root_id
+         WHERE t.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound("track"))?;
+    let rel = dir
+        .strip_prefix(&dir_prefix(&root))
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_owned();
+    let name = if rel.is_empty() {
+        last_name(&root)
+    } else {
+        last_name(&rel)
+    };
+    Ok(Json(FolderRef {
+        root_id,
+        path: rel,
+        name,
     }))
 }
 

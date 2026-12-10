@@ -287,6 +287,37 @@ pub async fn get_artist(
     }))
 }
 
+/// All of an artist's tracks, album by album (oldest first), for playing or
+/// queueing everything by them.
+#[utoipa::path(get, path = "/artists/{id}/tracks", tag = "library", params(("id" = i64, Path)),
+    responses((status = 200, body = Vec<Track>), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn artist_tracks(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<Track>>> {
+    p.require(Scope::Read)?;
+    sqlx::query_scalar::<_, i64>("SELECT id FROM artists WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound("artist"))?;
+    let rows: Vec<TrackRow> = sqlx::query_as(
+        "SELECT td.* FROM track_details td JOIN albums al ON al.id = td.album_id
+         WHERE al.artist_id = ?
+         ORDER BY al.year, al.title COLLATE NOCASE, al.id, COALESCE(td.disc_number, 1),
+                  COALESCE(td.track_number, 1000000), td.start_ms, td.title COLLATE NOCASE",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    let admin = p.role == Role::Admin;
+    Ok(Json(
+        rows.into_iter().map(|t| track_dto(t, admin)).collect(),
+    ))
+}
+
 // Albums ----------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, IntoParams)]

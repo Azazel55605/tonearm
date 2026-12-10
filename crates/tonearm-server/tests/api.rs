@@ -1082,6 +1082,50 @@ async fn folders_can_be_browsed_and_excluded() {
     assert_eq!(crumbs, ["music", "Kito & Rhee"]);
     assert_eq!(album["folder"]["name"], "Slow Signal");
 
+    // Everything under a folder, subfolders included, for "Play folder".
+    let all = s
+        .get(
+            &format!("/api/v1/library/folders/tracks?root={music_id}"),
+            &admin,
+        )
+        .await
+        .json();
+    assert_eq!(all.as_array().unwrap().len(), 6, "{all}");
+    let artist = s
+        .get(
+            &format!("/api/v1/library/folders/tracks?root={music_id}&path=Kito%20%26%20Rhee"),
+            &admin,
+        )
+        .await
+        .json();
+    let titles: Vec<_> = artist
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Sidebands", "Café Carrier", "Low Orbit"]);
+
+    // The folder a track is in, relative to its library folder.
+    let first = &album["tracks"][0];
+    let place = s
+        .get(&format!("/api/v1/tracks/{}/folder", first["id"]), &admin)
+        .await
+        .json();
+    assert_eq!(place["rootId"], music_id);
+    assert_eq!(place["path"], "Kito & Rhee/Slow Signal");
+    assert_eq!(place["name"], "Slow Signal");
+
+    // An artist's tracks, for playing all of them.
+    let by_artist = s
+        .get(
+            &format!("/api/v1/artists/{}/tracks", first["albumArtist"]["id"]),
+            &admin,
+        )
+        .await
+        .json();
+    assert_eq!(by_artist.as_array().unwrap().len(), 3, "{by_artist}");
+
     let bad = s
         .get(
             &format!("/api/v1/library/folders?root={music_id}&path=../more"),
