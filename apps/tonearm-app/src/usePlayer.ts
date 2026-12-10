@@ -8,6 +8,7 @@ import {
   server,
   type AndroidSnapshot,
   type PlayerEvent,
+  type OutputBuffer,
   type Track,
 } from "./bridge";
 
@@ -21,6 +22,7 @@ export interface PlayerState {
   /** Android keeps showing the user's target while the decoder refills at a seek. */
   seekTargetMs: number | null;
   bufferedMs: number | null;
+  outputBuffer: OutputBuffer | null;
   signalPath: SignalPath;
   /** The last problem the engine reported, shown until playback moves on. */
   error: string | null;
@@ -39,6 +41,7 @@ export const initialPlayer: PlayerState = {
   positionMs: 0,
   seekTargetMs: null,
   bufferedMs: null,
+  outputBuffer: null,
   signalPath: emptyPath,
   error: null,
   known: {},
@@ -74,6 +77,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
       return {
         ...a.snapshot,
         bufferedMs: a.snapshot.bufferedMs ?? null,
+        outputBuffer: null,
         seekTargetMs: null,
         signalPath: safePath(a.snapshot.signalPath),
         known: remember({}, a.snapshot.queue),
@@ -84,6 +88,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
       return {
         ...s,
         queue: a.queue,
+        outputBuffer: null,
         index: a.index,
         positionMs: 0,
         bufferedMs: null,
@@ -115,6 +120,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
           return {
             ...s,
             state: e.state,
+            outputBuffer: e.state === "stopped" ? null : s.outputBuffer,
             seekTargetMs: e.state === "stopped" ? null : s.seekTargetMs,
             bufferedMs: e.state === "stopped" ? null : s.bufferedMs,
           };
@@ -122,12 +128,15 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
           return {
             ...s,
             index: e.index,
+            outputBuffer: null,
             positionMs: 0,
             bufferedMs: null,
             seekTargetMs: null,
             signalPath: emptyPath,
             error: null,
           };
+        case "outputBuffer":
+          return { ...s, outputBuffer: e };
         case "buffered":
           return { ...s, bufferedMs: e.ms };
         case "position":
@@ -154,7 +163,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         case "modes":
           return { ...s, shuffle: e.shuffle, repeat: e.repeat };
         case "output":
-          return { ...s, signalPath: emptyPath, error: null };
+          return { ...s, signalPath: emptyPath, error: null, outputBuffer: null };
       }
     }
   }

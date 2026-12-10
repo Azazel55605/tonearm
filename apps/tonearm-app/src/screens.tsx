@@ -1468,7 +1468,11 @@ export function OutputList({
   /** Adds a row that opens the Receivers screen. */
   onReceivers?: (() => void) | undefined;
 }) {
-  const [list, setList] = useState<{ devices: OutputDevice[]; selected: string } | null>(null);
+  const [list, setList] = useState<{
+    devices: OutputDevice[];
+    selected: string;
+    maxRate?: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1483,7 +1487,7 @@ export function OutputList({
         },
       );
     };
-    const listener = android ? outputs.onAndroidChange(refresh) : null;
+    const listener = android ? outputs.onAndroidChange(refresh) : outputs.onDesktopChange(refresh);
     refresh();
     return () => {
       active = false;
@@ -1498,7 +1502,7 @@ export function OutputList({
     try {
       await outputs.select(id);
       await castRoute?.leave();
-      setList((l) => (l ? { ...l, selected: id } : l));
+      setList(await outputs.list());
       onChosen?.(id);
     } catch (e) {
       setError(errorText(e));
@@ -1516,7 +1520,8 @@ export function OutputList({
           <>
             Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but
             other apps can&apos;t play sound through them while Tonearm uses them. Shared devices go
-            through the system mixer. Playback carries on where it was on the new device.
+            through the system mixer. Tonearm remembers the chosen output and rate limit when a
+            device reconnects.
           </>
         )}
       </p>
@@ -1566,6 +1571,30 @@ export function OutputList({
       {android && list && list.selected !== "silent" && (
         <AndroidOutputSettings selectedId={list.selected} />
       )}
+      {!android &&
+        list?.maxRate !== undefined &&
+        list.selected !== "silent" &&
+        !castRoute?.target && (
+          <SelectField
+            label="Maximum sample rate for this output"
+            value={String(list.maxRate)}
+            options={[
+              { value: "0", label: "No limit" },
+              ...[44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000].map((rate) => ({
+                value: String(rate),
+                label: `${rate / 1000} kHz`,
+              })),
+            ]}
+            onChange={(e) => {
+              const rate = Number(e.target.value);
+              void outputs
+                .desktopLimit(list.selected, rate)
+                .then(() => outputs.list())
+                .then(setList)
+                .catch((err: unknown) => setError(errorText(err)));
+            }}
+          />
+        )}
       {onReceivers && (
         <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
           <Cast size={18} aria-hidden="true" />

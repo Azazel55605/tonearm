@@ -171,6 +171,12 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
       certificate message, and connects with "Accept a self-signed
       certificate" ticked; the sidebar then shows "Certificate not checked".
 
+- [ ] Select a USB DAC or Bluetooth endpoint, set its maximum rate, unplug it
+      during playback and reconnect. Verify the pause, restored route and rate.
+      Repeat while casting and check that the receiver keeps playing.
+- [ ] On Windows, compare shared and exclusive WASAPI on the same DAC.
+      Check the reported mixer rate and listen to a 24-bit integer FLAC in both.
+
 ## Phase 3
 
 ### Android

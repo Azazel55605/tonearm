@@ -146,6 +146,8 @@ pub enum Event {
     Buffered {
         ms: u64,
     },
+    /// Live PCM buffer at the local output.
+    OutputBuffer(crate::output::OutputBuffer),
     /// How the current track reaches the output.
     SignalPath(SignalPath),
     /// A track couldn't be played; the player moves on to the next one.
@@ -805,16 +807,16 @@ impl Engine {
             format,
             exclusive: true,
         };
-        let session = match self.output.open(request(format)) {
-            Ok(session) => session,
+        let (session, reason) = match self.output.open(request(format)) {
+            Ok(session) => (session, String::new()),
             Err(tonearm_core::Error::UnsupportedFormat(why)) => {
                 let target = self
                     .output
                     .capabilities(format.channels)
                     .and_then(|caps| choose_format(format, &caps))
                     .filter(|target| *target != format)
-                    .ok_or(tonearm_core::Error::UnsupportedFormat(why))?;
-                self.output.open(request(target))?
+                    .ok_or_else(|| tonearm_core::Error::UnsupportedFormat(why.clone()))?;
+                (self.output.open(request(target))?, why)
             }
             Err(error) => return Err(error),
         };
@@ -826,10 +828,17 @@ impl Engine {
             source: format,
             session,
             converter,
-            reason: format!(
-                "The output device doesn't accept {}.",
-                report::describe(&format)
-            ),
+            reason: if reason.is_empty() {
+                format!(
+                    "The output accepted a different format than {}.",
+                    report::describe(&format)
+                )
+            } else {
+                format!(
+                    "The output could not play {} directly. {reason}",
+                    report::describe(&format)
+                )
+            },
         });
         self.report();
         Ok(())
@@ -880,6 +889,10 @@ impl Engine {
                 {
                     self.last_position_ms = Some(ms);
                     self.emit(Event::Position { ms });
+                    if let Some(levels) = self.sink.as_ref().and_then(|s| s.session.buffer_status())
+                    {
+                        self.emit(Event::OutputBuffer(levels));
+                    }
                     self.report_buffer();
                 }
             }

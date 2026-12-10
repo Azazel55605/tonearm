@@ -15,6 +15,8 @@ mod android;
 mod android_pcm;
 mod casting;
 mod casting_system;
+#[cfg(any(target_os = "linux", windows))]
+mod desktop_audio;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playback;
@@ -97,11 +99,25 @@ fn engine_self_test() -> Result<SignalPath, String> {
 
 /// Everything the commands share.
 struct AppState {
+    #[cfg(any(target_os = "linux", windows))]
+    desktop: Mutex<desktop_audio::DesktopAudio>,
     direct: casting::Direct,
     cast_system: casting_system::System,
     server: server::Server,
     playback: Mutex<playback::Playback>,
     config_dir: std::path::PathBuf,
+}
+
+/// Atomically replaces a JSON file using a private temporary file in the same directory.
+#[cfg(any(target_os = "linux", windows))]
+fn save_json(path: &std::path::Path, value: &impl Serialize) -> Result<(), String> {
+    let dir = path.parent().ok_or("Missing storage directory")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut tmp, value).map_err(|e| e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 impl AppState {
@@ -177,15 +193,26 @@ async fn report_playback(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Outputs {
+    #[cfg(any(target_os = "linux", windows))]
+    #[serde(rename = "maxRate")]
+    max_rate: u32,
     devices: Vec<playback::OutputDevice>,
     selected: String,
 }
 
 #[tauri::command]
 fn output_devices(state: tauri::State<'_, AppState>) -> Outputs {
+    #[cfg(any(target_os = "linux", windows))]
+    let desktop = state.desktop.lock().unwrap_or_else(PoisonError::into_inner);
+    let selected = state.playback().output().to_owned();
     Outputs {
+        #[cfg(any(target_os = "linux", windows))]
+        devices: desktop.list.clone(),
+        #[cfg(any(target_os = "linux", windows))]
+        max_rate: desktop.limit(&selected),
+        #[cfg(not(any(target_os = "linux", windows)))]
         devices: playback::devices(),
-        selected: state.playback().output().to_owned(),
+        selected,
     }
 }
 
@@ -197,10 +224,17 @@ async fn output_select(app: tauri::AppHandle, id: String) -> Result<(), String> 
         if id.starts_with("usb-host:") {
             android::authorize_usb(&id)?;
         }
+        #[cfg(any(target_os = "linux", windows))]
+        let mut desktop = state.desktop.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(any(target_os = "linux", windows))]
+        desktop.configure(&id, None)?;
         let mut player = state.playback();
         #[cfg(target_os = "android")]
         android::select_output(&id, true)?;
         if player.output() != id {
+            #[cfg(any(target_os = "linux", windows))]
+            desktop_audio::switch(&app, &mut player, &desktop, &id);
+            #[cfg(not(any(target_os = "linux", windows)))]
             switch_output(&app, &mut player, &id);
         }
         let _ = std::fs::write(state.config_dir.join("output.txt"), &id);
@@ -211,6 +245,23 @@ async fn output_select(app: tauri::AppHandle, id: String) -> Result<(), String> 
     .await
 }
 
+#[cfg(any(target_os = "linux", windows))]
+#[tauri::command]
+async fn desktop_output_limit(app: tauri::AppHandle, id: String, rate: u32) -> Result<(), String> {
+    blocking(app.clone(), move |s| {
+        let mut desk = s.desktop.lock().unwrap_or_else(PoisonError::into_inner);
+        desk.configure(&id, Some(rate))?;
+        let mut p = s.playback();
+        if p.output() == id {
+            desktop_audio::switch(&app, &mut p, &desk, &id);
+        }
+        let _ = app.emit("desktop-outputs", ());
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn switch_output(app: &tauri::AppHandle, player: &mut playback::Playback, id: &str) {
     #[cfg(target_os = "android")]
     android::output(id);
@@ -519,6 +570,56 @@ fn tune_webview(window: &tauri::WebviewWindow) {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn tune_webview(_window: &tauri::WebviewWindow) {}
 
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(window) = app.get_webview_window("main") {
+        tune_webview(&window);
+    }
+    let config_dir = app.path().app_config_dir()?;
+    std::fs::create_dir_all(&config_dir)?;
+    let output = std::fs::read_to_string(config_dir.join("output.txt"))
+        .ok()
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(playback::default_device);
+    #[cfg(target_os = "android")]
+    let previous_output = output;
+    #[cfg(target_os = "android")]
+    let output = {
+        android::initialize(app.handle());
+        if previous_output.trim() == playback::SILENT {
+            playback::SILENT.into()
+        } else {
+            playback::default_device()
+        }
+    };
+    #[cfg(target_os = "linux")]
+    mpris::start(app.handle());
+    let playback = start_playback(app.handle(), output.trim());
+    #[cfg(any(target_os = "linux", windows))]
+    let (desktop, playback) = {
+        let desktop = desktop_audio::DesktopAudio::load(&config_dir, output.trim());
+        let mut playback = playback;
+        if desktop.limit(output.trim()) != 0 {
+            playback.set_desktop_output(output.trim(), desktop.limit(output.trim()));
+        }
+        (Mutex::new(desktop), playback)
+    };
+    let server = server::Server::load(&config_dir);
+    app.manage(AppState {
+        #[cfg(any(target_os = "linux", windows))]
+        desktop,
+        direct: casting::Direct::default(),
+        cast_system: casting_system::System::default(),
+        server,
+        playback: Mutex::new(playback),
+        config_dir,
+    });
+    #[cfg(target_os = "android")]
+    android::start_routing(previous_output.trim());
+    #[cfg(any(target_os = "linux", windows))]
+    desktop_audio::watch(app.handle().clone());
+    Ok(())
+}
+
 /// Entry point shared by the desktop binary and the mobile libraries.
 ///
 /// # Panics
@@ -526,41 +627,7 @@ fn tune_webview(_window: &tauri::WebviewWindow) {}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                tune_webview(&window);
-            }
-            let config_dir = app.path().app_config_dir()?;
-            std::fs::create_dir_all(&config_dir)?;
-            let output = std::fs::read_to_string(config_dir.join("output.txt"))
-                .ok()
-                .filter(|id| !id.trim().is_empty())
-                .unwrap_or_else(playback::default_device);
-            #[cfg(target_os = "android")]
-            let previous_output = output;
-            #[cfg(target_os = "android")]
-            let output = {
-                android::initialize(app.handle());
-                if previous_output.trim() == playback::SILENT {
-                    playback::SILENT.into()
-                } else {
-                    playback::default_device()
-                }
-            };
-            #[cfg(target_os = "linux")]
-            mpris::start(app.handle());
-            let playback = start_playback(app.handle(), output.trim());
-            app.manage(AppState {
-                direct: casting::Direct::default(),
-                cast_system: casting_system::System::default(),
-                server: server::Server::load(&config_dir),
-                playback: Mutex::new(playback),
-                config_dir,
-            });
-            #[cfg(target_os = "android")]
-            android::start_routing(previous_output.trim());
-            Ok(())
-        })
+        .setup(setup)
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             // Network fetches stay off the webview's thread.
@@ -600,6 +667,8 @@ pub fn run() {
             casting::cast_shared,
             casting::cast_leave,
             report_playback,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop_output_limit,
             output_devices,
             output_select,
             player_load,

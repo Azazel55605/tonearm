@@ -42,6 +42,13 @@ pub fn devices() -> Vec<OutputDevice> {
         || std::env::var_os("XDG_RUNTIME_DIR")
             .is_some_and(|d| std::path::Path::new(&d).join("pipewire-0").exists())
     {
+        for (node, name) in tonearm_engine::pipewire::sinks().unwrap_or_default() {
+            out.push(OutputDevice {
+                id: format!("pw:node:{node}"),
+                name,
+                direct: false,
+            });
+        }
         out.push(OutputDevice {
             id: tonearm_engine::pipewire::DEVICE_ID.into(),
             name: "PipeWire (follows each track's sample rate)".into(),
@@ -68,6 +75,11 @@ pub fn devices() -> Vec<OutputDevice> {
             id: format!("{WASAPI_EXCLUSIVE}{}", d.id),
             name: format!("{} (exclusive)", d.name),
             direct: true,
+        }));
+        out.extend(endpoints.iter().map(|d| OutputDevice {
+            id: format!("wasapi:shared:{}", d.id),
+            name: format!("{} (shared)", d.name),
+            direct: false,
         }));
         out.push(OutputDevice {
             id: WASAPI_SHARED_DEFAULT.into(),
@@ -114,6 +126,10 @@ fn open_output(id: &str) -> Box<dyn AudioOutput> {
         return Box::new(crate::android::AndroidOutput(id.to_owned()));
     }
     #[cfg(target_os = "linux")]
+    if let Some(node) = id.strip_prefix("pw:node:") {
+        return Box::new(tonearm_engine::pipewire::PipeWireOutput::to_target(node));
+    }
+    #[cfg(target_os = "linux")]
     if id == tonearm_engine::pipewire::DEVICE_ID {
         return Box::new(tonearm_engine::pipewire::PipeWireOutput::new());
     }
@@ -126,6 +142,13 @@ fn open_output(id: &str) -> Box<dyn AudioOutput> {
         return Box::new(tonearm_engine::wasapi::WasapiOutput::new(
             Some(endpoint.to_owned()),
             true,
+        ));
+    }
+    #[cfg(windows)]
+    if let Some(endpoint) = id.strip_prefix("wasapi:shared:") {
+        return Box::new(tonearm_engine::wasapi::WasapiOutput::new(
+            Some(endpoint.into()),
+            false,
         ));
     }
     #[cfg(windows)]
@@ -171,6 +194,11 @@ pub enum PlayerEvent {
     Buffered {
         ms: u64,
     },
+    OutputBuffer {
+        queued: Option<u64>,
+        capacity: Option<u64>,
+        underruns: u64,
+    },
     SignalPath {
         path: SignalPath,
     },
@@ -205,6 +233,11 @@ impl From<Event> for PlayerEvent {
             Event::Track { index, id } => Self::Track { index, id },
             Event::Position { ms } => Self::Position { ms },
             Event::Buffered { ms } => Self::Buffered { ms },
+            Event::OutputBuffer(b) => Self::OutputBuffer {
+                queued: b.queued_ms,
+                capacity: b.capacity_ms,
+                underruns: b.underruns,
+            },
             Event::SignalPath(path) => Self::SignalPath { path },
             Event::Error { index, message } => Self::Error { index, message },
             Event::QueueEnded => Self::QueueEnded,
@@ -237,8 +270,20 @@ impl Playback {
         }
     }
 
+    #[cfg(any(test, not(any(target_os = "linux", windows))))]
     pub fn set_output(&mut self, id: &str) {
         self.player.set_output(open_output(id));
+        id.clone_into(&mut self.output);
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn set_desktop_output(&mut self, id: &str, limit: u32) {
+        let output = open_output(id);
+        self.player.set_output(if limit == 0 {
+            output
+        } else {
+            Box::new(crate::desktop_audio::RateLimit { output, limit })
+        });
         id.clone_into(&mut self.output);
     }
 

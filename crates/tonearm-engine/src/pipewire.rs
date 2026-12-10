@@ -119,6 +119,7 @@ struct Ring {
     bytes: VecDeque<u8>,
     capacity: usize,
     graph_rate: Option<u32>,
+    feed: crate::output::FeedStats,
     state: Option<String>,
     error: Option<String>,
     ready: bool,
@@ -139,6 +140,65 @@ enum Ctl {
     Active(bool),
     Flush,
     Quit,
+}
+
+/// Named playback sinks currently advertised by the PipeWire registry. Node names remain
+/// usable across reconnects, while the numeric object IDs are assigned on every connection.
+pub fn sinks() -> Option<Vec<(String, String)>> {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    pw::init();
+    let mainloop = pw::main_loop::MainLoopRc::new(None).ok()?;
+    let context = pw::context::ContextRc::new(&mainloop, None).ok()?;
+    let core = context.connect_rc(None).ok()?;
+    let registry = core.get_registry().ok()?;
+    let nodes = Rc::new(RefCell::new(Vec::new()));
+    let list = nodes.clone();
+    let _registry = registry
+        .add_listener_local()
+        .global(move |g| {
+            let Some(p) = g.props else { return };
+            if p.get("media.class") == Some("Audio/Sink")
+                && let Some(name) = p.get("node.name")
+            {
+                list.borrow_mut().push((
+                    name.to_owned(),
+                    p.get("node.description")
+                        .or_else(|| p.get("node.nick"))
+                        .unwrap_or(name)
+                        .to_owned(),
+                ));
+            }
+        })
+        .register();
+    let done = Rc::new(Cell::new(false));
+    let finished = done.clone();
+    let seq = core.sync(0).ok()?;
+    let _core = core
+        .add_listener_local()
+        .done(move |id, reply| {
+            if id == pw::core::PW_ID_CORE && reply == seq {
+                finished.set(true);
+            }
+        })
+        .register();
+    let end = Instant::now() + Duration::from_millis(450);
+    while !done.get() && Instant::now() < end {
+        if mainloop
+            .loop_()
+            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(50)))
+            < 0
+        {
+            return None;
+        }
+    }
+    done.get().then(|| {
+        let mut out = nodes.take();
+        out.sort();
+        out
+    })
 }
 
 /// Plays through PipeWire, to the default sink or a named target node.
@@ -169,6 +229,7 @@ struct PipeWireSession {
     thread: Option<JoinHandle<()>>,
     request: OutputRequest,
     wire: Wire,
+    last_rate: Option<u32>,
     bytes: Vec<u8>,
 }
 
@@ -242,6 +303,7 @@ impl AudioOutput for PipeWireOutput {
             thread: Some(thread),
             request,
             wire,
+            last_rate: None,
             bytes: Vec::new(),
         }))
     }
@@ -324,31 +386,38 @@ fn run(
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
             };
+            let requested = usize::try_from(buffer.requested()).unwrap_or(usize::MAX);
             let datas = buffer.datas_mut();
             let Some(data) = datas.first_mut() else {
                 return;
             };
             let mut written = 0;
             if let Some(slice) = data.data() {
-                let want = slice.len() - slice.len() % frame;
+                let available = slice.len() / frame;
+                let want = if requested == 0 {
+                    available
+                } else {
+                    requested.min(available)
+                } * frame;
                 let mut r = process_shared.lock();
                 if graph_rate.is_some() {
                     r.graph_rate = graph_rate;
                 }
                 let n = want.min(r.bytes.len() - r.bytes.len() % frame);
+                r.feed
+                    .callback(n, if requested == 0 { n == 0 } else { n < want });
                 for (dst, src) in slice[..n].iter_mut().zip(r.bytes.drain(..n)) {
                     *dst = src;
                 }
                 drop(r);
                 process_shared.changed.notify_all();
                 // Silence for what isn't there yet (underrun or draining).
-                if n == 0 {
-                    let silence = frame.min(slice.len());
-                    slice[..silence].fill(0);
-                    written = frame.min(want);
+                written = if requested != 0 {
+                    want
                 } else {
-                    written = n;
-                }
+                    n.max(frame.min(want))
+                };
+                slice[n..written].fill(0);
             }
             let chunk = data.chunk_mut();
             *chunk.offset_mut() = 0;
@@ -390,6 +459,7 @@ impl OutputSession for PipeWireSession {
     }
 
     fn write(&mut self, samples: Samples<'_>) -> tonearm_core::Result<()> {
+        self.shared.lock().feed.draining = false;
         let mut bytes = std::mem::take(&mut self.bytes);
         pack(
             self.wire,
@@ -424,17 +494,20 @@ impl OutputSession for PipeWireSession {
     }
 
     fn set_paused(&mut self, paused: bool) -> tonearm_core::Result<()> {
+        self.shared.lock().feed.reset();
         let _ = self.ctl.send(Ctl::Active(!paused));
         Ok(())
     }
 
     fn flush(&mut self) -> tonearm_core::Result<()> {
+        self.shared.lock().feed.reset();
         self.shared.lock().bytes.clear();
         let _ = self.ctl.send(Ctl::Flush);
         Ok(())
     }
 
     fn drain(&mut self) -> tonearm_core::Result<()> {
+        self.shared.lock().feed.draining = true;
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut r = self.shared.lock();
         while !r.bytes.is_empty() && r.error.is_none() && Instant::now() < deadline {
@@ -446,6 +519,22 @@ impl OutputSession for PipeWireSession {
                 .0;
         }
         Ok(())
+    }
+
+    fn buffer_status(&self) -> Option<crate::output::OutputBuffer> {
+        let r = self.shared.lock();
+        let stride = self.wire.bytes() * usize::from(self.request.format.channels.max(1));
+        Some(crate::output::OutputBuffer::from_frames(
+            Some((r.bytes.len() / stride) as u64),
+            Some((r.capacity / stride) as u64),
+            self.request.format.sample_rate,
+            r.feed.underruns,
+        ))
+    }
+
+    fn take_report_change(&mut self) -> bool {
+        let current = self.shared.lock().graph_rate;
+        std::mem::replace(&mut self.last_rate, current) != current
     }
 
     fn signal_path_stage(&self) -> Stage {

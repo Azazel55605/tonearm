@@ -332,7 +332,9 @@ pub fn event(event: &PlayerEvent) {
             s.error = Some(message.clone());
             None
         }
-        PlayerEvent::Output { .. } | PlayerEvent::Modes { .. } => None,
+        PlayerEvent::OutputBuffer { .. }
+        | PlayerEvent::Output { .. }
+        | PlayerEvent::Modes { .. } => None,
     };
     drop(s);
     if let Some(n) = notification

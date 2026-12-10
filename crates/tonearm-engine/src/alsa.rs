@@ -178,6 +178,7 @@ struct AlsaSession {
     reported_channels: Option<u32>,
     buffer_frames: Option<i64>,
     can_pause: bool,
+    underruns: u64,
     bytes: Vec<u8>,
 }
 
@@ -277,6 +278,7 @@ impl AudioOutput for AlsaOutput {
             reported_channels,
             buffer_frames,
             can_pause,
+            underruns: 0,
             reported_rate,
             pcm,
             device: self.device.clone(),
@@ -295,6 +297,10 @@ impl AlsaSession {
 }
 
 impl OutputSession for AlsaSession {
+    fn release_on_stop(&self) -> bool {
+        self.direct()
+    }
+
     fn accepted_format(&self) -> AudioFormat {
         self.request.format
     }
@@ -320,6 +326,9 @@ impl OutputSession for AlsaSession {
                 Ok(frames) => offset += frames * frame_bytes,
                 // Underrun or suspend: recover and carry on.
                 Err(e) => {
+                    if e.errno() == 32 {
+                        self.underruns += 1;
+                    } // EPIPE (playback underrun)
                     if let Err(e) = self.pcm.try_recover(e, true) {
                         break Err(device_error(&self.device, &e));
                     }
@@ -352,6 +361,18 @@ impl OutputSession for AlsaSession {
 
     fn drain(&mut self) -> tonearm_core::Result<()> {
         self.pcm.drain().map_err(|e| device_error(&self.device, &e))
+    }
+
+    fn buffer_status(&self) -> Option<crate::output::OutputBuffer> {
+        Some(crate::output::OutputBuffer::from_frames(
+            self.pcm
+                .delay()
+                .ok()
+                .and_then(|n| u64::try_from(n.max(0)).ok()),
+            self.buffer_frames.and_then(|n| u64::try_from(n).ok()),
+            self.request.format.sample_rate,
+            self.underruns,
+        ))
     }
 
     fn signal_path_stage(&self) -> Stage {

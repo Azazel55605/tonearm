@@ -137,11 +137,18 @@ export interface OutputDevice {
   direct: boolean;
 }
 
+export interface OutputBuffer {
+  queued: number | null;
+  capacity: number | null;
+  underruns: number;
+}
+
 export type PlayerEvent =
   | { type: "state"; state: "stopped" | "playing" | "paused" }
   | { type: "track"; index: number; id: string }
   | { type: "position"; ms: number }
   | { type: "buffered"; ms: number }
+  | ({ type: "outputBuffer" } & OutputBuffer)
   | { type: "signalPath"; path: unknown }
   | { type: "error"; index: number | null; message: string }
   | { type: "queueEnded" }
@@ -293,8 +300,13 @@ export const outputs = {
     invoke<AndroidAudioSettings>("android_configure_audio", { id, mode, maxRate }),
   diagnostics: () => invoke<AndroidAudioReport>("android_audio_diagnostics"),
   copyAudioReport: (report: string) => invoke<undefined>("android_copy_audio_report", { report }),
+  onDesktopChange: (refresh: () => void) =>
+    inTauri() ? listen("desktop-outputs", refresh) : Promise.resolve(() => {}),
+  desktopLimit: (id: string, rate: number) =>
+    invoke<undefined>("desktop_output_limit", { id, rate }),
   onAndroidChange: (refresh: () => void) => listen("android-outputs", refresh),
-  list: () => invoke<{ devices: OutputDevice[]; selected: string }>("output_devices"),
+  list: () =>
+    invoke<{ devices: OutputDevice[]; selected: string; maxRate?: number }>("output_devices"),
   select: (id: string) => invoke<undefined>("output_select", { id }),
 };
 

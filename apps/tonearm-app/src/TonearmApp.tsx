@@ -335,7 +335,7 @@ function Connected({
           if (live) setOutputName("Unknown output");
         },
       );
-    const off = android ? outputs.onAndroidChange(refresh) : null;
+    const off = android ? outputs.onAndroidChange(refresh) : outputs.onDesktopChange(refresh);
     refresh();
     return () => {
       live = false;
@@ -594,7 +594,7 @@ function Connected({
       />
     ) : screen.kind === "diagnostics" ? (
       <>
-        <Diagnostics />
+        <Diagnostics playback={route.target ? undefined : local} outputName={outputName} />
         {narrow && (
           <section className="app-account" aria-label="Server connection">
             <span>
@@ -820,6 +820,7 @@ function Connected({
           }
           player={
             <PlayerBar
+              buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
               track={track}
               playing={p.playing}
               shuffle={p.shuffle}

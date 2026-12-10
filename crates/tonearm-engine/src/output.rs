@@ -50,6 +50,54 @@ impl Samples<'_> {
     }
 }
 
+/// A live measurement of the PCM queue feeding the output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputBuffer {
+    pub queued_ms: Option<u64>,
+    pub capacity_ms: Option<u64>,
+    pub underruns: u64,
+}
+
+impl OutputBuffer {
+    pub fn from_frames(
+        queued: Option<u64>,
+        capacity: Option<u64>,
+        rate: u32,
+        underruns: u64,
+    ) -> Self {
+        let ms = |frames: u64| frames.saturating_mul(1000) / u64::from(rate.max(1));
+        Self {
+            queued_ms: queued.map(ms),
+            capacity_ms: capacity.map(ms),
+            underruns,
+        }
+    }
+}
+
+/// Counts one interruption until audio becomes available again. Silence before
+/// the first write, during a pause, or while draining is intentional.
+#[cfg(any(windows, all(target_os = "linux", feature = "pipewire")))]
+#[derive(Default)]
+pub(crate) struct FeedStats {
+    pub underruns: u64,
+    playing: bool,
+    pub draining: bool,
+}
+
+#[cfg(any(windows, all(target_os = "linux", feature = "pipewire")))]
+impl FeedStats {
+    pub fn callback(&mut self, received: usize, short: bool) {
+        if short && self.playing && !self.draining {
+            self.underruns += 1;
+        }
+        self.playing = received > 0 && !short;
+    }
+    pub fn reset(&mut self) {
+        self.playing = false;
+        self.draining = false;
+    }
+}
+
 /// An opened output stream.
 pub trait OutputSession: Send {
     /// Release this session when playback stops. Some devices hold a system-wide
@@ -90,6 +138,11 @@ pub trait OutputSession: Send {
     /// Returns an error if the device fails while draining.
     fn drain(&mut self) -> tonearm_core::Result<()> {
         Ok(())
+    }
+
+    /// Buffer depth and interruptions reported by this backend.
+    fn buffer_status(&self) -> Option<OutputBuffer> {
+        None
     }
 
     /// True once when a running output learns its route or its reported parameters change.
@@ -370,5 +423,30 @@ mod tests {
         let took = start.elapsed();
         assert!(took >= std::time::Duration::from_millis(300), "{took:?}");
         assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    }
+}
+
+#[cfg(all(test, any(windows, all(target_os = "linux", feature = "pipewire"))))]
+mod feed_tests {
+    #[test]
+    fn counts_starvation_once_and_excludes_startup_pause_and_drain() {
+        let mut stats = super::FeedStats::default();
+        for (samples, short) in [
+            (0, true),
+            (512, false),
+            (100, true),
+            (0, true),
+            (512, false),
+        ] {
+            stats.callback(samples, short);
+        }
+        assert_eq!(stats.underruns, 1);
+        stats.draining = true;
+        stats.callback(0, true);
+        stats.reset();
+        stats.callback(0, true);
+        stats.callback(512, false);
+        stats.callback(0, true);
+        assert_eq!(stats.underruns, 2);
     }
 }

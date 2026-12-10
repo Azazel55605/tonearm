@@ -70,19 +70,21 @@ describe("Connect", () => {
 
 describe("Output device", () => {
   it("marks the device in use and switches on click", async () => {
-    invoke.mockImplementation((cmd: string) =>
-      Promise.resolve(
+    let selected = "default";
+    invoke.mockImplementation((cmd: string, args?: { id: string }) => {
+      if (cmd === "output_select" && args) selected = args.id;
+      return Promise.resolve(
         cmd === "output_devices"
           ? {
               devices: [
                 { id: "hw:CARD=DAC,DEV=0", name: "USB DAC", direct: true },
                 { id: "default", name: "Default ALSA Output", direct: false },
               ],
-              selected: "default",
+              selected,
             }
           : undefined,
-      ),
-    );
+      );
+    });
     render(<DevicesScreen />);
     const dac = await screen.findByRole("button", { name: /USB DAC/ });
     expect(dac.getAttribute("aria-pressed")).toBe("false");

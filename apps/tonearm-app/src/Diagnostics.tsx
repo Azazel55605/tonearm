@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import {
   Button,
   Glass,
   SignalPathPanel,
+  formatAudio,
   useMaterials,
   useSystemReducedTransparency,
   type SignalPath,
 } from "@tonearm/design";
+import type { PlayerState } from "./usePlayer";
 import { AndroidAudioDiagnostics } from "./AndroidAudio";
 import { appInfo, engineSelfTest, inTauri, type AppInfo } from "./bridge";
 
@@ -61,13 +63,21 @@ function measureFrames(ms: number): Promise<{ fps: number; worstMs: number }> {
   });
 }
 
-export function Diagnostics() {
+type LocalAudio = Pick<
+  PlayerState,
+  "positionMs" | "bufferedMs" | "outputBuffer" | "signalPath" | "state"
+>;
+export function Diagnostics({
+  playback,
+  outputName,
+}: { playback?: LocalAudio | undefined; outputName?: string } = {}) {
   const [info, setInfo] = useState<AppInfo | null | "loading">("loading");
   const [engine, setEngine] = useState<SignalPath | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [frames, setFrames] = useState<{ fps: number; worstMs: number } | "measuring" | null>(null);
   const { glass } = useMaterials();
   const systemReduced = useSystemReducedTransparency();
+  const outputStage = playback?.signalPath.stages.find((s) => s.kind === "output");
 
   useEffect(() => {
     let live = true;
@@ -93,6 +103,66 @@ export function Diagnostics() {
       </header>
 
       {info && info !== "loading" && info.os === "android" && <AndroidAudioDiagnostics />}
+
+      {info && info !== "loading" && !info.mobile && playback && (
+        <Glass level="regular" className="diag-card">
+          <h2 className="ta-title">Audio output</h2>
+          <dl className="diag-list">
+            <dt>Output</dt>
+            <dd>{outputName}</dd>
+            {outputStage?.input && (
+              <>
+                <dt>PCM sent to the output</dt>
+                <dd>{formatAudio(outputStage.input)}</dd>
+              </>
+            )}
+            <dt>Playback</dt>
+            <dd>{playback.state}</dd>
+            <dt>Server audio buffered ahead</dt>
+            <dd>
+              {playback.bufferedMs === null
+                ? "—"
+                : `${(Math.max(0, playback.bufferedMs - playback.positionMs) / 1000).toFixed(1)} s`}
+            </dd>
+            <dt>PCM queued at the output</dt>
+            <dd>
+              {playback.outputBuffer?.queued == null ? "—" : `${playback.outputBuffer.queued} ms`}
+            </dd>
+            <dt>Output buffer capacity</dt>
+            <dd>
+              {playback.outputBuffer?.capacity == null
+                ? "—"
+                : `${playback.outputBuffer.capacity} ms`}
+            </dd>
+            <dt>Output underruns</dt>
+            <dd>{playback.outputBuffer?.underruns ?? "—"}</dd>
+            {outputStage?.properties
+              .filter(
+                (p) =>
+                  ["sampleRate", "graphRate", "mixerRate", "sampleFormat"].includes(p.key) &&
+                  p.reported,
+              )
+              .map((p) => (
+                <Fragment key={p.key}>
+                  <dt>
+                    {
+                      {
+                        sampleRate: "Stream rate",
+                        graphRate: "PipeWire graph rate",
+                        mixerRate: "Windows mixer rate",
+                        sampleFormat: "PCM format",
+                      }[p.key]
+                    }
+                  </dt>
+                  <dd>
+                    {p.reported}
+                    {p.key === "sampleFormat" ? "" : " Hz"}
+                  </dd>
+                </Fragment>
+              ))}
+          </dl>
+        </Glass>
+      )}
 
       <Glass level="regular" className="diag-card">
         <h2 className="ta-title">App</h2>

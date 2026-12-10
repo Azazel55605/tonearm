@@ -40,10 +40,21 @@ fn device_error(e: impl std::fmt::Display) -> Error {
     Error::Device(format!("WASAPI: {e}"))
 }
 
+// Discovery polls repeatedly on one worker. Initialize its apartment once.
+thread_local! {
+    static COM: Result<(), String> = wasapi::initialize_mta().ok().map_err(|e| e.to_string());
+}
+
+fn ensure_com() -> Result<(), Error> {
+    COM.with(|result| result.clone().map_err(device_error))
+}
+
 /// Lists playback endpoints.
 #[must_use]
 pub fn devices() -> Vec<WasapiDevice> {
-    let _ = wasapi::initialize_mta();
+    if ensure_com().is_err() {
+        return Vec::new();
+    }
     let Ok(enumerator) = DeviceEnumerator::new() else {
         return Vec::new();
     };
@@ -103,9 +114,7 @@ fn wave(stored: usize, valid: usize, float: bool, rate: u32, channels: u16) -> W
 }
 
 fn open_device(id: Option<&str>) -> Result<wasapi::Device, Error> {
-    wasapi::initialize_mta()
-        .ok()
-        .map_err(|e| device_error(format!("COM: {e}")))?;
+    ensure_com()?;
     let enumerator = DeviceEnumerator::new().map_err(device_error)?;
     match id {
         Some(id) => enumerator.get_device(id),
@@ -140,6 +149,8 @@ struct Ring {
     bytes: VecDeque<u8>,
     capacity: usize,
     ready: bool,
+    feed: crate::output::FeedStats,
+    mix: Option<AudioFormat>,
     error: Option<String>,
     paused: bool,
     quit: bool,
@@ -318,6 +329,25 @@ fn pick_format(
     Ok(wave(32, 32, true, f.sample_rate, f.channels))
 }
 
+fn mixer_format(format: &WaveFormat) -> Option<AudioFormat> {
+    let encoding = match format.get_subformat().ok()? {
+        SampleType::Int => SampleEncoding::PcmInt,
+        SampleType::Float => SampleEncoding::PcmFloat,
+    };
+    let bits = format.get_validbitspersample();
+    Some(AudioFormat {
+        encoding,
+        sample_rate: format.get_samplespersec(),
+        channels: format.get_nchannels(),
+        bit_depth: u8::try_from(if bits == 0 {
+            format.get_bitspersample()
+        } else {
+            bits
+        })
+        .ok()?,
+    })
+}
+
 /// Opens the device, then feeds it from the buffer until told to quit.
 fn run(
     shared: &Arc<Shared>,
@@ -329,6 +359,14 @@ fn run(
     let device = open_device(device).map_err(|e| e.to_string())?;
     let mut client = device.get_iaudioclient().map_err(|e| e.to_string())?;
 
+    let mix = if exclusive {
+        None
+    } else {
+        client
+            .get_mixformat()
+            .ok()
+            .and_then(|format| mixer_format(&format))
+    };
     let format = pick_format(&client, exclusive, f, float)?;
     let stored = usize::from(format.get_bitspersample());
     let valid = usize::from(format.get_validbitspersample());
@@ -347,7 +385,10 @@ fn run(
         }
     };
     if let Err(e) = client.initialize_client(&format, Direction::Render, mode, None) {
-        // Some drivers want the buffer aligned; retry once with their size.
+        if !exclusive {
+            return Err(format!("Couldn't open the Windows shared mixer: {e}"));
+        }
+        // Some exclusive drivers want the buffer aligned; retry once with their size.
         let size = client.get_buffer_size().map_err(|_| e.to_string())?;
         let period = wasapi::calculate_period_100ns(i64::from(size), i64::from(f.sample_rate));
         client = device.get_iaudioclient().map_err(|e| e.to_string())?;
@@ -368,6 +409,7 @@ fn run(
         r.capacity = usize::try_from(u64::from(f.sample_rate) * BUFFER_MS / 1000)
             .unwrap_or(usize::MAX)
             .saturating_mul(block);
+        r.mix = mix;
         r.accepted = Some((stored, valid, format.get_samplespersec()));
         r.ready = true;
     }
@@ -399,6 +441,7 @@ fn run(
             chunk.resize(frames * block, 0);
             let mut r = shared.lock();
             let n = (frames * block).min(r.bytes.len() - r.bytes.len() % block);
+            r.feed.callback(n, n < frames * block);
             for (dst, src) in chunk[..n].iter_mut().zip(r.bytes.drain(..n)) {
                 *dst = src;
             }
@@ -419,14 +462,36 @@ fn run(
     Ok(())
 }
 
+fn input_format(format: AudioFormat, exclusive: bool) -> AudioFormat {
+    if exclusive {
+        format
+    } else {
+        AudioFormat {
+            bit_depth: 32,
+            encoding: SampleEncoding::PcmFloat,
+            ..format
+        }
+    }
+}
+
 impl OutputSession for WasapiSession {
+    fn release_on_stop(&self) -> bool {
+        self.exclusive
+    }
+
     fn accepted_format(&self) -> AudioFormat {
-        self.request.format
+        input_format(self.request.format, self.exclusive)
     }
 
     fn write(&mut self, samples: Samples<'_>) -> tonearm_core::Result<()> {
         let mut bytes = std::mem::take(&mut self.bytes);
-        pack(self.stored, self.valid, samples, &mut bytes);
+        self.shared.lock().feed.draining = false;
+        pack(
+            self.stored,
+            usize::from(self.accepted_format().bit_depth),
+            samples,
+            &mut bytes,
+        );
         let mut offset = 0;
         let result = loop {
             if offset >= bytes.len() {
@@ -454,16 +519,21 @@ impl OutputSession for WasapiSession {
     }
 
     fn set_paused(&mut self, paused: bool) -> tonearm_core::Result<()> {
-        self.shared.lock().paused = paused;
+        let mut r = self.shared.lock();
+        r.feed.reset();
+        r.paused = paused;
         Ok(())
     }
 
     fn flush(&mut self) -> tonearm_core::Result<()> {
-        self.shared.lock().bytes.clear();
+        let mut r = self.shared.lock();
+        r.feed.reset();
+        r.bytes.clear();
         Ok(())
     }
 
     fn drain(&mut self) -> tonearm_core::Result<()> {
+        self.shared.lock().feed.draining = true;
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut r = self.shared.lock();
         while !r.bytes.is_empty() && r.error.is_none() && Instant::now() < deadline {
@@ -477,8 +547,19 @@ impl OutputSession for WasapiSession {
         Ok(())
     }
 
+    fn buffer_status(&self) -> Option<crate::output::OutputBuffer> {
+        let r = self.shared.lock();
+        let stride = (self.stored / 8) * usize::from(self.request.format.channels.max(1));
+        Some(crate::output::OutputBuffer::from_frames(
+            Some((r.bytes.len() / stride) as u64),
+            Some((r.capacity / stride) as u64),
+            self.request.format.sample_rate,
+            r.feed.underruns,
+        ))
+    }
+
     fn signal_path_stage(&self) -> Stage {
-        let f = self.request.format;
+        let f = self.accepted_format();
         let accepted_rate = self.shared.lock().accepted.map(|a| a.2);
         let mut stage = Stage::new(
             StageKind::Output,
@@ -503,13 +584,29 @@ impl OutputSession for WasapiSession {
         stage.properties.push(StageProperty::new(
             "sampleFormat",
             None::<String>,
-            Some(format!("{}-bit in {}-bit", self.valid, self.stored)),
+            Some(if f.encoding == SampleEncoding::PcmFloat {
+                "32-bit float".into()
+            } else {
+                format!("{}-bit in {}-bit", self.valid, self.stored)
+            }),
         ));
         stage.properties.push(StageProperty::new(
             "exclusiveMode",
-            Some(if self.request.exclusive { "on" } else { "off" }),
+            Some(if self.exclusive { "on" } else { "off" }),
             Some(if self.exclusive { "on" } else { "off" }),
         ));
+        if let Some(mix) = self.shared.lock().mix {
+            stage.output = Some(mix);
+            let rate = mix.sample_rate;
+            stage.properties.push(StageProperty::new(
+                "mixerRate",
+                Some(f.sample_rate.to_string()),
+                Some(rate.to_string()),
+            ));
+            if rate != f.sample_rate {
+                stage.status = StageStatus::Modified;
+            }
+        }
         if !self.exclusive {
             stage.notes.push(
                 "The Windows mixer may resample and mix the audio. Choose the exclusive version of the device for bit-perfect output."
@@ -533,6 +630,24 @@ impl Drop for WasapiSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_mixer_accepts_float_for_integer_sources() {
+        let source = AudioFormat {
+            sample_rate: 96_000,
+            bit_depth: 24,
+            channels: 2,
+            encoding: SampleEncoding::PcmInt,
+        };
+        let shared = input_format(source, false);
+        assert_eq!(shared.sample_rate, 96_000);
+        assert_eq!(shared.encoding, SampleEncoding::PcmFloat);
+        assert_eq!(shared.bit_depth, 32);
+        assert_eq!(input_format(source, true), source);
+        let mut bytes = Vec::new();
+        pack(32, 32, Samples::Float(&[0.5, -0.5]), &mut bytes);
+        assert_eq!(bytes, [0, 0, 0, 63, 0, 0, 0, 191]);
+    }
 
     #[test]
     fn packing_only_shifts_into_the_container() {

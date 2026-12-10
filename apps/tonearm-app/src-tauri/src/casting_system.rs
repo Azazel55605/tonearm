@@ -76,7 +76,7 @@ impl System {
         }
     }
 
-    #[cfg(any(target_os = "android", target_os = "linux"))]
+    #[cfg(any(target_os = "android", target_os = "linux", windows))]
     pub fn active(&self) -> bool {
         self.0
             .lock()

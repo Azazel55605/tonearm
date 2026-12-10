@@ -207,6 +207,7 @@ export function SignalButton({
 }
 
 export interface PlayerBarProps extends Omit<TransportProps, "size"> {
+  buffered?: number | undefined;
   track: NowPlayingTrack;
   position: number;
   onSeek: (sec: number) => void;
@@ -257,7 +258,12 @@ export function PlayerBar(props: PlayerBarProps) {
       </button>
       <div className="ta-player-bar__center">
         <Transport {...props} />
-        <SeekBar position={position} duration={track.durationSec} onSeek={onSeek} />
+        <SeekBar
+          position={position}
+          duration={track.durationSec}
+          onSeek={onSeek}
+          buffered={props.buffered}
+        />
       </div>
       <div className="ta-player-bar__end">
         <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
