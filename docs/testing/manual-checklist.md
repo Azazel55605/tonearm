@@ -321,3 +321,24 @@ outline and the right arrow advanced playback by one second.
 - [ ] Theme → Light (cream) in the app and the server admin: text readable
       everywhere, including Now playing with a dark cover and menus over a
       black cover. Match system follows the OS setting while open.
+
+### Receivers
+
+- [ ] Desktop: Output device lists only this computer's outputs, ending with a
+      Receivers row; the sidebar has Receivers under it. Phone: the Output tab
+      shows This device and Receivers.
+- [ ] Each receiver shows a status within a few seconds of opening the screen:
+      Available when idle, Playing with a Tonearm session, Offline when
+      unplugged, and Checking… only briefly.
+- [ ] Chromecast: casting YouTube (or another app) to it shows In use; Take
+      over asks first, then stops the other app and plays your queue.
+- [ ] UPnP / DLNA renderer playing from another app shows In use.
+- [ ] Play here with your queue paused starts it on the receiver; the page
+      becomes the remote (now playing, volume slider, queue edits apply to
+      the receiver).
+- [ ] A second device sees the receiver as Playing and can Join; both see
+      queue edits.
+- [ ] Disconnect leaves the receiver playing; Stop playback stops it.
+- [ ] An offline receiver says when it was last seen; Check again updates it
+      once it is back.
+- [ ] Server admin → Cast receivers shows the same status badges.
