@@ -227,6 +227,15 @@ impl Renderer {
         Ok(())
     }
 
+    /// `CurrentTransportState`, e.g. `PLAYING` or `STOPPED`.
+    pub(super) fn transport_state(&self) -> Result<String> {
+        let state = self.call(&self.transport, "GetTransportInfo", "")?;
+        let state = Document::parse(&state).map_err(|e| e.to_string())?;
+        Ok(value(&state, "CurrentTransportState")
+            .unwrap_or_default()
+            .to_owned())
+    }
+
     pub(super) fn observe(&self, url: &str) -> Result<Observation> {
         let state = self.call(&self.transport, "GetTransportInfo", "")?;
         let state = Document::parse(&state).map_err(|e| e.to_string())?;

@@ -1,4 +1,5 @@
 //! Shared LAN receiver discovery, transport and playback for both casting hosts.
+mod check;
 mod chromecast;
 mod discovery;
 mod session;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use utoipa::ToSchema;
 
+pub use check::Availability;
 pub use discovery::discover;
 pub use session::{Command, Control, Host, Repeat, Snapshot, State};
 

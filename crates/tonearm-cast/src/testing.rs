@@ -70,6 +70,13 @@ impl Renderer {
             .unwrap_or_else(PoisonError::into_inner)
             .loads
     }
+    /// Sets the transport state reported by `GetTransportInfo`.
+    pub fn set_state(&self, state: &str) {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .state = state.into();
+    }
     pub fn finish(&self) {
         let mut s = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         s.state = "STOPPED".into();
