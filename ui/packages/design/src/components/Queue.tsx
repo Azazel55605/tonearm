@@ -1,4 +1,13 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { GripVertical, ListPlus, Trash2, X } from "lucide-react";
 import type { Queue, QueueItem } from "../types/player";
 import { formatDuration } from "../util";
@@ -24,6 +33,81 @@ export interface ReorderableListProps {
   onPlay?: ((id: string) => void) | undefined;
 }
 
+const FIRST_ROWS = 30;
+const MORE_ROWS = 60;
+
+interface RowProps {
+  item: QueueItem;
+  index: number;
+  offset: number;
+  dragging: boolean;
+  removable: boolean;
+  handlers: RowHandlers;
+}
+
+interface RowHandlers {
+  key: (e: KeyboardEvent, index: number) => void;
+  down: (e: PointerEvent<HTMLButtonElement>, index: number) => void;
+  move: (e: PointerEvent) => void;
+  up: (e: PointerEvent) => void;
+  cancel: () => void;
+  play: (id: string) => void;
+  remove: (id: string) => void;
+}
+
+/** One row. Memoised: a drag re-renders only the rows that move. */
+const QueueRow = memo(function QueueRow({
+  item,
+  index,
+  offset,
+  dragging,
+  removable,
+  handlers,
+}: RowProps) {
+  return (
+    <li
+      className="ta-queue-row"
+      data-dragging={dragging || undefined}
+      style={offset ? { transform: `translateY(${offset}px)` } : undefined}
+    >
+      <button
+        type="button"
+        className="ta-queue-row__handle"
+        data-no-swipe=""
+        aria-label={`Move ${item.title}. Use the up and down arrow keys.`}
+        onKeyDown={(e) => handlers.key(e, index)}
+        onPointerDown={(e) => handlers.down(e, index)}
+        onPointerMove={handlers.move}
+        onPointerUp={handlers.up}
+        onPointerCancel={handlers.cancel}
+      >
+        <GripVertical size={16} aria-hidden="true" />
+      </button>
+      <button type="button" className="ta-queue-row__main" onClick={() => handlers.play(item.id)}>
+        <Artwork
+          src={item.artUrl}
+          seed={`${item.artist} — ${item.album ?? item.title}`}
+          alt=""
+          size={40}
+        />
+        <span className="ta-queue-row__text">
+          <span className="ta-queue-row__title">{item.title}</span>
+          <span className="ta-secondary">{item.artist}</span>
+        </span>
+        <span className="ta-data ta-secondary">{formatDuration(item.durationSec)}</span>
+      </button>
+      {removable && (
+        <IconButton
+          label={`Remove ${item.title} from the queue`}
+          icon={<X size={16} />}
+          size="sm"
+          onClick={() => handlers.remove(item.id)}
+        />
+      )}
+    </li>
+  );
+});
+
 /**
  * A list rows can be reordered in: drag the handle (mouse, touch or pen), or
  * focus the handle and use the arrow keys. Other rows slide aside to make room.
@@ -32,58 +116,93 @@ export function ReorderableList({ items, label, onMove, onRemove, onPlay }: Reor
   const listRef = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  // Long queues (a shuffled library) build the first rows straight away and
+  // the rest as they are scrolled toward, so opening the queue stays quick.
+  const [shown, setShown] = useState(FIRST_ROWS);
+  const more = useRef<HTMLLIElement>(null);
+  // Without IntersectionObserver there's no way to load more, so build them all.
+  const limit = typeof IntersectionObserver === "undefined" ? Infinity : shown;
+  const hasMore = items.length > limit;
+  useEffect(() => {
+    const el = more.current;
+    if (!el || !hasMore) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setShown((n) => n + MORE_ROWS);
+      },
+      { rootMargin: "600px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, limit]);
+  // Handlers read the latest props and drag through a ref, so they keep their
+  // identity and the memoised rows don't re-render on every pointer move.
+  const latest = useRef({ items, onMove, onRemove, onPlay, drag });
+  useLayoutEffect(() => {
+    latest.current = { items, onMove, onRemove, onPlay, drag };
+  });
 
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= items.length || from === to) return;
-    onMove(from, to);
-    const item = items[from];
-    if (item) setAnnouncement(`${item.title} moved to position ${to + 1} of ${items.length}`);
-  };
-
-  const onHandleKey = (e: KeyboardEvent, index: number) => {
-    if (e.key === "ArrowUp") move(index, index - 1);
-    else if (e.key === "ArrowDown") move(index, index + 1);
-    else return;
-    e.preventDefault();
-  };
-
-  const onPointerDown = (e: PointerEvent<HTMLButtonElement>, index: number) => {
-    const rows = listRef.current?.querySelectorAll<HTMLElement>(":scope > li");
-    const row = rows?.[index];
-    if (!rows || !row) return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    const mids = Array.from(rows, (r) => {
-      const b = r.getBoundingClientRect();
-      return b.top + b.height / 2;
-    });
-    setDrag({
-      index,
-      pointerId: e.pointerId,
-      startY: e.clientY,
-      dy: 0,
-      mids,
-      height: row.getBoundingClientRect().height,
-      target: index,
-    });
-  };
-
-  const onPointerMove = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    const dy = e.clientY - drag.startY;
-    const centre = (drag.mids[drag.index] ?? 0) + dy;
-    let target = drag.index;
-    drag.mids.forEach((mid, i) => {
-      if (i > drag.index && centre > mid) target = i;
-      if (i < drag.index && centre < mid && target === drag.index) target = i;
-    });
-    setDrag({ ...drag, dy, target });
-  };
-
-  const onPointerUp = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    setDrag(null);
-    move(drag.index, drag.target);
-  };
+  const handlers = useMemo<RowHandlers>(() => {
+    const move = (from: number, to: number) => {
+      const { items, onMove } = latest.current;
+      if (to < 0 || to >= items.length || from === to) return;
+      onMove(from, to);
+      const item = items[from];
+      if (item) setAnnouncement(`${item.title} moved to position ${to + 1} of ${items.length}`);
+    };
+    const update = (next: Drag | null) => {
+      latest.current.drag = next;
+      setDrag(next);
+    };
+    return {
+      key: (e, index) => {
+        if (e.key === "ArrowUp") move(index, index - 1);
+        else if (e.key === "ArrowDown") move(index, index + 1);
+        else return;
+        e.preventDefault();
+      },
+      down: (e, index) => {
+        const rows = listRef.current?.querySelectorAll<HTMLElement>(":scope > li");
+        const row = rows?.[index];
+        if (!rows || !row) return;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        const mids = Array.from(rows, (r) => {
+          const b = r.getBoundingClientRect();
+          return b.top + b.height / 2;
+        });
+        update({
+          index,
+          pointerId: e.pointerId,
+          startY: e.clientY,
+          dy: 0,
+          mids,
+          height: row.getBoundingClientRect().height,
+          target: index,
+        });
+      },
+      move: (e) => {
+        const drag = latest.current.drag;
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        const dy = e.clientY - drag.startY;
+        const centre = (drag.mids[drag.index] ?? 0) + dy;
+        let target = drag.index;
+        drag.mids.forEach((mid, i) => {
+          if (i > drag.index && centre > mid) target = i;
+          if (i < drag.index && centre < mid && target === drag.index) target = i;
+        });
+        update({ ...drag, dy, target });
+      },
+      up: (e) => {
+        const drag = latest.current.drag;
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        update(null);
+        move(drag.index, drag.target);
+      },
+      cancel: () => update(null),
+      play: (id) => latest.current.onPlay?.(id),
+      remove: (id) => latest.current.onRemove?.(id),
+    };
+  }, []);
 
   const offsetFor = (i: number) => {
     if (!drag) return 0;
@@ -96,49 +215,18 @@ export function ReorderableList({ items, label, onMove, onRemove, onPlay }: Reor
   return (
     <>
       <ol ref={listRef} className="ta-queue-list" role="list" aria-label={label}>
-        {items.map((item, i) => (
-          <li
+        {items.slice(0, limit).map((item, i) => (
+          <QueueRow
             key={item.id}
-            className="ta-queue-row"
-            data-dragging={drag?.index === i || undefined}
-            style={{ transform: `translateY(${offsetFor(i)}px)` }}
-          >
-            <button
-              type="button"
-              className="ta-queue-row__handle"
-              data-no-swipe=""
-              aria-label={`Move ${item.title}. Use the up and down arrow keys.`}
-              onKeyDown={(e) => onHandleKey(e, i)}
-              onPointerDown={(e) => onPointerDown(e, i)}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={() => setDrag(null)}
-            >
-              <GripVertical size={16} aria-hidden="true" />
-            </button>
-            <button type="button" className="ta-queue-row__main" onClick={() => onPlay?.(item.id)}>
-              <Artwork
-                src={item.artUrl}
-                seed={`${item.artist} — ${item.album ?? item.title}`}
-                alt=""
-                size={40}
-              />
-              <span className="ta-queue-row__text">
-                <span className="ta-queue-row__title">{item.title}</span>
-                <span className="ta-secondary">{item.artist}</span>
-              </span>
-              <span className="ta-data ta-secondary">{formatDuration(item.durationSec)}</span>
-            </button>
-            {onRemove && (
-              <IconButton
-                label={`Remove ${item.title} from the queue`}
-                icon={<X size={16} />}
-                size="sm"
-                onClick={() => onRemove(item.id)}
-              />
-            )}
-          </li>
+            item={item}
+            index={i}
+            offset={offsetFor(i)}
+            dragging={drag?.index === i}
+            removable={!!onRemove}
+            handlers={handlers}
+          />
         ))}
+        {hasMore && <li ref={more} className="ta-queue-list__more" aria-hidden="true" />}
       </ol>
       <span className="ta-visually-hidden" aria-live="polite">
         {announcement}
@@ -167,6 +255,7 @@ export function QueueView({
   onClear,
   onSaveAsPlaylist,
 }: QueueViewProps) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const total = queue.upNext.length + queue.context.items.length;
   const remaining = [...queue.upNext, ...queue.context.items].reduce(
     (s, t) => s + t.durationSec,
@@ -202,30 +291,36 @@ export function QueueView({
       </div>
 
       {queue.history.length > 0 && (
-        <details className="ta-queue__history">
+        <details
+          className="ta-queue__history"
+          onToggle={(e) => setHistoryOpen(e.currentTarget.open)}
+        >
           <summary className="ta-label">Played ({queue.history.length})</summary>
-          <ol className="ta-queue-list" role="list" aria-label="Played">
-            {queue.history.map((item) => (
-              <li key={item.id} className="ta-queue-row" data-played="">
-                <button
-                  type="button"
-                  className="ta-queue-row__main"
-                  onClick={() => onPlay?.(item.id)}
-                >
-                  <Artwork
-                    src={item.artUrl}
-                    seed={`${item.artist} — ${item.album ?? item.title}`}
-                    alt=""
-                    size={40}
-                  />
-                  <span className="ta-queue-row__text">
-                    <span className="ta-queue-row__title">{item.title}</span>
-                    <span className="ta-secondary">{item.artist}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
+          {/* Collapsed by default: rows are only built once it's opened. */}
+          {historyOpen && (
+            <ol className="ta-queue-list" role="list" aria-label="Played">
+              {queue.history.map((item) => (
+                <li key={item.id} className="ta-queue-row" data-played="">
+                  <button
+                    type="button"
+                    className="ta-queue-row__main"
+                    onClick={() => onPlay?.(item.id)}
+                  >
+                    <Artwork
+                      src={item.artUrl}
+                      seed={`${item.artist} — ${item.album ?? item.title}`}
+                      alt=""
+                      size={40}
+                    />
+                    <span className="ta-queue-row__text">
+                      <span className="ta-queue-row__title">{item.title}</span>
+                      <span className="ta-secondary">{item.artist}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
         </details>
       )}
 

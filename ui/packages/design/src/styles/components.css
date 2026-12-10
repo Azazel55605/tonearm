@@ -1416,6 +1416,10 @@ button.ta-crumbs__item:hover {
   touch-action: pan-y;
 }
 
+.ta-queue-list__more {
+  block-size: 1px;
+}
+
 .ta-queue-row:hover {
   background: var(--ta-color-line-hairline);
 }

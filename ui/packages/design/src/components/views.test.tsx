@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { demoBitPerfectPath, demoDetails, demoLyrics, demoQueue, demoSessions } from "../demo";
 import { useSwipe } from "../useSwipe";
 import { activeLine, LyricsView } from "./Lyrics";
 import { describeDelivery } from "./NowStreaming";
-import { moveItem, ReorderableList } from "./Queue";
+import { moveItem, QueueView, ReorderableList } from "./Queue";
 import { Tabs } from "./Tabs";
 import { SeekBar } from "./Player";
 import { MobileNowPlaying } from "./NowPlayingView";
@@ -234,6 +234,61 @@ describe("ReorderableList", () => {
     expect(screen.getByText("Carrier moved to position 2 of 3")).toBeTruthy();
     // Focus stays on the moved item's handle so it can be moved again.
     expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Move Carrier/);
+  });
+
+  it("builds a long queue in steps as it is scrolled toward", () => {
+    let reveal: (() => void) | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+          reveal = () => cb([{ isIntersecting: true }]);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const items = Array.from({ length: 100 }, (_, i) => ({
+      id: `t${i}`,
+      title: `Track ${i}`,
+      artist: "Artist",
+      durationSec: 60,
+    }));
+    try {
+      render(<ReorderableList items={items} label="Queue" onMove={() => {}} />);
+      const rows = () =>
+        screen.getByRole("list", { name: "Queue" }).querySelectorAll(".ta-queue-row");
+      expect(rows()).toHaveLength(30);
+      act(() => reveal?.());
+      expect(rows()).toHaveLength(90);
+      act(() => reveal?.());
+      expect(rows()).toHaveLength(100);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("QueueView", () => {
+  it("builds played tracks only when that section is opened", () => {
+    const queue = demoQueue();
+    const { container } = render(
+      <QueueView
+        queue={queue}
+        onMoveUpNext={() => {}}
+        onMoveContext={() => {}}
+        onRemove={() => {}}
+        onClear={() => {}}
+      />,
+    );
+    const details = container.querySelector("details");
+    if (!details) throw new Error("no played section");
+    expect(screen.queryByRole("list", { name: "Played" })).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(screen.getByRole("list", { name: "Played" }).children).toHaveLength(
+      queue.history.length,
+    );
   });
 });
 
