@@ -413,3 +413,17 @@ outline and the right arrow advanced playback by one second.
 - [ ] An offline receiver says when it was last seen; Check again updates it
       once it is back.
 - [ ] Server admin → Cast receivers shows the same status badges.
+
+### Item menu
+
+- [ ] Desktop app: right-clicking a track, album, artist or folder opens its
+      menu at the pointer (no WebKit menu); Escape or a click outside closes
+      it, and focus returns to the item. The Menu key and Shift+F10 open it
+      for the focused item.
+- [ ] Phone: long-pressing a card or row opens the sheet with a short
+      vibration, without selecting text and without also opening the item;
+      scrolling a list never opens it. Swipe down closes the sheet.
+- [ ] Phone: track rows show only "⋯", which opens the same sheet.
+- [ ] Play and Shuffle on a folder include its subfolders; on an artist they
+      play every album.
+- [ ] Show in folder opens the Folders view at the track's folder.
