@@ -178,49 +178,71 @@ export const server = {
   }) => invoke<"pause" | "stop" | null>("report_playback", { report }),
 };
 
-async function folderTracks(at: FolderRef): Promise<Track[]> {
-  const params = new URLSearchParams({ root: String(at.rootId), path: at.path });
-  const result = new Map<number, Track>();
-  for (let offset = 0; ; offset += 5000) {
-    if (offset > 0) params.set("offset", String(offset));
-    const page = await server.get<Track[]>(`library/folders/tracks?${params}`);
-    const before = result.size;
-    for (const track of page) result.set(track.id, track);
-    if (page.length < 5000) return [...result.values()];
-    if (result.size === before)
-      throw new Error("Update the Tonearm server to download folders with more than 5,000 tracks.");
+type Get = <T>(path: string) => Promise<T>;
+
+/** The library API over one transport: the server, or the device index. */
+export function makeLibrary(get: Get) {
+  async function folderTracks(at: FolderRef): Promise<Track[]> {
+    const params = new URLSearchParams({ root: String(at.rootId), path: at.path });
+    const result = new Map<number, Track>();
+    for (let offset = 0; ; offset += 5000) {
+      if (offset > 0) params.set("offset", String(offset));
+      const page = await get<Track[]>(`library/folders/tracks?${params}`);
+      const before = result.size;
+      for (const track of page) result.set(track.id, track);
+      if (page.length < 5000) return [...result.values()];
+      if (result.size === before)
+        throw new Error(
+          "Update the Tonearm server to download folders with more than 5,000 tracks.",
+        );
+    }
   }
+  return {
+    albums: (sort = "added", offset = 0, limit = 200) =>
+      get<Page<Album>>(`albums?sort=${sort}&offset=${offset}&limit=${limit}`),
+    album: (id: number) => get<AlbumDetail>(`albums/${id}`),
+    artists: (offset = 0, limit = 500) =>
+      get<Page<Artist>>(`artists?offset=${offset}&limit=${limit}`),
+    artist: (id: number) => get<ArtistDetail>(`artists/${id}`),
+    /** All of an artist's tracks, album by album. */
+    artistTracks: (id: number) => get<Track[]>(`artists/${id}/tracks`),
+    /** Every track in a folder and its subfolders. */
+    folderTracks,
+    /** The library folder a track is in. */
+    trackFolder: (id: number) => get<FolderRef>(`tracks/${id}/folder`),
+    /** Tracks from the whole library in random order. */
+    random: (limit = 300) => get<Track[]>(`tracks/random?limit=${limit}`),
+    lyrics: (trackId: number) => get<Lyrics>(`tracks/${trackId}/lyrics`),
+    search: (q: string) => get<SearchResults>(`search?q=${encodeURIComponent(q)}`),
+    folders: (at?: FolderRef) =>
+      get<FolderListing>(
+        at
+          ? `library/folders?${new URLSearchParams({ root: String(at.rootId), path: at.path }).toString()}`
+          : "library/folders",
+      ),
+  };
 }
 
-export const library = {
-  albums: (sort = "added", offset = 0, limit = 200) =>
-    server.get<Page<Album>>(`albums?sort=${sort}&offset=${offset}&limit=${limit}`),
-  album: (id: number) => server.get<AlbumDetail>(`albums/${id}`),
-  artists: (offset = 0, limit = 500) =>
-    server.get<Page<Artist>>(`artists?offset=${offset}&limit=${limit}`),
-  artist: (id: number) => server.get<ArtistDetail>(`artists/${id}`),
-  /** All of an artist's tracks, album by album. */
-  artistTracks: (id: number) => server.get<Track[]>(`artists/${id}/tracks`),
-  /** Every track in a folder and its subfolders. */
-  folderTracks,
-  /** The library folder a track is in. */
-  trackFolder: (id: number) => server.get<FolderRef>(`tracks/${id}/folder`),
-  /** Tracks from the whole library in random order. */
-  random: (limit = 300) => server.get<Track[]>(`tracks/random?limit=${limit}`),
-  lyrics: (trackId: number) =>
-    server.get<{
-      lines: { timeMs: number | null; text: string }[];
-      source: string;
-      synced: boolean;
-    }>(`tracks/${trackId}/lyrics`),
-  search: (q: string) => server.get<SearchResults>(`search?q=${encodeURIComponent(q)}`),
-  folders: (at?: FolderRef) =>
-    server.get<FolderListing>(
-      at
-        ? `library/folders?${new URLSearchParams({ root: String(at.rootId), path: at.path }).toString()}`
-        : "library/folders",
-    ),
-};
+export interface Lyrics {
+  lines: { timeMs: number | null; text: string }[];
+  source: string;
+  synced: boolean;
+}
+
+export type LibraryApi = ReturnType<typeof makeLibrary>;
+
+/** The server's library. */
+export const library: LibraryApi = makeLibrary(server.get);
+
+/**
+ * The library indexed on this device, from folders the user picked. Its IDs
+ * (tracks, albums, artists, artwork, folder roots) are negative, so they
+ * never collide with server IDs in the queue, caches, marks or artwork.
+ */
+export const deviceLibrary: LibraryApi = makeLibrary((path) => invoke("local_get", { path }));
+
+/** True for tracks, albums and artists from the device library. */
+export const onDevice = (id: number) => id < 0;
 
 /** Artwork through the app's `art:` scheme, which adds the session on the Rust side. */
 export function artUrl(id: number | null | undefined, size = 512): string | undefined {
