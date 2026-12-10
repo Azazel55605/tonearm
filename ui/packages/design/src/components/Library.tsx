@@ -126,9 +126,11 @@ export function TrackRow({
           <span className="ta-track-row__title">{title}</span>
           {artist && <span className="ta-track-row__artist ta-secondary">{artist}</span>}
         </span>
-        {downloaded && <DownloadedMark />}
-        {format && <span className="ta-data ta-tertiary ta-track-row__format">{format}</span>}
-        <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
+        <span className="ta-track-row__meta">
+          {downloaded && <DownloadedMark />}
+          {format && <span className="ta-data ta-tertiary ta-track-row__format">{format}</span>}
+          <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
+        </span>
       </button>
       {trailing && <span className="ta-track-row__trailing">{trailing}</span>}
     </li>

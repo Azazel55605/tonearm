@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { AlbumCard } from "./Library";
+import { AlbumCard, TrackRow } from "./Library";
 import { ItemMenu, LONG_PRESS_MS, type MenuAction } from "./ItemMenu";
 
 afterEach(() => {
@@ -124,5 +124,20 @@ describe("menu trigger", () => {
       key: "ContextMenu",
     });
     expect(onMenu).toHaveBeenCalled();
+  });
+});
+
+describe("track row", () => {
+  it("keeps the downloaded mark, format and duration in one cell", () => {
+    const { container } = render(
+      <ul>
+        <TrackRow index={1} title="Song" durationSec={200} format="24/96" downloaded />
+      </ul>,
+    );
+    const hit = container.querySelector(".ta-track-row__hit");
+    const meta = container.querySelector(".ta-track-row__meta");
+    // The hit area's grid has three columns: index, text and this cell.
+    expect(hit?.children).toHaveLength(3);
+    expect(meta?.textContent).toBe("Downloaded24/963:20");
   });
 });

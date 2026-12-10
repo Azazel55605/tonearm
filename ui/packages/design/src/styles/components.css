@@ -530,7 +530,7 @@
 .ta-track-row__hit {
   flex: 1;
   display: grid;
-  grid-template-columns: 2.25rem 1fr auto auto;
+  grid-template-columns: 2.25rem minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--ta-space-4);
   min-block-size: 52px;
@@ -556,6 +556,15 @@
 .ta-track-row__text {
   display: grid;
   min-inline-size: 0;
+}
+
+/* Downloaded mark, format and duration share one cell, so an optional mark
+   never pushes the duration onto a new line. */
+.ta-track-row__meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ta-space-4);
 }
 
 .ta-track-row__title,
