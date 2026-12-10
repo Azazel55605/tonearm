@@ -368,7 +368,8 @@ impl Client {
 pub struct RangeReader {
     shared: Arc<Shared>,
     fetcher: Option<Fetcher>,
-    seek_pending: bool,
+    /// Old socket the decoder can read past until the worker reaches the new position.
+    bypass_fetch: Option<u64>,
     len: u64,
     pos: u64,
 }
@@ -686,7 +687,7 @@ impl RangeReader {
         Ok(Self {
             shared,
             fetcher: partial.then_some(fetcher),
-            seek_pending: false,
+            bypass_fetch: None,
             len,
             pos: 0,
         })
@@ -755,7 +756,7 @@ impl Read for RangeReader {
                 st.want = chunk;
                 self.shared.changed.notify_all();
             }
-            let mut urgent = std::mem::take(&mut self.seek_pending);
+            let mut tried_demand = false;
             loop {
                 if let Some(b) = st.chunks.get(&chunk) {
                     break Arc::clone(b);
@@ -769,12 +770,14 @@ impl Read for RangeReader {
                     self.shared.changed.notify_all();
                     return Err(io::Error::other(e));
                 }
-                // A seek outside a stalled read-ahead request can start one independent fetch.
-                if urgent
-                    && st.fetching.is_some_and(|c| c != chunk)
+                // Continue past a stalled pre-seek socket until the worker catches up.
+                if !tried_demand
+                    && st
+                        .fetching
+                        .is_some_and(|c| Some(c) == self.bypass_fetch && c != chunk)
                     && let Some(fetcher) = &self.fetcher
                 {
-                    urgent = false;
+                    tried_demand = true;
                     st.demand = Some(chunk);
                     drop(st);
                     let start = chunk * CHUNK;
@@ -820,7 +823,7 @@ impl Seek for RangeReader {
         let chunk = self.pos.min(self.len) / CHUNK;
         let mut st = self.shared.lock();
         if st.want != chunk {
-            self.seek_pending = true;
+            self.bypass_fetch = st.fetching;
             st.want = chunk;
             self.shared.changed.notify_all();
         }
@@ -846,7 +849,7 @@ mod tests {
         let mut reader = RangeReader {
             shared,
             fetcher: None,
-            seek_pending: false,
+            bypass_fetch: None,
             len,
             pos: 0,
         };

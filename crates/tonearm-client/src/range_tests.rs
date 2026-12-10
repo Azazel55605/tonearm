@@ -50,9 +50,11 @@ fn a_partial_batch_is_playable_and_a_distant_seek_bypasses_its_stalled_socket() 
         // Keep the remaining seven pieces pending while the reader seeks.
         let mut stalled = request(&listener, 1, REQUEST_CHUNKS, REQUEST_CHUNKS);
         stalled.write_all(&vec![1; size]).unwrap();
-        request(&listener, 12, 1, 1)
-            .write_all(&vec![12; size])
-            .unwrap();
+        for i in [12, 13] {
+            request(&listener, i, 1, 1)
+                .write_all(&vec![u8::try_from(i).unwrap(); size])
+                .unwrap();
+        }
     });
     let mut reader = RangeReader::open(agent(true), url, None).unwrap();
     let (state, _) = reader
@@ -75,6 +77,12 @@ fn a_partial_batch_is_playable_and_a_distant_seek_bypasses_its_stalled_socket() 
         reader.read_exact(&mut byte).unwrap();
         assert_eq!(byte, [expected]);
     }
+    // The following sequential read crosses a chunk boundary while the old socket is still stalled.
+    let mut rest = vec![0; usize::try_from(CHUNK).unwrap() - 28];
+    reader.read_exact(&mut rest).unwrap();
+    assert!(rest.iter().all(|b| *b == 12));
+    reader.read_exact(&mut byte).unwrap();
+    assert_eq!(byte, [13]);
     drop(reader);
     server.join().unwrap();
 }
