@@ -31,6 +31,7 @@ export * from "./components/Status";
 export * from "./components/Tabs";
 export * from "./types/player";
 export * from "./components/ReceiverAddress";
+export * from "./components/ReceiverStatus";
 export * from "./types/signalPath";
 export { withViewTransition } from "./motion";
 export { finishSwipe, useSwipe } from "./useSwipe";

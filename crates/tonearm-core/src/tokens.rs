@@ -57,6 +57,16 @@ pub const COLOR_STATUS_UNKNOWN: Rgba = Rgba::new(174, 167, 159, 255);
 pub const COLOR_STATUS_MODIFIED: Rgba = Rgba::new(236, 169, 78, 255);
 /// `#f6857a`
 pub const COLOR_STATUS_PROBLEM: Rgba = Rgba::new(246, 133, 122, 255);
+/// `#7cc7e0`
+pub const COLOR_RECEIVER_PLAYING: Rgba = Rgba::new(124, 199, 224, 255);
+/// `#a9d27e`
+pub const COLOR_RECEIVER_AVAILABLE: Rgba = Rgba::new(169, 210, 126, 255);
+/// `#e9b562`
+pub const COLOR_RECEIVER_BUSY: Rgba = Rgba::new(233, 181, 98, 255);
+/// `#ef9488`
+pub const COLOR_RECEIVER_OFFLINE: Rgba = Rgba::new(239, 148, 136, 255);
+/// `#aea79f`
+pub const COLOR_RECEIVER_UNKNOWN: Rgba = Rgba::new(174, 167, 159, 255);
 /// `rgba(255, 246, 236, 0.08)`
 pub const COLOR_LINE_HAIRLINE: Rgba = Rgba::new(255, 246, 236, 20);
 /// `rgba(255, 246, 236, 0.16)`

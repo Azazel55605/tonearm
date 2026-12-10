@@ -3,6 +3,7 @@ import {
   Button,
   Glass,
   ReceiverAddress,
+  ReceiverStatusBadge,
   protocolName,
   type Receiver,
   type SavedReceiver,
@@ -54,6 +55,7 @@ export function CastDevices() {
               <p className="ta-secondary">
                 {protocolName(s.device.protocol)} · {s.device.address}
               </p>
+              <ReceiverStatusBadge status={s.status} checked={s.checkedAt !== null} />
             </div>
             <Button
               aria-label={`Remove ${s.device.name}`}

@@ -42,6 +42,9 @@ describe("App", () => {
       id: number;
       device: { id: string; name: string; protocol: string; address: string };
       active: boolean;
+      status: string;
+      checkedAt: number | null;
+      lastSeen: number | null;
     };
     const speaker = {
       id: "cast:123",
@@ -64,6 +67,9 @@ describe("App", () => {
         const item = {
           id: saved.length + 1,
           active: false,
+          status: "available",
+          checkedAt: 1,
+          lastSeen: 1,
           device: { ...speaker, ...body, id: body.address, name: body.name || speaker.name },
         };
         saved = [...saved, item];
@@ -88,6 +94,7 @@ describe("App", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Add receiver" }));
     await screen.findByText("Den");
+    expect(screen.getAllByText("Available").length).toBeGreaterThan(0);
     expect(saved).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Remove Kitchen" }));
     await screen.findByRole("button", { name: /^Add$/ });

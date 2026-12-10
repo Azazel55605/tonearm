@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "./Button";
 import { SelectField, TextField } from "./Form";
+import type { ReceiverStatus } from "./ReceiverStatus";
 
 export type Protocol = "upnp" | "chromecast";
 export interface Receiver {
@@ -13,6 +14,11 @@ export interface SavedReceiver {
   id: number;
   device: Receiver;
   active: boolean;
+  status: ReceiverStatus;
+  /** When the server last checked it (Unix ms); null until the first check finishes. */
+  checkedAt: number | null;
+  /** When it last answered a check (Unix ms). */
+  lastSeen: number | null;
 }
 export const protocolName = (p: Protocol) => (p === "upnp" ? "UPnP / DLNA" : "Chromecast");
 

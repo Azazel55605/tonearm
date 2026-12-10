@@ -27,6 +27,13 @@ export const tokens = {
       "modified": "#eca94e",
       "problem": "#f6857a"
     },
+    "receiver": {
+      "playing": "#7cc7e0",
+      "available": "#a9d27e",
+      "busy": "#e9b562",
+      "offline": "#ef9488",
+      "unknown": "#aea79f"
+    },
     "line": {
       "hairline": "rgba(255, 246, 236, 0.08)",
       "strong": "rgba(255, 246, 236, 0.16)"

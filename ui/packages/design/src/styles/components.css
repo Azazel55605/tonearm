@@ -169,6 +169,23 @@
 [data-status="problem"] {
   --_c: var(--ta-color-status-problem);
 }
+
+/* Receiver availability uses its own colours, so they never read as audio quality. */
+[data-receiver-status="playing"] {
+  --_c: var(--ta-color-receiver-playing);
+}
+[data-receiver-status="available"] {
+  --_c: var(--ta-color-receiver-available);
+}
+[data-receiver-status="busy"] {
+  --_c: var(--ta-color-receiver-busy);
+}
+[data-receiver-status="offline"] {
+  --_c: var(--ta-color-receiver-offline);
+}
+[data-receiver-status="unknown"] {
+  --_c: var(--ta-color-receiver-unknown);
+}
 [data-status="unknown"] {
   --_c: var(--ta-color-status-unknown);
 }

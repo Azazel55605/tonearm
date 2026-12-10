@@ -25,6 +25,11 @@ Run the live gallery with `pnpm --filter @tonearm/design dev`.
 - **Signal colour.** Green, grey, orange and red belong to the Signal Path
   and mean *Bit-perfect*, *Unknown*, *Modified* and *Problem*. They are
   never used for decoration, branding or generic success/error states.
+- **Receiver colour.** Receivers (Chromecast, UPnP / DLNA) have their own
+  set: blue *Playing*, green *Available*, amber *In use*, red *Offline* and
+  grey *Unknown*. They describe availability, not audio quality, so they
+  come from the `receiver` tokens and never from the Signal Path ones. Like
+  Signal colour, they always sit next to a text label.
 - **Accent.** A cool anodised-aluminium blue for focus, selection and the
   single primary action on a screen. It is chosen to be clearly different
   from every status colour.

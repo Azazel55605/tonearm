@@ -54,8 +54,8 @@ docker build -t tonearm:slim --target slim .
 ## UI rules
 
 - All colours, sizes and motion come from tokens (`var(--ta-…)`); no raw hex in components.
-- Status colours are only for the Signal Path. The accent is for focus, selection and the one
-  primary action.
+- Status colours are only for the Signal Path; receiver availability uses the separate `receiver`
+  colours. The accent is for focus, selection and the one primary action.
 - Text on glass must pass the token contrast check; don't introduce new text/surface pairs
   without adding them to `contrast` in `tokens.json`.
 - Component CSS lives in cascade layers with `ta-` prefixed classes; app styles go outside layers.
