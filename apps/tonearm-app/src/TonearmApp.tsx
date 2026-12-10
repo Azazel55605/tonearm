@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
+import { DownloadStore, DownloadsStoreProvider } from "./downloads";
 import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
 import {
   DownloadSettingsSection,
@@ -586,7 +587,7 @@ function Connected({
     ) : screen.kind === "receiver" ? (
       receiverEntry(screen.key)
     ) : screen.kind === "downloads" ? (
-      <DownloadsScreen />
+      <DownloadsScreen onPlay={actions.playTracks} />
     ) : screen.kind === "settings" ? (
       <Settings
         artUrl={track.artUrl}
@@ -928,12 +929,31 @@ export function TonearmApp() {
   if (info === undefined) return null;
   if (info === null) return <Connect onConnected={setInfo} />;
   return (
-    <Connected
+    <OfflineLibrary
+      key={JSON.stringify([info.url, info.username])}
       info={info}
       android={android}
-      onDisconnect={() => {
+      disconnect={() => {
         void server.disconnect().finally(() => setInfo(null));
       }}
     />
+  );
+}
+
+function OfflineLibrary({
+  info,
+  android,
+  disconnect,
+}: {
+  info: ServerInfo;
+  android: boolean;
+  disconnect: () => void;
+}) {
+  const [store] = useState(() => new DownloadStore(JSON.stringify([info.url, info.username])));
+  useEffect(() => store.start(), [store]);
+  return (
+    <DownloadsStoreProvider value={store}>
+      <Connected info={info} android={android} onDisconnect={disconnect} />
+    </DownloadsStoreProvider>
   );
 }

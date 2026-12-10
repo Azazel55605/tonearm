@@ -42,42 +42,20 @@ struct Source {
 }
 impl Source {
     fn convert(&self) -> bool {
-        self.cut
-            || self.chromecast
-                && (self.sample_rate.is_some_and(|rate| rate > 96_000)
-                    || self.channels.is_some_and(|n| n > 2)
-                    || matches!(
-                        self.codec.to_ascii_lowercase().as_str(),
-                        "alac" | "dsd" | "ape" | "wavpack"
-                    )
-                    || Path::new(&self.path)
-                        .extension()
-                        .and_then(|v| v.to_str())
-                        .is_some_and(|ext| {
-                            matches!(
-                                ext.to_ascii_lowercase().as_str(),
-                                "aiff" | "aif" | "caf" | "dsf" | "dff" | "ape" | "wv"
-                            )
-                        }))
+        tonearm_cast::representation::needs_conversion(
+            Path::new(&self.path),
+            &self.codec,
+            self.sample_rate,
+            self.channels,
+            self.cut,
+            self.chromecast,
+        )
     }
-
     fn mime(&self) -> String {
         if self.convert() {
-            return "audio/flac".into();
-        }
-        match Path::new(&self.path)
-            .extension()
-            .and_then(|v| v.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("m4a" | "mp4") => "audio/mp4".into(),
-            Some("opus" | "ogg" | "oga") => "audio/ogg".into(),
-            Some("wav" | "wave") => "audio/wav".into(),
-            Some("flac") => "audio/flac".into(),
-            _ => mime_guess::from_path(&self.path)
-                .first_or_octet_stream()
-                .to_string(),
+            "audio/flac".into()
+        } else {
+            tonearm_cast::representation::original_mime(Path::new(&self.path))
         }
     }
 }

@@ -346,6 +346,28 @@ impl Client {
         Ok((bytes, mime))
     }
 
+    /// Opens the authenticated original for an offline copy. A single response keeps all
+    /// bytes from one representation even if the library changes during a transfer.
+    ///
+    /// # Errors
+    /// Fails if the server cannot provide the full file of the expected length.
+    pub fn original(&self, id: i64, expected: u64) -> Result<impl Read + Send + use<>> {
+        let mut req = self.agent.get(self.url(&format!("tracks/{id}/stream")));
+        if let Some(auth) = self.auth() {
+            req = req.header("Authorization", auth);
+        }
+        let response = check(req.call().map_err(|e| network(&e))?)?;
+        if response.status().as_u16() != 200
+            || response
+                .headers()
+                .get("content-length")
+                .is_some_and(|len| len.to_str().ok().and_then(|v| v.parse().ok()) != Some(expected))
+        {
+            return Err(ClientError::Decode("The file has changed since it was added. Refresh the library and download it again.".into()));
+        }
+        Ok(response.into_body().into_reader())
+    }
+
     /// Opens a track's original file and primes the reader with its first range.
     ///
     /// # Errors

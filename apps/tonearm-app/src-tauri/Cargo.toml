@@ -18,11 +18,13 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 tempfile.workspace = true
+sha2.workspace = true
 tonearm-cast.workspace = true
 axum.workspace = true
 tokio.workspace = true
 futures-util.workspace = true
-tower-http = { workspace = true, features = ["cors"] }
+tower.workspace = true
+tower-http = { workspace = true, features = ["cors", "fs"] }
 tonearm-core.workspace = true
 # Native PipeWire output on Linux (needs libpipewire-0.3 headers and clang).
 tonearm-engine = { path = "../../../crates/tonearm-engine", features = ["pipewire"] }

@@ -67,7 +67,7 @@ export interface MenuHandlers {
   openArtist: (artist: Artist) => void;
   showFolder: (at: FolderRef) => void;
   /** Starts downloading; returns why it can't, if it can't. */
-  download?: (item: MenuItem, tracks: Track[]) => string | null;
+  download?: (item: MenuItem, tracks: Track[]) => Promise<void> | void;
   removeDownload?: (key: string) => void;
   /** Opens the downloads activity panel. */
   showDownloads?: () => void;
@@ -190,11 +190,11 @@ export function menuActions(
   dl: DownloadInfo = notDownloaded,
 ): MenuAction[][] {
   const { title } = describe(item);
-  const withTracks = (failed: string, use: (tracks: Track[]) => void) => () =>
+  const withTracks = (failed: string, use: (tracks: Track[]) => void | Promise<void>) => () =>
     run(failed, async () => {
       const tracks = await tracksOf(item);
       if (!tracks.length) throw new Error("There's nothing to play here.");
-      use(tracks);
+      await use(tracks);
     });
   const play: MenuAction[] = [
     {
@@ -283,7 +283,7 @@ function downloadAction(
   item: MenuItem,
   h: MenuHandlers,
   dl: DownloadInfo,
-  withTracks: (failed: string, use: (tracks: Track[]) => void) => () => void,
+  withTracks: (failed: string, use: (tracks: Track[]) => void | Promise<void>) => () => void,
 ): MenuAction {
   const e = dl.entry;
   if (e?.state === "done")
@@ -314,10 +314,9 @@ function downloadAction(
   return {
     label: "Download",
     icon: <Download size={16} />,
-    onSelect: withTracks(`Couldn't download ${describe(item).title}`, (tracks) => {
-      const refused = h.download?.(item, tracks);
-      if (refused) throw new Error(refused);
-    }),
+    onSelect: withTracks(`Couldn't download ${describe(item).title}`, (tracks) =>
+      h.download?.(item, tracks),
+    ),
   };
 }
 

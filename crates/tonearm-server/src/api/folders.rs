@@ -296,6 +296,8 @@ pub struct FolderTracksQuery {
     pub root: i64,
     /// Path inside the library folder. Leave out for all of it.
     pub path: Option<String>,
+    /// Number of tracks to skip. Each page contains up to 5000 tracks.
+    pub offset: Option<u32>,
 }
 
 /// Every track in a folder and its subfolders, in folder then album order,
@@ -328,16 +330,17 @@ pub async fn folder_tracks(
          WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ?
          ORDER BY f.dir, td.album_title COLLATE NOCASE, td.album_id,
                   COALESCE(td.disc_number, 1), COALESCE(td.track_number, 1000000),
-                  td.start_ms, td.path
-         LIMIT ?",
+                  td.start_ms, td.path, td.id
+         LIMIT ? OFFSET ?",
     )
     .bind(q.root)
     .bind(&prefix)
     .bind(&end)
     .bind(MAX_FOLDER_TRACKS)
+    .bind(q.offset.unwrap_or_default())
     .fetch_all(&state.db)
     .await?;
-    if rows.is_empty() && !rel.is_empty() {
+    if rows.is_empty() && !rel.is_empty() && q.offset.unwrap_or_default() == 0 {
         return Err(ApiError::NotFound("folder"));
     }
     let admin = p.role == Role::Admin;

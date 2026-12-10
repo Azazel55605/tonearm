@@ -434,9 +434,18 @@ outline and the right arrow advanced playback by one second.
       play every album.
 - [ ] Show in folder opens the Folders view at the track's folder.
 
-### Downloads (preview)
+### Offline downloads
 
-Downloads are simulated: nothing is stored yet, so these check the interface.
+Verified with the Linux release app on a virtual display with reduced motion
+and on an Android 16 emulator. Both downloaded the same 24-bit / 96 kHz FLAC
+and played it after a cold start with the server unreachable. The Linux app
+restored a named PipeWire sink and its 48 kHz limit. The Android download
+waited for Wi-Fi and matched the original file's SHA-256 after completing.
+
+- [ ] Download a track, take the server offline, restart Tonearm and play it from
+      Manage downloads. Seek and check for the downloaded original in Signal Path.
+- [ ] Queue a download with Wi-Fi off on Android. Reconnect and check that it
+      finishes automatically and still plays after restarting without the server.
 
 - [ ] Download an album from its menu: the Library header button shows a
       progress ring; its panel shows the album with progress, Pause and

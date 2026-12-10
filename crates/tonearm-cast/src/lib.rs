@@ -2,6 +2,7 @@
 mod check;
 mod chromecast;
 mod discovery;
+pub mod representation;
 mod session;
 #[cfg(feature = "testing")]
 pub mod testing;

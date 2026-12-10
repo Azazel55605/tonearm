@@ -1,15 +1,10 @@
-/**
- * Downloads: offline copies of tracks, grouped into the entries the listener
- * chose (a track, album, artist or folder).
- *
- * This store simulates downloading: progress advances at a plausible speed
- * and nothing is written to disk. The engine side will replace `tick` with
- * real transfers and keep the same snapshot shape.
- */
+/** Live view of the downloads owned by the native player. */
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { Track } from "./bridge";
+import { errorText, type Track } from "./bridge";
 
-export type DownloadKind = "track" | "album" | "artist" | "folder";
+export type DownloadKind = "track" | "album" | "artist" | "folder" | "library";
 export type DownloadState = "waiting" | "downloading" | "paused" | "failed" | "done";
 
 export interface DownloadTrack {
@@ -34,12 +29,14 @@ export interface DownloadEntry {
 }
 
 export interface DownloadSettings {
-  /** Phones: only download on Wi-Fi. Recorded now, enforced with real downloads. */
+  /** Only transfer on Wi-Fi on Android. */
   wifiOnly: boolean;
   limitBytes: number | null;
 }
 
 export interface DownloadSnapshot {
+  waitingWifi?: boolean;
+  error?: string;
   entries: DownloadEntry[];
   /** Stored tracks and their sizes. */
   stored: Record<number, number>;
@@ -60,11 +57,6 @@ export type EntryInfo = Pick<
   "key" | "kind" | "title" | "subtitle" | "artworkId" | "seed"
 >;
 
-const STORAGE_KEY = "tonearm.downloads.v1";
-/** Simulated transfer speed. */
-const BYTES_PER_SECOND = 6_000_000;
-const TICK_MS = 250;
-
 export const isActive = (e: DownloadEntry) => e.state !== "done";
 
 export const entryTotal = (e: DownloadEntry) => e.tracks.reduce((sum, t) => sum + t.bytes, 0);
@@ -83,6 +75,7 @@ export const usedBytes = (s: DownloadSnapshot) =>
   Object.values(s.stored).reduce((sum, b) => sum + b, 0);
 
 export function formatSize(bytes: number): string {
+  if (bytes <= 0) return "0 B";
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB`;
   if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
@@ -97,38 +90,11 @@ const defaults = (): DownloadSnapshot => ({
 });
 
 export class DownloadStore {
-  private s: DownloadSnapshot;
+  private s: DownloadSnapshot = defaults();
   private marks: DownloadMarks = { done: new Set(), tracks: new Set() };
   private listeners = new Set<() => void>();
-  private timer: ReturnType<typeof setInterval> | undefined;
-
-  constructor(
-    private storage: Pick<Storage, "getItem" | "setItem"> | null = safeStorage(),
-    private autoRun = true,
-    private now = Date.now,
-  ) {
-    this.s = defaults();
-    try {
-      const saved = this.storage?.getItem(STORAGE_KEY);
-      if (saved) {
-        const data = JSON.parse(saved) as Partial<DownloadSnapshot>;
-        this.s = {
-          ...this.s,
-          ...data,
-          settings: { ...this.s.settings, ...data.settings },
-          partial: null,
-          // A download in progress when the app closed starts its track again.
-          entries: (data.entries ?? []).map((e) =>
-            e.state === "downloading" ? { ...e, state: "waiting" } : e,
-          ),
-        };
-      }
-    } catch {
-      /* Unreadable state starts empty. */
-    }
-    this.updateMarks();
-    this.run();
-  }
+  private request = 0;
+  constructor(readonly account: string) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -136,199 +102,95 @@ export class DownloadStore {
   };
   getSnapshot = () => this.s;
   getMarks = () => this.marks;
-
   entry(key: string) {
     return this.s.entries.find((e) => e.key === key);
   }
-
-  /** Bytes still to fetch for these tracks, not counting stored or already queued ones. */
-  private needed(tracks: DownloadTrack[]) {
-    const queued = new Set(
-      this.s.entries.filter(isActive).flatMap((e) => e.tracks.map((t) => t.id)),
-    );
-    let bytes = 0;
-    const seen = new Set<number>();
-    for (const t of tracks) {
-      if (this.s.stored[t.id] !== undefined || queued.has(t.id) || seen.has(t.id)) continue;
-      seen.add(t.id);
-      bytes += t.bytes;
-    }
-    return bytes;
+  private publish(snapshot: DownloadSnapshot) {
+    this.s = snapshot;
+    for (const listener of this.listeners) listener();
   }
-
-  /** Space the stored and waiting downloads will take. */
-  committedBytes() {
-    const queued = new Map<number, number>();
-    for (const e of this.s.entries.filter(isActive))
-      for (const t of e.tracks) if (this.s.stored[t.id] === undefined) queued.set(t.id, t.bytes);
-    let total = usedBytes(this.s);
-    for (const b of queued.values()) total += b;
-    return total;
+  receive(snapshot: DownloadSnapshot) {
+    const done = new Set(snapshot.entries.filter((e) => e.state === "done").map((e) => e.key));
+    const tracks = new Set(Object.keys(snapshot.stored).map(Number));
+    const same = <T>(a: Set<T>, b: ReadonlySet<T>) =>
+      a.size === b.size && [...a].every((v) => b.has(v));
+    if (!same(done, this.marks.done) || !same(tracks, this.marks.tracks))
+      this.marks = { done, tracks };
+    this.publish(snapshot);
   }
-
-  /** Starts downloading an item. Returns why it can't, if it can't. */
-  add(info: EntryInfo, tracks: Track[]): string | null {
-    if (this.entry(info.key)) return null;
-    const list = tracks.map((t) => ({
-      id: t.id,
-      title: t.title,
-      artist: t.artist.name,
-      bytes: t.fileSize,
-    }));
-    const limit = this.s.settings.limitBytes;
-    if (limit !== null) {
-      const need = this.needed(list);
-      const left = Math.max(0, limit - this.committedBytes());
-      if (need > left)
-        return `Not enough room under your ${formatSize(limit)} limit: this needs ${formatSize(need)} and ${formatSize(left)} is left.`;
+  problem(e: unknown) {
+    this.publish({ ...this.s, error: errorText(e) });
+  }
+  async refresh() {
+    const token = ++this.request;
+    try {
+      const data = await invoke<DownloadSnapshot>("downloads_state", { account: this.account });
+      if (token === this.request) this.receive(data);
+    } catch (e) {
+      if (token === this.request) this.problem(e);
     }
-    const entry: DownloadEntry = {
-      ...info,
-      tracks: list,
-      state: "waiting",
-      addedAt: this.now(),
-      failure: null,
+  }
+  start() {
+    let live = true;
+    const subs = [
+      listen<string>("downloads-changed", ({ payload }) => {
+        if (live && payload === this.account) void this.refresh();
+      }),
+      listen<{ account: string; partial: NonNullable<DownloadSnapshot["partial"]> }>(
+        "download-progress",
+        ({ payload }) => {
+          if (live && payload.account === this.account && this.s.partial?.id === payload.partial.id)
+            this.publish({ ...this.s, partial: payload.partial });
+        },
+      ),
+    ];
+    void Promise.all(subs)
+      .then(() => {
+        if (live) void this.refresh();
+      })
+      .catch((e) => {
+        if (live) this.problem(e);
+      });
+    return () => {
+      live = false;
+      ++this.request;
+      for (const sub of subs) void sub.then((off) => off()).catch(() => {});
     };
-    this.commit({ ...this.s, entries: [...this.s.entries, entry] });
-    this.run();
-    return null;
   }
-
-  private setState(key: string, state: DownloadState, failure: DownloadEntry["failure"] = null) {
-    const partial = this.s.partial;
-    const mine = partial && this.entry(key)?.tracks.some((t) => t.id === partial.id);
-    this.commit({
-      ...this.s,
-      // Pausing drops the track in progress; it starts again on resume.
-      partial: mine ? null : partial,
-      entries: this.s.entries.map((e) => (e.key === key ? { ...e, state, failure } : e)),
-    });
+  private async command(action: Record<string, unknown>) {
+    await invoke("downloads_action", { account: this.account, action });
+    await this.refresh();
   }
-
+  private apply(action: Record<string, unknown>) {
+    void this.command(action).catch((e) => this.problem(e));
+  }
+  add(info: EntryInfo, tracks: Track[]) {
+    return this.command({ kind: "add", info, tracks });
+  }
   pause(key: string) {
-    if (this.entry(key)?.state === "done") return;
-    this.setState(key, "paused");
+    this.apply({ kind: "pause", key });
   }
   resume(key: string) {
-    if (this.entry(key)?.state !== "paused") return;
-    this.setState(key, "waiting");
-    this.run();
+    this.apply({ kind: "resume", key });
   }
   retry(key: string) {
-    if (this.entry(key)?.state !== "failed") return;
-    this.setState(key, "waiting");
-    this.run();
+    this.apply({ kind: "retry", key });
   }
-  /** For the engine (and tests): the entry stopped with tracks it couldn't fetch. */
-  fail(key: string, tracks: number, reason: string) {
-    this.setState(key, "failed", { tracks, reason });
-  }
-
-  /** Removes an entry and the stored tracks no other entry needs. Cancel is the same. */
   remove(key: string) {
-    const gone = this.entry(key);
-    if (!gone) return;
-    const entries = this.s.entries.filter((e) => e.key !== key);
-    const kept = new Set(entries.flatMap((e) => e.tracks.map((t) => t.id)));
-    const dropped = new Set(gone.tracks.filter((t) => !kept.has(t.id)).map((t) => t.id));
-    const stored = Object.fromEntries(
-      Object.entries(this.s.stored).filter(([id]) => !dropped.has(Number(id))),
-    );
-    const partial = this.s.partial && kept.has(this.s.partial.id) ? this.s.partial : null;
-    this.commit({ ...this.s, entries, stored, partial });
-    this.run();
+    this.apply({ kind: "remove", key });
   }
-
   removeAll() {
-    this.commit({ ...this.s, entries: [], stored: {}, partial: null });
+    this.apply({ kind: "removeAll" });
   }
-
   setPaused(paused: boolean) {
-    this.commit({ ...this.s, paused });
-    this.run();
+    this.apply({ kind: "setPaused", paused });
   }
-
   setSettings(patch: Partial<DownloadSettings>) {
-    this.commit({ ...this.s, settings: { ...this.s.settings, ...patch } });
+    if (patch.wifiOnly !== undefined) this.apply({ kind: "setWifiOnly", value: patch.wifiOnly });
+    if (patch.limitBytes !== undefined) this.apply({ kind: "setLimit", bytes: patch.limitBytes });
   }
-
-  /** Advances the simulated transfer by `ms`. */
-  tick(ms: number) {
-    if (this.s.paused) return;
-    let budget = (BYTES_PER_SECOND * ms) / 1000;
-    let s = this.s;
-    let finished = false;
-    while (budget > 0) {
-      const entry = s.entries.find((e) => e.state === "downloading" || e.state === "waiting");
-      if (!entry) break;
-      const next = entry.tracks.find((t) => s.stored[t.id] === undefined);
-      if (!next) {
-        s = { ...s, entries: s.entries.map((e) => (e === entry ? { ...e, state: "done" } : e)) };
-        finished = true;
-        continue;
-      }
-      if (entry.state === "waiting")
-        s = {
-          ...s,
-          entries: s.entries.map((e) => (e === entry ? { ...e, state: "downloading" } : e)),
-        };
-      const have = s.partial?.id === next.id ? s.partial.bytes : 0;
-      const got = Math.min(next.bytes - have, budget);
-      budget -= got;
-      if (have + got >= next.bytes) {
-        s = { ...s, stored: { ...s.stored, [next.id]: next.bytes }, partial: null };
-        finished = true;
-      } else {
-        s = { ...s, partial: { id: next.id, bytes: have + got } };
-      }
-    }
-    this.commit(s, finished);
-    if (!s.entries.some((e) => e.state === "downloading" || e.state === "waiting")) this.stop();
-  }
-
-  private run() {
-    if (!this.autoRun || this.timer || this.s.paused) return;
-    if (!this.s.entries.some((e) => e.state === "waiting" || e.state === "downloading")) return;
-    this.timer = setInterval(() => this.tick(TICK_MS), TICK_MS);
-  }
-
-  private stop() {
-    clearInterval(this.timer);
-    this.timer = undefined;
-  }
-
-  private updateMarks() {
-    this.marks = {
-      done: new Set(this.s.entries.filter((e) => e.state === "done").map((e) => e.key)),
-      tracks: new Set(Object.keys(this.s.stored).map(Number)),
-    };
-  }
-
-  private commit(next: DownloadSnapshot, save = true) {
-    const marksChanged =
-      next.stored !== this.s.stored ||
-      next.entries.some((e, i) => e.state !== this.s.entries[i]?.state) ||
-      next.entries.length !== this.s.entries.length;
-    this.s = next;
-    if (marksChanged) this.updateMarks();
-    if (next.paused) this.stop();
-    if (save) {
-      try {
-        const { entries, stored, paused, settings } = next;
-        this.storage?.setItem(STORAGE_KEY, JSON.stringify({ entries, stored, paused, settings }));
-      } catch {
-        /* Storage may be full or unavailable. */
-      }
-    }
-    for (const l of this.listeners) l();
-  }
-}
-
-function safeStorage() {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
+  playable(key: string) {
+    return invoke<Track[]>("downloads_tracks", { account: this.account, key });
   }
 }
 
@@ -336,16 +198,14 @@ function safeStorage() {
 export const ActivityContext = createContext<(() => void) | null>(null);
 export const useOpenDownloads = () => useContext(ActivityContext);
 
-let shared: DownloadStore | null = null;
+const emptyStore = new DownloadStore("");
 const DownloadsContext = createContext<DownloadStore | null>(null);
 export const DownloadsStoreProvider = DownloadsContext.Provider;
 
 /** The store; tests can provide their own. */
 export function useDownloadStore(): DownloadStore {
   const provided = useContext(DownloadsContext);
-  if (provided) return provided;
-  shared ??= new DownloadStore();
-  return shared;
+  return provided ?? emptyStore;
 }
 
 /** Everything about downloads; changes several times a second while downloading. */

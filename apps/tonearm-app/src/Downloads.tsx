@@ -12,7 +12,7 @@ import {
   Progress,
   SelectField,
 } from "@tonearm/design";
-import { artUrl } from "./bridge";
+import { artUrl, library, type Track } from "./bridge";
 import {
   ActivityContext,
   useOpenDownloads,
@@ -61,7 +61,13 @@ export function DownloadsProvider({
   );
 }
 
-const kindLabel = { track: "Track", album: "Album", artist: "Artist", folder: "Folder" };
+const kindLabel = {
+  track: "Track",
+  album: "Album",
+  artist: "Artist",
+  folder: "Folder",
+  library: "Library",
+};
 
 /** Progress of everything still to download, 0–1, or null when nothing is. */
 export function overallProgress(s: DownloadSnapshot): number | null {
@@ -76,7 +82,7 @@ export function statusText(e: DownloadEntry, s: DownloadSnapshot): string {
   const sizes = `${formatSize(entryDone(e, s))} of ${formatSize(entryTotal(e))}`;
   switch (e.state) {
     case "waiting":
-      return "Waiting";
+      return s.waitingWifi ? "Waiting for Wi-Fi" : "Waiting";
     case "downloading":
       return sizes;
     case "paused":
@@ -158,13 +164,30 @@ function EntryRow({
   s,
   store,
   expandable = false,
+  onPlay,
 }: {
   e: DownloadEntry;
   s: DownloadSnapshot;
   store: DownloadStore;
   expandable?: boolean;
+  onPlay?: ((tracks: Track[], start: number) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  const play = (id?: number) => {
+    void store
+      .playable(e.key)
+      .then((tracks) => {
+        if (tracks.length)
+          onPlay?.(
+            tracks,
+            Math.max(
+              0,
+              tracks.findIndex((t) => t.id === id),
+            ),
+          );
+      })
+      .catch((err: unknown) => store.problem(err));
+  };
   const running = e.state === "downloading" || e.state === "paused" || e.state === "waiting";
   const total = entryTotal(e);
   return (
@@ -191,6 +214,14 @@ function EntryRow({
         )}
       </div>
       <div className="app-dl-entry__actions">
+        {onPlay && e.tracks.some((t) => s.stored[t.id] !== undefined) && (
+          <IconButton
+            size="sm"
+            label={`Play downloaded ${e.title}`}
+            icon={<Play size={16} />}
+            onClick={() => play()}
+          />
+        )}
         <EntryActions e={e} store={store} />
       </div>
       {expandable && (
@@ -210,6 +241,14 @@ function EntryRow({
                 const stored = s.stored[t.id] !== undefined;
                 return (
                   <li key={t.id}>
+                    {stored && onPlay && (
+                      <IconButton
+                        size="sm"
+                        label={`Play ${t.title}`}
+                        icon={<Play size={14} />}
+                        onClick={() => play(t.id)}
+                      />
+                    )}
                     <span className="app-dl-tracks__title">{t.title}</span>
                     <span className="ta-tertiary">{t.artist}</span>
                     <span className="ta-data ta-tertiary">
@@ -319,7 +358,9 @@ function sortEntries(entries: DownloadEntry[], sort: Sort) {
 }
 
 /** Manage downloads: storage, every entry, and removing them. */
-export function DownloadsScreen() {
+export function DownloadsScreen({
+  onPlay,
+}: { onPlay?: (tracks: Track[], start: number) => void } = {}) {
   const store = useDownloadStore();
   const s = useDownloads();
   const [sort, setSort] = useState<Sort>("recent");
@@ -329,7 +370,12 @@ export function DownloadsScreen() {
   return (
     <div className="app-downloads">
       <Head label="Library" title="Downloads" />
-      <p className="ta-tertiary">Preview: files aren&apos;t saved to this device yet.</p>
+      {s.error && (
+        <p role="alert" className="app-error">
+          {s.error}
+        </p>
+      )}
+      {s.waitingWifi && <p role="status">Waiting for Wi-Fi</p>}
       <section className="app-dl-storage" aria-label="Storage">
         <p>
           <span className="ta-data app-dl-storage__used">{formatSize(used)}</span>{" "}
@@ -362,7 +408,7 @@ export function DownloadsScreen() {
           </div>
           <ul className="app-dl-list" aria-label="Downloads">
             {sortEntries(s.entries, sort).map((e) => (
-              <EntryRow key={e.key} e={e} s={s} store={store} expandable />
+              <EntryRow key={e.key} e={e} s={s} store={store} expandable onPlay={onPlay} />
             ))}
           </ul>
           <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => setConfirm(true)}>
@@ -414,13 +460,49 @@ export function DownloadSettingsSection({
   onManage: () => void;
 }) {
   const store = useDownloadStore();
-  const { settings } = useDownloads();
+  const { settings, entries, error } = useDownloads();
+  const [collecting, setCollecting] = useState(false);
+  async function downloadLibrary() {
+    setCollecting(true);
+    try {
+      const tracks = new Map<number, Track>();
+      for (const root of (await library.folders()).folders) {
+        for (const track of await library.folderTracks(root)) tracks.set(track.id, track);
+      }
+      await store.add(
+        {
+          key: "library",
+          kind: "library",
+          title: "Entire library",
+          subtitle: "",
+          artworkId: null,
+          seed: "library",
+        },
+        [...tracks.values()],
+      );
+    } catch (e) {
+      store.problem(e);
+    } finally {
+      setCollecting(false);
+    }
+  }
   return (
     <Glass as="section" className="app-dl-settings" aria-label="Downloads">
       <h2 className="ta-title">Downloads</h2>
       <Button onClick={onManage} icon={<Download size={16} />}>
         Manage downloads
       </Button>
+      <Button
+        onClick={() => void downloadLibrary()}
+        disabled={collecting || entries.some((e) => e.key === "library")}
+      >
+        {collecting ? "Reading library…" : "Download entire library"}
+      </Button>
+      {error && (
+        <p role="alert" className="app-error">
+          {error}
+        </p>
+      )}
       {android && (
         <Checkbox
           label="Download over Wi-Fi only"

@@ -44,9 +44,27 @@ object AudioBridge {
     val attributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
 
+    @Volatile private var downloadWifiAvailable = false
+    fun downloadWifi(): Boolean = downloadWifiAvailable
+
+    private fun watchDownloadNetwork() {
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        // The default network is the one the HTTP client actually uses, including after a handover.
+        fun update() {
+            downloadWifiAvailable = network.getNetworkCapabilities(network.activeNetwork)
+                ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        network.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(n: android.net.Network, c: android.net.NetworkCapabilities) = update()
+            override fun onLost(n: android.net.Network) = update()
+        })
+        update()
+    }
+
     fun attach(context: Context) {
         if (this::context.isInitialized) return
         this.context = context.applicationContext
+        watchDownloadNetwork()
         nativeInit(this.context)
         if (Build.VERSION.SDK_INT >= 33) BluetoothAudio.attach()
         val usbChanges = android.content.IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED).apply {

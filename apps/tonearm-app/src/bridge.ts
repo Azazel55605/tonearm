@@ -178,6 +178,20 @@ export const server = {
   }) => invoke<"pause" | "stop" | null>("report_playback", { report }),
 };
 
+async function folderTracks(at: FolderRef): Promise<Track[]> {
+  const params = new URLSearchParams({ root: String(at.rootId), path: at.path });
+  const result = new Map<number, Track>();
+  for (let offset = 0; ; offset += 5000) {
+    if (offset > 0) params.set("offset", String(offset));
+    const page = await server.get<Track[]>(`library/folders/tracks?${params}`);
+    const before = result.size;
+    for (const track of page) result.set(track.id, track);
+    if (page.length < 5000) return [...result.values()];
+    if (result.size === before)
+      throw new Error("Update the Tonearm server to download folders with more than 5,000 tracks.");
+  }
+}
+
 export const library = {
   albums: (sort = "added", offset = 0, limit = 200) =>
     server.get<Page<Album>>(`albums?sort=${sort}&offset=${offset}&limit=${limit}`),
@@ -188,10 +202,7 @@ export const library = {
   /** All of an artist's tracks, album by album. */
   artistTracks: (id: number) => server.get<Track[]>(`artists/${id}/tracks`),
   /** Every track in a folder and its subfolders. */
-  folderTracks: (at: FolderRef) =>
-    server.get<Track[]>(
-      `library/folders/tracks?${new URLSearchParams({ root: String(at.rootId), path: at.path }).toString()}`,
-    ),
+  folderTracks,
   /** The library folder a track is in. */
   trackFolder: (id: number) => server.get<FolderRef>(`tracks/${id}/folder`),
   /** Tracks from the whole library in random order. */

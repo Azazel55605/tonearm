@@ -52,6 +52,10 @@ pub trait StreamOpener: Send + Sync {
     fn extension(&self) -> Option<String>;
     /// Transport stage summary, e.g. `Streamed from nas.local · original file`.
     fn describe(&self) -> String;
+    /// Whether the last successful open read a complete local original.
+    fn local_original(&self) -> bool {
+        false
+    }
 }
 
 struct StreamSource(Box<dyn StreamReader>);

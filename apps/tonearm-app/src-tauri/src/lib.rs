@@ -17,6 +17,7 @@ mod casting;
 mod casting_system;
 #[cfg(any(target_os = "linux", windows))]
 mod desktop_audio;
+mod downloads;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playback;
@@ -109,7 +110,6 @@ struct AppState {
 }
 
 /// Atomically replaces a JSON file using a private temporary file in the same directory.
-#[cfg(any(target_os = "linux", windows))]
 fn save_json(path: &std::path::Path, value: &impl Serialize) -> Result<(), String> {
     let dir = path.parent().ok_or("Missing storage directory")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -173,6 +173,30 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
         Ok(())
     })
     .await
+}
+
+#[tauri::command]
+async fn downloads_state(
+    app: tauri::AppHandle,
+    account: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |s| s.server.downloads()?.snapshot(&account)).await
+}
+#[tauri::command]
+async fn downloads_action(
+    app: tauri::AppHandle,
+    account: String,
+    action: downloads::Action,
+) -> Result<(), String> {
+    blocking(app, move |s| s.server.downloads()?.apply(&account, action)).await
+}
+#[tauri::command]
+async fn downloads_tracks(
+    app: tauri::AppHandle,
+    account: String,
+    key: String,
+) -> Result<Vec<downloads::Track>, String> {
+    blocking(app, move |s| s.server.downloads()?.tracks(&account, &key)).await
 }
 
 /// Reads the server API (`albums`, `albums/12`, `search?q=…`, …).
@@ -603,7 +627,21 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         (Mutex::new(desktop), playback)
     };
-    let server = server::Server::load(&config_dir);
+    let handle = app.handle().clone();
+    let server = server::Server::with_downloads(
+        &config_dir,
+        app.path().app_local_data_dir()?.join("downloads"),
+        Arc::new(move |account, progress| {
+            if let Some(p) = progress {
+                let _ = handle.emit(
+                    "download-progress",
+                    serde_json::json!({"account":account,"partial":p}),
+                );
+            } else {
+                let _ = handle.emit("downloads-changed", account);
+            }
+        }),
+    );
     app.manage(AppState {
         #[cfg(any(target_os = "linux", windows))]
         desktop,
@@ -650,6 +688,9 @@ pub fn run() {
             android_bluetooth_configure,
             #[cfg(target_os = "android")]
             android_copy_audio_report,
+            downloads_state,
+            downloads_action,
+            downloads_tracks,
             server_status,
             server_connect,
             server_disconnect,

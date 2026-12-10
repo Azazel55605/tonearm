@@ -4,9 +4,15 @@
 //! The session token stays on the Rust side and is saved in the app's config
 //! folder (`server.json`), so the web UI never handles it.
 
+use crate::downloads::{Downloads, Notify};
+use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 use tonearm_client::{Client, RangeReader, User};
@@ -39,15 +45,41 @@ fn yes() -> bool {
 
 #[derive(Debug, Clone)]
 struct Connection {
+    downloads: Arc<Downloads>,
     client: Client,
     user: User,
 }
 
+impl Connection {
+    fn info(&self) -> ServerInfo {
+        ServerInfo {
+            url: self.client.base_url().to_owned(),
+            username: self.user.username.clone(),
+            role: self.user.role.clone(),
+            check_certificate: self.client.checks_certificate(),
+        }
+    }
+}
+
 /// The current connection, if any.
-#[derive(Debug)]
 pub struct Server {
+    downloads_dir: PathBuf,
+    notify: Notify,
     file: PathBuf,
     conn: RwLock<Option<Connection>>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(c) = self
+            .conn
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            c.downloads.close();
+        }
+    }
 }
 
 fn host_of(url: &str) -> &str {
@@ -56,20 +88,37 @@ fn host_of(url: &str) -> &str {
 
 impl Server {
     /// Loads a saved session from `config_dir`, if there is one.
+    #[cfg(test)]
     pub fn load(config_dir: &Path) -> Self {
+        Self::with_downloads(
+            config_dir,
+            config_dir.join("downloads"),
+            Arc::new(|_, _| {}),
+        )
+    }
+    pub fn with_downloads(config_dir: &Path, downloads_dir: PathBuf, notify: Notify) -> Self {
         let file = config_dir.join("server.json");
         let conn = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
             .and_then(|s| {
+                let client = Client::with_options(&s.url, s.check_certificate)
+                    .ok()?
+                    .with_token(s.token);
                 Some(Connection {
-                    client: Client::with_options(&s.url, s.check_certificate)
-                        .ok()?
-                        .with_token(s.token),
+                    downloads: Downloads::open(
+                        &downloads_dir,
+                        client.clone(),
+                        &s.user.username,
+                        notify.clone(),
+                    ),
+                    client,
                     user: s.user,
                 })
             });
         Self {
+            downloads_dir,
+            notify,
             file,
             conn: RwLock::new(conn),
         }
@@ -82,6 +131,12 @@ impl Server {
             .clone()
     }
 
+    pub fn downloads(&self) -> Result<Arc<Downloads>, String> {
+        self.read()
+            .map(|c| c.downloads)
+            .ok_or_else(|| "Connect to a server first.".into())
+    }
+
     pub(super) fn client(&self) -> Result<Client, String> {
         self.read()
             .map(|c| c.client)
@@ -89,12 +144,7 @@ impl Server {
     }
 
     pub fn info(&self) -> Option<ServerInfo> {
-        self.read().map(|c| ServerInfo {
-            url: c.client.base_url().to_owned(),
-            username: c.user.username,
-            role: c.user.role,
-            check_certificate: c.client.checks_certificate(),
-        })
+        self.read().map(|c| c.info())
     }
 
     /// Checks the address, signs in and saves the session.
@@ -116,32 +166,48 @@ impl Server {
             user: user.clone(),
             check_certificate,
         };
-        if let Some(dir) = self.file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        write_private(
-            &self.file,
-            &serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| format!("Signed in, but the session couldn't be saved: {e}"))?;
-        *self
+        let mut guard = self
             .conn
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Connection { client, user });
-        Ok(self.info().expect("just connected"))
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::save_json(&self.file, &saved)
+            .map_err(|e| format!("Signed in, but the session couldn't be saved: {e}"))?;
+        if let Some(old) = guard.take() {
+            old.downloads.close();
+        }
+        let downloads = Downloads::open(
+            &self.downloads_dir,
+            client.clone(),
+            &user.username,
+            self.notify.clone(),
+        );
+        let connection = Connection {
+            downloads,
+            client,
+            user,
+        };
+        let info = connection.info();
+        *guard = Some(connection);
+        Ok(info)
     }
 
     /// Signs out on the server (best effort) and forgets the session.
     pub fn disconnect(&self) {
-        let conn = self
-            .conn
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let conn = {
+            let mut active = self
+                .conn
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let conn = active.take();
+            if let Some(c) = &conn {
+                c.downloads.close();
+            }
+            let _ = std::fs::remove_file(&self.file);
+            conn
+        };
         if let Some(mut c) = conn {
             c.client.logout();
         }
-        let _ = std::fs::remove_file(&self.file);
     }
 
     /// Reads an API path as JSON. Only reads are possible from the UI.
@@ -149,7 +215,33 @@ impl Server {
         if path.contains("..") {
             return Err("That path isn't allowed.".into());
         }
-        self.client()?.get_json(path).map_err(|e| e.to_string())
+        let conn = self.read().ok_or("Connect to a server first.")?;
+        if let Some(id) = path
+            .strip_prefix("tracks/")
+            .and_then(|p| p.strip_suffix("/lyrics"))
+            .and_then(|p| p.parse().ok())
+            && let Some(lyrics) = conn.downloads.lyrics(id)
+        {
+            return Ok(lyrics);
+        }
+        match conn.client.get_json(path) {
+            Err(tonearm_client::ClientError::Network(e)) => {
+                let offline = if let Some(ids) = path.strip_prefix("cast/queue/tracks?ids=") {
+                    let tracks: Option<Vec<_>> = ids
+                        .split(',')
+                        .map(|id| id.parse().ok().and_then(|id| conn.downloads.metadata(id)))
+                        .collect();
+                    tracks.map(|tracks| serde_json::json!(tracks))
+                } else {
+                    path.strip_prefix("tracks/")
+                        .and_then(|id| id.parse().ok())
+                        .and_then(|id| conn.downloads.metadata(id))
+                        .map(|track| serde_json::json!(track))
+                };
+                offline.ok_or_else(|| tonearm_client::ClientError::Network(e).to_string())
+            }
+            result => result.map_err(|e| e.to_string()),
+        }
     }
 
     /// Tells the server what this app is playing, for its Now streaming page.
@@ -173,13 +265,32 @@ impl Server {
             Some(s) => format!("artwork/{id}?size={s}"),
             None => format!("artwork/{id}"),
         };
-        self.client()?.get_bytes(&path).map_err(|e| e.to_string())
+        let conn = self.read().ok_or("Connect to a server first.")?;
+        let cached = || {
+            conn.downloads
+                .cover(id)
+                .map(|bytes| (bytes, Some("image/jpeg".into())))
+        };
+        if size.is_some_and(|s| s <= 512)
+            && let Some(image) = cached()
+        {
+            return Ok(image);
+        }
+        match conn.client.get_bytes(&path) {
+            Err(tonearm_client::ClientError::Network(e)) => {
+                cached().ok_or_else(|| tonearm_client::ClientError::Network(e).to_string())
+            }
+            result => result.map_err(|e| e.to_string()),
+        }
     }
 
     /// A stream opener for a track, for the engine's queue.
     pub fn track(&self, id: i64, file_name: &str) -> Result<ServerTrack, String> {
-        let client = self.client()?;
+        let conn = self.read().ok_or("Connect to a server first.")?;
+        let client = conn.client;
         Ok(ServerTrack {
+            downloads: conn.downloads,
+            local: AtomicBool::new(false),
             host: host_of(client.base_url()).to_owned(),
             client,
             id,
@@ -225,30 +336,11 @@ fn device_name() -> String {
         .unwrap_or_else(|| "This device".into())
 }
 
-/// Writes a file readable only by the current user where the OS supports it:
-/// it holds a session token.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        f.write_all(bytes)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, bytes)
-    }
-}
-
 /// A server track the engine can open.
 #[derive(Debug)]
 pub struct ServerTrack {
+    downloads: Arc<Downloads>,
+    local: AtomicBool,
     client: Client,
     host: String,
     id: i64,
@@ -274,14 +366,37 @@ impl StreamReader for ServerStream {
         Some(self.0.len())
     }
 
-    #[cfg(target_os = "android")]
     fn buffer_monitor(&self) -> Option<tonearm_engine::BufferMonitor> {
         Some(Box::new(self.0.buffer_monitor()))
     }
 }
 
+struct DownloadedFile(fs::File, u64);
+impl Read for DownloadedFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+impl Seek for DownloadedFile {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+impl StreamReader for DownloadedFile {
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.1)
+    }
+}
 impl StreamOpener for ServerTrack {
     fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>> {
+        if let Some(path) = self.downloads.file(self.id)
+            && let Ok(f) = fs::File::open(path)
+            && let Ok(meta) = f.metadata()
+        {
+            self.local.store(true, Ordering::Relaxed);
+            return Ok(Box::new(DownloadedFile(f, meta.len())));
+        }
+        self.local.store(false, Ordering::Relaxed);
         self.client
             .stream(self.id)
             .map(|r| Box::new(ServerStream(r)) as Box<dyn StreamReader>)
@@ -292,8 +407,16 @@ impl StreamOpener for ServerTrack {
         self.extension.clone()
     }
 
+    fn local_original(&self) -> bool {
+        self.local.load(Ordering::Relaxed)
+    }
+
     fn describe(&self) -> String {
-        format!("Streamed from {} · original file", self.host)
+        if self.local_original() {
+            "Downloaded original on this device".into()
+        } else {
+            format!("Streamed from {} · original file", self.host)
+        }
     }
 }
 
@@ -372,41 +495,108 @@ mod tests {
             tonearm_engine::StreamOpener::describe(&opener).starts_with("Streamed from 127.0.0.1")
         );
 
+        assert_samples(opener, id, &samples, false);
+        verify_offline(server, rt, &app_dir, &album, &url, &track, &samples);
+    }
+
+    fn assert_samples(opener: ServerTrack, id: i64, samples: &[i32], local: bool) {
+        let opener = Arc::new(opener);
         let output = tonearm_engine::MemoryOutput::new();
         let (player, events) = tonearm_engine::Player::spawn(Box::new(output.clone()));
         player.send(tonearm_engine::Command::Load {
             queue: vec![tonearm_engine::TrackSpec {
                 id: id.to_string(),
-                source: tonearm_engine::TrackSource::Stream(std::sync::Arc::new(opener)),
+                source: tonearm_engine::TrackSource::Stream(opener.clone()),
                 start_ms: 0,
                 end_ms: None,
             }],
             start: 0,
             play: true,
         });
-        let mut overall = None;
+        let mut path = None;
         loop {
             match events
-                .recv_timeout(std::time::Duration::from_secs(20))
+                .recv_timeout(std::time::Duration::from_secs(10))
                 .unwrap()
             {
-                tonearm_engine::Event::SignalPath(p) => overall = Some(p.overall()),
                 tonearm_engine::Event::Error { message, .. } => panic!("{message}"),
+                tonearm_engine::Event::SignalPath(p) => path = Some(p),
                 tonearm_engine::Event::QueueEnded => break,
                 _ => {}
             }
         }
         drop(player);
-        assert!(
-            output.log().int == samples,
-            "server stream changed the samples"
-        );
+        let path = path.unwrap();
         assert_eq!(
-            overall,
-            Some(tonearm_core::signal_path::StageStatus::BitPerfect)
+            path.overall(),
+            tonearm_core::signal_path::StageStatus::BitPerfect
         );
-        server.disconnect();
-        assert_eq!(Server::load(&app_dir).info(), None);
+        assert!(output.log().int == samples, "decoded samples differ");
+        assert_eq!(opener.local_original(), local);
+        let transport = path
+            .stages
+            .iter()
+            .find(|s| s.kind == tonearm_core::signal_path::StageKind::Transport)
+            .unwrap();
+        assert_eq!(transport.summary.starts_with("Downloaded"), local);
+    }
+
+    fn verify_offline(
+        server: Server,
+        rt: tokio::runtime::Runtime,
+        app_dir: &Path,
+        album: &Path,
+        url: &str,
+        track: &serde_json::Value,
+        samples: &[i32],
+    ) {
+        let id = track["id"].as_i64().unwrap();
+        // Download the same original, close the server and reopen the saved desktop/mobile library.
+        let downloads = server.downloads().unwrap();
+        let account = serde_json::json!([url, "admin"]).to_string();
+        let act = |v| downloads.apply(&account, serde_json::from_value(v).unwrap());
+        let add = |key: &str| serde_json::json!({"kind":"add","info":{"key":key,"kind":"album","title":"Album","subtitle":"","artworkId":null,"seed":"album"},"tracks":[track]});
+        act(serde_json::json!({"kind":"setPaused","paused":true})).unwrap();
+        act(serde_json::json!({"kind":"setLimit","bytes":2})).unwrap();
+        assert!(act(add("album:1")).is_err());
+        act(serde_json::json!({"kind":"setLimit","bytes":null})).unwrap();
+        act(add("album:1")).unwrap();
+        act(add("track:1")).unwrap();
+        assert!(downloads.file(id).is_none());
+        act(serde_json::json!({"kind":"setPaused","paused":false})).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while downloads.file(id).is_none() {
+            assert!(
+                std::time::Instant::now() < until,
+                "{:?}",
+                downloads.snapshot(&account)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::fs::read(downloads.file(id).unwrap()).unwrap(),
+            std::fs::read(album.join("01.flac")).unwrap()
+        );
+        act(serde_json::json!({"kind":"remove","key":"album:1"})).unwrap();
+        assert!(downloads.file(id).is_some());
+        assert!(downloads.snapshot("another library").is_err());
+        drop(server);
+        drop(rt);
+        let reopened = Server::load(app_dir);
+        let downloads = reopened.downloads().unwrap();
+        assert_eq!(
+            reopened
+                .get(&format!("cast/queue/tracks?ids={id}"))
+                .unwrap()[0]["id"],
+            id
+        );
+        assert_samples(reopened.track(id, "01.flac").unwrap(), id, samples, true);
+        downloads
+            .apply(&account, crate::downloads::Action::RemoveAll)
+            .unwrap();
+        assert!(downloads.file(id).is_none());
+        reopened.disconnect();
+        assert_eq!(Server::load(app_dir).info(), None);
     }
 
     #[test]

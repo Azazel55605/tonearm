@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing::get};
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 use tauri::{Manager, State as App};
 use tokio::sync::{Mutex, Semaphore, mpsc};
@@ -39,9 +39,46 @@ impl Drop for Instance {
 #[derive(Clone)]
 struct Relay {
     chromecast: bool,
+    downloads: Option<Arc<crate::downloads::Downloads>>,
     client: Client,
     grants: Arc<Grants>,
     readers: Arc<Semaphore>,
+}
+
+async fn downloaded_audio(
+    file: std::path::PathBuf,
+    mime: &str,
+    method: Method,
+    headers: HeaderMap,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Response {
+    use tower::ServiceExt;
+    let mut req = axum::http::Request::new(Body::empty());
+    *req.method_mut() = method;
+    *req.headers_mut() = headers;
+    let Ok(res) = tower_http::services::ServeFile::new(file)
+        .oneshot(req)
+        .await;
+    let mut res = res.map(|body| {
+        Body::from_stream(Body::new(body).into_data_stream().map(move |chunk| {
+            let _keep_reader_slot = &permit;
+            chunk
+        }))
+    });
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        mime.parse()
+            .unwrap_or_else(|_| axum::http::HeaderValue::from_static("application/octet-stream")),
+    );
+    res.headers_mut().insert(
+        "transfermode.dlna.org",
+        axum::http::HeaderValue::from_static("Streaming"),
+    );
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    res
 }
 
 async fn audio(
@@ -56,6 +93,13 @@ async fn audio(
     let Ok(permit) = relay.readers.try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    if let Some((file, media)) = relay
+        .downloads
+        .as_ref()
+        .and_then(|d| d.cast_media(id, relay.chromecast))
+    {
+        return downloaded_audio(file, &media.mime, method, headers, permit).await;
+    }
     let range = headers
         .get(header::RANGE)
         .and_then(|h| h.to_str().ok())
@@ -125,14 +169,18 @@ async fn audio(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Description {
-    title: String,
-    mime: String,
-    duration_ms: u64,
+pub(crate) struct Description {
+    pub title: String,
+    pub mime: String,
+    pub duration_ms: u64,
 }
 
 impl Instance {
-    async fn new(device: Device, client: Client) -> Result<Self, String> {
+    async fn new(
+        device: Device,
+        client: Client,
+        downloads: Option<Arc<crate::downloads::Downloads>>,
+    ) -> Result<Self, String> {
         let target = device.clone();
         let ip = tokio::task::spawn_blocking(move || target.local_ip())
             .await
@@ -150,6 +198,7 @@ impl Instance {
             .layer(CorsLayer::permissive())
             .with_state(Relay {
                 chromecast: device.protocol == Protocol::Chromecast,
+                downloads: downloads.clone(),
                 grants: grants.clone(),
                 client: client.clone(),
                 readers: Arc::new(Semaphore::new(8)),
@@ -157,13 +206,21 @@ impl Instance {
         let host = Host::new(
             device.clone(),
             Arc::new(move |id, receiver| {
-                let json = client
-                    .get_json(&format!(
-                        "cast/tracks/{id}?chromecast={}",
-                        receiver.protocol == Protocol::Chromecast
-                    ))
-                    .map_err(|e| e.to_string())?;
-                let item: Description = serde_json::from_value(json).map_err(|e| e.to_string())?;
+                let chromecast = receiver.protocol == Protocol::Chromecast;
+                let local = downloads
+                    .as_ref()
+                    .and_then(|d| d.cast_media(id, chromecast));
+                let item = if let Some((_, media)) = local {
+                    media
+                } else {
+                    let json = client
+                        .get_json(&format!(
+                            "cast/tracks/{id}?chromecast={}",
+                            receiver.protocol == Protocol::Chromecast
+                        ))
+                        .map_err(|e| e.to_string())?;
+                    serde_json::from_value(json).map_err(|e| e.to_string())?
+                };
                 let grant = grants.issue(id)?;
                 Ok(Media {
                     title: item.title,
@@ -279,7 +336,7 @@ pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result
     {
         return Ok(instance.host.snapshot());
     }
-    let new = Instance::new(device, s.server.client()?).await?;
+    let new = Instance::new(device, s.server.client()?, Some(s.server.downloads()?)).await?;
     if let Some(previous) = active.as_ref() {
         previous
             .host

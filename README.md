@@ -42,7 +42,8 @@ hosted session playing.
 
 For a receiver on the phone or computer's network, choose **Receivers → Scan
 this network**. Playing directly from the app relays audio from the signed-in
-server and requires the app to stay connected. The receiver only gets a URL for
+server or serves a compatible downloaded original over the LAN. CUE cuts and
+Chromecast compatibility conversions still need the server. The receiver only gets a URL for
 the active track. Stopping or replacing the track revokes that URL.
 
 The Compose example uses host networking on Linux so the server can exchange
@@ -62,6 +63,16 @@ address. This setting controls the audio URL. Discovery uses multicast.
 The full server image includes ffmpeg for standalone CUE tracks and Chromecast
 compatibility conversion. Saved receivers survive
 server restarts. Active queues belong to the running server or app.
+
+## Offline playback
+
+Choose **Download** in the menu of a track, album, artist or folder on desktop
+or Android. **Settings → Downloads** also lets you download the entire library
+or set a storage limit. On Android, Wi-Fi-only downloads wait for Wi-Fi.
+Open **Manage downloads** to play saved tracks after restarting the app or
+disconnecting from the server. Stay signed in to the same library. Normal
+playback also uses a saved original when available.
+Completed tracks survive interruptions. Resuming retries the interrupted track.
 
 ## Design
 

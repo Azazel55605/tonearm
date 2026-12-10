@@ -72,12 +72,12 @@ pub fn build(
                 StageStatus::BitPerfect,
                 opener.describe(),
             );
-            // The app asks for the original file; the server doesn't report
-            // transcoding yet, so the reported value stays empty.
+            // A local download is the verified original. Network streams carry
+            // no independent transcoding report.
             t.properties.push(StageProperty::new(
                 "transcoding",
                 Some("off"),
-                None::<String>,
+                opener.local_original().then_some("off"),
             ));
             t
         }

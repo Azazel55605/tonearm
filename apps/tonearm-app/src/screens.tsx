@@ -2,7 +2,7 @@
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { useItemMenu, type MenuApi } from "./ItemMenu";
-import { downloadKey, useDownloadMarks, type DownloadMarks } from "./downloads";
+import { downloadKey, useDownloadMarks, useOpenDownloads, type DownloadMarks } from "./downloads";
 import {
   memo,
   useCallback,
@@ -78,10 +78,17 @@ import {
 import { BrowseCache, folderKey, parentFolders, useLibraryData } from "./useLibraryData";
 
 export function Problem({ message }: { message: string }) {
+  const marks = useDownloadMarks();
+  const open = useOpenDownloads();
   return (
-    <p className="app-error" role="alert">
-      {message}
-    </p>
+    <>
+      <p className="app-error" role="alert">
+        {message}
+      </p>
+      {open && marks.tracks.size > 0 && message.startsWith("Can't reach the server") && (
+        <Button onClick={open}>Open downloads</Button>
+      )}
+    </>
   );
 }
 

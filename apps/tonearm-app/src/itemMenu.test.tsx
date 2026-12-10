@@ -62,7 +62,7 @@ const folder: Folder = {
 
 function setup(item: MenuItem) {
   const h = {
-    download: vi.fn((): string | null => null),
+    download: vi.fn(async () => {}),
     playTracks: vi.fn(),
     enqueue: vi.fn(),
     openAlbum: vi.fn(),
@@ -116,7 +116,7 @@ describe("item menu actions", () => {
   it("downloads an item, or says why it can't", async () => {
     serve({ "albums/7": { ...album, tracks: [track(1)] } });
     const { h, select, failures } = setup({ kind: "album", album });
-    h.download.mockReturnValue("Not enough room under your 5 GB limit.");
+    h.download.mockRejectedValue(new Error("Not enough room under your 5 GB limit."));
     await select("Download");
     expect(h.download).toHaveBeenCalledWith({ kind: "album", album }, [track(1)]);
     expect(failures).toEqual(["Couldn't download Slow Signal"]);

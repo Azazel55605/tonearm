@@ -1091,6 +1091,14 @@ async fn folders_can_be_browsed_and_excluded() {
         .await
         .json();
     assert_eq!(all.as_array().unwrap().len(), 6, "{all}");
+    let later = s
+        .get(
+            &format!("/api/v1/library/folders/tracks?root={music_id}&offset=4"),
+            &admin,
+        )
+        .await
+        .json();
+    assert_eq!(later.as_array().unwrap(), &all.as_array().unwrap()[4..]);
     let artist = s
         .get(
             &format!("/api/v1/library/folders/tracks?root={music_id}&path=Kito%20%26%20Rhee"),

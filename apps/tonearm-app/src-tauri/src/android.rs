@@ -115,6 +115,19 @@ impl Drop for Multicast {
     }
 }
 
+pub fn download_wifi() -> bool {
+    with_bridge(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("downloadWifi"),
+            jni_sig!(() -> boolean),
+            &[],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
 pub fn device_name() -> String {
     with_bridge(|env, bridge| {
         let name = env

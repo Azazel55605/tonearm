@@ -212,9 +212,10 @@ downloaded and local tracks can use the same receiver drivers.
 See the [casting setup and hardware checks](testing/manual-checklist.md#phase-4--casting).
 
 ### Phase 5 — Extras
-OpenSubsonic layer, DSD/DoP, EQ, offline downloads (albums, folders or the
-whole library kept on the device and played without the server), lyrics,
-handoff, AirPlay. macOS and iOS clients when test hardware is available.
+Offline downloads are available on desktop and Android for tracks, albums,
+artists, folders and the entire library. Saved originals play without the server.
+Other extras include the OpenSubsonic layer, DSD/DoP, EQ, lyrics, handoff and
+AirPlay. macOS and iOS clients when test hardware is available.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),
