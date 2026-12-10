@@ -286,7 +286,6 @@
   position: absolute;
   inset: -25%;
   opacity: var(--ta-immersive-field-opacity);
-  mix-blend-mode: screen;
   animation: ta-drift var(--ta-immersive-drift) ease-in-out infinite alternate;
   animation-play-state: paused;
 }
