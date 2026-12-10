@@ -112,7 +112,7 @@
   /* Menus sit inside glass panels, and a blur inside a blurred panel isn't drawn by
      WebKitGTK: the menu would be a see-through tint over the controls below. Menus are
      opaque instead, like the fallback. */
-  .ta-glass.ta-select__list {
+  .ta-glass:is(.ta-select__list, .ta-menu) {
     background-color: var(--_tint);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -151,7 +151,7 @@
 }
 
 /* Floating controls and menus may be laid directly over a white album cover. */
-:is(.ta-mini-player, .ta-tab-bar, .ta-player-bar, .ta-dialog, .ta-select__list) {
+:is(.ta-mini-player, .ta-tab-bar, .ta-player-bar, .ta-dialog, .ta-select__list, .ta-menu) {
   --_transmission: var(--ta-glass-overlay-transmission);
 }
 

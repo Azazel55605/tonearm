@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
+import { MenuButton, useMenuTrigger, type MenuPoint } from "./ItemMenu";
 
 export interface AlbumCardProps {
   title: string;
@@ -9,12 +10,29 @@ export interface AlbumCardProps {
   /** Short format hint shown under the artist, e.g. "24/96" or "DSD64". */
   badge?: string | undefined;
   onOpen?: () => void;
+  /** Opens the item menu: right-click, long-press, or the "⋯" shown on hover. */
+  onMenu?: ((at: MenuPoint) => void) | undefined;
 }
 
-export function AlbumCard({ title, artist, artUrl, badge, onOpen }: AlbumCardProps) {
+export function AlbumCard({ title, artist, artUrl, badge, onOpen, onMenu }: AlbumCardProps) {
+  const trigger = useMenuTrigger(onMenu);
   return (
     <div className="ta-album-card" role="listitem">
-      <button type="button" className="ta-album-card__hit" data-browse-link="" onClick={onOpen}>
+      {onMenu && (
+        <MenuButton
+          className="ta-album-card__more"
+          variant="glass"
+          label={`More for ${title}`}
+          onMenu={onMenu}
+        />
+      )}
+      <button
+        type="button"
+        className="ta-album-card__hit"
+        data-browse-link=""
+        onClick={onOpen}
+        {...trigger}
+      >
         <Artwork src={artUrl} seed={`${artist} — ${title}`} alt="" className="ta-album-card__art" />
         <span className="ta-album-card__title">{title}</span>
       </button>
@@ -45,6 +63,8 @@ export interface TrackRowProps {
   current?: boolean;
   onPlay?: () => void;
   trailing?: ReactNode;
+  /** Opens the item menu on right-click or long-press. */
+  onMenu?: ((at: MenuPoint) => void) | undefined;
 }
 
 export function TrackRow({
@@ -57,7 +77,9 @@ export function TrackRow({
   current = false,
   onPlay,
   trailing,
+  onMenu,
 }: TrackRowProps) {
+  const trigger = useMenuTrigger(onMenu);
   return (
     <li className={cx("ta-track-row")} data-current={current || undefined}>
       <button
@@ -65,6 +87,7 @@ export function TrackRow({
         className="ta-track-row__hit"
         onClick={onPlay}
         aria-current={current ? "true" : undefined}
+        {...trigger}
       >
         {artwork}
         <span className="ta-track-row__index ta-data" aria-hidden="true">

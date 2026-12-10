@@ -2416,3 +2416,144 @@ button.ta-crumbs__item:hover {
 .ta-material-preview .ta-glass:last-child {
   inset: var(--ta-space-8) 12% var(--ta-space-2) 53%;
 }
+
+/* Item menu --------------------------------------------------------------- */
+/* A compact menu at the pointer: a modal <dialog> (focus trap, Escape, clicks
+   outside close it) positioned by the component. */
+.ta-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-inline-size: 13rem;
+  max-inline-size: min(20rem, calc(100vw - 2 * var(--ta-space-2)));
+  max-block-size: calc(100dvh - 2 * var(--ta-space-2));
+  overflow-y: auto;
+  padding: 0;
+  color: inherit;
+  border-radius: var(--ta-radius-md);
+  animation: ta-pop var(--ta-motion-duration-fast) var(--ta-motion-easing-standard) both;
+}
+
+.ta-menu::backdrop {
+  background: transparent;
+}
+
+.ta-menu__list {
+  display: grid;
+  padding: var(--ta-space-1);
+}
+
+.ta-menu__separator {
+  block-size: 1px;
+  margin: var(--ta-space-1) var(--ta-space-2);
+  background: var(--ta-color-line-hairline);
+}
+
+.ta-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-block-size: 36px;
+  padding: 0 var(--ta-space-3);
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: none;
+  color: var(--ta-color-text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.ta-menu__item:focus-visible:not(:disabled) {
+  background: var(--ta-color-line-strong);
+  outline: none;
+}
+
+/* Touch screens keep :hover after a tap, so only real pointers get it. */
+@media (hover: hover) {
+  .ta-menu__item:hover:not(:disabled) {
+    background: var(--ta-color-line-strong);
+  }
+}
+
+.ta-menu__item:disabled {
+  color: var(--ta-color-text-tertiary);
+  cursor: default;
+}
+
+.ta-menu__icon {
+  display: inline-flex;
+  color: var(--ta-color-text-secondary);
+}
+
+.ta-menu__label {
+  flex: 1;
+}
+
+.ta-menu__hint {
+  font-size: var(--ta-font-size-caption);
+}
+
+/* The sheet on touch: big rows under the item's cover and subtitle. */
+.ta-item-sheet .ta-menu__list {
+  padding: 0;
+  margin-inline: calc(-1 * var(--ta-space-2));
+}
+
+.ta-item-sheet .ta-menu__item {
+  min-block-size: 52px;
+  font-size: var(--ta-font-size-body);
+}
+
+.ta-item-sheet__head {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  margin-block-end: var(--ta-space-3);
+}
+
+.ta-item-sheet__head p {
+  margin: 0;
+}
+
+.ta-item-sheet__art {
+  inline-size: 56px;
+  flex: none;
+  border-radius: var(--ta-radius-sm);
+}
+
+/* Long-pressing an item opens its menu, not the system's text selection. */
+[data-menu-trigger] {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+/* The "⋯" on cards sits on the cover and shows on hover or focus. */
+.ta-album-card {
+  position: relative;
+}
+
+.ta-album-card__more {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--ta-space-2);
+  inset-inline-end: var(--ta-space-2);
+}
+
+@media (hover: hover) {
+  .ta-album-card:not(:hover, :focus-within) .ta-album-card__more,
+  .ta-track-row:not(:hover, :focus-within) .ta-menu-button[data-reveal] {
+    opacity: 0;
+  }
+}
+
+@media (hover: none) {
+  .ta-album-card__more {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-menu {
+    animation: none;
+  }
+}

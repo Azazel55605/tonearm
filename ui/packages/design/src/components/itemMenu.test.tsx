@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { AlbumCard } from "./Library";
+import { ItemMenu, LONG_PRESS_MS, type MenuAction } from "./ItemMenu";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function actions(): MenuAction[][] {
+  return [
+    [
+      { label: "Play", onSelect: vi.fn() },
+      { label: "Shuffle", onSelect: vi.fn() },
+    ],
+    [{ label: "Download", onSelect: vi.fn(), disabled: true, hint: "Coming later" }],
+    [{ label: "Info", onSelect: vi.fn() }],
+  ];
+}
+
+describe("item menu", () => {
+  it("runs an action and closes", () => {
+    const groups = actions();
+    const onClose = vi.fn();
+    render(
+      <ItemMenu
+        open
+        onClose={onClose}
+        title="Slow Signal"
+        groups={groups}
+        at={{ x: 10, y: 10, touch: false }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Shuffle", hidden: true }));
+    expect(groups[0]?.[1]?.onSelect).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.getAllByRole("separator", { hidden: true })).toHaveLength(2);
+  });
+
+  it("moves between enabled items with the arrow keys", () => {
+    render(
+      <ItemMenu
+        open
+        onClose={() => {}}
+        title="Slow Signal"
+        groups={actions()}
+        at={{ x: 10, y: 10, touch: false }}
+      />,
+    );
+    // jsdom has no showModal, so open the dialog by hand to let items take focus.
+    document.querySelector("dialog")?.setAttribute("open", "");
+    screen.getByRole("menuitem", { name: "Play" }).focus();
+    const list = screen.getByRole("menu", { hidden: true });
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("Shuffle");
+    // Download is disabled, so it's skipped.
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(document.activeElement?.textContent).toBe("Info");
+    fireEvent.keyDown(list, { key: "Home" });
+    expect(document.activeElement?.textContent).toBe("Play");
+  });
+
+  it("opens as a sheet with the item's subtitle on touch", () => {
+    render(
+      <ItemMenu
+        open
+        onClose={() => {}}
+        title="Slow Signal"
+        subtitle="Kito & Rhee"
+        seed="Kito & Rhee — Slow Signal"
+        groups={actions()}
+        at={{ x: 10, y: 10, touch: true }}
+      />,
+    );
+    expect(document.querySelector(".ta-item-sheet")).toBeTruthy();
+    expect(screen.getByText("Kito & Rhee")).toBeTruthy();
+  });
+});
+
+describe("menu trigger", () => {
+  it("opens on right-click", () => {
+    const onMenu = vi.fn();
+    render(<AlbumCard title="Slow Signal" artist="Kito & Rhee" onMenu={onMenu} />);
+    const hit = screen.getByRole("button", { name: "Slow Signal" });
+    fireEvent.contextMenu(hit, { clientX: 40, clientY: 50 });
+    expect(onMenu).toHaveBeenCalledWith({ x: 40, y: 50, touch: false });
+  });
+
+  it("opens on long-press without also opening the item", () => {
+    vi.useFakeTimers();
+    const onMenu = vi.fn();
+    const onOpen = vi.fn();
+    render(<AlbumCard title="Slow Signal" artist="Kito & Rhee" onOpen={onOpen} onMenu={onMenu} />);
+    const hit = screen.getByRole("button", { name: "Slow Signal" });
+    fireEvent.pointerDown(hit, { pointerType: "touch", isPrimary: true, clientX: 5, clientY: 5 });
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    expect(onMenu).toHaveBeenCalledWith({ x: 5, y: 5, touch: true });
+    fireEvent.pointerUp(hit);
+    fireEvent.click(hit);
+    expect(onOpen).not.toHaveBeenCalled();
+    // The next tap opens it as usual.
+    fireEvent.pointerDown(hit, { pointerType: "touch", isPrimary: true });
+    fireEvent.pointerUp(hit);
+    fireEvent.click(hit);
+    expect(onOpen).toHaveBeenCalled();
+  });
+
+  it("doesn't open when the finger moves, so scrolling is safe", () => {
+    vi.useFakeTimers();
+    const onMenu = vi.fn();
+    render(<AlbumCard title="Slow Signal" artist="Kito & Rhee" onMenu={onMenu} />);
+    const hit = screen.getByRole("button", { name: "Slow Signal" });
+    fireEvent.pointerDown(hit, { pointerType: "touch", isPrimary: true, clientX: 5, clientY: 5 });
+    fireEvent.pointerMove(hit, { pointerType: "touch", clientX: 5, clientY: 40 });
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+    expect(onMenu).not.toHaveBeenCalled();
+  });
+
+  it("opens with the Menu key", () => {
+    const onMenu = vi.fn();
+    render(<AlbumCard title="Slow Signal" artist="Kito & Rhee" onMenu={onMenu} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Slow Signal" }), {
+      key: "ContextMenu",
+    });
+    expect(onMenu).toHaveBeenCalled();
+  });
+});

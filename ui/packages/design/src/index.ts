@@ -10,6 +10,7 @@ export * from "./components/Dialog";
 export * from "./components/EmptyState";
 export * from "./components/Form";
 export * from "./components/Glass";
+export * from "./components/ItemMenu";
 export * from "./components/Library";
 export * from "./components/Lyrics";
 export * from "./components/MaterialSettings";
