@@ -57,6 +57,8 @@ body {
 
 .app-mobile__content {
   position: absolute;
+  /* Keeps raised panes and buttons inside under the dock. */
+  isolation: isolate;
   inset: 0;
   overflow: auto;
   padding: max(env(safe-area-inset-top), var(--ta-space-6)) var(--ta-space-4) var(--app-dock-height);
@@ -720,6 +722,9 @@ body {
 }
 .app-mobile__content > .app-scroll--detail {
   position: absolute;
+  /* Above the library pane: its tab labels and card buttons are raised with
+     z-index and would otherwise show through. */
+  z-index: 1;
   inset: 0;
   background: var(--ta-ground);
   translate: var(--detail-pull, 0px) 0;
@@ -797,6 +802,9 @@ body {
 }
 .app-mobile .ta-track-row__format {
   display: none;
+}
+.app-mobile .ta-track-row__meta {
+  gap: var(--ta-space-2);
 }
 .app-mobile .app-row-actions {
   gap: 0;
@@ -956,17 +964,25 @@ body {
 }
 
 /* Downloads ---------------------------------------------------------------- */
+/* IconButton wraps its icon in an inline span; make it a box so the ring
+   can be sized against it. */
+.app-dl-button > span {
+  display: grid;
+}
+
 .app-dl-button__icon {
   position: relative;
-  display: inline-grid;
+  display: grid;
   place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
 }
 
 .app-dl-button__ring {
   position: absolute;
-  inset: -6px;
-  inline-size: calc(100% + 12px);
-  block-size: calc(100% + 12px);
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
   rotate: -90deg;
   fill: none;
   stroke-width: 2;
@@ -984,8 +1000,8 @@ body {
 
 .app-dl-button__dot {
   position: absolute;
-  inset-block-start: -3px;
-  inset-inline-end: -3px;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
   inline-size: 7px;
   block-size: 7px;
   border-radius: var(--ta-radius-pill);
@@ -1049,17 +1065,34 @@ body {
   list-style: none;
 }
 
+/* Play button, title over artist, size: the play cell is always there so
+   rows line up whether or not a track is on the device yet. */
 .app-dl-tracks li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--ta-space-3);
   padding-block: var(--ta-space-1);
 }
 
-.app-dl-tracks li > span {
+.app-dl-tracks__play {
+  display: grid;
+  place-items: center;
+}
+
+.app-dl-tracks__text {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.app-dl-tracks__text > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.app-dl-tracks__text > .ta-tertiary {
+  font-size: var(--ta-font-size-small);
 }
 
 .app-dl-activity {
@@ -1078,7 +1111,6 @@ body {
   display: grid;
   justify-items: stretch;
   gap: var(--ta-space-3);
-  max-inline-size: calc(var(--ta-space-20) * 10);
 }
 
 .app-downloads > .ta-button {

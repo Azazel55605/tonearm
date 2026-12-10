@@ -241,16 +241,20 @@ function EntryRow({
                 const stored = s.stored[t.id] !== undefined;
                 return (
                   <li key={t.id}>
-                    {stored && onPlay && (
-                      <IconButton
-                        size="sm"
-                        label={`Play ${t.title}`}
-                        icon={<Play size={14} />}
-                        onClick={() => play(t.id)}
-                      />
-                    )}
-                    <span className="app-dl-tracks__title">{t.title}</span>
-                    <span className="ta-tertiary">{t.artist}</span>
+                    <span className="app-dl-tracks__play">
+                      {stored && onPlay && (
+                        <IconButton
+                          size="sm"
+                          label={`Play ${t.title}`}
+                          icon={<Play size={14} />}
+                          onClick={() => play(t.id)}
+                        />
+                      )}
+                    </span>
+                    <span className="app-dl-tracks__text">
+                      <span>{t.title}</span>
+                      <span className="ta-tertiary">{t.artist}</span>
+                    </span>
                     <span className="ta-data ta-tertiary">
                       {stored ? formatSize(t.bytes) : "Not downloaded"}
                     </span>
