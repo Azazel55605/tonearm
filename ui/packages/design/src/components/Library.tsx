@@ -1,7 +1,18 @@
 import type { ReactNode } from "react";
+import { CircleArrowDown } from "lucide-react";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
 import { MenuButton, useMenuTrigger, type MenuPoint } from "./ItemMenu";
+
+/** Marks an item that's downloaded to this device. */
+export function DownloadedMark() {
+  return (
+    <span className="ta-downloaded" title="Downloaded">
+      <CircleArrowDown size={14} aria-hidden="true" />
+      <span className="ta-visually-hidden">Downloaded</span>
+    </span>
+  );
+}
 
 export interface AlbumCardProps {
   title: string;
@@ -12,9 +23,19 @@ export interface AlbumCardProps {
   onOpen?: () => void;
   /** Opens the item menu: right-click, long-press, or the "⋯" shown on hover. */
   onMenu?: ((at: MenuPoint) => void) | undefined;
+  /** Downloaded to this device. */
+  downloaded?: boolean;
 }
 
-export function AlbumCard({ title, artist, artUrl, badge, onOpen, onMenu }: AlbumCardProps) {
+export function AlbumCard({
+  title,
+  artist,
+  artUrl,
+  badge,
+  onOpen,
+  onMenu,
+  downloaded = false,
+}: AlbumCardProps) {
   const trigger = useMenuTrigger(onMenu);
   return (
     <div className="ta-album-card" role="listitem">
@@ -38,7 +59,12 @@ export function AlbumCard({ title, artist, artUrl, badge, onOpen, onMenu }: Albu
       </button>
       <span className="ta-album-card__meta">
         <span className="ta-secondary">{artist}</span>
-        {badge && <span className="ta-data ta-tertiary">{badge}</span>}
+        {(badge || downloaded) && (
+          <span className="ta-album-card__badges">
+            {downloaded && <DownloadedMark />}
+            {badge && <span className="ta-data ta-tertiary">{badge}</span>}
+          </span>
+        )}
       </span>
     </div>
   );
@@ -65,6 +91,8 @@ export interface TrackRowProps {
   trailing?: ReactNode;
   /** Opens the item menu on right-click or long-press. */
   onMenu?: ((at: MenuPoint) => void) | undefined;
+  /** Downloaded to this device. */
+  downloaded?: boolean;
 }
 
 export function TrackRow({
@@ -78,6 +106,7 @@ export function TrackRow({
   onPlay,
   trailing,
   onMenu,
+  downloaded = false,
 }: TrackRowProps) {
   const trigger = useMenuTrigger(onMenu);
   return (
@@ -97,6 +126,7 @@ export function TrackRow({
           <span className="ta-track-row__title">{title}</span>
           {artist && <span className="ta-track-row__artist ta-secondary">{artist}</span>}
         </span>
+        {downloaded && <DownloadedMark />}
         {format && <span className="ta-data ta-tertiary ta-track-row__format">{format}</span>}
         <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
       </button>

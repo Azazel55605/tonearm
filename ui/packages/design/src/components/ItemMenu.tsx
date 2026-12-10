@@ -180,9 +180,10 @@ function Actions({
       {shown.map((group, gi) => (
         <Fragment key={gi}>
           {gi > 0 && <div role="separator" className="ta-menu__separator" />}
-          {group.map((a) => (
+          {group.map((a, i) => (
             <button
-              key={a.label}
+              // By position: a label can change while the menu is open (download progress).
+              key={i}
               type="button"
               role="menuitem"
               className="ta-menu__item"

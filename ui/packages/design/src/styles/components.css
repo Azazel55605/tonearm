@@ -2557,3 +2557,18 @@ button.ta-crumbs__item:hover {
     animation: none;
   }
 }
+
+/* Downloaded mark ---------------------------------------------------------- */
+.ta-downloaded {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--ta-color-text-tertiary);
+}
+
+.ta-album-card__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
