@@ -107,6 +107,8 @@ pub struct Converter {
     /// Input waiting for a full resampler chunk, interleaved.
     pending: Vec<f64>,
     out: Vec<f64>,
+    /// Reused FFT output for one resampler chunk.
+    scratch: Vec<f64>,
     /// Resampler start-up delay still to drop from the output, in frames.
     skip: usize,
     frames_in: u64,
@@ -154,6 +156,8 @@ impl Converter {
             )
         };
         let skip = resampler.as_ref().map_or(0, Resampler::output_delay);
+        let scratch =
+            vec![0.0; resampler.as_ref().map_or(0, Resampler::output_frames_max) * channels];
         Ok(Self {
             from,
             to,
@@ -161,6 +165,7 @@ impl Converter {
             resampler,
             pending: Vec::new(),
             out: Vec::new(),
+            scratch,
             skip,
             frames_in: 0,
             frames_out: 0,
@@ -210,29 +215,30 @@ impl Converter {
         let mut input = std::mem::take(&mut self.pending);
         self.to_f64(block, &mut input);
         self.frames_in += (block.len() / self.channels) as u64;
-        self.run(&input, false)
+        self.run(input, false)
     }
 
     /// Returns what is still buffered at the end of the stream.
     pub fn flush(&mut self) -> Block {
         let input = std::mem::take(&mut self.pending);
-        self.run(&input, true)
+        self.run(input, true)
     }
 
-    fn run(&mut self, input: &[f64], last: bool) -> Block {
+    fn run(&mut self, mut input: Vec<f64>, last: bool) -> Block {
         let mut out = std::mem::take(&mut self.out);
         out.clear();
         let Some(resampler) = self.resampler.as_mut() else {
-            out.extend_from_slice(input);
             self.frames_out += (input.len() / self.channels) as u64;
-            let block = self.quantize(&out);
+            let block = self.quantize(&input);
+            input.clear();
+            self.pending = input;
             self.out = out;
             return block;
         };
         let ch = self.channels;
         let frames = input.len() / ch;
         let mut offset = 0;
-        let mut buf = vec![0.0; resampler.output_frames_max() * ch];
+        let buf = &mut self.scratch;
         // Total output this stream should have, so the tail is exact.
         let expected =
             self.frames_in * u64::from(self.to.sample_rate) / u64::from(self.from.sample_rate);
@@ -250,7 +256,7 @@ impl Converter {
                 break;
             };
             let out_frames = buf.len() / ch;
-            let Ok(mut adapter_out) = InterleavedSlice::new_mut(&mut buf, ch, out_frames) else {
+            let Ok(mut adapter_out) = InterleavedSlice::new_mut(buf, ch, out_frames) else {
                 break;
             };
             let indexing = Indexing {
@@ -279,9 +285,10 @@ impl Converter {
                 break;
             }
         }
-        if !last {
-            self.pending = input[offset * ch..].to_vec();
-        }
+        let used = offset * ch;
+        input.copy_within(used.., 0);
+        input.truncate(if last { 0 } else { input.len() - used });
+        self.pending = input;
         let block = self.quantize(&out);
         self.out = out;
         block
@@ -464,6 +471,32 @@ mod tests {
         let stage = c.stage("The device doesn't take 44.1 kHz.");
         assert_eq!(stage.summary, "Resampled to 48 kHz");
         assert_eq!(stage.effective_status(), StageStatus::Modified);
+    }
+
+    #[test]
+    fn high_rate_conversion_is_identical_across_packet_and_gapless_boundaries() {
+        let from = fmt(384_000, 24, SampleEncoding::PcmInt);
+        let to = fmt(192_000, 24, SampleEncoding::PcmInt);
+        let signal = crate::testing::signal(384_013, 2, 24, 91);
+        let render = |packet: usize| {
+            let mut converter = Converter::new(from, to).unwrap();
+            let mut output = Vec::new();
+            for chunk in signal.chunks(packet * 2) {
+                let Block::Int(block) = converter.process(&Block::Int(chunk.to_vec())) else {
+                    panic!("expected interleaved integer PCM");
+                };
+                output.extend(block);
+            }
+            let Block::Int(tail) = converter.flush() else {
+                panic!("expected PCM tail")
+            };
+            output.extend(tail);
+            output
+        };
+        let expected = render(384_013);
+        assert_eq!(expected.len(), 192_006 * 2);
+        assert_eq!(render(2305), expected);
+        assert_eq!(render(4096), expected);
     }
 
     #[test]
