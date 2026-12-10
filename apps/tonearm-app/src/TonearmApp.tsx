@@ -12,6 +12,12 @@ import {
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
+import {
+  DownloadSettingsSection,
+  DownloadsButton,
+  DownloadsProvider,
+  DownloadsScreen,
+} from "./Downloads";
 import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Receivers";
 import {
   Activity,
@@ -90,6 +96,7 @@ type Screen =
   | { kind: "artist"; artist: Artist }
   | { kind: "devices" }
   | { kind: "outputs" }
+  | { kind: "downloads" }
   | { kind: "receivers" }
   | { kind: "receiver"; key: string }
   | { kind: "diagnostics" }
@@ -497,6 +504,8 @@ function Connected({
       pane.style.setProperty("--detail-pull", `${dx}px`);
     },
   });
+  const openDownloads = () => (narrow ? push({ kind: "downloads" }) : root({ kind: "downloads" }));
+  const downloadsButton = <DownloadsButton />;
   const libraryEl = (
     <LibraryScreen
       view={view}
@@ -512,6 +521,7 @@ function Connected({
       onPlay={actions.playTracks}
       onQueue={actions.enqueue}
       onShuffleLibrary={actions.shuffleLibrary}
+      downloadsButton={downloadsButton}
     />
   );
   const ready = receivers.entries.filter(
@@ -575,8 +585,13 @@ function Connected({
       />
     ) : screen.kind === "receiver" ? (
       receiverEntry(screen.key)
+    ) : screen.kind === "downloads" ? (
+      <DownloadsScreen />
     ) : screen.kind === "settings" ? (
-      <Settings artUrl={track.artUrl} />
+      <Settings
+        artUrl={track.artUrl}
+        downloads={<DownloadSettingsSection android={android} onManage={openDownloads} />}
+      />
     ) : screen.kind === "diagnostics" ? (
       <>
         <Diagnostics />
@@ -652,228 +667,238 @@ function Connected({
     const previous = p.queue[p.index - 1];
     const next = p.queue[p.index + 1];
     return (
-      <ItemMenuHost narrow handlers={menuHandlers}>
-        <AmbientBackdrop src={track.artUrl} />
-        <div className="app-mobile-player">
-          <MobileNowPlaying
-            open={nowOpen}
-            shuffle={p.shuffle}
-            onShuffle={p.toggleShuffle}
-            repeat={p.repeat}
-            onRepeat={p.cycleRepeat}
-            queueIndex={p.index}
-            previousTrack={previous ? nowPlaying(previous) : null}
-            nextTrack={next ? nowPlaying(next) : null}
-            seeking={p.seekTargetMs !== null}
-            buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-            track={track}
-            palette={palette}
-            playing={p.playing}
-            position={positionSec}
-            signalPath={p.signalPath}
-            lyrics={currentLyrics}
-            details={trackDetails(p.current)}
-            queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
-            onSeek={p.seek}
-            onPlayPause={p.playPause}
-            onPrevious={p.previous}
-            onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
-            onNext={p.next}
-            onClose={() => toggleNow(false)}
-            artTransitionName="now-art"
-          />
-        </div>
-        <div
-          className="app-mobile"
-          inert={nowOpen}
-          aria-hidden={nowOpen}
-          data-direction={direction}
-        >
-          <main
-            className="app-mobile__content app-mobile__content--panes"
-            {...(screen.kind !== "library" ? detailSwipe : {})}
-          >
-            <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
-          </main>
-          <div className="app-mobile__dock" ref={dock}>
-            {errorBanner}
-            <MiniPlayer
+      <DownloadsProvider onManage={openDownloads}>
+        <ItemMenuHost narrow handlers={menuHandlers}>
+          <AmbientBackdrop src={track.artUrl} />
+          <div className="app-mobile-player">
+            <MobileNowPlaying
+              open={nowOpen}
+              shuffle={p.shuffle}
+              onShuffle={p.toggleShuffle}
+              repeat={p.repeat}
+              onRepeat={p.cycleRepeat}
+              queueIndex={p.index}
+              previousTrack={previous ? nowPlaying(previous) : null}
+              nextTrack={next ? nowPlaying(next) : null}
+              seeking={p.seekTargetMs !== null}
+              buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
               track={track}
+              palette={palette}
               playing={p.playing}
               position={positionSec}
-              onPlayPause={p.playPause}
-              onExpand={() => toggleNow(true)}
               signalPath={p.signalPath}
+              lyrics={currentLyrics}
+              details={trackDetails(p.current)}
+              queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+              onSeek={p.seek}
+              onPlayPause={p.playPause}
+              onPrevious={p.previous}
+              onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
+              onNext={p.next}
+              onClose={() => toggleNow(false)}
               artTransitionName="now-art"
             />
-            <TabBar label="Main">
-              <TabItem
-                icon={<Library size={20} />}
-                label="Library"
-                active={onLibrary}
-                onSelect={() => root({ kind: "library" })}
-              />
-              <TabItem
-                icon={<Speaker size={20} />}
-                label="Output"
-                active={playbackScreen}
-                onSelect={() => root({ kind: "outputs" })}
-              />
-              <TabItem
-                icon={<Activity size={20} />}
-                label="Diagnostics"
-                active={screen.kind === "diagnostics"}
-                onSelect={() => root({ kind: "diagnostics" })}
-              />
-              <TabItem
-                icon={<SettingsIcon size={20} />}
-                label="Settings"
-                active={screen.kind === "settings"}
-                onSelect={() => root({ kind: "settings" })}
-              />
-            </TabBar>
           </div>
-        </div>
-      </ItemMenuHost>
+          <div
+            className="app-mobile"
+            inert={nowOpen}
+            aria-hidden={nowOpen}
+            data-direction={direction}
+          >
+            <main
+              className="app-mobile__content app-mobile__content--panes"
+              {...(screen.kind !== "library" ? detailSwipe : {})}
+            >
+              <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+            </main>
+            <div className="app-mobile__dock" ref={dock}>
+              {errorBanner}
+              <MiniPlayer
+                track={track}
+                playing={p.playing}
+                position={positionSec}
+                onPlayPause={p.playPause}
+                onExpand={() => toggleNow(true)}
+                signalPath={p.signalPath}
+                artTransitionName="now-art"
+              />
+              <TabBar label="Main">
+                <TabItem
+                  icon={<Library size={20} />}
+                  label="Library"
+                  active={onLibrary}
+                  onSelect={() => root({ kind: "library" })}
+                />
+                <TabItem
+                  icon={<Speaker size={20} />}
+                  label="Output"
+                  active={playbackScreen}
+                  onSelect={() => root({ kind: "outputs" })}
+                />
+                <TabItem
+                  icon={<Activity size={20} />}
+                  label="Diagnostics"
+                  active={screen.kind === "diagnostics"}
+                  onSelect={() => root({ kind: "diagnostics" })}
+                />
+                <TabItem
+                  icon={<SettingsIcon size={20} />}
+                  label="Settings"
+                  active={screen.kind === "settings"}
+                  onSelect={() => root({ kind: "settings" })}
+                />
+              </TabBar>
+            </div>
+          </div>
+        </ItemMenuHost>
+      </DownloadsProvider>
     );
   }
 
   return (
-    <ItemMenuHost narrow={false} handlers={menuHandlers}>
-      <AmbientBackdrop src={track.artUrl} />
-      <AppShell
-        sidebar={
-          <Sidebar
-            label="Main"
-            header={<span className="app-wordmark">Tonearm</span>}
-            footer={
-              <div className="app-account">
-                <span className="ta-secondary">
-                  {info.username} · {info.url.replace(/^https?:\/\//, "")}
-                </span>
-                {!info.checkCertificate && (
-                  <span className="app-account__warning">
-                    <ShieldAlert size={14} aria-hidden="true" /> Certificate not checked
+    <DownloadsProvider onManage={openDownloads}>
+      <ItemMenuHost narrow={false} handlers={menuHandlers}>
+        <AmbientBackdrop src={track.artUrl} />
+        <AppShell
+          sidebar={
+            <Sidebar
+              label="Main"
+              header={<span className="app-wordmark">Tonearm</span>}
+              footer={
+                <div className="app-account">
+                  <span className="ta-secondary">
+                    {info.username} · {info.url.replace(/^https?:\/\//, "")}
                   </span>
-                )}
-                <NavItem icon={<LogOut size={18} />} label="Disconnect" onSelect={onDisconnect} />
-              </div>
-            }
+                  {!info.checkCertificate && (
+                    <span className="app-account__warning">
+                      <ShieldAlert size={14} aria-hidden="true" /> Certificate not checked
+                    </span>
+                  )}
+                  <NavItem icon={<LogOut size={18} />} label="Disconnect" onSelect={onDisconnect} />
+                </div>
+              }
+            >
+              <NavItem
+                icon={<Library size={18} />}
+                label="Library"
+                active={!nowOpen && onLibrary}
+                onSelect={() => root({ kind: "library" })}
+              />
+              <NavItem
+                icon={<Disc3 size={18} />}
+                label="Now playing"
+                active={nowOpen}
+                onSelect={() => toggleNow(!nowOpen)}
+              />
+              <NavSection title="Playback">
+                <NavItem
+                  icon={<Speaker size={18} />}
+                  label="Output device"
+                  active={!nowOpen && screen.kind === "devices"}
+                  onSelect={() => root({ kind: "devices" })}
+                />
+                <NavItem
+                  icon={<Cast size={18} />}
+                  label="Receivers"
+                  active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
+                  onSelect={() => root({ kind: "receivers" })}
+                />
+                <NavItem
+                  icon={<Activity size={18} />}
+                  label="Diagnostics"
+                  active={!nowOpen && screen.kind === "diagnostics"}
+                  onSelect={() => root({ kind: "diagnostics" })}
+                />
+              </NavSection>
+              <NavItem
+                icon={<SettingsIcon size={18} />}
+                label="Settings"
+                active={!nowOpen && screen.kind === "settings"}
+                onSelect={() => root({ kind: "settings" })}
+              />
+            </Sidebar>
+          }
+          player={
+            <PlayerBar
+              track={track}
+              playing={p.playing}
+              shuffle={p.shuffle}
+              onShuffle={p.toggleShuffle}
+              repeat={p.repeat}
+              onRepeat={p.cycleRepeat}
+              onPlayPause={p.playPause}
+              onPrevious={p.previous}
+              onNext={p.next}
+              position={positionSec}
+              onSeek={p.seek}
+              signalPath={p.signalPath}
+              onOpenSignalPath={() => setSignalOpen(true)}
+              outputName={route.target?.device.name ?? outputName}
+              onOpenOutput={openOutput}
+              onOpenNowPlaying={() => toggleNow(!nowOpen)}
+              artTransitionName={nowOpen ? undefined : "now-art"}
+            />
+          }
+        >
+          {nowOpen && (
+            <NowPlayingView
+              track={track}
+              palette={palette}
+              playing={p.playing}
+              position={positionSec}
+              signalPath={p.signalPath}
+              lyrics={currentLyrics}
+              details={trackDetails(p.current)}
+              queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+              onSeek={p.seek}
+              onClose={() => toggleNow(false)}
+              tab={tab}
+              onTabChange={setTab}
+              artTransitionName="now-art"
+            />
+          )}
+          <Glass
+            level="thin"
+            flat
+            as="section"
+            className="app-pane app-pane--panes"
+            hidden={nowOpen}
           >
-            <NavItem
-              icon={<Library size={18} />}
-              label="Library"
-              active={!nowOpen && onLibrary}
-              onSelect={() => root({ kind: "library" })}
+            {errorBanner}
+            <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+          </Glass>
+        </AppShell>
+        <Dialog
+          open={signalOpen}
+          onClose={() => setSignalOpen(false)}
+          title="Signal path"
+          variant="sheet"
+        >
+          {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
+        </Dialog>
+        <Dialog
+          open={outputOpen}
+          onClose={() => setOutputOpen(false)}
+          title="Output device"
+          variant="sheet"
+        >
+          {outputOpen && (
+            <OutputList
+              castRoute={route}
+              android={android}
+              onChosen={() => {
+                setOutputVersion((v) => v + 1);
+                setOutputOpen(false);
+              }}
+              onReceivers={() => {
+                setOutputOpen(false);
+                root({ kind: "receivers" });
+              }}
             />
-            <NavItem
-              icon={<Disc3 size={18} />}
-              label="Now playing"
-              active={nowOpen}
-              onSelect={() => toggleNow(!nowOpen)}
-            />
-            <NavSection title="Playback">
-              <NavItem
-                icon={<Speaker size={18} />}
-                label="Output device"
-                active={!nowOpen && screen.kind === "devices"}
-                onSelect={() => root({ kind: "devices" })}
-              />
-              <NavItem
-                icon={<Cast size={18} />}
-                label="Receivers"
-                active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
-                onSelect={() => root({ kind: "receivers" })}
-              />
-              <NavItem
-                icon={<Activity size={18} />}
-                label="Diagnostics"
-                active={!nowOpen && screen.kind === "diagnostics"}
-                onSelect={() => root({ kind: "diagnostics" })}
-              />
-            </NavSection>
-            <NavItem
-              icon={<SettingsIcon size={18} />}
-              label="Settings"
-              active={!nowOpen && screen.kind === "settings"}
-              onSelect={() => root({ kind: "settings" })}
-            />
-          </Sidebar>
-        }
-        player={
-          <PlayerBar
-            track={track}
-            playing={p.playing}
-            shuffle={p.shuffle}
-            onShuffle={p.toggleShuffle}
-            repeat={p.repeat}
-            onRepeat={p.cycleRepeat}
-            onPlayPause={p.playPause}
-            onPrevious={p.previous}
-            onNext={p.next}
-            position={positionSec}
-            onSeek={p.seek}
-            signalPath={p.signalPath}
-            onOpenSignalPath={() => setSignalOpen(true)}
-            outputName={route.target?.device.name ?? outputName}
-            onOpenOutput={openOutput}
-            onOpenNowPlaying={() => toggleNow(!nowOpen)}
-            artTransitionName={nowOpen ? undefined : "now-art"}
-          />
-        }
-      >
-        {nowOpen && (
-          <NowPlayingView
-            track={track}
-            palette={palette}
-            playing={p.playing}
-            position={positionSec}
-            signalPath={p.signalPath}
-            lyrics={currentLyrics}
-            details={trackDetails(p.current)}
-            queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
-            onSeek={p.seek}
-            onClose={() => toggleNow(false)}
-            tab={tab}
-            onTabChange={setTab}
-            artTransitionName="now-art"
-          />
-        )}
-        <Glass level="thin" flat as="section" className="app-pane app-pane--panes" hidden={nowOpen}>
-          {errorBanner}
-          <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
-        </Glass>
-      </AppShell>
-      <Dialog
-        open={signalOpen}
-        onClose={() => setSignalOpen(false)}
-        title="Signal path"
-        variant="sheet"
-      >
-        {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
-      </Dialog>
-      <Dialog
-        open={outputOpen}
-        onClose={() => setOutputOpen(false)}
-        title="Output device"
-        variant="sheet"
-      >
-        {outputOpen && (
-          <OutputList
-            castRoute={route}
-            android={android}
-            onChosen={() => {
-              setOutputVersion((v) => v + 1);
-              setOutputOpen(false);
-            }}
-            onReceivers={() => {
-              setOutputOpen(false);
-              root({ kind: "receivers" });
-            }}
-          />
-        )}
-      </Dialog>
-    </ItemMenuHost>
+          )}
+        </Dialog>
+      </ItemMenuHost>
+    </DownloadsProvider>
   );
 }
 

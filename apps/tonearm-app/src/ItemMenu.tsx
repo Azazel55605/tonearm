@@ -9,6 +9,7 @@ import {
   ListStart,
   Play,
   Shuffle,
+  Trash2,
   User,
 } from "lucide-react";
 import {
@@ -31,6 +32,15 @@ import {
   type FolderRef,
   type Track,
 } from "./bridge";
+import {
+  downloadKey,
+  entryDone,
+  entryTotal,
+  useDownloadStore,
+  useDownloads,
+  useOpenDownloads,
+  type DownloadEntry,
+} from "./downloads";
 
 export type MenuItem =
   /** `list` and `index`: Play starts at this track in the list it was opened from. */
@@ -56,7 +66,23 @@ export interface MenuHandlers {
   openAlbum: (album: Album) => void;
   openArtist: (artist: Artist) => void;
   showFolder: (at: FolderRef) => void;
+  /** Starts downloading; returns why it can't, if it can't. */
+  download?: (item: MenuItem, tracks: Track[]) => string | null;
+  removeDownload?: (key: string) => void;
+  /** Opens the downloads activity panel. */
+  showDownloads?: () => void;
 }
+
+/** The item's download, if any, for the menu's Download action. */
+export interface DownloadInfo {
+  entry: DownloadEntry | undefined;
+  /** 0–1 for an entry in progress. */
+  progress: number;
+  /** A track stored as part of another download. */
+  storedElsewhere: boolean;
+}
+
+const notDownloaded: DownloadInfo = { entry: undefined, progress: 0, storedElsewhere: false };
 
 const count = (n: number, one: string, many: string) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -95,6 +121,7 @@ export function describe(item: MenuItem) {
         title: t.title,
         subtitle: `${t.artist.name} · ${t.album.name}`,
         art: artUrl(t.artworkId, 192),
+        artworkId: t.artworkId,
         seed: `${t.albumArtist.name} — ${t.album.name}`,
       };
     }
@@ -104,6 +131,7 @@ export function describe(item: MenuItem) {
         title: a.title,
         subtitle: a.year ? `${a.artist.name} · ${a.year}` : a.artist.name,
         art: artUrl(a.artwork?.id, 192),
+        artworkId: a.artwork?.id ?? null,
         seed: `${a.artist.name} — ${a.title}`,
       };
     }
@@ -113,6 +141,7 @@ export function describe(item: MenuItem) {
         title: a.name,
         subtitle: count(a.albumCount, "album", "albums"),
         art: artUrl(a.artworkId, 192),
+        artworkId: a.artworkId,
         seed: a.name,
       };
     }
@@ -122,6 +151,7 @@ export function describe(item: MenuItem) {
         title: f.name,
         subtitle: count(f.trackCount, "track", "tracks"),
         art: artUrl(f.artworkId, 192),
+        artworkId: f.artworkId,
         seed: f.name,
       };
     }
@@ -157,6 +187,7 @@ export function menuActions(
   h: MenuHandlers,
   run: (failed: string, f: () => Promise<void>) => void,
   showInfo: () => void,
+  dl: DownloadInfo = notDownloaded,
 ): MenuAction[][] {
   const { title } = describe(item);
   const withTracks = (failed: string, use: (tracks: Track[]) => void) => () =>
@@ -242,16 +273,52 @@ export function menuActions(
     play,
     go,
     [
-      {
-        label: "Download",
-        icon: <Download size={16} />,
-        onSelect: () => {},
-        disabled: true,
-        hint: "Coming later",
-      },
+      downloadAction(item, h, dl, withTracks),
       { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
     ],
   ];
+}
+
+function downloadAction(
+  item: MenuItem,
+  h: MenuHandlers,
+  dl: DownloadInfo,
+  withTracks: (failed: string, use: (tracks: Track[]) => void) => () => void,
+): MenuAction {
+  const e = dl.entry;
+  if (e?.state === "done")
+    return {
+      label: "Remove download",
+      icon: <Trash2 size={16} />,
+      onSelect: () => h.removeDownload?.(e.key),
+    };
+  if (e) {
+    const label =
+      e.state === "downloading"
+        ? `Downloading… ${Math.round(dl.progress * 100)} %`
+        : e.state === "waiting"
+          ? "Waiting to download"
+          : e.state === "paused"
+            ? "Download paused"
+            : "Download failed";
+    return { label, icon: <Download size={16} />, onSelect: () => h.showDownloads?.() };
+  }
+  if (dl.storedElsewhere)
+    return {
+      label: "Downloaded",
+      icon: <Download size={16} />,
+      onSelect: () => {},
+      disabled: true,
+      hint: "Part of another download",
+    };
+  return {
+    label: "Download",
+    icon: <Download size={16} />,
+    onSelect: withTracks(`Couldn't download ${describe(item).title}`, (tracks) => {
+      const refused = h.download?.(item, tracks);
+      if (refused) throw new Error(refused);
+    }),
+  };
 }
 
 function Rows({ rows }: { rows: [string, ReactNode, boolean?][] }) {
@@ -339,6 +406,31 @@ export function ItemMenuHost({
   const run = (failed: string, f: () => Promise<void>) => {
     f().catch((e: unknown) => setFailure({ title: failed, message: errorText(e) }));
   };
+  const store = useDownloadStore();
+  const downloads = useDownloads();
+  const showDownloads = useOpenDownloads();
+  const allHandlers: MenuHandlers = {
+    ...handlers,
+    download: (item, tracks) => {
+      const { title, subtitle, artworkId, seed } = describe(item);
+      return store.add(
+        { key: downloadKey(item), kind: item.kind, title, subtitle, artworkId, seed },
+        tracks,
+      );
+    },
+    removeDownload: (key) => store.remove(key),
+    showDownloads: () => showDownloads?.(),
+  };
+  const downloadInfo = (item: MenuItem): DownloadInfo => {
+    const entry = store.entry(downloadKey(item));
+    const total = entry ? entryTotal(entry) : 0;
+    return {
+      entry,
+      progress: entry && total ? entryDone(entry, downloads) / total : 0,
+      storedElsewhere:
+        !entry && item.kind === "track" && downloads.stored[item.track.id] !== undefined,
+    };
+  };
   const shown = menu ? describe(menu.item) : null;
   const infoShown = info ? describe(info) : null;
 
@@ -354,7 +446,17 @@ export function ItemMenuHost({
         seed={shown?.seed}
         at={menu?.at ?? null}
         sheet={narrow}
-        groups={menu ? menuActions(menu.item, handlers, run, () => setInfo(menu.item)) : []}
+        groups={
+          menu
+            ? menuActions(
+                menu.item,
+                allHandlers,
+                run,
+                () => setInfo(menu.item),
+                downloadInfo(menu.item),
+              )
+            : []
+        }
       />
       <Dialog
         open={info !== null}

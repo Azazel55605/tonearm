@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Album, Artist, Folder, Track } from "./bridge";
-import type { MenuItem } from "./ItemMenu";
+import type { DownloadInfo, MenuItem } from "./ItemMenu";
+import type { DownloadEntry } from "./downloads";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -61,6 +62,7 @@ const folder: Folder = {
 
 function setup(item: MenuItem) {
   const h = {
+    download: vi.fn((): string | null => null),
     playTracks: vi.fn(),
     enqueue: vi.fn(),
     openAlbum: vi.fn(),
@@ -111,9 +113,43 @@ describe("item menu actions", () => {
     expect(setup({ kind: "folder", folder }).labels[1]).toEqual([]);
   });
 
-  it("keeps Download disabled until downloads exist", () => {
-    const groups = menuActions({ kind: "album", album }, {} as never, vi.fn(), vi.fn());
-    expect(groups[2]?.[0]).toMatchObject({ label: "Download", disabled: true });
+  it("downloads an item, or says why it can't", async () => {
+    serve({ "albums/7": { ...album, tracks: [track(1)] } });
+    const { h, select, failures } = setup({ kind: "album", album });
+    h.download.mockReturnValue("Not enough room under your 5 GB limit.");
+    await select("Download");
+    expect(h.download).toHaveBeenCalledWith({ kind: "album", album }, [track(1)]);
+    expect(failures).toEqual(["Couldn't download Slow Signal"]);
+  });
+
+  it("shows the download's state instead of Download", () => {
+    const item: MenuItem = { kind: "album", album };
+    const entry = (state: DownloadEntry["state"]): DownloadEntry => ({
+      key: "album:7",
+      kind: "album",
+      title: "Slow Signal",
+      subtitle: "",
+      artworkId: null,
+      seed: "",
+      tracks: [],
+      state,
+      addedAt: 0,
+      failure: null,
+    });
+    const label = (dl: DownloadInfo) =>
+      menuActions(item, {} as never, vi.fn(), vi.fn(), dl)[2]?.[0];
+    const info = (state: DownloadEntry["state"], progress = 0) => ({
+      entry: entry(state),
+      progress,
+      storedElsewhere: false,
+    });
+    expect(label(info("downloading", 0.4))?.label).toBe("Downloading… 40 %");
+    expect(label(info("paused"))?.label).toBe("Download paused");
+    expect(label(info("done"))?.label).toBe("Remove download");
+    expect(label({ entry: undefined, progress: 0, storedElsewhere: true })).toMatchObject({
+      label: "Downloaded",
+      disabled: true,
+    });
   });
 
   it("plays a track from its place in the list it was opened from", async () => {

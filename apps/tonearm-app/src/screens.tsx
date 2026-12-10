@@ -2,6 +2,7 @@
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { useItemMenu, type MenuApi } from "./ItemMenu";
+import { downloadKey, useDownloadMarks, type DownloadMarks } from "./downloads";
 import {
   memo,
   useCallback,
@@ -35,6 +36,7 @@ import {
 } from "lucide-react";
 import {
   AlbumCard,
+  DownloadedMark,
   MenuButton,
   useMenuTrigger,
   type MenuPoint,
@@ -109,6 +111,7 @@ function trackRows(
   onQueue?: PlayProps["onQueue"],
   tiles = false,
   menu: MenuApi | null = null,
+  marks: DownloadMarks | null = null,
 ) {
   return tracks.map((t, i) => (
     <TrackRow
@@ -130,6 +133,7 @@ function trackRows(
       format={formatBadge(t.format)}
       current={t.id === currentId}
       onPlay={() => onPlay(i)}
+      downloaded={marks?.tracks.has(t.id) ?? false}
       onMenu={
         menu
           ? (at) => menu.open({ kind: "track", track: t, list: tracks, index: i }, at)
@@ -287,6 +291,7 @@ export const LibraryScreen = memo(function LibraryScreen({
   onQuery,
   mobileTools,
   onShuffleLibrary,
+  downloadsButton,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -300,6 +305,8 @@ export const LibraryScreen = memo(function LibraryScreen({
   mobileTools?: MobileLibraryTools | undefined;
   /** Plays the whole library in random order. */
   onShuffleLibrary?: (() => void) | undefined;
+  /** The Downloads button for the header. */
+  downloadsButton?: ReactNode;
 }) {
   const [sort, setSort] = useState<AlbumSort>(() => {
     try {
@@ -362,6 +369,7 @@ export const LibraryScreen = memo(function LibraryScreen({
         folders={folders}
         onFolders={onFolders}
         tools={mobileTools}
+        downloadsButton={downloadsButton}
         search={search}
         results={results}
         filters={
@@ -443,6 +451,7 @@ export const LibraryScreen = memo(function LibraryScreen({
       <div className="app-library-head">
         <Head label="Server" title="Library" />
         <div className="app-library-head__tools">
+          {downloadsButton}
           {onShuffleLibrary && (
             <Button variant="ghost" icon={<Shuffle size={16} />} onClick={onShuffleLibrary}>
               Shuffle library
@@ -471,6 +480,7 @@ function MobileLibrary({
   folders,
   onFolders,
   tools,
+  downloadsButton,
   search,
   results,
   filters,
@@ -481,6 +491,7 @@ function MobileLibrary({
   folders: FolderPlace;
   onFolders: (place: FolderPlace) => void;
   tools: MobileLibraryTools;
+  downloadsButton?: ReactNode;
   search: ReactNode;
   results: ReactNode;
   filters: ReactNode;
@@ -564,6 +575,7 @@ function MobileLibrary({
       <div className="app-library-head">
         <Head title={results ? "Search" : (tabs[index]?.label ?? "Albums")} />
         <div className="app-library-actions">
+          {downloadsButton}
           {view !== "artists" && (
             <IconButton
               label="Library filters"
@@ -660,6 +672,7 @@ function AlbumPages({
   onOpen: (a: Album) => void;
 }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const { data: first, error: firstError } = useLibraryData(`albums/${sort}`, () =>
     library.albums(sort, 0, PAGE),
   );
@@ -747,6 +760,7 @@ function AlbumPages({
             badge={formatBadge(a.format)}
             onOpen={() => onOpen(a)}
             onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+            downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
           />
         ))}
       </AlbumGrid>
@@ -767,6 +781,7 @@ function plural(n: number, one: string, many: string) {
 
 function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const { data, error } = useLibraryData("artists", () => library.artists());
   if (error) return <Problem message={error} />;
   if (!data)
@@ -788,6 +803,7 @@ function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
           artUrl={artUrl(a.artworkId, 384)}
           onOpen={() => onOpen(a)}
           onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+          downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
         />
       ))}
     </AlbumGrid>
@@ -805,6 +821,7 @@ export const ArtistScreen = memo(function ArtistScreen({
   onBack: () => void;
 }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const { data, error } = useLibraryData(`artist/${artist.id}`, () => library.artist(artist.id));
   const summary = data ?? artist;
   return (
@@ -840,6 +857,7 @@ export const ArtistScreen = memo(function ArtistScreen({
             badge={formatBadge(a.format)}
             onOpen={() => onOpenAlbum(a)}
             onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+            downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
           />
         ))}
       </AlbumGrid>
@@ -980,6 +998,7 @@ function FolderPath({
 /** A folder in the list layout; right-click, long-press or "⋯" opens its menu. */
 function FolderRow({ folder: f, onOpen }: { folder: FolderEntry; onOpen: () => void }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const onMenu = menu ? (at: MenuPoint) => menu.open({ kind: "folder", folder: f }, at) : undefined;
   const trigger = useMenuTrigger(onMenu);
   return (
@@ -999,6 +1018,7 @@ function FolderRow({ folder: f, onOpen }: { folder: FolderEntry; onOpen: () => v
           </span>
         )}
         <span className="app-folder__name">{f.name}</span>
+        {marks.done.has(downloadKey({ kind: "folder", folder: f })) && <DownloadedMark />}
         <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
       </button>
       {onMenu && !menu?.narrow && (
@@ -1021,6 +1041,7 @@ function FoldersView({
   mobileTools?: MobileLibraryTools | undefined;
 }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const { data, error } = useLibraryData(folderKey(place.at), () =>
     library.folders(place.at ?? undefined),
   );
@@ -1099,6 +1120,7 @@ function FoldersView({
                       onMenu={
                         menu ? (at) => menu.open({ kind: "folder", folder: f }, at) : undefined
                       }
+                      downloaded={marks.done.has(downloadKey({ kind: "folder", folder: f }))}
                     />
                   ))}
                 </AlbumGrid>
@@ -1161,6 +1183,7 @@ function FoldersView({
                     onQueue,
                     trackTiles,
                     menu,
+                    marks,
                   )}
                 </TrackList>
               </section>
@@ -1181,6 +1204,7 @@ export const AlbumScreen = memo(function AlbumScreen({
   onBack,
 }: PlayProps & { album: Album; mobile: boolean; onBack: () => void }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const { data, error } = useLibraryData(`album/${album.id}`, () => library.album(album.id));
   const a = data ?? album;
   const tracks = data?.tracks ?? [];
@@ -1248,6 +1272,7 @@ export const AlbumScreen = memo(function AlbumScreen({
           onQueue,
           false,
           menu,
+          marks,
         )}
       </TrackList>
     </>
@@ -1270,6 +1295,7 @@ export function SearchResults({
   onOpenArtist: (a: Artist) => void;
 }) {
   const menu = useItemMenu();
+  const marks = useDownloadMarks();
   const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1320,6 +1346,7 @@ export function SearchResults({
                 artUrl={artUrl(a.artworkId, 384)}
                 onOpen={() => onOpenArtist(a)}
                 onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+                downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
               />
             ))}
           </AlbumGrid>
@@ -1338,6 +1365,7 @@ export function SearchResults({
                 badge={formatBadge(a.format)}
                 onOpen={() => onOpenAlbum(a)}
                 onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+                downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
               />
             ))}
           </AlbumGrid>
@@ -1355,6 +1383,7 @@ export function SearchResults({
               onQueue,
               false,
               menu,
+              marks,
             )}
           </TrackList>
         </section>
