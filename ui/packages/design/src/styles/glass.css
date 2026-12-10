@@ -214,14 +214,21 @@
   transition: background-color var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
 }
 
-.ta-ambient__light {
+/* Cover light is drawn at a quarter of the size with a quarter of the blur, then scaled
+   up: it looks the same, blurs 16x fewer pixels, and stays under the blur radius
+   WebKitGTK can draw (around 90 device pixels; past it the layer disappears). */
+.ta-ambient__light,
+.ta-immersive__art {
   position: absolute;
-  inset: 0;
+  inset: 37.5%;
   background-size: cover;
   background-position: center;
+}
+
+.ta-ambient__light {
   opacity: var(--ta-ambient-opacity);
-  filter: blur(var(--ta-ambient-blur)) saturate(var(--ta-ambient-saturate));
-  transform: scale(var(--ta-ambient-scale));
+  filter: blur(calc(var(--ta-ambient-blur) / 4)) saturate(var(--ta-ambient-saturate));
+  transform: scale(calc(4 * var(--ta-ambient-scale)));
 }
 
 /* Track changes: the new light fades in over the old one, then the old one is removed. */
@@ -270,13 +277,9 @@
 }
 
 .ta-immersive__art {
-  position: absolute;
-  inset: 0;
-  background-size: cover;
-  background-position: center;
   opacity: var(--ta-immersive-opacity);
-  filter: blur(var(--ta-immersive-blur)) saturate(var(--ta-immersive-saturate));
-  transform: scale(var(--ta-immersive-scale));
+  filter: blur(calc(var(--ta-immersive-blur) / 4)) saturate(var(--ta-immersive-saturate));
+  transform: scale(calc(4 * var(--ta-immersive-scale)));
 }
 
 .ta-immersive__field {
