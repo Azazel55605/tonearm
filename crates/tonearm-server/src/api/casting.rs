@@ -2,13 +2,13 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
-use tonearm_cast::{Control, Device, Grants, Host, Media, Protocol, Snapshot};
+use tonearm_cast::{Availability, Control, Device, Grants, Host, Media, Protocol, Snapshot};
 use utoipa::ToSchema;
 
 use super::cast_media::MediaCache;
@@ -26,6 +26,126 @@ pub struct Casting {
     last_scan: Mutex<Option<(Instant, Vec<Device>)>>,
     registry: RwLock<()>,
     scanning: tokio::sync::Mutex<()>,
+    checks: Arc<Mutex<HashMap<i64, Checked>>>,
+}
+
+/// How long a receiver check stays fresh before the list starts a new one.
+const CHECK_EVERY: Duration = Duration::from_secs(15);
+
+/// The last check of a saved receiver.
+#[derive(Debug, Clone, Default)]
+struct Checked {
+    found: Option<Availability>,
+    at: Option<Instant>,
+    at_ms: Option<i64>,
+    last_seen: Option<i64>,
+    running: bool,
+}
+
+/// What listeners see for a receiver: a Tonearm session on it, or what the last check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ReceiverStatus {
+    Playing,
+    Available,
+    Busy,
+    Offline,
+    /// Not checked yet.
+    Unknown,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+impl Casting {
+    fn active(&self, id: i64) -> bool {
+        self.hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .is_some_and(|(_, h)| h.snapshot().state != tonearm_cast::State::Stopped)
+    }
+
+    fn entry(&self, id: i64, device: Device) -> Saved {
+        let active = self.active(id);
+        let checked = self
+            .checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        let status = if active {
+            ReceiverStatus::Playing
+        } else {
+            match checked.found {
+                Some(Availability::Available) => ReceiverStatus::Available,
+                Some(Availability::Busy) => ReceiverStatus::Busy,
+                Some(Availability::Offline) => ReceiverStatus::Offline,
+                None => ReceiverStatus::Unknown,
+            }
+        };
+        Saved {
+            id,
+            device,
+            active,
+            status,
+            checked_at: checked.at_ms,
+            last_seen: checked.last_seen,
+        }
+    }
+
+    /// Marks a check as started; false if one is already running for this receiver.
+    fn begin(checks: &Mutex<HashMap<i64, Checked>>, id: i64) -> bool {
+        let mut checks = checks.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = checks.entry(id).or_default();
+        if entry.running {
+            return false;
+        }
+        entry.running = true;
+        true
+    }
+
+    fn record(checks: &Mutex<HashMap<i64, Checked>>, id: i64, found: Availability) {
+        let mut checks = checks.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = checks.entry(id).or_default();
+        let now = now_ms();
+        entry.found = Some(found);
+        entry.at = Some(Instant::now());
+        entry.at_ms = Some(now);
+        entry.running = false;
+        if found != Availability::Offline {
+            entry.last_seen = Some(now);
+        }
+    }
+
+    /// Starts background checks for receivers that were never checked or whose
+    /// result is older than [`CHECK_EVERY`]. Receivers in use are not checked.
+    fn refresh(&self, devices: &[(i64, Device)]) {
+        for (id, device) in devices {
+            if self.active(*id) {
+                continue;
+            }
+            let stale = self
+                .checks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(id)
+                .and_then(|c| c.at)
+                .is_none_or(|at| at.elapsed() >= CHECK_EVERY);
+            if !stale || !Self::begin(&self.checks, *id) {
+                continue;
+            }
+            let checks = self.checks.clone();
+            let (id, device) = (*id, device.clone());
+            tokio::task::spawn_blocking(move || Self::record(&checks, id, device.check()));
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -34,6 +154,11 @@ pub struct Saved {
     pub id: i64,
     pub device: Device,
     pub active: bool,
+    pub status: ReceiverStatus,
+    /// When the receiver was last checked (Unix ms); null until the first check finishes.
+    pub checked_at: Option<i64>,
+    /// When the receiver last answered a check (Unix ms).
+    pub last_seen: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -116,23 +241,15 @@ pub async fn devices(State(s): State<AppState>, p: Principal) -> ApiResult<Json<
         sqlx::query_as("SELECT id,device,label FROM cast_devices ORDER BY id")
             .fetch_all(&s.db)
             .await?;
-    let hosts = s
-        .casting
-        .hosts
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let list = rows
+    let devices = rows
         .into_iter()
-        .map(|(id, data, label)| {
-            Ok(Saved {
-                id,
-                device: decode(&data, label)?,
-                active: hosts
-                    .get(&id)
-                    .is_some_and(|(_, h)| h.snapshot().state != tonearm_cast::State::Stopped),
-            })
-        })
+        .map(|(id, data, label)| Ok((id, decode(&data, label)?)))
         .collect::<ApiResult<Vec<_>>>()?;
+    s.casting.refresh(&devices);
+    let list = devices
+        .into_iter()
+        .map(|(id, device)| s.casting.entry(id, device))
+        .collect();
     Ok(Json(list))
 }
 
@@ -214,14 +331,26 @@ pub async fn add(
          RETURNING id")
         .bind(&device.id).bind(&device.address).bind(&data).bind(&label).fetch_one(&s.db).await?;
     let device = saved(&s, id).await?;
-    let active = s
-        .casting
-        .hosts
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&id)
-        .is_some_and(|(_, h)| h.snapshot().state != tonearm_cast::State::Stopped);
-    Ok(Json(Saved { id, device, active }))
+    Ok(Json(s.casting.entry(id, device)))
+}
+
+/// Check a saved receiver now and return it with the result.
+#[utoipa::path(post,path="/cast/devices/{id}/check",tag="casting",params(("id"=i64,Path)),responses((status=200,body=Saved)),security(("bearer"=["stream"]),("cookie"=[])))]
+pub async fn check(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Saved>> {
+    p.require(Scope::Stream)?;
+    let device = saved(&s, id).await?;
+    if !s.casting.active(id) {
+        let probe = device.clone();
+        let found = tokio::task::spawn_blocking(move || probe.check())
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        Casting::record(&s.casting.checks, id, found);
+    }
+    Ok(Json(s.casting.entry(id, device)))
 }
 
 /// Forget an idle target.
@@ -233,13 +362,7 @@ pub async fn remove(
 ) -> ApiResult<StatusCode> {
     p.require(Scope::Admin)?;
     let _registry = s.casting.registry.write().await;
-    if s.casting
-        .hosts
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&id)
-        .is_some_and(|(_, h)| h.snapshot().state != tonearm_cast::State::Stopped)
-    {
+    if s.casting.active(id) {
         return Err(ApiError::Conflict(
             "Stop playback on this receiver before removing it.".into(),
         ));

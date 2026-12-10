@@ -99,6 +99,18 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
     let list = s.get(devices, &listener).await.json();
     assert_eq!(list.as_array().unwrap().len(), 1);
     let id = saved["id"].as_i64().unwrap();
+    let checked = s
+        .call(
+            "POST",
+            &format!("{devices}/{id}/check"),
+            Some(&listener),
+            None,
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(checked["status"], "available", "{checked}");
+    assert!(checked["lastSeen"].is_i64() && checked["checkedAt"].is_i64());
     let session = format!("{devices}/{id}/session");
     assert_eq!(
         s.call("GET", &session, None, None, &[]).await.status,
@@ -117,6 +129,10 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
         .await
         .json();
     assert_eq!(load["state"], "playing", "{load}");
+    assert_eq!(
+        s.get(devices, &listener).await.json()[0]["status"],
+        "playing"
+    );
     assert_eq!(s.get(&session, &listener).await.json()["queue"], json!(ids));
     assert_eq!(receiver.loads(), 1);
     let first = receiver.url();
