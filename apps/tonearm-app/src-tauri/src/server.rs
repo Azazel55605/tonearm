@@ -45,6 +45,7 @@ fn yes() -> bool {
 
 #[derive(Debug, Clone)]
 struct Connection {
+    offline: Arc<AtomicBool>,
     downloads: Arc<Downloads>,
     client: Client,
     user: User,
@@ -106,6 +107,7 @@ impl Server {
                     .ok()?
                     .with_token(s.token);
                 Some(Connection {
+                    offline: Arc::default(),
                     downloads: Downloads::open(
                         &downloads_dir,
                         client.clone(),
@@ -182,6 +184,7 @@ impl Server {
             self.notify.clone(),
         );
         let connection = Connection {
+            offline: Arc::default(),
             downloads,
             client,
             user,
@@ -224,7 +227,12 @@ impl Server {
         {
             return Ok(lyrics);
         }
-        match conn.client.get_json(path) {
+        let result = conn.client.get_json(path);
+        conn.offline.store(
+            matches!(&result, Err(tonearm_client::ClientError::Network(_))),
+            Ordering::Release,
+        );
+        match result {
             Err(tonearm_client::ClientError::Network(e)) => {
                 let offline = if let Some(ids) = path.strip_prefix("cast/queue/tracks?ids=") {
                     let tracks: Option<Vec<_>> = ids
@@ -248,6 +256,9 @@ impl Server {
     /// The app's name and this device's name are added here.
     /// Returns what an admin asked this app to do (`pause` or `stop`), if anything.
     pub fn report(&self, mut report: serde_json::Value) -> Result<Option<String>, String> {
+        if report["trackId"].as_i64().is_some_and(|id| id < 0) {
+            return Ok(None);
+        }
         if let Some(obj) = report.as_object_mut() {
             obj.insert("app".into(), app_name().into());
             obj.insert("device".into(), device_name().into());
@@ -271,9 +282,7 @@ impl Server {
                 .cover(id)
                 .map(|bytes| (bytes, Some("image/jpeg".into())))
         };
-        if size.is_some_and(|s| s <= 512)
-            && let Some(image) = cached()
-        {
+        if let Some(image) = cached() {
             return Ok(image);
         }
         match conn.client.get_bytes(&path) {
@@ -289,6 +298,7 @@ impl Server {
         let conn = self.read().ok_or("Connect to a server first.")?;
         let client = conn.client;
         Ok(ServerTrack {
+            offline: conn.offline,
             downloads: conn.downloads,
             local: AtomicBool::new(false),
             host: host_of(client.base_url()).to_owned(),
@@ -339,6 +349,7 @@ fn device_name() -> String {
 /// A server track the engine can open.
 #[derive(Debug)]
 pub struct ServerTrack {
+    offline: Arc<AtomicBool>,
     downloads: Arc<Downloads>,
     local: AtomicBool,
     client: Client,
@@ -371,18 +382,27 @@ impl StreamReader for ServerStream {
     }
 }
 
-struct DownloadedFile(fs::File, u64);
-impl Read for DownloadedFile {
+pub(crate) struct LocalFile(fs::File, u64);
+impl LocalFile {
+    pub(crate) fn new(mut file: fs::File) -> tonearm_core::Result<Self> {
+        let len = file
+            .seek(SeekFrom::End(0))
+            .and_then(|len| file.rewind().map(|()| len))
+            .map_err(|e| tonearm_core::Error::Decode(e.to_string()))?;
+        Ok(Self(file, len))
+    }
+}
+impl Read for LocalFile {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.0.read(buf)
     }
 }
-impl Seek for DownloadedFile {
+impl Seek for LocalFile {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
         self.0.seek(pos)
     }
 }
-impl StreamReader for DownloadedFile {
+impl StreamReader for LocalFile {
     fn byte_len(&self) -> Option<u64> {
         Some(self.1)
     }
@@ -394,13 +414,26 @@ impl StreamOpener for ServerTrack {
             && let Ok(meta) = f.metadata()
         {
             self.local.store(true, Ordering::Relaxed);
-            return Ok(Box::new(DownloadedFile(f, meta.len())));
+            return Ok(Box::new(LocalFile(f, meta.len())));
         }
         self.local.store(false, Ordering::Relaxed);
+        if self.offline.load(Ordering::Acquire) {
+            return Err(tonearm_core::Error::UnavailableOffline);
+        }
         self.client
             .stream(self.id)
             .map(|r| Box::new(ServerStream(r)) as Box<dyn StreamReader>)
-            .map_err(|e| tonearm_core::Error::Decode(e.to_string()))
+            .map_err(|e| match e {
+                tonearm_client::ClientError::Network(_) => {
+                    self.offline.store(true, Ordering::Release);
+                    tonearm_core::Error::UnavailableOffline
+                }
+                other => tonearm_core::Error::Decode(other.to_string()),
+            })
+    }
+
+    fn unavailable_offline(&self) -> bool {
+        self.offline.load(Ordering::Acquire) && self.downloads.file(self.id).is_none()
     }
 
     fn extension(&self) -> Option<String> {
@@ -495,6 +528,23 @@ mod tests {
             tonearm_engine::StreamOpener::describe(&opener).starts_with("Streamed from 127.0.0.1")
         );
 
+        let downloaded = server.downloads().unwrap();
+        // A saved cover works for all requested sizes (and the original URL) while the
+        // live server has no artwork row for this ID. No request should reach it.
+        let account_dir = std::fs::read_dir(app_dir.join("downloads"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        let cover = tonearm_library::testing::png(2, 2, [10, 20, 30]);
+        let jpeg = tonearm_library::artwork::thumbnail(&cover, 2).unwrap();
+        std::fs::write(account_dir.join("cover-412.jpg"), &jpeg).unwrap();
+        assert_eq!(downloaded.cover(412).as_ref(), Some(&jpeg));
+        for size in [None, Some(256), Some(2048)] {
+            assert_eq!(server.artwork(412, size).unwrap().0, jpeg);
+        }
+        drop(downloaded);
         assert_samples(opener, id, &samples, false);
         verify_offline(server, rt, &app_dir, &album, &url, &track, &samples);
     }

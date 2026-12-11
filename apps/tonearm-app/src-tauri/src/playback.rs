@@ -206,6 +206,9 @@ pub enum PlayerEvent {
         index: Option<usize>,
         message: String,
     },
+    SkippedOffline {
+        count: usize,
+    },
     QueueEnded,
     Queue {
         ids: Vec<String>,
@@ -240,6 +243,7 @@ impl From<Event> for PlayerEvent {
             },
             Event::SignalPath(path) => Self::SignalPath { path },
             Event::Error { index, message } => Self::Error { index, message },
+            Event::SkippedOffline(count) => Self::SkippedOffline { count },
             Event::QueueEnded => Self::QueueEnded,
             Event::Queue { ids, index } => Self::Queue { ids, index },
             Event::Modes { shuffle, repeat } => Self::Modes {

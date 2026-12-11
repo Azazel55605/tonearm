@@ -186,6 +186,58 @@ fn read_for_output(method: &jni::strings::JNIStr, id: &str) -> std::result::Resu
     .map_err(|e| e.to_string())
 }
 
+pub fn pick_folder() -> std::result::Result<String, String> {
+    with_bridge(|env, bridge| {
+        let v = env
+            .call_method(
+                bridge,
+                jni_str!("pickMusicFolder"),
+                jni_sig!(() -> JString),
+                &[],
+            )?
+            .l()?;
+        string(env, v)
+    })
+    .map_err(|e| e.to_string())
+}
+pub fn folder_children(uri: &str) -> std::result::Result<String, String> {
+    read_for_output(jni_str!("musicFolderChildren"), uri)
+}
+pub fn release_folder(uri: &str) -> std::result::Result<(), String> {
+    with_bridge(|env, bridge| {
+        let uri = env.new_string(uri)?;
+        env.call_method(
+            bridge,
+            jni_str!("releaseMusicFolder"),
+            jni_sig!((JString) -> void),
+            &[(&uri).into()],
+        )?
+        .v()
+    })
+    .map_err(|e| e.to_string())
+}
+pub fn open_document(uri: &str) -> std::result::Result<std::fs::File, String> {
+    use std::os::fd::FromRawFd;
+    let fd = with_bridge(|env, bridge| {
+        let uri = env.new_string(uri)?;
+        env.call_method(
+            bridge,
+            jni_str!("openMusicDocument"),
+            jni_sig!((JString) -> int),
+            &[(&uri).into()],
+        )?
+        .i()
+    })
+    .map_err(|e| e.to_string())?;
+    if fd < 0 {
+        return Err("The storage provider couldn't open the file.".into());
+    }
+    // SAFETY: ParcelFileDescriptor.detachFd transfers ownership of this newly opened descriptor.
+    // The returned File is its sole owner and closes it on drop.
+    #[allow(unsafe_code)]
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
 pub fn settings(id: &str) -> std::result::Result<serde_json::Value, String> {
     serde_json::from_str(&read_for_output(jni_str!("settings"), id)?).map_err(|e| e.to_string())
 }

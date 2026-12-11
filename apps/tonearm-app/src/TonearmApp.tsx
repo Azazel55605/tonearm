@@ -24,7 +24,7 @@ import {
   useConnection,
   useConnectionMonitor,
 } from "./connection";
-import { DeviceStore, DeviceStoreProvider } from "./device";
+import { DeviceStore, DeviceStoreProvider, useDevice } from "./device";
 import {
   offlineSource,
   serverSource,
@@ -275,7 +275,7 @@ const deviceSource: LibrarySource = { kind: "device", ...deviceLibrary };
 const defaultPlace: FolderPlace = { at: null, layout: "tiles", order: "number" };
 
 /** The library to show: the chosen source, or downloads while the server is away. */
-function useActiveSource(info: ServerInfo | null, choice: SourceChoice): LibrarySource {
+function useLibrarySources() {
   const { status } = useConnection();
   const monitor = useConnectionMonitor();
   const store = useDownloadStore();
@@ -311,8 +311,9 @@ function useActiveSource(info: ServerInfo | null, choice: SourceChoice): Library
       }),
     [store, marks],
   );
-  if (!info || choice === "device") return deviceSource;
-  return status === "offline" ? offline : online;
+  const device = useDevice();
+  const indexed = useMemo(() => ({ ...deviceSource, revision: device }), [device]);
+  return { device: indexed, remote: status === "offline" ? offline : online };
 }
 
 function Connected({
@@ -332,10 +333,16 @@ function Connected({
     `tonearm.library.source.${account}`,
     "server",
   );
-  const source = useActiveSource(info, choice);
+  const sources = useLibrarySources();
+  const source = !info || choice === "device" ? sources.device : sources.remote;
+  const trackSource = (id: number) => (onDevice(id) ? sources.device : sources.remote);
   const backOnline = useBackOnline();
   const deviceEmpty = useDeviceEmpty();
   const local = usePlayer(android);
+  const reachability = useConnectionMonitor();
+  useEffect(() => {
+    if (local.skippedOffline) reachability?.report("Can't reach the server");
+  }, [local.skippedOffline, reachability]);
   const { p, route } = useCastPlayer(local);
   const actions = useStableActions(p);
   const track = nowPlaying(p.current);
@@ -364,14 +371,16 @@ function Connected({
     defaultPlace,
   );
   // Offline and device folders start at the top; their places aren't remembered.
-  const [otherFolders, setOtherFolders] = useState<FolderPlace>(defaultPlace);
-  const [placeSource, setPlaceSource] = useState(source);
-  if (placeSource !== source) {
-    setPlaceSource(source);
-    setOtherFolders((f) => ({ ...f, at: null }));
-  }
-  const folders = source.kind === "server" ? serverFolders : otherFolders;
-  const setFolders = source.kind === "server" ? setServerFolders : setOtherFolders;
+  const [deviceFolders, setDeviceFolders] = useState<FolderPlace>(defaultPlace);
+  const [offlineFolders, setOfflineFolders] = useState<FolderPlace>(defaultPlace);
+  const folders = { device: deviceFolders, offline: offlineFolders, server: serverFolders }[
+    source.kind
+  ];
+  const setFolders = {
+    device: setDeviceFolders,
+    offline: setOfflineFolders,
+    server: setServerFolders,
+  }[source.kind];
   const [tab, setTab] = useState<NowPlayingTab>("queue");
   const [query, setQuery] = useState("");
   const [tool, setTool] = useState<LibraryTool>(null);
@@ -420,7 +429,7 @@ function Connected({
   }, [current, route.target]);
   const { status } = useConnection();
   useServerReports(local, outputName, !!info && !android && status !== "offline");
-  useResume(local, android ? `tonearm.resume.${account}` : undefined);
+  useResume(local, `tonearm.resume.${account}`, info && !android ? "tonearm.resume" : undefined);
 
   // Re-read on every screen change: the Output device screen may have changed it.
   useEffect(() => {
@@ -476,7 +485,12 @@ function Connected({
   );
   const toggleNow = (open: boolean) => navigate(() => setNowOpen(open));
   const playbackScreen = ["devices", "outputs", "receivers", "receiver"].includes(screen.kind);
-  const receivers = useReceivers(route, playbackScreen || outputOpen);
+  const receivers = useReceivers(
+    route,
+    playbackScreen || outputOpen,
+    !!info && status !== "offline",
+    source.kind === "device",
+  );
   const openReceivers = () => (narrow ? push({ kind: "receivers" }) : root({ kind: "receivers" }));
   // The output label in the player bar opens the receiver in use, if any.
   const openOutput = () => {
@@ -781,15 +795,41 @@ function Connected({
   const menuHandlers: MenuHandlers = {
     playTracks: actions.playTracks,
     enqueue: actions.enqueue,
-    openAlbum,
-    openArtist,
+    openAlbum: (album) => {
+      if (trackSource(album.id) === source) openAlbum(album);
+      else {
+        setChoice(onDevice(album.id) ? "device" : "server");
+        push({ kind: "album", album });
+      }
+    },
+    openArtist: (artist) => {
+      if (trackSource(artist.id) === source) openArtist(artist);
+      else {
+        setChoice(onDevice(artist.id) ? "device" : "server");
+        push({ kind: "artist", artist });
+      }
+    },
     showFolder: (at) => {
       root({ kind: "library" });
       changeView("folders");
-      changeFolder({ ...folders, at });
+      if (trackSource(at.rootId) === source) changeFolder({ ...folders, at });
+      else if (onDevice(at.rootId)) {
+        setChoice("device");
+        setDeviceFolders({ ...deviceFolders, at });
+      } else {
+        setChoice("server");
+        setServerFolders({ ...serverFolders, at });
+      }
     },
   };
 
+  const skipNotice = local.skippedOffline ? (
+    <p className="app-source-notice" role="status">
+      {local.skippedOffline === 1
+        ? "Skipped 1 track that isn't downloaded"
+        : `Skipped ${local.skippedOffline} tracks that aren't downloaded`}
+    </p>
+  ) : null;
   const errorBanner = p.error && (
     <p className="app-error" role="alert">
       {p.error}
@@ -802,7 +842,7 @@ function Connected({
     return (
       <SourceProvider value={source}>
         <DownloadsProvider onManage={openDownloads}>
-          <ItemMenuHost narrow handlers={menuHandlers}>
+          <ItemMenuHost narrow handlers={menuHandlers} trackSource={trackSource}>
             <AmbientBackdrop src={track.artUrl} />
             <div className="app-mobile-player">
               <MobileNowPlaying
@@ -846,6 +886,7 @@ function Connected({
                 <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
               </main>
               <div className="app-mobile__dock" ref={dock}>
+                {skipNotice}
                 {errorBanner}
                 <MiniPlayer
                   track={track}
@@ -893,7 +934,7 @@ function Connected({
   return (
     <SourceProvider value={source}>
       <DownloadsProvider onManage={openDownloads}>
-        <ItemMenuHost narrow={false} handlers={menuHandlers}>
+        <ItemMenuHost narrow={false} handlers={menuHandlers} trackSource={trackSource}>
           <AmbientBackdrop src={track.artUrl} />
           <AppShell
             sidebar={
@@ -991,6 +1032,7 @@ function Connected({
               className="app-pane app-pane--panes"
               hidden={nowOpen}
             >
+              {skipNotice}
               {errorBanner}
               <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
             </Glass>

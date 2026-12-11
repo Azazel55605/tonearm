@@ -58,7 +58,12 @@ export function sortReceivers(entries: ReceiverEntry[]): ReceiverEntry[] {
  * Server receivers (with the server's status) and the ones this app found
  * (checked by this app). Polls only while `watching`.
  */
-export function useReceivers(route: CastRoute, watching: boolean) {
+export function useReceivers(
+  route: CastRoute,
+  watching: boolean,
+  serverAvailable = true,
+  browsingDevice = false,
+) {
   const [saved, setSaved] = useState<SavedReceiver[] | null>(null);
   const [found, setFound] = useState<Receiver[]>([]);
   const [checks, setChecks] = useState<Map<string, Checked>>(new Map());
@@ -88,6 +93,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
     if (!watching) return;
     let live = true;
     const load = () => {
+      if (!serverAvailable) return;
       const revision = savedRevision.current;
       void cast.saved().then(
         (list) => {
@@ -110,7 +116,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
       clearInterval(savedTimer);
       clearInterval(checkTimer);
     };
-  }, [watching, checkFound]);
+  }, [watching, checkFound, serverAvailable]);
 
   const add = (devices: Receiver[]) => {
     setFound((list) => [...list.filter((d) => !devices.some((n) => n.id === d.id)), ...devices]);
@@ -154,7 +160,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
     );
   const target = route.target;
   const entries: ReceiverEntry[] = [
-    ...(saved ?? []).map((s): ReceiverEntry => {
+    ...(serverAvailable ? (saved ?? []) : []).map((s): ReceiverEntry => {
       const t: Target = { kind: "shared", id: s.id, device: s.device };
       return {
         target: t,
@@ -166,7 +172,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
       };
     }),
     ...found
-      .filter((d) => !isSaved(d))
+      .filter((d) => browsingDevice || route.hasDeviceQueue || !serverAvailable || !isSaved(d))
       .map((device): ReceiverEntry => {
         const t: Target = { kind: "direct", device };
         const connected = sameTarget(target, t);
@@ -195,7 +201,7 @@ export function useReceivers(route: CastRoute, watching: boolean) {
 
   return {
     entries: sortReceivers(entries),
-    loaded: saved !== null,
+    loaded: !serverAvailable || saved !== null,
     error,
     scanning,
     scan,
@@ -407,6 +413,8 @@ export function ReceiverPage({
         </Button>
       </>
     );
+  } else if (entry.target.kind === "shared" && route.hasDeviceQueue && entry.status !== "playing") {
+    action = <Button disabled>Choose a receiver on this network</Button>;
   } else if (entry.status === "playing") {
     action = (
       <Button variant="primary" disabled={disabled} onClick={() => void connect()}>

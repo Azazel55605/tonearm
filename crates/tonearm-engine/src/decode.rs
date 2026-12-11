@@ -52,6 +52,10 @@ pub trait StreamOpener: Send + Sync {
     fn extension(&self) -> Option<String>;
     /// Transport stage summary, e.g. `Streamed from nas.local · original file`.
     fn describe(&self) -> String;
+    /// Can an outage skip this unopened entry? Device files and completed downloads remain playable.
+    fn unavailable_offline(&self) -> bool {
+        false
+    }
     /// Whether the last successful open read a complete local original.
     fn local_original(&self) -> bool {
         false

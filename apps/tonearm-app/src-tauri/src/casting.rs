@@ -18,6 +18,7 @@ use tonearm_client::Client;
 use tower_http::cors::CorsLayer;
 
 use crate::{AppState, blocking};
+mod local_media;
 
 #[cfg(test)]
 #[path = "casting_tests.rs"]
@@ -40,9 +41,10 @@ impl Drop for Instance {
 struct Relay {
     chromecast: bool,
     downloads: Option<Arc<crate::downloads::Downloads>>,
-    client: Client,
+    client: Option<Client>,
     grants: Arc<Grants>,
     readers: Arc<Semaphore>,
+    local: Option<Arc<local_media::Source>>,
 }
 
 async fn downloaded_audio(
@@ -93,6 +95,12 @@ async fn audio(
     let Ok(permit) = relay.readers.try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    if id < 0 {
+        return match relay.local {
+            Some(source) => local_media::serve(source, id, method, headers, permit),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
+    }
     if let Some((file, media)) = relay
         .downloads
         .as_ref()
@@ -105,10 +113,11 @@ async fn audio(
         .and_then(|h| h.to_str().ok())
         .map(str::to_owned);
     let head = method == Method::HEAD;
+    let Some(client) = relay.client else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let upstream = tokio::task::spawn_blocking(move || {
-        relay
-            .client
-            .cast_audio(id, head, relay.chromecast, range.as_deref())
+        client.cast_audio(id, head, relay.chromecast, range.as_deref())
     })
     .await;
     let Ok(Ok(response)) = upstream else {
@@ -178,8 +187,9 @@ pub(crate) struct Description {
 impl Instance {
     async fn new(
         device: Device,
-        client: Client,
+        client: Option<Client>,
         downloads: Option<Arc<crate::downloads::Downloads>>,
+        device_library: Option<Arc<crate::device::Library>>,
     ) -> Result<Self, String> {
         let target = device.clone();
         let ip = tokio::task::spawn_blocking(move || target.local_ip())
@@ -193,11 +203,13 @@ impl Instance {
             listener.local_addr().map_err(|e| e.to_string())?
         );
         let grants = Arc::new(Grants::default());
+        let local = device_library.map(|lib| Arc::new(local_media::Source::new(lib)));
         let router = Router::new()
             .route("/cast/media/{key}", get(audio))
             .layer(CorsLayer::permissive())
             .with_state(Relay {
                 chromecast: device.protocol == Protocol::Chromecast,
+                local: local.clone(),
                 downloads: downloads.clone(),
                 grants: grants.clone(),
                 client: client.clone(),
@@ -207,13 +219,21 @@ impl Instance {
             device.clone(),
             Arc::new(move |id, receiver| {
                 let chromecast = receiver.protocol == Protocol::Chromecast;
-                let local = downloads
+                let grant = grants.issue(id)?;
+                let downloaded = downloads
                     .as_ref()
                     .and_then(|d| d.cast_media(id, chromecast));
-                let item = if let Some((_, media)) = local {
+                let item = if id < 0 {
+                    local
+                        .as_ref()
+                        .ok_or("Device library is unavailable.")?
+                        .prepare(id, chromecast, &grant)?
+                } else if let Some((_, media)) = downloaded {
                     media
                 } else {
                     let json = client
+                        .as_ref()
+                        .ok_or("Connect to a server to play this track.")?
                         .get_json(&format!(
                             "cast/tracks/{id}?chromecast={}",
                             receiver.protocol == Protocol::Chromecast
@@ -221,7 +241,6 @@ impl Instance {
                         .map_err(|e| e.to_string())?;
                     serde_json::from_value(json).map_err(|e| e.to_string())?
                 };
-                let grant = grants.issue(id)?;
                 Ok(Media {
                     title: item.title,
                     mime: item.mime,
@@ -336,7 +355,13 @@ pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result
     {
         return Ok(instance.host.snapshot());
     }
-    let new = Instance::new(device, s.server.client()?, Some(s.server.downloads()?)).await?;
+    let new = Instance::new(
+        device,
+        s.server.client().ok(),
+        s.server.downloads().ok(),
+        Some(s.device.clone()),
+    )
+    .await?;
     if let Some(previous) = active.as_ref() {
         previous
             .host
@@ -383,6 +408,9 @@ pub(super) async fn cast_shared(
     id: i64,
     control: Control,
 ) -> Result<Snapshot, String> {
+    if control.command.has_device_tracks() {
+        return Err("Choose a receiver on this network.".into());
+    }
     blocking(app, move |s| {
         let json = s
             .server

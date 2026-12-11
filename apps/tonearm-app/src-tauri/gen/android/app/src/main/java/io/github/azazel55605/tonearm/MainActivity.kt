@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : TauriActivity() {
+  private val musicFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree(), DeviceFolders::complete)
   private val bluetoothAccess = BluetoothAccess(this)
   private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(this, "To connect to a LAN server, allow Nearby devices in Tonearm’s app settings.", Toast.LENGTH_LONG).show()
@@ -24,6 +25,7 @@ class MainActivity : TauriActivity() {
     val darkSurface = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(statusBarStyle = darkSurface, navigationBarStyle = darkSurface)
     super.onCreate(savedInstanceState)
+    DeviceFolders.attach(musicFolder)
     bluetoothAccess.attach()
     if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
         checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
@@ -42,6 +44,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     if (isFinishing && !isChangingConfigurations) UsbAudio.cancelPending()
+    DeviceFolders.detach(musicFolder, isFinishing)
     bluetoothAccess.detach()
     super.onDestroy()
   }

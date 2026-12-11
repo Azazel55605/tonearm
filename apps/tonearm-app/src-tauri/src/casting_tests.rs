@@ -39,7 +39,9 @@ async fn direct_receiver_pulls_ranges_from_the_app_with_private_upstream_auth() 
         .unwrap()
         .with_token("test-credential");
     let r = Renderer::start().await;
-    let instance = Instance::new(r.device.clone(), client, None).await.unwrap();
+    let instance = Instance::new(r.device.clone(), Some(client), None, None)
+        .await
+        .unwrap();
     assert_receiver_audio(&instance, &r, addr).await;
 }
 
@@ -103,7 +105,7 @@ async fn incomplete_download_retries_then_casts_ranges_with_the_server_offline()
     source.abort();
     assert!(source.await.unwrap_err().is_cancelled());
     let r = Renderer::start().await;
-    let instance = Instance::new(r.device.clone(), client, Some(downloads))
+    let instance = Instance::new(r.device.clone(), Some(client), Some(downloads), None)
         .await
         .unwrap();
     assert_receiver_audio(&instance, &r, addr).await;
@@ -159,4 +161,84 @@ async fn assert_receiver_audio(instance: &Instance, r: &Renderer, addr: SocketAd
     })
     .await
     .unwrap();
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn direct_receiver_pulls_a_picked_file_and_a_cue_segment_without_a_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    std::fs::create_dir(&root).unwrap();
+    let samples = tonearm_engine::testing::signal(96_000, 2, 16, 10);
+    let file = root.join("disc.flac");
+    tonearm_engine::testing::write_flac(&file, 48_000, 16, 2, &samples);
+    let lib = crate::device::Library::open(&dir.path().join("index"), || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let renderer = Renderer::start().await;
+    let instance = Instance::new(renderer.device.clone(), None, None, Some(lib.clone()))
+        .await
+        .unwrap();
+    for cut in [false, true] {
+        if cut {
+            std::fs::write(root.join("disc.cue"),"FILE \"disc.flac\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\nTRACK 02 AUDIO\n INDEX 01 00:01:00\n").unwrap();
+            lib.index_fixture(&root);
+        }
+        let tracks = lib
+            .get(&format!("library/folders/tracks?root={root_id}"))
+            .unwrap();
+        let id = tracks[usize::from(cut)]["id"].as_i64().unwrap();
+        instance
+            .host
+            .control(Control {
+                session_id: None,
+                revision: None,
+                command: Command::Load {
+                    ids: vec![id],
+                    index: 0,
+                },
+            })
+            .await
+            .unwrap();
+        let url = renderer.url();
+        let original = std::fs::read(&file).unwrap();
+        tokio::task::spawn_blocking(move || {
+            let head = ureq::head(&url).call().unwrap();
+            let len = head.headers()[header::CONTENT_LENGTH]
+                .to_str()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            assert_eq!(
+                len,
+                if cut {
+                    44 + 48_000 * 2 * 2
+                } else {
+                    original.len()
+                }
+            );
+            let mut response = ureq::get(&url)
+                .header("Range", "bytes=0-15")
+                .call()
+                .unwrap();
+            assert_eq!(response.status(), 206);
+            assert_eq!(
+                response.headers()[header::CONTENT_RANGE],
+                format!("bytes 0-15/{len}")
+            );
+            let bytes = response.body_mut().read_to_vec().unwrap();
+            if cut {
+                assert_eq!(&bytes[..4], b"RIFF");
+            } else {
+                assert_eq!(bytes, &original[..16]);
+            }
+            assert!(matches!(
+                ureq::get(&url)
+                    .header("Range", &format!("bytes={len}-"))
+                    .call(),
+                Err(ureq::Error::StatusCode(416))
+            ));
+        })
+        .await
+        .unwrap();
+    }
 }

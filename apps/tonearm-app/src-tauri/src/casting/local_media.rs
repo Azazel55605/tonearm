@@ -1,0 +1,264 @@
+//! Granted, seekable device files. Receivers pull original bytes unless a CUE
+//! boundary or the receiver's format restrictions require a PCM representation.
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures_util::stream;
+use serde_json::Value;
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tonearm_cast::{Grant, representation};
+use tonearm_core::signal_path::{AudioFormat, SampleEncoding};
+use tonearm_engine::{Block, Decoder, process::Converter};
+
+use super::Description;
+use crate::device::Library;
+
+struct Asset {
+    file: File,
+    len: u64,
+    mime: String,
+}
+struct GrantedAsset {
+    grant: Weak<Grant>,
+    asset: Arc<Asset>,
+}
+pub(super) struct Source {
+    library: Arc<Library>,
+    assets: Mutex<HashMap<i64, GrantedAsset>>,
+}
+impl Source {
+    pub fn new(library: Arc<Library>) -> Self {
+        Self {
+            library,
+            assets: Mutex::default(),
+        }
+    }
+    pub fn prepare(&self, id: i64, cast: bool, grant: &Arc<Grant>) -> Result<Description, String> {
+        let t = self
+            .library
+            .get(&format!("tracks/{id}"))
+            .map_err(|e| e.to_string())?;
+        let path = Path::new(t["fileName"].as_str().ok_or("Missing device file name.")?);
+        let mut file = self.library.open_file(id).map_err(|e| e.to_string())?;
+        let format = &t["format"];
+        let cut = t["startMs"].as_u64().unwrap_or_default() > 0 || !t["endMs"].is_null();
+        let mime = if representation::needs_conversion(
+            path,
+            format["codec"].as_str().unwrap_or_default(),
+            format["sampleRate"].as_i64(),
+            format["channels"].as_i64(),
+            cut,
+            cast,
+        ) {
+            file = wave_file(&self.library.directory, file, path, &t, cast)
+                .map_err(|e| e.to_string())?;
+            "audio/wav".to_owned()
+        } else {
+            representation::original_mime(path)
+        };
+        let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+        let mut assets = self.assets.lock().unwrap_or_else(PoisonError::into_inner);
+        assets.retain(|_, entry| entry.grant.strong_count() > 0);
+        assets.insert(
+            id,
+            GrantedAsset {
+                grant: Arc::downgrade(grant),
+                asset: Arc::new(Asset {
+                    file,
+                    len,
+                    mime: mime.clone(),
+                }),
+            },
+        );
+        Ok(Description {
+            title: t["title"].as_str().unwrap_or_default().into(),
+            mime,
+            duration_ms: t["durationMs"].as_u64().unwrap_or_default(),
+        })
+    }
+}
+
+fn wave_file(
+    dir: &Path,
+    file: File,
+    path: &Path,
+    track: &Value,
+    cast: bool,
+) -> Result<File, Box<dyn std::error::Error>> {
+    let mut dec = Decoder::open_stream(
+        Box::new(crate::server::LocalFile::new(file)?),
+        path.extension().and_then(|e| e.to_str()),
+    )?;
+    let from = dec.info().format;
+    let frames = |ms: u64| ms.saturating_mul(u64::from(from.sample_rate)) / 1000;
+    let start = frames(track["startMs"].as_u64().unwrap_or_default());
+    if start != 0 {
+        dec.seek(start)?;
+    }
+    dec.set_end(track["endMs"].as_u64().map(frames));
+    let rate = if cast {
+        from.sample_rate.min(48_000)
+    } else {
+        from.sample_rate
+    };
+    let to = AudioFormat {
+        sample_rate: rate,
+        encoding: SampleEncoding::PcmInt,
+        bit_depth: 16,
+        ..from
+    };
+    let mut converter = (from != to).then(|| Converter::new(from, to)).transpose()?;
+    let channels = if from.channels > 2 && cast {
+        1
+    } else {
+        from.channels
+    };
+    let mut out = tempfile::tempfile_in(dir)?;
+    let mut writer = BufWriter::new(&mut out);
+    writer.write_all(&[0; 44])?;
+    while let Some(block) = dec.next_block()? {
+        let pcm = if let Some(convert) = &mut converter {
+            convert.process(&block)
+        } else {
+            block
+        };
+        write_pcm(&mut writer, pcm, from.channels, channels)?;
+    }
+    if let Some(convert) = &mut converter {
+        write_pcm(&mut writer, convert.flush(), from.channels, channels)?;
+    }
+    writer.flush()?;
+    drop(writer);
+    let len = u32::try_from(out.stream_position()?.saturating_sub(44))?;
+    let riff = len
+        .checked_add(36)
+        .ok_or("The receiver's WAV size limit was reached.")?;
+    out.rewind()?;
+    out.write_all(b"RIFF")?;
+    out.write_all(&riff.to_le_bytes())?;
+    out.write_all(b"WAVEfmt ")?;
+    out.write_all(&16_u32.to_le_bytes())?;
+    out.write_all(&1_u16.to_le_bytes())?;
+    out.write_all(&channels.to_le_bytes())?;
+    out.write_all(&rate.to_le_bytes())?;
+    out.write_all(&(rate * u32::from(channels) * 2).to_le_bytes())?;
+    out.write_all(&(channels * 2).to_le_bytes())?;
+    out.write_all(&16_u16.to_le_bytes())?;
+    out.write_all(b"data")?;
+    out.write_all(&len.to_le_bytes())?;
+    Ok(out)
+}
+
+fn write_pcm(writer: &mut impl Write, block: Block, from: u16, to: u16) -> io::Result<()> {
+    let Block::Int(samples) = block else {
+        return Err(io::Error::other("Expected integer PCM."));
+    };
+    if from == to {
+        for s in samples {
+            writer.write_all(&i16::try_from(s).map_err(io::Error::other)?.to_le_bytes())?;
+        }
+    } else {
+        for frame in samples.chunks_exact(usize::from(from)) {
+            let mono = frame.iter().map(|&s| i64::from(s)).sum::<i64>() / i64::from(from);
+            writer.write_all(&i16::try_from(mono).map_err(io::Error::other)?.to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn serve(
+    source: Arc<Source>,
+    id: i64,
+    method: Method,
+    headers: HeaderMap,
+    permit: OwnedSemaphorePermit,
+) -> Response {
+    let asset = source
+        .assets
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&id)
+        .map(|entry| entry.asset.clone());
+    let Some(asset) = asset else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let len = asset.len;
+    let mut res = Response::builder()
+        .header(header::CONTENT_TYPE, &asset.mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header("transfermode.dlna.org", "Streaming");
+    let (start, count) = if let Some(range) = headers.get(header::RANGE) {
+        let ranges = range
+            .to_str()
+            .ok()
+            .and_then(|s| http_range_header::parse_range_header(s).ok())
+            .and_then(|r| r.validate(len).ok());
+        let Some([r]) = ranges.as_deref() else {
+            return res
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(Body::empty())
+                .expect("range response");
+        };
+        res = res.status(StatusCode::PARTIAL_CONTENT).header(
+            header::CONTENT_RANGE,
+            format!("bytes {}-{}/{len}", r.start(), r.end()),
+        );
+        (*r.start(), r.end() - r.start() + 1)
+    } else {
+        (0, len)
+    };
+    let body = if method == Method::HEAD {
+        Body::empty()
+    } else {
+        let (tx, rx) = mpsc::channel(4);
+        tokio::task::spawn_blocking(move || {
+            let _slot = permit;
+            let mut offset = start;
+            let mut buf = vec![0; 64 * 1024];
+            while offset - start < count {
+                let cap = usize::try_from((count - (offset - start)).min(buf.len() as u64))
+                    .expect("bounded chunk");
+                #[cfg(unix)]
+                let read =
+                    std::os::unix::fs::FileExt::read_at(&asset.file, &mut buf[..cap], offset);
+                #[cfg(windows)]
+                let read =
+                    std::os::windows::fs::FileExt::seek_read(&asset.file, &mut buf[..cap], offset);
+                match read {
+                    Ok(0) => {
+                        let _ =
+                            tx.blocking_send(Err(io::Error::from(io::ErrorKind::UnexpectedEof)));
+                        break;
+                    }
+                    Ok(n) => {
+                        if tx
+                            .blocking_send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        offset += n as u64;
+                    }
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+        Body::from_stream(stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|c| (c, rx))
+        }))
+    };
+    res.header(header::CONTENT_LENGTH, count)
+        .body(body)
+        .expect("audio response")
+}

@@ -29,6 +29,7 @@ struct Session {
     buffered: Option<u64>,
     path: SignalPath,
     error: Option<String>,
+    skipped_offline: usize,
 }
 
 impl Session {
@@ -39,7 +40,8 @@ impl Session {
         let track_id = self
             .current()
             .and_then(|t| t["id"].as_i64())
-            .or(self.last_track_id)?;
+            .or(self.last_track_id)
+            .filter(|id| *id > 0)?;
         Some(json!({
             "trackId": track_id, "positionMs": self.position, "state": self.state,
             "output": self.output, "signalPath": (!self.path.stages.is_empty()).then(|| self.path.overall()),
@@ -62,6 +64,7 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
         buffered: None,
         path: SignalPath::default(),
         error: None,
+        skipped_offline: 0,
     })
 });
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -150,19 +153,24 @@ pub fn reset() -> Option<Value> {
     s.buffered = None;
     s.path = SignalPath::default();
     s.error = None;
+    s.skipped_offline = 0;
     drop(s);
     publish(&json!({"type":"state","state":"stopped"}));
     report
 }
 
 pub fn snapshot() -> Option<Value> {
-    let s = session();
-    if s.ids.is_empty() {
+    let mut s = session();
+    // The WebView collects this once, even if the outage emptied the queue
+    // while Android had suspended the UI.
+    let skipped = std::mem::take(&mut s.skipped_offline);
+    if s.ids.is_empty() && skipped == 0 {
         return None;
     }
     Some(json!({
         "queue": s.ids.iter().filter_map(|id| s.tracks.get(id)).collect::<Vec<_>>(),
         "index": s.index, "state": s.state, "positionMs": s.position, "bufferedMs": s.buffered, "signalPath": s.path, "error": s.error,
+        "skippedOffline": skipped,
     }))
 }
 
@@ -196,7 +204,7 @@ pub fn artwork(epoch: i64, id: i64) -> Option<Vec<u8>> {
         return None;
     }
     let state = APP.get()?.try_state::<AppState>()?;
-    let (bytes, _) = state.server.artwork(id, Some(384)).ok()?;
+    let (bytes, _) = state.artwork(id, Some(384)).ok()?;
     active().then_some(bytes)
 }
 
@@ -330,6 +338,10 @@ pub fn event(event: &PlayerEvent) {
         }
         PlayerEvent::Error { message, .. } => {
             s.error = Some(message.clone());
+            None
+        }
+        PlayerEvent::SkippedOffline { count } => {
+            s.skipped_offline += count;
             None
         }
         PlayerEvent::OutputBuffer { .. }

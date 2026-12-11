@@ -1,5 +1,5 @@
 //! Keeps the selected receiver's system media controls alive when the webview sleeps.
-use crate::AppState;
+use crate::{AppState, blocking};
 use serde::Deserialize;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -136,7 +136,6 @@ async fn monitor(
     app: tauri::AppHandle,
     remote: Remote,
     latest: Arc<Mutex<Result<Snapshot, String>>>,
-    client: Client,
     mode: &'static str,
 ) {
     #[cfg(not(target_os = "linux"))]
@@ -150,10 +149,8 @@ async fn monitor(
             if track_id != current
                 && let Some(id) = current
             {
-                let c = client.clone();
-                if let Ok(Ok(track)) =
-                    tokio::task::spawn_blocking(move || c.get_json(&format!("tracks/{id}"))).await
-                {
+                let handle = app.clone();
+                if let Ok(track) = blocking(handle, move |s| s.track_metadata(id)).await {
                     #[cfg(not(any(target_os = "android", target_os = "linux")))]
                     let _ = &track;
                     #[cfg(target_os = "android")]
@@ -210,9 +207,8 @@ pub(super) async fn cast_focus(
         crate::android::refresh_outputs();
         return Ok(());
     };
-    let client = s.server.client()?;
     let (remote, mode) = match &focus {
-        Focus::Shared { id, .. } => (Remote::Shared(client.clone(), *id), "shared"),
+        Focus::Shared { id, .. } => (Remote::Shared(s.server.client()?, *id), "shared"),
         Focus::Direct { device } => (Remote::Direct(s.direct.host(&device.id).await?), "direct"),
     };
     let initial = if let Some(s) = snapshot {
@@ -222,13 +218,7 @@ pub(super) async fn cast_focus(
     };
     let latest = Arc::new(Mutex::new(Ok(initial)));
     s.cast_system.clear();
-    let task = tokio::spawn(monitor(
-        app.clone(),
-        remote.clone(),
-        latest.clone(),
-        client,
-        mode,
-    ));
+    let task = tokio::spawn(monitor(app.clone(), remote.clone(), latest.clone(), mode));
     *s.cast_system
         .0
         .lock()

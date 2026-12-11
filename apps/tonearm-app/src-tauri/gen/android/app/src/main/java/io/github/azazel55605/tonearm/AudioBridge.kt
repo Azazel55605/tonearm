@@ -45,6 +45,16 @@ object AudioBridge {
         .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
 
     @Volatile private var downloadWifiAvailable = false
+    fun pickMusicFolder(): String = DeviceFolders.pick(context.contentResolver)
+    fun musicFolderChildren(uri: String): String = DeviceFolders.children(context.contentResolver, uri)
+    fun openMusicDocument(value: String): Int =
+        checkNotNull(context.contentResolver.openFileDescriptor(android.net.Uri.parse(value), "r")).detachFd()
+    fun releaseMusicFolder(value: String) {
+        try {
+            context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(value), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) { /* The grant may already have been revoked in Settings. */ }
+    }
+
     fun downloadWifi(): Boolean = downloadWifiAvailable
 
     private fun watchDownloadNetwork() {

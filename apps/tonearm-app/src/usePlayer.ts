@@ -26,6 +26,7 @@ export interface PlayerState {
   signalPath: SignalPath;
   /** The last problem the engine reported, shown until playback moves on. */
   error: string | null;
+  skippedOffline: number;
   /** Every track the queue has held, by id, to rebuild it from queue events. */
   known: Record<string, Track>;
   shuffle: boolean;
@@ -44,6 +45,7 @@ export const initialPlayer: PlayerState = {
   outputBuffer: null,
   signalPath: emptyPath,
   error: null,
+  skippedOffline: 0,
   known: {},
   shuffle: false,
   repeat: "off",
@@ -56,6 +58,7 @@ function remember(known: Record<string, Track>, tracks: Track[]): Record<string,
 }
 
 type Action =
+  | { type: "clearNotice" }
   | { type: "snapshot"; snapshot: AndroidSnapshot }
   | { type: "event"; event: PlayerEvent }
   | { type: "load"; queue: Track[]; index: number }
@@ -73,6 +76,8 @@ function safePath(raw: unknown): SignalPath {
 
 export function reduce(s: PlayerState, a: Action): PlayerState {
   switch (a.type) {
+    case "clearNotice":
+      return { ...s, skippedOffline: 0 };
     case "snapshot":
       return {
         ...a.snapshot,
@@ -81,6 +86,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         seekTargetMs: null,
         signalPath: safePath(a.snapshot.signalPath),
         known: remember({}, a.snapshot.queue),
+        skippedOffline: a.snapshot.skippedOffline || s.skippedOffline,
         shuffle: s.shuffle,
         repeat: s.repeat,
       };
@@ -149,6 +155,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
           return { ...s, signalPath: safePath(e.path), error: null };
         case "error":
           return { ...s, error: e.message, seekTargetMs: null };
+        case "skippedOffline":
+          return { ...s, skippedOffline: e.count };
         case "queueEnded":
           return { ...s, positionMs: 0, bufferedMs: null, seekTargetMs: null };
         case "queue":
@@ -172,6 +180,11 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
 
 export function usePlayer(android: boolean) {
   const [s, dispatch] = useReducer(reduce, initialPlayer);
+  useEffect(() => {
+    if (!s.skippedOffline) return;
+    const timeout = setTimeout(() => dispatch({ type: "clearNotice" }), 8000);
+    return () => clearTimeout(timeout);
+  }, [s.skippedOffline]);
   const [ready, markReady] = useReducer(() => true, !android);
 
   useEffect(() => {
@@ -189,7 +202,10 @@ export function usePlayer(android: boolean) {
       }
     };
     void player
-      .listen((event) => dispatch({ type: "event", event }))
+      .listen((event) => {
+        if (android && event.type === "skippedOffline") void sync();
+        else dispatch({ type: "event", event });
+      })
       .then((unlisten) => {
         if (live) {
           stop = unlisten;
@@ -290,7 +306,7 @@ export function useServerReports(
   });
   const send = useCallback(() => {
     const s = latest.current;
-    if (!s.current) return;
+    if (!s.current || s.current.id < 0) return;
     void server
       .report({
         trackId: s.current.id,
@@ -341,25 +357,42 @@ export function loadSaved(key = RESUME_KEY): Saved | null {
  * Saves the queue and position as they change, and on start loads the last
  * ones, paused, so pressing play carries on where the app left off.
  */
-export function useResume(p: Player, key = RESUME_KEY) {
+export function useResume(p: Player, key = RESUME_KEY, previousKey?: string) {
   const restored = useRef(false);
   useEffect(() => {
     if (restored.current || !p.ready) return;
     restored.current = true;
-    const saved = loadSaved(key);
+    let saved = loadSaved(key);
+    if (!saved && previousKey) {
+      saved = loadSaved(previousKey);
+      if (saved) {
+        try {
+          localStorage.setItem(key, JSON.stringify(saved));
+          localStorage.removeItem(previousKey);
+        } catch {
+          /* Playback can still resume without persistent storage. */
+        }
+      }
+    }
     if (!saved || p.queue.length > 0) return;
     const index = Math.min(saved.index, saved.tracks.length - 1);
     p.restore(saved.tracks, index, saved.positionMs);
-  }, [p, key]);
+  }, [p, key, previousKey]);
 
   const { queue, index, positionMs, state } = p;
+  const hadQueue = useRef(false);
   // Position is saved on a coarse grid so this doesn't write every tick.
   const coarse = Math.floor(positionMs / 5000);
   useEffect(() => {
-    if (!restored.current || queue.length === 0) return;
+    if (!restored.current) return;
     try {
-      const saved: Saved = { tracks: queue, index, positionMs: coarse * 5000 };
-      localStorage.setItem(key, JSON.stringify(saved));
+      if (queue.length) {
+        const saved: Saved = { tracks: queue, index, positionMs: coarse * 5000 };
+        localStorage.setItem(key, JSON.stringify(saved));
+      } else if (hadQueue.current) {
+        localStorage.removeItem(key);
+      }
+      hadQueue.current = queue.length > 0;
     } catch {
       // Not saved; the next start begins with an empty queue.
     }

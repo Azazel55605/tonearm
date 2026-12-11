@@ -155,6 +155,8 @@ pub enum Event {
         index: Option<usize>,
         message: String,
     },
+    /// One notice for the unavailable remainder of a mixed queue.
+    SkippedOffline(usize),
     /// The last track in the queue finished.
     QueueEnded,
     /// The queue was edited: the track ids in order and where playback is.
@@ -697,6 +699,25 @@ impl Engine {
         })
     }
 
+    fn skip_offline(&mut self) {
+        // Keep played history and available upcoming entries, in their current order.
+        let mut tail = self.queue.split_off(self.index);
+        let before = tail.len();
+        let mut entries = tail.drain(..);
+        entries.next(); // The current open already confirmed this entry is unavailable.
+        self.queue
+            .extend(entries.filter(
+                |t| !matches!(&t.source,TrackSource::Stream(s) if s.unavailable_offline()),
+            ));
+        self.prepared = None;
+        let skipped = before - (self.queue.len() - self.index);
+        self.emit(Event::SkippedOffline(skipped));
+        self.emit(Event::Queue {
+            ids: self.queue.iter().map(|t| t.id.clone()).collect(),
+            index: self.index.min(self.queue.len().saturating_sub(1)),
+        });
+    }
+
     /// Opens the track at `self.index`, skipping tracks that fail to open.
     fn open_current(&mut self) {
         while self.index < self.queue.len() {
@@ -714,6 +735,9 @@ impl Engine {
             // Streams get one more try: a busy server or a dropped connection
             // shouldn't skip the track.
             let opened = match opened {
+                Err(tonearm_core::Error::UnavailableOffline) => {
+                    Err(tonearm_core::Error::UnavailableOffline)
+                }
                 Err(_) if matches!(spec.source, TrackSource::Stream(_)) => {
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     open_track(&spec)
@@ -732,6 +756,7 @@ impl Engine {
                     self.prepare_next();
                     return;
                 }
+                Err(tonearm_core::Error::UnavailableOffline) => self.skip_offline(),
                 Err(e) => {
                     self.emit(Event::Error {
                         index: Some(self.index),
@@ -902,11 +927,18 @@ impl Engine {
                     tracing::warn!(error = %e, "read error, reopened the track where it was");
                     return;
                 }
-                self.emit(Event::Error {
-                    index: Some(self.index),
-                    message: e.to_string(),
-                });
-                self.advance();
+                if matches!(&self.queue[self.index].source,TrackSource::Stream(s) if s.unavailable_offline())
+                {
+                    self.skip_offline();
+                    self.current = None;
+                    self.open_current();
+                } else {
+                    self.emit(Event::Error {
+                        index: Some(self.index),
+                        message: e.to_string(),
+                    });
+                    self.advance();
+                }
             }
         }
     }

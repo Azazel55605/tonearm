@@ -400,12 +400,14 @@ export function ItemInfo({ item }: { item: MenuItem }) {
 
 /** Holds the one item menu and its Info and error dialogs; screens open it with `useItemMenu`. */
 export function ItemMenuHost({
+  trackSource,
   narrow,
   handlers,
   children,
 }: {
   narrow: boolean;
   handlers: MenuHandlers;
+  trackSource?: (id: number) => LibrarySource;
   children: ReactNode;
 }) {
   // Kept after closing, so the compact menu closes in place and focus returns to the item.
@@ -446,7 +448,9 @@ export function ItemMenuHost({
         !entry && item.kind === "track" && downloads.stored[item.track.id] !== undefined,
     };
   };
-  const library = useLibrarySource();
+  const activeLibrary = useLibrarySource();
+  const library =
+    menu?.item.kind === "track" && trackSource ? trackSource(menu.item.track.id) : activeLibrary;
   const shown = menu ? describe(menu.item) : null;
   const infoShown = info ? describe(info) : null;
 

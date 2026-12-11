@@ -448,6 +448,11 @@ pub async fn control(
     Json(c): Json<Control>,
 ) -> ApiResult<Json<Snapshot>> {
     p.require(Scope::Stream)?;
+    if c.command.has_device_tracks() {
+        return Err(ApiError::BadRequest(
+            "Choose a receiver on this network.".into(),
+        ));
+    }
     let _registry = s.casting.registry.read().await;
     let device = saved(&s, id).await?;
     host(&s, id, &device)?

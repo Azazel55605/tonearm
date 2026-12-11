@@ -151,6 +151,7 @@ export type PlayerEvent =
   | ({ type: "outputBuffer" } & OutputBuffer)
   | { type: "signalPath"; path: unknown }
   | { type: "error"; index: number | null; message: string }
+  | { type: "skippedOffline"; count: number }
   | { type: "queueEnded" }
   | { type: "queue"; ids: string[]; index: number }
   | { type: "modes"; shuffle: boolean; repeat: "off" | "all" | "one" }
@@ -380,6 +381,7 @@ export const player = {
 };
 
 export interface AndroidSnapshot {
+  skippedOffline?: number;
   bufferedMs?: number | null;
   queue: Track[];
   index: number;

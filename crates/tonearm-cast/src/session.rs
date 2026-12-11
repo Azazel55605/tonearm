@@ -65,6 +65,13 @@ pub enum Command {
     Repeat { mode: Repeat },
 }
 
+impl Command {
+    /// A shared receiver can only load IDs in its server's library.
+    pub fn has_device_tracks(&self) -> bool {
+        matches!(self, Self::Load { ids, .. } | Self::Insert { ids, .. } if ids.iter().any(|&id|id<0))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Control {
@@ -509,10 +516,7 @@ impl Session {
 }
 
 fn check_ids(ids: &[i64], existing: usize) -> Result<()> {
-    if ids.is_empty()
-        || existing.saturating_add(ids.len()) > MAX_QUEUE
-        || ids.iter().any(|&id| id <= 0)
-    {
+    if ids.is_empty() || existing.saturating_add(ids.len()) > MAX_QUEUE || ids.contains(&0) {
         Err(format!("Choose between 1 and {MAX_QUEUE} library tracks."))
     } else {
         Ok(())

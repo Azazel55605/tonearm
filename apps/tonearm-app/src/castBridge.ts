@@ -57,5 +57,17 @@ export const cast = {
       control: { revision, command, sessionId },
     }),
   leave: () => invoke<undefined>("cast_leave"),
-  tracks: (ids: number[]) => server.get<Track[]>(`cast/queue/tracks?ids=${ids.join(",")}`),
+  tracks: async (ids: number[]) => {
+    const remote = ids.filter((id) => id > 0);
+    const [serverTracks, deviceTracks] = await Promise.all([
+      remote.length ? server.get<Track[]>(`cast/queue/tracks?ids=${remote.join(",")}`) : [],
+      Promise.all(
+        ids
+          .filter((id) => id < 0)
+          .map((id) => invoke<Track>("local_get", { path: `tracks/${id}` })),
+      ),
+    ]);
+    const tracks = new Map([...serverTracks, ...deviceTracks].map((t) => [t.id, t]));
+    return ids.flatMap((id) => tracks.get(id) ?? []);
+  },
 };

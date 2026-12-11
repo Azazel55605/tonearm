@@ -197,7 +197,7 @@ pub fn metadata(
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join(format!("cover-{id}.jpg"));
         if !path.exists() {
-            let (bytes, _) = app.state::<AppState>().server.artwork(id, Some(512)).ok()?;
+            let (bytes, _) = app.state::<AppState>().artwork(id, Some(512)).ok()?;
             std::fs::write(&path, bytes).ok()?;
         }
         Some(path)

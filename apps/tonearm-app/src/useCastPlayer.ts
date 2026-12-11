@@ -208,6 +208,7 @@ export function useCastPlayer(local: Player) {
     setError(null);
   };
   const route = {
+    hasDeviceQueue: !target && local.queue.some((track) => track.id < 0),
     target,
     choose,
     leave,
@@ -219,6 +220,9 @@ export function useCastPlayer(local: Player) {
   if (!target) return { p: local, route };
 
   const s = snapshot;
+  const localFile = target.kind === "direct" && (s?.queue[s.index] ?? 0) < 0;
+  const transport =
+    target.kind === "shared" ? "Streamed from the server" : "Streamed through this app";
   const playTracks = (tracks: Track[], index: number) => {
     remember(tracks);
     send({ type: "load", ids: tracks.map((t) => t.id), index }, true);
@@ -242,12 +246,11 @@ export function useCastPlayer(local: Player) {
         {
           kind: "transport",
           status: "unknown",
-          summary:
-            target.kind === "shared" ? "Streamed from the server" : "Streamed through this app",
+          summary: localFile ? "Local file" : transport,
           input: null,
           output: null,
           properties: [],
-          notes: [],
+          notes: localFile ? [transport] : [],
         },
         {
           kind: "output",

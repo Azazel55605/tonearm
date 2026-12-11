@@ -4,7 +4,8 @@
 //! token), the audio engine and the output device; the UI calls commands and
 //! listens to `player` events. Artwork is served to the webview through the
 //! `art:` URL scheme so image requests carry the session without exposing it.
-//! On Android a single scoped unsafe slice fills the engine-owned direct JNI buffer.
+//! Android uses scoped unsafe code for the engine-owned JNI buffer and the single
+//! ownership transfer of a detached storage-provider file descriptor.
 
 // Tauri commands receive `State`, `AppHandle` and arguments by value.
 #![allow(clippy::needless_pass_by_value)]
@@ -17,6 +18,7 @@ mod casting;
 mod casting_system;
 #[cfg(any(target_os = "linux", windows))]
 mod desktop_audio;
+mod device;
 mod downloads;
 #[cfg(target_os = "linux")]
 mod mpris;
@@ -102,6 +104,7 @@ fn engine_self_test() -> Result<SignalPath, String> {
 struct AppState {
     #[cfg(any(target_os = "linux", windows))]
     desktop: Mutex<desktop_audio::DesktopAudio>,
+    device: Arc<device::Library>,
     direct: casting::Direct,
     cast_system: casting_system::System,
     server: server::Server,
@@ -121,6 +124,23 @@ fn save_json(path: &std::path::Path, value: &impl Serialize) -> Result<(), Strin
 }
 
 impl AppState {
+    fn track_metadata(&self, id: i64) -> Result<serde_json::Value, String> {
+        let path = format!("tracks/{id}");
+        if id < 0 {
+            self.device.get(&path).map_err(|e| e.to_string())
+        } else {
+            self.server.get(&path)
+        }
+    }
+
+    fn artwork(&self, id: i64, size: Option<u32>) -> Result<(Vec<u8>, Option<String>), String> {
+        if id < 0 {
+            self.device.artwork(id, size)
+        } else {
+            self.server.artwork(id, size)
+        }
+    }
+
     fn playback(&self) -> std::sync::MutexGuard<'_, playback::Playback> {
         self.playback.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -321,8 +341,11 @@ fn openers(
 ) -> Result<Vec<playback::QueueItem>, String> {
     let mut items = Vec::with_capacity(queue.len());
     for t in queue {
-        let opener: Arc<dyn tonearm_engine::StreamOpener> =
-            Arc::new(state.server.track(t.id, &t.file_name)?);
+        let opener: Arc<dyn tonearm_engine::StreamOpener> = if t.id < 0 {
+            state.device.track(t.id, &t.file_name)
+        } else {
+            Arc::new(state.server.track(t.id, &t.file_name)?)
+        };
         items.push((t, opener));
     }
     Ok(items)
@@ -541,7 +564,7 @@ fn art_response(
     let Some((id, size)) = parse_art_path(request.uri().path()) else {
         return builder.status(400).body(Vec::new()).expect("response");
     };
-    match app.state::<AppState>().server.artwork(id, size) {
+    match app.state::<AppState>().artwork(id, size) {
         Ok((bytes, mime)) => builder
             .header("Content-Type", mime.unwrap_or_else(|| "image/jpeg".into()))
             .header("Cache-Control", "max-age=86400")
@@ -642,7 +665,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     );
+    let handle = app.handle().clone();
+    let device = device::Library::open(
+        &app.path().app_local_data_dir()?.join("device-music"),
+        move || {
+            let _ = handle.emit("local-library-changed", ());
+        },
+    )
+    .map_err(std::io::Error::other)?;
     app.manage(AppState {
+        device: device.clone(),
         #[cfg(any(target_os = "linux", windows))]
         desktop,
         direct: casting::Direct::default(),
@@ -651,6 +683,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         playback: Mutex::new(playback),
         config_dir,
     });
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    device.rescan_saved().map_err(std::io::Error::other)?;
     #[cfg(target_os = "android")]
     android::start_routing(previous_output.trim());
     #[cfg(any(target_os = "linux", windows))]
@@ -688,6 +722,9 @@ pub fn run() {
             android_bluetooth_configure,
             #[cfg(target_os = "android")]
             android_copy_audio_report,
+            device::local_state,
+            device::local_action,
+            device::local_get,
             downloads_state,
             downloads_action,
             downloads_tracks,

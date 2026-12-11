@@ -28,6 +28,7 @@ export interface DeviceFolder {
 }
 
 export interface DeviceState {
+  error?: string | null;
   folders: DeviceFolder[];
   /** Tracks found so far by the running scan. */
   scan: { found: number } | null;
@@ -66,11 +67,16 @@ export class DeviceStore {
     for (const listener of this.listeners) listener();
   }
 
+  private revision = 0;
+
   async refresh() {
+    const revision = ++this.revision;
     try {
       const state = await invoke<DeviceState>("local_state");
-      this.publish({ ...state, loaded: true, unavailable: false, error: null });
+      if (revision !== this.revision) return;
+      this.publish({ ...state, loaded: true, unavailable: false, error: state.error ?? null });
     } catch (e) {
+      if (revision !== this.revision) return;
       const text = errorText(e);
       // An unknown command means the native side doesn't have it yet.
       const unavailable = /not found|unknown command|unmocked/i.test(text);

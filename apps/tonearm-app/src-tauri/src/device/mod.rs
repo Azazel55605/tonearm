@@ -1,0 +1,302 @@
+//! The app-owned catalog. Only folders selected through the picker enter this database.
+mod index;
+mod query;
+mod storage;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tauri::State;
+use tonearm_engine::{StreamOpener, StreamReader};
+
+use crate::{AppState, blocking};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+type Reply<T> = std::result::Result<T, String>;
+
+pub(crate) struct Library {
+    pub(crate) directory: std::path::PathBuf,
+    db: Mutex<Connection>,
+    scans: Mutex<BTreeMap<i64, u64>>,
+    errors: Mutex<BTreeMap<i64, String>>,
+    changed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Library {
+    pub fn open(dir: &Path, changed: impl Fn() + Send + Sync + 'static) -> Result<Arc<Self>> {
+        std::fs::create_dir_all(dir)?;
+        let mut db = Connection::open(dir.join("library.sqlite3"))?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+        let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        match version {
+            0 | 1 => {
+                if version == 1 {
+                    migration.execute_batch(
+                        "DROP VIEW IF EXISTS track_rows;
+                         DROP VIEW IF EXISTS album_rows;
+                         DROP VIEW IF EXISTS artist_rows;",
+                    )?;
+                }
+                migration.execute_batch(include_str!("schema.sql"))?;
+                if version == 1 {
+                    migration.execute_batch(
+                        "INSERT OR IGNORE INTO dirty_dirs(root,dir) SELECT DISTINCT root,dir FROM files;",
+                    )?;
+                }
+                migration.pragma_update(None, "user_version", 2)?;
+            }
+            2 => {}
+            _ => return Err("This device library needs a newer version of Tonearm.".into()),
+        }
+        migration.commit()?;
+        Ok(Arc::new(Self {
+            directory: dir.to_owned(),
+            db: Mutex::new(db),
+            scans: Mutex::default(),
+            errors: Mutex::default(),
+            changed: Box::new(changed),
+        }))
+    }
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn state(&self) -> Result<Value> {
+        let db = self.db();
+        let scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stmt = db.prepare("SELECT r.id,r.name,r.location,r.scanned_at,(SELECT count(*) FROM files f JOIN tracks t ON t.file=f.id WHERE f.root=r.id) FROM roots r ORDER BY r.name COLLATE NOCASE,r.id")?;
+        let folders = stmt.query_map([], |r| {
+            let id:i64 = r.get(0)?;
+            Ok(json!({"id":-id,"name":r.get::<_,String>(1)?,"location":r.get::<_,String>(2)?,"scannedAt":r.get::<_,Option<i64>>(3)?,
+                "trackCount":r.get::<_,i64>(4)?,"scanning":scans.contains_key(&id)}))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let scan = (!scans.is_empty()).then(|| json!({"found":scans.values().sum::<u64>()}));
+        let errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(json!({"folders":folders,"scan":scan,"error":errors.values().next()}))
+    }
+
+    fn add(&self, folder: &storage::Folder) -> Result<i64> {
+        let db = self.db();
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut stmt = db.prepare("SELECT locator FROM roots WHERE locator != ?")?;
+            for other in stmt.query_map([&folder.locator], |r| r.get::<_, String>(0))? {
+                let other = other?;
+                let chosen = Path::new(&folder.locator);
+                if chosen.starts_with(&other) || Path::new(&other).starts_with(chosen) {
+                    return Err("Part of this folder is already in your device library.".into());
+                }
+            }
+        }
+        Ok(db.query_row("INSERT INTO roots(locator,name,location) VALUES(?,?,?) ON CONFLICT(locator) DO UPDATE SET name=excluded.name,location=excluded.location RETURNING id",
+            params![folder.locator,folder.name,folder.location], |r| r.get(0))?)
+    }
+
+    fn remove(&self, id: i64) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let locator: String = tx.query_row(
+            "DELETE FROM roots WHERE id=? RETURNING locator",
+            [id],
+            |r| r.get(0),
+        )?;
+        index::clean(&tx)?;
+        tx.commit()?;
+        self.errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        self.scans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        #[cfg(target_os = "android")]
+        let release = crate::android::release_folder(&locator);
+        #[cfg(not(target_os = "android"))]
+        drop(locator);
+        drop(db);
+        (self.changed)();
+        #[cfg(target_os = "android")]
+        release?;
+        Ok(())
+    }
+
+    fn start(self: &Arc<Self>, id: i64) -> Result<()> {
+        let locator: String =
+            self.db()
+                .query_row("SELECT locator FROM roots WHERE id=?", [id], |r| r.get(0))?;
+        {
+            let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+            if scans.contains_key(&id) {
+                return Ok(());
+            }
+            scans.insert(id, 0);
+        }
+        self.errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        (self.changed)();
+        let library = Arc::clone(self);
+        tauri::async_runtime::spawn_blocking(move || library.run_scan(id, &locator));
+        Ok(())
+    }
+
+    fn run_scan(&self, id: i64, locator: &str) {
+        let result = self.scan(id, locator);
+        let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+        if scans.remove(&id).is_some()
+            && let Err(e) = result
+        {
+            self.errors
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id, format!("Couldn't finish scanning {locator}: {e}"));
+        }
+        drop(scans);
+        (self.changed)();
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(crate) fn rescan_saved(self: &Arc<Self>) -> Result<()> {
+        let ids = self
+            .db()
+            .prepare("SELECT id FROM roots")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        for id in ids {
+            self.start(id)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+    pub(crate) fn index_fixture(&self, path: &Path) -> i64 {
+        let folder = storage::desktop_folder(path).unwrap();
+        let id = self.add(&folder).unwrap();
+        self.scans.lock().unwrap().insert(id, 0);
+        let result = self.scan(id, &folder.locator);
+        self.scans.lock().unwrap().remove(&id);
+        result.unwrap();
+        -id
+    }
+
+    pub(crate) fn artwork(&self, id: i64, size: Option<u32>) -> Reply<(Vec<u8>, Option<String>)> {
+        let (bytes, mime): (Vec<u8>, String) = self
+            .db()
+            .query_row(
+                "SELECT bytes,mime FROM covers WHERE id=?",
+                [key(id).map_err(|e| e.to_string())?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        if let Some(size) = size {
+            let bytes = tonearm_library::artwork::thumbnail(&bytes, size.clamp(1, 2048))
+                .map_err(|e| e.to_string())?;
+            Ok((bytes, Some("image/jpeg".into())))
+        } else {
+            Ok((bytes, Some(mime)))
+        }
+    }
+
+    pub(crate) fn open_file(&self, id: i64) -> Result<File> {
+        let (root,locator):(String,String) = self.db().query_row("SELECT r.locator,f.locator FROM tracks t JOIN files f ON f.id=t.file JOIN roots r ON r.id=f.root WHERE t.id=?",
+            [key(id)?],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or("This track is no longer in the device library.")?;
+        Ok(storage::open(&root, &locator, &self.directory)?)
+    }
+
+    pub(crate) fn track(self: &Arc<Self>, id: i64, name: &str) -> Arc<dyn StreamOpener> {
+        Arc::new(DeviceTrack {
+            library: self.clone(),
+            id,
+            extension: Path::new(name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase),
+        })
+    }
+}
+fn key(id: i64) -> Result<i64> {
+    id.checked_neg()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| "Expected a device library ID.".into())
+}
+
+struct DeviceTrack {
+    library: Arc<Library>,
+    id: i64,
+    extension: Option<String>,
+}
+impl StreamOpener for DeviceTrack {
+    fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>> {
+        let f = self
+            .library
+            .open_file(self.id)
+            .map_err(|e| tonearm_core::Error::Decode(e.to_string()))?;
+        Ok(Box::new(crate::server::LocalFile::new(f)?))
+    }
+    fn extension(&self) -> Option<String> {
+        self.extension.clone()
+    }
+    fn local_original(&self) -> bool {
+        true
+    }
+    fn describe(&self) -> String {
+        "Local file".into()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(super) enum Action {
+    AddFolder,
+    RemoveFolder { id: i64 },
+    Rescan { id: i64 },
+}
+
+#[tauri::command]
+pub(super) async fn local_state(app: tauri::AppHandle) -> Reply<Value> {
+    blocking(app, |s| s.device.state().map_err(|e| e.to_string())).await
+}
+#[tauri::command]
+pub(super) async fn local_action(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    action: Action,
+) -> Reply<()> {
+    let lib = state.device.clone();
+    match action {
+        Action::AddFolder => {
+            if let Some(folder) = storage::pick(app).await.map_err(|e| e.to_string())? {
+                tauri::async_runtime::spawn_blocking(move || {
+                    lib.add(&folder).and_then(|id| lib.start(id))
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        Action::RemoveFolder { id } => {
+            tauri::async_runtime::spawn_blocking(move || lib.remove(key(id)?))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())
+        }
+        Action::Rescan { id } => key(id)
+            .and_then(|id| lib.start(id))
+            .map_err(|e| e.to_string()),
+    }
+}
+#[tauri::command]
+pub(super) async fn local_get(app: tauri::AppHandle, path: String) -> Reply<Value> {
+    blocking(app, move |s| s.device.get(&path).map_err(|e| e.to_string())).await
+}

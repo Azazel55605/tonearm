@@ -960,3 +960,56 @@ fn repeat_all_wraps_and_repeat_one_replays() {
     assert!(after.contains(&"a".to_owned()), "{after:?}");
     drop(player);
 }
+
+#[test]
+fn offline_queue_skips_once_and_keeps_available_samples_in_order() {
+    struct Missing;
+    impl tonearm_engine::StreamOpener for Missing {
+        fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+            Err(tonearm_core::Error::UnavailableOffline)
+        }
+        fn extension(&self) -> Option<String> {
+            None
+        }
+        fn describe(&self) -> String {
+            "Remote track".into()
+        }
+        fn unavailable_offline(&self) -> bool {
+            true
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("available.flac");
+    let samples = signal(4000, 2, 24, 44);
+    write_flac(&path, 96_000, 24, 2, &samples);
+    let ok = TrackSpec::file("-1", path);
+    let missing = TrackSpec {
+        id: "2".into(),
+        source: TrackSource::Stream(std::sync::Arc::new(Missing)),
+        start_ms: 0,
+        end_ms: None,
+    };
+    for (queue, count, plays) in [
+        (vec![ok.clone(), missing.clone(), ok, missing.clone()], 2, 2),
+        (vec![missing], 1, 0),
+    ] {
+        let out = MemoryOutput::new();
+        let (p, events) = Player::spawn(Box::new(out.clone()));
+        p.send(Command::Load {
+            queue,
+            start: 0,
+            play: true,
+        });
+        let mut notices = Vec::new();
+        loop {
+            match events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::SkippedOffline(n) => notices.push(n),
+                Event::Error { message, .. } => panic!("{message}"),
+                Event::QueueEnded => break,
+                _ => {}
+            }
+        }
+        assert_eq!(notices, [count]);
+        assert_eq!(out.log().int, samples.repeat(plays));
+    }
+}

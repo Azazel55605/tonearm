@@ -76,6 +76,27 @@ describe("player state", () => {
       reduce(state, { type: "event", event: { type: "queue", ids: ["2"], index: 0 } }).queue,
     ).toEqual([track(2)]);
   });
+  it("keeps a background skip notice through Android queue snapshots until dismissed", () => {
+    const snapshot = {
+      queue: [track(-1)],
+      index: 0,
+      state: "playing" as const,
+      positionMs: 2000,
+      signalPath: path,
+      error: null,
+    };
+    const resumed = reduce(initialPlayer, {
+      type: "snapshot",
+      snapshot: { ...snapshot, skippedOffline: 3 },
+    });
+    const refreshed = reduce(resumed, {
+      type: "snapshot",
+      snapshot: { ...snapshot, skippedOffline: 0 },
+    });
+    expect(refreshed.queue[0]?.id).toBe(-1);
+    expect(refreshed.skippedOffline).toBe(3);
+    expect(reduce(refreshed, { type: "clearNotice" }).skippedOffline).toBe(0);
+  });
   it("follows engine events through a queue", () => {
     let s = reduce(initialPlayer, { type: "load", queue: [track(1), track(2)], index: 0 });
     s = reduce(s, { type: "event", event: { type: "state", state: "playing" } });
