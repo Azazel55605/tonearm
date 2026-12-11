@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker preview (Android 12+): the 4 × 1 layout with sample text. Views are filled in by TonearmWidget (Kotlin); ids are shared by every layout. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="@dimen/ta_space_3">
+
+    <ImageView
+            android:id="@+id/widget_art"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/widget_art_placeholder"
+            android:clipToOutline="true"
+            android:contentDescription="@string/widget_cover"
+            android:scaleType="centerCrop" />
+
+    <LinearLayout
+        android:id="@+id/widget_titles"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/ta_space_3"
+        android:layout_marginEnd="@dimen/ta_space_2"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:text="@string/widget_preview_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/ta_text_primary"
+                android:textSize="@dimen/ta_font_size_body"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_subtitle"
+                android:text="@string/widget_preview_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/ta_text_secondary"
+                android:textSize="@dimen/ta_font_size_small" />
+    </LinearLayout>
+
+    <ImageView
+            android:id="@+id/widget_previous"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/widget_button_background"
+            android:contentDescription="@string/widget_previous"
+            android:padding="@dimen/ta_space_2"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_previous"
+            android:tint="@color/ta_text_primary" />
+
+    <ImageView
+            android:id="@+id/widget_play"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/widget_play_background"
+            android:contentDescription="@string/widget_play"
+            android:padding="@dimen/ta_space_2"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_play"
+            android:tint="@color/ta_accent_on" />
+
+    <ImageView
+            android:id="@+id/widget_next"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/widget_button_background"
+            android:contentDescription="@string/widget_next"
+            android:padding="@dimen/ta_space_2"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_next"
+            android:tint="@color/ta_text_primary" />
+</LinearLayout>

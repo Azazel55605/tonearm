@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signal Path status dot; always shown next to the status in words. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <size android:width="@dimen/ta_space_2" android:height="@dimen/ta_space_2" />
+    <solid android:color="@color/ta_status_unknown" />
+</shape>

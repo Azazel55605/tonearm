@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The accent marks the one primary action: play/pause. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/ta_accent_on">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/ta_accent" />
+        </shape>
+    </item>
+</ripple>

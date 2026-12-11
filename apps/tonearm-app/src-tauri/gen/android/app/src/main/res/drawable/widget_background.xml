@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget's panel: the opaque thick glass colour, since launchers can't blur behind widgets. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/ta_surface" />
+    <corners android:radius="@dimen/ta_radius_lg" />
+</shape>

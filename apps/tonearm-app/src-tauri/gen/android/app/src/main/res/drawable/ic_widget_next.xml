@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tinted where it is used: text colour on the panel, accent-on on the play button. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5,6.94v10.12c0,0.79 0.87,1.27 1.54,0.84l7.93,-5.06c0.62,-0.39 0.62,-1.29 0,-1.68L6.54,6.1C5.87,5.67 5,6.15 5,6.94zM17,6h1c0.55,0 1,0.45 1,1v10c0,0.55 -0.45,1 -1,1h-1c-0.55,0 -1,-0.45 -1,-1V7c0,-0.55 0.45,-1 1,-1z" />
+</vector>
