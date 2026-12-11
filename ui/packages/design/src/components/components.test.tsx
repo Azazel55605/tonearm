@@ -8,6 +8,8 @@ import { Dialog } from "./Dialog";
 import { SignalPathPanel, SignalTrace } from "./SignalPath";
 import { StatusBadge } from "./Status";
 import { ToastRegion } from "./Toast";
+import { ArtMosaic } from "./Library";
+import { ReorderableList } from "./Queue";
 import { formatDuration } from "../util";
 
 const path = parseSignalPath(example);
@@ -93,5 +95,41 @@ describe("toasts", () => {
     expect(screen.getByRole("alert").textContent).toContain("Couldn't play");
     fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[1] as HTMLElement);
     expect(onDismiss).toHaveBeenCalledWith("b");
+  });
+});
+
+describe("playlist pieces", () => {
+  it("draws four covers as a mosaic, fewer as one cover", () => {
+    const { container, rerender } = render(<ArtMosaic urls={["a", "b", "c", "d"]} seed="x" />);
+    expect(container.querySelectorAll(".ta-art-mosaic > *")).toHaveLength(4);
+    rerender(<ArtMosaic urls={["a"]} seed="x" />);
+    expect(container.querySelector(".ta-art-mosaic")).toBeNull();
+  });
+
+  it("shows rows that can't move or play", () => {
+    render(
+      <ReorderableList
+        label="Tracks"
+        items={[
+          { id: "1", title: "Here", artist: "A", durationSec: 1 },
+          {
+            id: "2",
+            title: "Gone",
+            artist: "A",
+            durationSec: 0,
+            note: "Unavailable",
+            unplayable: true,
+          },
+        ]}
+        reorderable={false}
+        onMove={() => {}}
+        onRemove={() => {}}
+        removeLabel={(t) => `Remove ${t} from Mix`}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Move/ })).toBeNull();
+    expect(screen.getByText(/Unavailable/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Gone/ }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Remove Gone from Mix" })).toBeTruthy();
   });
 });

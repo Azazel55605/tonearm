@@ -31,6 +31,10 @@ export interface ReorderableListProps {
   onMove: (from: number, to: number) => void;
   onRemove?: ((id: string) => void) | undefined;
   onPlay?: ((id: string) => void) | undefined;
+  /** The remove button's label for a row; "Remove … from the queue" by default. */
+  removeLabel?: ((title: string) => string) | undefined;
+  /** False: rows can't be moved and have no handle, e.g. a playlist shown offline. */
+  reorderable?: boolean;
 }
 
 const FIRST_ROWS = 30;
@@ -42,6 +46,8 @@ interface RowProps {
   offset: number;
   dragging: boolean;
   removable: boolean;
+  reorderable: boolean;
+  removeLabel: (title: string) => string;
   handlers: RowHandlers;
 }
 
@@ -62,28 +68,38 @@ const QueueRow = memo(function QueueRow({
   offset,
   dragging,
   removable,
+  reorderable,
+  removeLabel,
   handlers,
 }: RowProps) {
   return (
     <li
       className="ta-queue-row"
       data-dragging={dragging || undefined}
+      data-unplayable={item.unplayable || undefined}
       style={offset ? { transform: `translateY(${offset}px)` } : undefined}
     >
+      {reorderable && (
+        <button
+          type="button"
+          className="ta-queue-row__handle"
+          data-no-swipe=""
+          aria-label={`Move ${item.title}. Use the up and down arrow keys.`}
+          onKeyDown={(e) => handlers.key(e, index)}
+          onPointerDown={(e) => handlers.down(e, index)}
+          onPointerMove={handlers.move}
+          onPointerUp={handlers.up}
+          onPointerCancel={handlers.cancel}
+        >
+          <GripVertical size={16} aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
-        className="ta-queue-row__handle"
-        data-no-swipe=""
-        aria-label={`Move ${item.title}. Use the up and down arrow keys.`}
-        onKeyDown={(e) => handlers.key(e, index)}
-        onPointerDown={(e) => handlers.down(e, index)}
-        onPointerMove={handlers.move}
-        onPointerUp={handlers.up}
-        onPointerCancel={handlers.cancel}
+        className="ta-queue-row__main"
+        disabled={item.unplayable}
+        onClick={() => handlers.play(item.id)}
       >
-        <GripVertical size={16} aria-hidden="true" />
-      </button>
-      <button type="button" className="ta-queue-row__main" onClick={() => handlers.play(item.id)}>
         <Artwork
           src={item.artUrl}
           seed={`${item.artist} — ${item.album ?? item.title}`}
@@ -92,13 +108,16 @@ const QueueRow = memo(function QueueRow({
         />
         <span className="ta-queue-row__text">
           <span className="ta-queue-row__title">{item.title}</span>
-          <span className="ta-secondary">{item.artist}</span>
+          <span className="ta-secondary">
+            {item.artist}
+            {item.note && <span className="ta-queue-row__note"> · {item.note}</span>}
+          </span>
         </span>
         <span className="ta-data ta-secondary">{formatDuration(item.durationSec)}</span>
       </button>
       {removable && (
         <IconButton
-          label={`Remove ${item.title} from the queue`}
+          label={removeLabel(item.title)}
           icon={<X size={16} />}
           size="sm"
           onClick={() => handlers.remove(item.id)}
@@ -112,7 +131,17 @@ const QueueRow = memo(function QueueRow({
  * A list rows can be reordered in: drag the handle (mouse, touch or pen), or
  * focus the handle and use the arrow keys. Other rows slide aside to make room.
  */
-export function ReorderableList({ items, label, onMove, onRemove, onPlay }: ReorderableListProps) {
+const fromQueue = (title: string) => `Remove ${title} from the queue`;
+
+export function ReorderableList({
+  items,
+  label,
+  onMove,
+  onRemove,
+  onPlay,
+  removeLabel = fromQueue,
+  reorderable = true,
+}: ReorderableListProps) {
   const listRef = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -223,6 +252,8 @@ export function ReorderableList({ items, label, onMove, onRemove, onPlay }: Reor
             offset={offsetFor(i)}
             dragging={drag?.index === i}
             removable={!!onRemove}
+            removeLabel={removeLabel}
+            reorderable={reorderable}
             handlers={handlers}
           />
         ))}
@@ -242,7 +273,7 @@ export interface QueueViewProps {
   onRemove: (id: string) => void;
   onPlay?: (id: string) => void;
   onClear: () => void;
-  onSaveAsPlaylist?: () => void;
+  onSaveAsPlaylist?: (() => void) | undefined;
 }
 
 /** The queue: history (collapsed), tracks the listener added, then the album or playlist it continues from. */

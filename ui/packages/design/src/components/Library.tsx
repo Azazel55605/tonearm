@@ -25,6 +25,33 @@ export interface AlbumCardProps {
   onMenu?: ((at: MenuPoint) => void) | undefined;
   /** Downloaded to this device. */
   downloaded?: boolean;
+  /** Artwork other than one cover, e.g. a playlist's `ArtMosaic`. */
+  art?: ReactNode;
+}
+
+/**
+ * A playlist cover: the first four album covers in a 2×2 grid, or one
+ * generated cover when there are fewer than four.
+ */
+export function ArtMosaic({
+  urls,
+  seed,
+  className,
+}: {
+  urls: (string | undefined)[];
+  seed: string;
+  className?: string | undefined;
+}) {
+  const four = urls.slice(0, 4);
+  if (four.length < 4)
+    return <Artwork src={four[0]} seed={seed} alt="" className={cx(className)} />;
+  return (
+    <span className={cx("ta-art-mosaic", className)} aria-hidden="true">
+      {four.map((url, i) => (
+        <Artwork key={i} src={url} seed={`${seed} ${i}`} alt="" />
+      ))}
+    </span>
+  );
 }
 
 export function AlbumCard({
@@ -35,6 +62,7 @@ export function AlbumCard({
   onOpen,
   onMenu,
   downloaded = false,
+  art,
 }: AlbumCardProps) {
   const trigger = useMenuTrigger(onMenu);
   return (
@@ -54,7 +82,14 @@ export function AlbumCard({
         onClick={onOpen}
         {...trigger}
       >
-        <Artwork src={artUrl} seed={`${artist} — ${title}`} alt="" className="ta-album-card__art" />
+        {art ?? (
+          <Artwork
+            src={artUrl}
+            seed={`${artist} — ${title}`}
+            alt=""
+            className="ta-album-card__art"
+          />
+        )}
         <span className="ta-album-card__title">{title}</span>
       </button>
       <span className="ta-album-card__meta">

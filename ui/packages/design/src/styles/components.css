@@ -2634,3 +2634,28 @@ button.ta-crumbs__item:hover {
     animation: none;
   }
 }
+
+/* Playlist cover mosaic ---------------------------------------------------- */
+.ta-art-mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ta-radius-md);
+}
+
+.ta-art-mosaic > * {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 0;
+  object-fit: cover;
+}
+
+/* Rows that can't be played: missing from the server or not downloaded. */
+.ta-queue-row[data-unplayable] .ta-queue-row__main {
+  opacity: 0.55;
+}
+
+.ta-queue-row__note {
+  color: var(--ta-color-text-tertiary);
+}

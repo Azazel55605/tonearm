@@ -13,6 +13,10 @@ export interface QueueItem {
   album?: string | undefined;
   artUrl?: string | undefined;
   durationSec: number;
+  /** A short note after the artist, e.g. "Not downloaded". */
+  note?: string | undefined;
+  /** Shown dimmed and can't be played (missing or not on this device). */
+  unplayable?: boolean | undefined;
 }
 
 export interface Queue {
