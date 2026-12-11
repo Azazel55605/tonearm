@@ -11,6 +11,7 @@ import { Tabs } from "./Tabs";
 import { SeekBar } from "./Player";
 import { MobileNowPlaying, NowPlayingView, type NowPlayingTab } from "./NowPlayingView";
 import { Dialog } from "./Dialog";
+import { initializeMaterials } from "../materials";
 
 afterEach(cleanup);
 
@@ -397,6 +398,27 @@ describe("Now Playing visualizer", () => {
     expect(main.dataset.face).toBe("lyrics");
     await user.click(screen.getByRole("button", { name: "Lyrics" }));
     expect(main.dataset.face).toBe("cover");
+  });
+
+  it("lights the background behind the phone cover outside the swipe strip when the glow is on", () => {
+    localStorage.setItem("tonearm.materials", JSON.stringify({ glow: "subtle" }));
+    initializeMaterials();
+    const { container } = render(
+      <MobileNowPlaying {...shared} visualizer={null} onPlayPause={() => {}} />,
+    );
+    const glow = container.querySelector(".ta-np-mobile__glow");
+    expect(glow).not.toBeNull();
+    expect(glow?.closest(".ta-track-strip")).toBeNull();
+    expect(container.querySelector(".ta-track-strip .ta-artwork__glow")).toBeNull();
+    localStorage.clear();
+    initializeMaterials();
+  });
+
+  it("has no phone cover glow while the setting is off", () => {
+    const { container } = render(
+      <MobileNowPlaying {...shared} visualizer={null} onPlayPause={() => {}} />,
+    );
+    expect(container.querySelector(".ta-np-mobile__glow")).toBeNull();
   });
 
   it("has no Visualizer button on phones without an engine", () => {

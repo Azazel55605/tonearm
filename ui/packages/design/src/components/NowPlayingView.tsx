@@ -16,7 +16,7 @@ import { useSwipe } from "../useSwipe";
 import { useMaterials } from "../materials";
 import { useCoverTilt } from "../tilt";
 import { ImmersiveBackdrop } from "./Ambient";
-import { Artwork } from "./Artwork";
+import { Artwork, generatedCover } from "./Artwork";
 import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { Glass } from "./Glass";
@@ -347,7 +347,6 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             alt={s.slot === 0 ? `Cover of ${s.track.album}` : ""}
             className={cx("ta-np-mobile__art", s.slot === 0 && "ta-tilt")}
             loading="eager"
-            glow={s.slot === 0 && glow !== "off" && props.visualizer !== undefined}
             transitionName={s.slot === 0 && showCover ? props.artTransitionName : undefined}
           />
         ) : (
@@ -380,6 +379,14 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           inert={!showCover}
           aria-hidden={!showCover}
         >
+          {glow !== "off" && props.visualizer !== undefined && (
+            <img
+              className="ta-np-mobile__glow"
+              src={track.artUrl ?? generatedCover(`${track.artist} — ${track.album}`)}
+              alt=""
+              aria-hidden="true"
+            />
+          )}
           <div className="ta-track-strip" ref={coverStrip}>
             {strip(true)}
           </div>

@@ -439,9 +439,8 @@
   block-size: 100%;
   object-fit: cover;
   filter: blur(48px) saturate(160%);
-  /* Set by the "Glow behind the cover" setting while music plays. */
-  opacity: var(--ta-glow-opacity, 0.55);
-  transform: scale(var(--ta-glow-scale, 1));
+  opacity: 0.55;
+  /* "Glow behind the cover" scales and fades this around its centre while music plays. */
   transform-origin: 50% 45%;
   border-radius: inherit;
 }
@@ -2018,10 +2017,6 @@ button.ta-crumbs__item:hover {
   min-inline-size: 0;
   overflow: clip;
 }
-/* Let the cover glow light the surface below the cover; slides still clip sideways. */
-.ta-np-mobile__cover .ta-track-strip {
-  overflow-y: visible;
-}
 .ta-track-slot {
   will-change: transform;
   grid-area: 1 / 1;
@@ -2048,6 +2043,25 @@ button.ta-crumbs__item:hover {
 }
 .ta-np-mobile__cover {
   --track-gap: var(--ta-space-6);
+}
+
+/*
+ * With "Glow behind the cover" on, the current cover lights the background. It sits outside
+ * the swipe strip, which clips at the cover's edges, so the light spreads like on desktop.
+ */
+.ta-np-mobile__cover > * {
+  grid-area: 1 / 1;
+}
+.ta-np-mobile__glow {
+  inline-size: min(100cqw, 100cqh);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--ta-radius-lg);
+  filter: blur(56px) saturate(160%);
+  opacity: 0.55;
+  translate: 0 6%;
+  transform-origin: 50% 45%;
+  pointer-events: none;
 }
 
 .ta-np-mobile__cover .ta-track-slot {

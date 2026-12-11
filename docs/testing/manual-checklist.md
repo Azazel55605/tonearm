@@ -556,3 +556,4 @@ Desktop:
 - [ ] Open the visualizer during bit-perfect playback and confirm that Signal Path still reads Bit-perfect.
 - [ ] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
 - [ ] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
+- [ ] On the phone, with Subtle and Lively glow, the light behind the cover spreads past the cover's sides into the background, like on desktop. Play for a few minutes, swipe between tracks and open the visualizer: no grey or blank blocks appear anywhere in the app.

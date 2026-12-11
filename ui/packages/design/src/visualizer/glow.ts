@@ -57,10 +57,18 @@ function setDrift(root: HTMLElement, rate: number) {
     .forEach((field) => field.getAnimations?.().forEach((a) => a.updatePlaybackRate(rate)));
 }
 
+/** The glow layers inside a Now Playing view: the cover's own glow, or the phone's backdrop glow. */
+const GLOW_SELECTOR = ".ta-artwork__glow, .ta-np-mobile__glow";
+
 /**
  * Moves the cover glow inside `target` with the music, following the "Glow behind the cover"
- * setting: writes `--ta-glow-opacity` and `--ta-glow-scale`, and for Lively speeds up the
- * Now Playing colour fields. Still with reduced motion, while hidden, or without a source.
+ * setting, and for Lively speeds up the Now Playing colour fields. Still with reduced motion,
+ * while hidden, or without a source.
+ *
+ * Only `transform` and `opacity` of the glow elements change, and they get their own
+ * compositing layer while moving, so the blur is drawn once and each frame is a cheap
+ * composite. Nothing is set on `target` itself: an inherited value there would restyle the
+ * whole view every frame.
  */
 export function useReactiveGlow(
   target: RefObject<HTMLElement | null>,
@@ -78,39 +86,55 @@ export function useReactiveGlow(
     let drift = 1;
     let raf = 0;
     let off: (() => void) | null = null;
-    const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
-      const s = shapeGlow(glow, mem, input, Math.min(0.1, (now - last) / 1000));
-      last = now;
-      el.style.setProperty("--ta-glow-opacity", s.opacity.toFixed(3));
-      el.style.setProperty("--ta-glow-scale", s.scale.toFixed(3));
-      if (Math.abs(s.drift - drift) > 0.05) {
-        drift = s.drift;
-        setDrift(el, drift);
+    let layers: HTMLElement[] = [];
+    const touched = new Set<HTMLElement>();
+    const findLayers = () => {
+      if (layers.length && layers.every((l) => l.isConnected)) return layers;
+      layers = [...el.querySelectorAll<HTMLElement>(GLOW_SELECTOR)];
+      for (const l of layers) {
+        l.style.willChange = "transform, opacity";
+        touched.add(l);
       }
+      return layers;
     };
     const listen = () => {
       if (document.visibilityState === "hidden") {
         off?.();
         off = null;
-        cancelAnimationFrame(raf);
         input = { loudness: 0, bass: 0 };
-      } else if (!off) {
-        off = source.subscribe(["glow"], fps, (f) => {
+      } else
+        off ??= source.subscribe(["glow"], fps, (f) => {
           if (f.glow) input = f.glow;
         });
-        last = performance.now();
-        raf = requestAnimationFrame(tick);
-      }
     };
     listen();
     document.addEventListener("visibilitychange", listen);
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const s = shapeGlow(glow, mem, input, Math.min(0.1, (now - last) / 1000));
+      last = now;
+      const transform = `scale(${s.scale.toFixed(3)})`;
+      const opacity = s.opacity.toFixed(3);
+      for (const l of findLayers()) {
+        l.style.transform = transform;
+        l.style.opacity = opacity;
+      }
+      if (Math.abs(s.drift - drift) > 0.05) {
+        drift = s.drift;
+        setDrift(el, drift);
+      }
+    };
+    raf = requestAnimationFrame(tick);
     return () => {
       off?.();
       document.removeEventListener("visibilitychange", listen);
       cancelAnimationFrame(raf);
-      el.style.removeProperty("--ta-glow-opacity");
-      el.style.removeProperty("--ta-glow-scale");
+      for (const l of touched) {
+        l.style.removeProperty("transform");
+        l.style.removeProperty("opacity");
+        l.style.removeProperty("will-change");
+        if (!l.getAttribute("style")) l.removeAttribute("style");
+      }
       setDrift(el, 1);
     };
   }, [target, source, glow, reduced, fps]);
