@@ -1,9 +1,37 @@
 /** Calls into the Rust side when running inside Tauri; reports that it isn't otherwise. */
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { parseSignalPath, type SignalPath } from "@tonearm/design";
+import {
+  createVisualizerHub,
+  parseSignalPath,
+  type SignalPath,
+  type VisualizerFrame,
+  type VisualizerSource,
+} from "@tonearm/design";
 
 export const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/**
+ * Visualizer frames from the engine's output, shared by every visible consumer (the
+ * visualizer and the cover glow). Each subscription has an id, so a late stop never ends a
+ * newer subscription.
+ */
+export function createEngineVisualizer(
+  call: typeof invoke,
+  ChannelType: typeof Channel,
+): VisualizerSource {
+  return createVisualizerHub((kinds, fps, onFrame) => {
+    const channel = new ChannelType<VisualizerFrame>();
+    channel.onmessage = onFrame;
+    const id = call<number>("visualizer_subscribe", { kinds, fps, channel });
+    return () => void id.then((i) => call("visualizer_stop", { id: i })).catch(() => {});
+  });
+}
+
+/** The engine's visualizer feed; undefined outside the app. */
+export const engineVisualizer: VisualizerSource | undefined = inTauri()
+  ? createEngineVisualizer(invoke, Channel)
+  : undefined;
 
 export interface AppInfo {
   version: string;
