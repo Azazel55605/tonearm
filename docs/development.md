@@ -141,7 +141,7 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev
   libpipewire-0.3-dev clang
 # Arch
 sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl \
-  appmenu-gtk-module libappindicator-gtk3 librsvg xdotool alsa-lib libpipewire clang
+  appmenu-gtk-module libayatana-appindicator librsvg xdotool alsa-lib libpipewire clang
 # Fedora
 sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file \
   libappindicator-gtk3-devel librsvg2-devel libxdo-devel alsa-lib-devel \
@@ -157,8 +157,9 @@ pnpm tauri dev                          # live-reloading app window
 pnpm tauri build --bundles deb          # or appimage; output in target/release/bundle/
 ```
 
-The release binary is `target/release/tonearm-app`; the `.deb` installs it as
-**Tonearm** in the Music category.
+The release binary is `target/release/tonearm`. Run `tonearm --mini` to toggle
+the mini player. The desktop entry appears as **Tonearm** in the Music category.
+Linux corner placement uses the optional GTK3 system library `libgtk-layer-shell.so.0`.
 
 ### Android app
 

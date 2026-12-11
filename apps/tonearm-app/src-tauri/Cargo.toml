@@ -7,6 +7,11 @@ rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "tonearm"
+
+[[bin]]
+name = "tonearm"
+path = "src/main.rs"
 
 [lib]
 # staticlib/cdylib for Android and iOS, rlib for the desktop binary.
@@ -42,6 +47,13 @@ serde_json.workspace = true
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 rfd.workspace = true
 
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+tauri = { version = "2.13.0", features = ["tray-icon"] }
+tauri-plugin-single-instance.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+window-vibrancy.workspace = true
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
 rustls-platform-verifier.workspace = true
@@ -49,6 +61,7 @@ rustls-platform-verifier.workspace = true
 # The same version Tauri uses, to set webview options it doesn't expose.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk.workspace = true
+tonearm-layer-shell.workspace = true
 webkit2gtk = "3.1.0"
 souvlaki.workspace = true
 

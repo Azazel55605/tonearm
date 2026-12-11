@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini-player",
+  "description": "Local mini player events and dragging its floating window.",
+  "platforms": ["linux", "windows"],
+  "windows": ["mini"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging"]
+}

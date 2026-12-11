@@ -17,6 +17,8 @@ mod android_pcm;
 mod casting;
 mod casting_system;
 #[cfg(any(target_os = "linux", windows))]
+mod desktop;
+#[cfg(any(target_os = "linux", windows))]
 mod desktop_audio;
 mod device;
 mod downloads;
@@ -467,6 +469,8 @@ async fn media_metadata(
     duration_ms: u64,
     artwork_id: Option<i64>,
 ) -> Result<(), String> {
+    #[cfg(any(target_os = "linux", windows))]
+    desktop::metadata(&app, &title, &artist);
     #[cfg(target_os = "linux")]
     tauri::async_runtime::spawn_blocking(move || {
         mpris::metadata(&app, title, artist, album, duration_ms, artwork_id);
@@ -705,7 +709,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "android")]
     android::start_routing(previous_output.trim());
     #[cfg(any(target_os = "linux", windows))]
-    desktop_audio::watch(app.handle().clone());
+    {
+        desktop_audio::watch(app.handle().clone());
+        desktop::init(app.handle())?;
+    }
     Ok(())
 }
 
@@ -715,7 +722,29 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 /// Panics if the Tauri runtime fails to start, which is unrecoverable.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let builder = tauri::Builder::default();
+    #[cfg(any(target_os = "linux", windows))]
+    let (context, builder) = {
+        let mut context = context;
+        if desktop::requested_mini()
+            && let Some(main) = context
+                .config_mut()
+                .app
+                .windows
+                .iter_mut()
+                .find(|w| w.label == "main")
+        {
+            main.visible = false;
+        }
+        let builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+                desktop::activate(app, &args);
+            }))
+            .on_window_event(desktop::on_window_event);
+        (context, builder)
+    };
+    builder
         .setup(setup)
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -726,6 +755,20 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::desktop_prefs,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::mini_show,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::mini_hide,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::mini_toggle,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::mini_pin,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::mini_resize,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::main_show,
             engine_self_test,
             #[cfg(target_os = "android")]
             android_player_snapshot,
@@ -778,7 +821,7 @@ pub fn run() {
             player_modes,
             media_metadata
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to start the Tonearm app");
 }
 

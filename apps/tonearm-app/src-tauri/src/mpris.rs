@@ -145,6 +145,14 @@ fn command_for(e: &MediaControlEvent, playing: bool, position_ms: u64) -> Option
 }
 
 fn control(app: &tauri::AppHandle, e: MediaControlEvent) {
+    if matches!(e, MediaControlEvent::Raise) {
+        let _ = crate::desktop::raise(app);
+        return;
+    }
+    if matches!(e, MediaControlEvent::Quit) {
+        app.exit(0);
+        return;
+    }
     let cmd = command_for(
         &e,
         PLAYING.load(Ordering::Relaxed),

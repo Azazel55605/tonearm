@@ -5,7 +5,7 @@ import {
   useArtPalette,
   useDocumentArtPalette,
 } from "@tonearm/design";
-import { listenMiniState, sendMiniAction, windows, type MiniState } from "./miniBridge";
+import { idleMiniState, listenMiniState, sendMiniAction, windows } from "./miniBridge";
 
 const PINNED = "tonearm.mini.pinned";
 
@@ -21,17 +21,6 @@ export function readPlacement(search: string): { placement: Placement; blur: boo
   };
 }
 
-const empty: MiniState = {
-  track: null,
-  playing: false,
-  positionMs: 0,
-  signalPath: { stages: [] },
-  outputName: "…",
-  next: null,
-  shuffle: false,
-  repeat: "off",
-};
-
 function savedPin(): boolean {
   try {
     return localStorage.getItem(PINNED) === "true";
@@ -42,7 +31,7 @@ function savedPin(): boolean {
 
 /** The mini player window's page. State comes from the main window; actions go back to it. */
 export function MiniApp({ placement }: { placement: Placement }) {
-  const [s, setS] = useState<MiniState>(empty);
+  const [s, setS] = useState(idleMiniState);
   const [pinned, setPinned] = useState(savedPin);
   useEffect(() => listenMiniState(setS), []);
   useEffect(() => {

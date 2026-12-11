@@ -1,0 +1,16 @@
+[package]
+name = "tonearm-layer-shell"
+description = "Optional GTK3 layer shell support for the Tonearm mini player."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+libloading.workspace = true
+
+[lints]
+workspace = true

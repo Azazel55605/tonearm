@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the release app binary with the web UI embedded:
 #   packaging/linux/build.sh <repo>
-# Needs Rust (stable), Node 24+ and pnpm. Output: <repo>/target/release/tonearm-app
+# Needs Rust (stable), Node 24+ and pnpm. Output: <repo>/target/release/tonearm
 set -eu
 cd "$1"
 export CARGO_TERM_COLOR=never

@@ -22,6 +22,17 @@ export interface MiniState {
   repeat: RepeatMode;
 }
 
+export const idleMiniState: MiniState = {
+  track: null,
+  playing: false,
+  positionMs: 0,
+  signalPath: { stages: [] },
+  outputName: "…",
+  next: null,
+  shuffle: false,
+  repeat: "off",
+};
+
 export type MiniAction =
   | { type: "playPause" | "next" | "previous" | "shuffle" | "repeat" }
   | { type: "seek"; sec: number }
@@ -76,6 +87,8 @@ export function useMiniHost(state: MiniState, act: (action: MiniAction) => void,
     ];
     return () => {
       for (const off of offs) void off.then((f) => f());
+      // Signing out unmounts the queue owner while the tray and mini window stay alive.
+      void emit(MINI_STATE, idleMiniState).catch(() => {});
     };
   }, [live]);
 }
