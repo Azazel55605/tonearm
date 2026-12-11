@@ -432,12 +432,42 @@ function buildAndroid(theme: string): string {
     ["ta_status_modified", d.color("color.status.modified")],
     ["ta_status_problem", d.color("color.status.problem")],
     ["ta_status_unknown", d.color("color.status.unknown")],
+    // The widget draws its glass like glass.css; see WidgetGlass.kt.
+    ["ta_plinth", d.plinth],
+    ["ta_glass_sheen", d.color("glass.sheen")],
+    ["ta_glass_specular", d.color("glass.specular")],
+    ["ta_glass_edge", d.color("glass.edge")],
+    ["ta_glass_inner_light", d.color("glass.innerLight")],
+    ["ta_glass_rim_bright", d.color("glass.rim.bright")],
+    ["ta_glass_rim_dim", d.color("glass.rim.dim")],
+    ["ta_grain", d.grain],
+    ["ta_shadow_soft", d.color("color.shadow.soft")],
+    ["ta_art_dominant", d.color("art.dominant")],
+    ["ta_art_vibrant", d.color("art.vibrant")],
+  ];
+  const fraction = (path: string) => percent(d.get(path));
+  const numbers: [string, number][] = [
+    ["ta_glass_art_mix", fraction("glass.artMix")],
+    ["ta_glass_art_darken", fraction("glass.artDarken")],
+    ["ta_glass_rim_art_mix", fraction("glass.rimArtMix")],
+    ["ta_glass_transmission", Number(d.get("glass.transmission"))],
+    ["ta_glass_overlay_transmission", Number(d.get("glass.overlayTransmission"))],
+    ["ta_glass_transparency", Number(d.get("glass.defaultTransparency")) / 100],
+    ["ta_grain_strength", Number(d.get("glass.defaultGrainStrength")) / 100],
+    ["ta_ambient_opacity", Number(d.get("ambient.opacity"))],
+    ["ta_ambient_art_mix", fraction("ambient.artMix")],
+    ["ta_ambient_saturate", fraction("ambient.saturate")],
   ];
   return [
     '<?xml version="1.0" encoding="utf-8"?>',
     `<!-- ${header} Theme: ${theme}. -->`,
     "<resources>",
     ...colors.map(([name, c]) => `    <color name="${name}">${argb(c)}</color>`),
+    ...numbers.map(
+      ([name, n]) =>
+        `    <item name="${name}" format="float" type="dimen">${Number(n.toFixed(4))}</item>`,
+    ),
+    `    <bool name="ta_glass_lighten">${d.get("glass.attenuation") === "lighten"}</bool>`,
     "</resources>",
     "",
   ].join("\n");

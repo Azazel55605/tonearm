@@ -12,4 +12,26 @@
     <color name="ta_status_modified">#FFECA94E</color>
     <color name="ta_status_problem">#FFF6857A</color>
     <color name="ta_status_unknown">#FFAEA79F</color>
+    <color name="ta_plinth">#FF141312</color>
+    <color name="ta_glass_sheen">#09FFFAF4</color>
+    <color name="ta_glass_specular">#4DFFFAF4</color>
+    <color name="ta_glass_edge">#1AFFF6EC</color>
+    <color name="ta_glass_inner_light">#12FFFAF4</color>
+    <color name="ta_glass_rim_bright">#8CFFFAF4</color>
+    <color name="ta_glass_rim_dim">#29FFFAF4</color>
+    <color name="ta_grain">#0AFFFFFF</color>
+    <color name="ta_shadow_soft">#80000000</color>
+    <color name="ta_art_dominant">#FF1C1A18</color>
+    <color name="ta_art_vibrant">#FF8A7F74</color>
+    <item name="ta_glass_art_mix" format="float" type="dimen">0.14</item>
+    <item name="ta_glass_art_darken" format="float" type="dimen">0.6</item>
+    <item name="ta_glass_rim_art_mix" format="float" type="dimen">0.55</item>
+    <item name="ta_glass_transmission" format="float" type="dimen">0.4</item>
+    <item name="ta_glass_overlay_transmission" format="float" type="dimen">0.16</item>
+    <item name="ta_glass_transparency" format="float" type="dimen">0.65</item>
+    <item name="ta_grain_strength" format="float" type="dimen">0.35</item>
+    <item name="ta_ambient_opacity" format="float" type="dimen">0.22</item>
+    <item name="ta_ambient_art_mix" format="float" type="dimen">0.35</item>
+    <item name="ta_ambient_saturate" format="float" type="dimen">1.5</item>
+    <bool name="ta_glass_lighten">false</bool>
 </resources>
