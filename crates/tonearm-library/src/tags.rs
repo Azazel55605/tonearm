@@ -117,17 +117,38 @@ fn codec_name(file_type: FileType, bit_depth: Option<u8>) -> (&'static str, bool
 /// Returns [`TagError`] if the file can't be opened or isn't a supported
 /// audio format.
 pub fn read(path: &Path) -> Result<TrackTags, TagError> {
+    let file = std::fs::File::open(path).map_err(|e| TagError {
+        path: path.display().to_string(),
+        message: e.to_string(),
+    })?;
+    read_file(path, file)
+}
+
+/// Reads a seekable file supplied by the caller, including a storage-provider descriptor.
+///
+/// # Errors
+/// Returns a tag error if the audio cannot be identified or read.
+pub fn read_file(path: &Path, file: std::fs::File) -> Result<TrackTags, TagError> {
     let err = |message: String| TagError {
         path: path.display().to_string(),
         message,
     };
-    let tagged = Probe::open(path)
-        .map_err(|e| err(e.to_string()))?
+    let reader = std::io::BufReader::new(file);
+    let probe = if let Some(kind) = path.extension().and_then(FileType::from_ext) {
+        Probe::with_file_type(reader, kind)
+    } else {
+        Probe::new(reader)
+    };
+    let tagged = probe
         .guess_file_type()
         .map_err(|e| err(e.to_string()))?
         .read()
         .map_err(|e| err(e.to_string()))?;
 
+    Ok(track_tags(&tagged))
+}
+
+fn track_tags(tagged: &lofty::file::TaggedFile) -> TrackTags {
     let props = tagged.properties();
     let bit_depth = props.bit_depth();
     let (codec, lossless) = codec_name(tagged.file_type(), bit_depth);
@@ -221,7 +242,7 @@ pub fn read(path: &Path) -> Result<TrackTags, TagError> {
     }
     // Stable: front covers first, otherwise keep tag order.
     out.pictures.sort_by_key(|p| !p.front_cover);
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

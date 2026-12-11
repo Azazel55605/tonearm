@@ -452,65 +452,11 @@ pub async fn random_tracks(
     ))
 }
 
-/// Splits LRC text into timed lines. Lines with several timestamps appear
-/// once per timestamp; tags like `[ar:…]` are skipped. Text without any
-/// timestamps comes back as untimed lines.
-#[must_use]
 pub fn parse_lyrics(text: &str) -> Vec<LyricLine> {
-    fn stamp(tag: &str) -> Option<u64> {
-        let (m, rest) = tag.split_once(':')?;
-        let m: u64 = m.trim().parse().ok()?;
-        let (sec, frac) = rest.split_once(['.', ':']).unwrap_or((rest, "0"));
-        let sec: u64 = sec.trim().parse().ok()?;
-        let digits: String = frac.chars().take(3).collect();
-        let frac_ms = match digits.len() {
-            0 => 0,
-            1 => digits.parse::<u64>().ok()? * 100,
-            2 => digits.parse::<u64>().ok()? * 10,
-            _ => digits.parse::<u64>().ok()?,
-        };
-        Some(m * 60_000 + sec * 1000 + frac_ms)
-    }
-    let mut timed = Vec::new();
-    let mut plain = Vec::new();
-    for raw in text.lines() {
-        let mut line = raw.trim();
-        let mut stamps = Vec::new();
-        let mut tag_only = false;
-        while let Some(rest) = line.strip_prefix('[') {
-            let Some((tag, after)) = rest.split_once(']') else {
-                break;
-            };
-            match stamp(tag) {
-                Some(t) => stamps.push(t),
-                None => tag_only = true,
-            }
-            line = after.trim_start();
-        }
-        if stamps.is_empty() {
-            if !tag_only && !line.is_empty() {
-                plain.push(line.to_owned());
-            }
-            continue;
-        }
-        for t in stamps {
-            timed.push(LyricLine {
-                time_ms: Some(t),
-                text: line.to_owned(),
-            });
-        }
-    }
-    if timed.is_empty() {
-        return plain
-            .into_iter()
-            .map(|text| LyricLine {
-                time_ms: None,
-                text,
-            })
-            .collect();
-    }
-    timed.sort_by_key(|l| l.time_ms);
-    timed
+    tonearm_library::lyrics::parse(text)
+        .into_iter()
+        .map(|(time_ms, text)| LyricLine { time_ms, text })
+        .collect()
 }
 
 /// A track's lyrics: embedded in the file, or from a `.lrc` file next to it.

@@ -22,6 +22,7 @@ pub enum FileKind {
     Audio,
     Cue,
     Image,
+    Lyrics,
 }
 
 impl FileKind {
@@ -63,6 +64,15 @@ pub struct KnownFile {
 /// errors alongside the files that could be read.
 #[must_use]
 pub fn walk(root: &Path, exclude: &[PathBuf]) -> (Vec<FoundFile>, Vec<String>) {
+    walk_with(root, exclude, FileKind::of)
+}
+
+/// Walk with an application-specific selection of sidecar types.
+pub fn walk_with(
+    root: &Path,
+    exclude: &[PathBuf],
+    classify: impl Fn(&Path) -> Option<FileKind>,
+) -> (Vec<FoundFile>, Vec<String>) {
     let mut files = Vec::new();
     let mut errors = Vec::new();
     let entries = WalkDir::new(root)
@@ -85,7 +95,7 @@ pub fn walk(root: &Path, exclude: &[PathBuf]) -> (Vec<FoundFile>, Vec<String>) {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Some(kind) = FileKind::of(entry.path()) else {
+        let Some(kind) = classify(entry.path()) else {
             continue;
         };
         match entry.metadata() {

@@ -4,6 +4,8 @@
 
 pub mod artwork;
 pub mod cue;
+pub mod directory;
+pub mod lyrics;
 pub mod scan;
 pub mod tags;
 
