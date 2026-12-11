@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { ChevronDown, ListMusic, Info, MicVocal } from "lucide-react";
+import { AudioLines, ChevronDown, ListMusic, Info, MicVocal } from "lucide-react";
 import type { ArtPalette } from "../art/palette";
 import { artStyle } from "../art/palette";
 import type { Lyrics, TrackDetailsData } from "../types/player";
@@ -25,8 +25,11 @@ import { SeekBar, SignalButton, Transport, type NowPlayingTrack, type RepeatMode
 import { SignalPathPanel } from "./SignalPath";
 import { Tabs } from "./Tabs";
 import { TrackDetails } from "./Details";
+import type { VisualizerSource } from "../visualizer/types";
+import { Visualizer } from "../visualizer/Visualizer";
+import { useReactiveGlow } from "../visualizer/glow";
 
-export type NowPlayingTab = "lyrics" | "queue" | "details" | "signal";
+export type NowPlayingTab = "lyrics" | "queue" | "details" | "signal" | "visualizer";
 
 interface Shared {
   track: NowPlayingTrack;
@@ -42,6 +45,11 @@ interface Shared {
   onClose: () => void;
   /** view-transition-name for the cover, matching the player bar or mini player. */
   artTransitionName?: string | undefined;
+  /**
+   * Frames for the visualizer and the reactive cover glow. `null` while the music plays
+   * elsewhere (casting); leave it out where there is no local engine.
+   */
+  visualizer?: VisualizerSource | null | undefined;
 }
 
 function Titles({ track, size }: { track: NowPlayingTrack; size: "lg" | "md" }) {
@@ -81,6 +89,8 @@ export function NowPlayingView(props: NowPlayingViewProps) {
   } = props;
   const view = useRef<HTMLElement>(null);
   useCoverTilt(view, "pointer");
+  useReactiveGlow(view, props.visualizer);
+  const hasVisualizer = props.visualizer !== undefined;
   return (
     <section
       ref={view}
@@ -111,7 +121,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
       <Glass level="regular" className="ta-np-view__panel">
         <Tabs
           label="Track information"
-          value={tab}
+          value={!hasVisualizer && tab === "visualizer" ? "queue" : tab}
           onChange={onTabChange}
           tabs={[
             {
@@ -136,6 +146,21 @@ export function NowPlayingView(props: NowPlayingViewProps) {
               label: "Signal path",
               content: <SignalPathPanel path={signalPath} hideLabel />,
             },
+            ...(hasVisualizer
+              ? [
+                  {
+                    id: "visualizer" as const,
+                    label: "Visualizer",
+                    content: (
+                      <Visualizer
+                        source={props.visualizer ?? null}
+                        pickers="inline"
+                        active={tab === "visualizer"}
+                      />
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       </Glass>
@@ -170,6 +195,7 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
   const [present, setPresent] = useState(open);
   const section = useRef<HTMLElement>(null);
   if (open && !present) setPresent(true);
+  useReactiveGlow(section, open ? props.visualizer : undefined, 30);
   useLayoutEffect(() => {
     if (!props.open) return;
     const previous = document.activeElement;
@@ -211,12 +237,16 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
 function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: number) => void }) {
   const { track, playing, position, signalPath, lyrics, details, queue, onSeek, onClose, onPull } =
     props;
-  const [showLyrics, setShowLyrics] = useState(false);
+  const [face, setFace] = useState<"cover" | "lyrics" | "visualizer">("cover");
+  const showLyrics = face === "lyrics";
+  const showVisualizer = face === "visualizer";
+  const showCover = face === "cover";
+  const toggle = (next: "lyrics" | "visualizer") => setFace((f) => (f === next ? "cover" : next));
   const [sheet, setSheet] = useState<"queue" | "details" | "signal" | null>(null);
   const coverStrip = useRef<HTMLDivElement>(null);
   const coverBox = useRef<HTMLDivElement>(null);
-  const { motionTilt } = useMaterials();
-  useCoverTilt(coverBox, motionTilt && !showLyrics ? "motion" : "off");
+  const { motionTilt, glow } = useMaterials();
+  useCoverTilt(coverBox, motionTilt && showCover ? "motion" : "off");
   const titleStrip = useRef<HTMLDivElement>(null);
   const trackKey = (t: NowPlayingTrack, slot: number) =>
     JSON.stringify([
@@ -317,7 +347,8 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             alt={s.slot === 0 ? `Cover of ${s.track.album}` : ""}
             className={cx("ta-np-mobile__art", s.slot === 0 && "ta-tilt")}
             loading="eager"
-            transitionName={s.slot === 0 && !showLyrics ? props.artTransitionName : undefined}
+            glow={s.slot === 0 && glow !== "off" && props.visualizer !== undefined}
+            transitionName={s.slot === 0 && showCover ? props.artTransitionName : undefined}
           />
         ) : (
           <Titles track={s.track} size="md" />
@@ -339,14 +370,15 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
       </button>
       <div
         className="ta-np-mobile__main"
-        data-cover={!showLyrics || undefined}
-        {...(!showLyrics ? cover : {})}
+        data-cover={showCover || undefined}
+        data-face={face}
+        {...(showCover ? cover : {})}
       >
         <div
           ref={coverBox}
           className="ta-np-mobile__cover"
-          inert={showLyrics}
-          aria-hidden={showLyrics}
+          inert={!showCover}
+          aria-hidden={!showCover}
         >
           <div className="ta-track-strip" ref={coverStrip}>
             {strip(true)}
@@ -364,6 +396,21 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             onSeek={(ms) => onSeek(ms / 1000)}
           />
         </Glass>
+        {props.visualizer !== undefined && (
+          <Glass
+            level="thin"
+            className="ta-np-mobile__visualizer"
+            inert={!showVisualizer}
+            aria-hidden={!showVisualizer}
+          >
+            <Visualizer
+              source={props.visualizer}
+              pickers="menu"
+              fps={30}
+              active={showVisualizer && props.open !== false}
+            />
+          </Glass>
+        )}
       </div>
       <div className="ta-np-mobile__title" {...cover}>
         <div className="ta-track-strip" ref={titleStrip}>
@@ -399,8 +446,16 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             label="Lyrics"
             icon={<MicVocal size={20} />}
             pressed={showLyrics}
-            onClick={() => setShowLyrics((v) => !v)}
+            onClick={() => toggle("lyrics")}
           />
+          {props.visualizer !== undefined && (
+            <IconButton
+              label="Visualizer"
+              icon={<AudioLines size={20} />}
+              pressed={showVisualizer}
+              onClick={() => toggle("visualizer")}
+            />
+          )}
           <IconButton
             label="Queue"
             icon={<ListMusic size={20} />}

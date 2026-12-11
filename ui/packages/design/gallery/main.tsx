@@ -50,6 +50,12 @@ import {
   useArtPalette,
   withViewTransition,
   type NowPlayingTab,
+  simulatedVisualizer,
+  initializeMaterials,
+  updateMaterials,
+  useMaterials,
+  SelectField,
+  type GlowLevel,
 } from "../src";
 import { coverFor, demoAlbums, demoModifiedPath, demoSessions, useDemoPlayer } from "../src/demo";
 
@@ -109,6 +115,7 @@ function DesktopFrame() {
             tab={tab}
             onTabChange={setTab}
             artTransitionName="g-desktop-art"
+            visualizer={simulatedVisualizer}
           />
         ) : (
           <Glass level="thin" flat className="g-desktop__main">
@@ -193,6 +200,7 @@ function MobileFrame() {
           onNext={p.onNext}
           onClose={() => withViewTransition(() => setExpanded(false))}
           artTransitionName="g-phone-art"
+          visualizer={simulatedVisualizer}
         />
       ) : (
         <div className="g-phone">
@@ -356,6 +364,24 @@ function FlyoutFrame({ empty = false }: { empty?: boolean }) {
   );
 }
 
+function GlowChoice() {
+  const { glow } = useMaterials();
+  return (
+    <div className="g-glow-choice">
+      <SelectField
+        label="Glow behind the cover"
+        options={[
+          { value: "off", label: "Off" },
+          { value: "subtle", label: "Subtle" },
+          { value: "lively", label: "Lively" },
+        ]}
+        value={glow}
+        onChange={(e) => updateMaterials({ glow: e.target.value as GlowLevel })}
+      />
+    </div>
+  );
+}
+
 function Swatch({ name, value }: { name: string; value: string }) {
   return (
     <div className="g-swatch">
@@ -410,8 +436,10 @@ function Gallery() {
               Mobile
             </h2>
             <p className="ta-secondary">
-              Tap the mini player to open Now Playing. Swipe down on its top edge to close.
+              Tap the mini player to open Now Playing. Swipe down on its top edge to close. The
+              visualizer and the glow run on a simulated feed here.
             </p>
+            <GlowChoice />
             <MobileFrame />
           </section>
           <section className="g-section" aria-labelledby="signal">
@@ -500,6 +528,7 @@ function Gallery() {
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root element");
 
+initializeMaterials();
 createRoot(root).render(
   <StrictMode>
     <Gallery />

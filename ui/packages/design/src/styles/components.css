@@ -439,7 +439,10 @@
   block-size: 100%;
   object-fit: cover;
   filter: blur(48px) saturate(160%);
-  opacity: 0.55;
+  /* Set by the "Glow behind the cover" setting while music plays. */
+  opacity: var(--ta-glow-opacity, 0.55);
+  transform: scale(var(--ta-glow-scale, 1));
+  transform-origin: 50% 45%;
   border-radius: inherit;
 }
 
@@ -1987,23 +1990,26 @@ button.ta-crumbs__item:hover {
   place-items: center;
 }
 .ta-np-mobile__cover,
-.ta-np-mobile__lyrics {
+.ta-np-mobile__lyrics,
+.ta-np-mobile__visualizer {
   transition:
     opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
     transform var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
     visibility 0s;
 }
-.ta-np-mobile__main[data-cover] .ta-np-mobile__lyrics,
-.ta-np-mobile__main:not([data-cover]) .ta-np-mobile__cover {
+.ta-np-mobile__main:not([data-face="lyrics"]) .ta-np-mobile__lyrics,
+.ta-np-mobile__main:not([data-face="visualizer"]) .ta-np-mobile__visualizer,
+.ta-np-mobile__main:not([data-face="cover"]) .ta-np-mobile__cover {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition-delay: 0s, 0s, var(--ta-motion-duration-slow);
 }
-.ta-np-mobile__main[data-cover] .ta-np-mobile__lyrics {
+.ta-np-mobile__main:not([data-face="lyrics"]) .ta-np-mobile__lyrics,
+.ta-np-mobile__main:not([data-face="visualizer"]) .ta-np-mobile__visualizer {
   transform: translateY(var(--ta-space-8)) scale(0.96);
 }
-.ta-np-mobile__main:not([data-cover]) .ta-np-mobile__cover {
+.ta-np-mobile__main:not([data-face="cover"]) .ta-np-mobile__cover {
   transform: translateY(calc(-1 * var(--ta-space-6))) scale(0.87);
 }
 .ta-track-strip {
@@ -2011,6 +2017,10 @@ button.ta-crumbs__item:hover {
   inline-size: 100%;
   min-inline-size: 0;
   overflow: clip;
+}
+/* Let the cover glow light the surface below the cover; slides still clip sideways. */
+.ta-np-mobile__cover .ta-track-strip {
+  overflow-y: visible;
 }
 .ta-track-slot {
   will-change: transform;
@@ -2057,6 +2067,13 @@ button.ta-crumbs__item:hover {
   border-radius: var(--ta-radius-lg);
 }
 
+.ta-np-mobile__visualizer {
+  position: absolute;
+  inset: 0;
+  padding: var(--ta-space-3);
+  border-radius: var(--ta-radius-lg);
+}
+
 .ta-np-mobile__controls {
   display: grid;
   gap: var(--ta-space-1);
@@ -2100,9 +2117,159 @@ button.ta-crumbs__item:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   .ta-np-mobile__cover,
-  .ta-np-mobile__lyrics {
+  .ta-np-mobile__lyrics,
+  .ta-np-mobile__visualizer {
     transition: none;
   }
+}
+
+/* ---------- Visualizer ---------- */
+
+.ta-visualizer {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+  block-size: 100%;
+  min-block-size: 0;
+}
+.ta-visualizer[data-pickers="menu"] {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+/* In the desktop tab, the visualizer fills the panel. */
+.ta-tabs__content:has(> .ta-visualizer) {
+  block-size: 100%;
+}
+.ta-np-view .ta-visualizer {
+  min-block-size: 14rem;
+}
+
+.ta-visualizer__pickers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.ta-visualizer__modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-base-well);
+}
+.ta-visualizer__styles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.ta-visualizer__mode,
+.ta-visualizer__chip {
+  position: relative;
+  cursor: pointer;
+  padding: var(--ta-space-1) var(--ta-space-3);
+  border-radius: var(--ta-radius-pill);
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+  transition:
+    background-color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard),
+    color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.ta-visualizer__mode[data-on] {
+  background: var(--ta-color-line-strong);
+  color: var(--ta-color-text-primary);
+}
+.ta-visualizer__chip {
+  box-shadow: inset 0 0 0 1px var(--ta-color-line-strong);
+}
+.ta-visualizer__chip[data-on] {
+  box-shadow: inset 0 0 0 1px var(--ta-color-accent-default);
+  background: var(--ta-color-accent-wash);
+  color: var(--ta-color-accent-strong);
+}
+.ta-visualizer__mode input,
+.ta-visualizer__chip input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.ta-visualizer__mode:has(input:focus-visible),
+.ta-visualizer__chip:has(input:focus-visible) {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+
+.ta-visualizer__stage {
+  position: relative;
+  min-block-size: 0;
+  touch-action: pan-y;
+}
+.ta-visualizer__canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.ta-visualizer__menu {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+}
+.ta-visualizer__menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  min-block-size: 2rem;
+  padding: var(--ta-space-1) var(--ta-space-3);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-hairline);
+  box-shadow: inset 0 0 0 1px var(--ta-color-line-strong);
+  color: var(--ta-color-text-primary);
+  font-size: var(--ta-font-size-small);
+}
+.ta-visualizer__list {
+  position: absolute;
+  inset-inline-end: 0;
+  margin-block-start: var(--ta-space-1);
+  min-inline-size: 11rem;
+  padding: var(--ta-space-2);
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-base-plinth-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--ta-color-line-hairline),
+    0 12px 32px -12px var(--ta-color-shadow-strong);
+}
+.ta-visualizer__list .ta-label {
+  display: block;
+  padding: var(--ta-space-2) var(--ta-space-2) var(--ta-space-1);
+}
+.ta-visualizer__list button {
+  display: block;
+  inline-size: 100%;
+  padding: var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+  color: var(--ta-color-text-secondary);
+  text-align: start;
+}
+.ta-visualizer__list button:hover {
+  color: var(--ta-color-text-primary);
+}
+.ta-visualizer__list button[aria-checked="true"] {
+  background: var(--ta-color-accent-wash);
+  color: var(--ta-color-accent-strong);
+}
+
+.ta-visualizer__readout {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.ta-visualizer__unavailable {
+  margin: auto;
+  text-align: center;
 }
 
 /* ---------- Server: now streaming ---------- */

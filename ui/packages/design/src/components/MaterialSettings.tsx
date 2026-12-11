@@ -2,6 +2,7 @@ import {
   updateMaterials,
   useMaterials,
   useSystemReducedTransparency,
+  type GlowLevel,
   type Theme,
 } from "../materials";
 import { Artwork } from "./Artwork";
@@ -39,7 +40,7 @@ function MaterialRange({
 }
 
 export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
-  const { theme, glass, grain, grainStrength, transparency, motionTilt } = useMaterials();
+  const { theme, glass, grain, grainStrength, transparency, motionTilt, glow } = useMaterials();
   const systemReduced = useSystemReducedTransparency();
   // Only phones and tablets have motion sensors worth offering.
   const touch =
@@ -104,6 +105,16 @@ export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
           onChange={(e) => updateMaterials({ motionTilt: e.currentTarget.checked })}
         />
       )}
+      <SelectField
+        label="Glow behind the cover"
+        options={[
+          { value: "off", label: "Off" },
+          { value: "subtle", label: "Subtle" },
+          { value: "lively", label: "Lively" },
+        ]}
+        value={glow}
+        onChange={(e) => updateMaterials({ glow: e.target.value as GlowLevel })}
+      />
     </Glass>
   );
 }

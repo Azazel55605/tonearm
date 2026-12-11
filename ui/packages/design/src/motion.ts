@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 const reducedMotion = () =>
@@ -15,4 +16,18 @@ export function withViewTransition(update: () => void) {
     return;
   }
   document.startViewTransition(() => flushSync(update));
+}
+
+const motionQuery = "(prefers-reduced-motion: reduce)";
+
+/** True while the system asks for reduced motion; follows changes. */
+export function useReducedMotion() {
+  return useSyncExternalStore(
+    (notify) => {
+      const media = window.matchMedia?.(motionQuery);
+      media?.addEventListener("change", notify);
+      return () => media?.removeEventListener("change", notify);
+    },
+    () => !!window.matchMedia?.(motionQuery).matches,
+  );
 }

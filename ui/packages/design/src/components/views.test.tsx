@@ -9,7 +9,7 @@ import { describeDelivery } from "./NowStreaming";
 import { moveItem, QueueView, ReorderableList } from "./Queue";
 import { Tabs } from "./Tabs";
 import { SeekBar } from "./Player";
-import { MobileNowPlaying } from "./NowPlayingView";
+import { MobileNowPlaying, NowPlayingView, type NowPlayingTab } from "./NowPlayingView";
 import { Dialog } from "./Dialog";
 
 afterEach(cleanup);
@@ -347,5 +347,60 @@ describe("describeDelivery", () => {
     expect(trans && describeDelivery(trans)).toBe(
       "Transcoded · FLAC 24/192 → Opus 192 kbps · 192 kbps",
     );
+  });
+});
+
+describe("Now Playing visualizer", () => {
+  const track = { id: 1, title: "Opening", artist: "Field Unit", album: "Record", durationSec: 90 };
+  const shared = {
+    track,
+    playing: true,
+    position: 1,
+    signalPath: demoBitPerfectPath,
+    lyrics: null,
+    details: demoDetails(track),
+    queue: null,
+    onSeek: () => {},
+    onClose: () => {},
+  };
+
+  it("adds a Visualizer tab on desktop when the app has an engine", async () => {
+    const user = userEvent.setup();
+    function Host() {
+      const [tab, setTab] = useState<NowPlayingTab>("queue");
+      return <NowPlayingView {...shared} visualizer={null} tab={tab} onTabChange={setTab} />;
+    }
+    render(<Host />);
+    await user.click(screen.getByRole("tab", { name: "Visualizer" }));
+    expect(screen.getByText("Not available while casting")).toBeTruthy();
+  });
+
+  it("has no Visualizer tab without an engine, even if it was the last tab", () => {
+    render(<NowPlayingView {...shared} tab="visualizer" onTabChange={() => {}} />);
+    expect(screen.queryByRole("tab", { name: "Visualizer" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Queue" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("swaps the cover for the visualizer on phones, like lyrics", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <MobileNowPlaying {...shared} visualizer={null} onPlayPause={() => {}} />,
+    );
+    const main = container.querySelector(".ta-np-mobile__main") as HTMLElement;
+    const button = screen.getByRole("button", { name: "Visualizer" });
+    await user.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(main.dataset.face).toBe("visualizer");
+    expect(screen.getByText("Not available while casting")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Lyrics" }));
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(main.dataset.face).toBe("lyrics");
+    await user.click(screen.getByRole("button", { name: "Lyrics" }));
+    expect(main.dataset.face).toBe("cover");
+  });
+
+  it("has no Visualizer button on phones without an engine", () => {
+    render(<MobileNowPlaying {...shared} onPlayPause={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Visualizer" })).toBeNull();
   });
 });

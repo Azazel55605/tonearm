@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { initializeMaterials, updateMaterials } from "../materials";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { initializeMaterials, updateMaterials, useMaterials } from "../materials";
 import { MaterialSettings } from "./MaterialSettings";
 
 afterEach(() => {
@@ -12,6 +12,21 @@ afterEach(() => {
 });
 
 describe("advanced materials", () => {
+  it("keeps the cover glow off until chosen and remembers it", () => {
+    const { result } = renderHook(() => useMaterials());
+    expect(result.current.glow).toBe("off");
+    render(<MaterialSettings />);
+    const select = screen.getByRole("combobox", { name: "Glow behind the cover" });
+    fireEvent.keyDown(select, { key: "End" }); // opens
+    fireEvent.keyDown(select, { key: "End" }); // moves to the last option
+    fireEvent.keyDown(select, { key: "Enter" });
+    expect(result.current.glow).toBe("lively");
+    expect(JSON.parse(localStorage.getItem("tonearm.materials") ?? "{}").glow).toBe("lively");
+    localStorage.setItem("tonearm.materials", '{"glow":"blinding"}');
+    act(initializeMaterials);
+    expect(result.current.glow).toBe("off");
+  });
+
   it("keeps the legacy glass choice and remembers transparency and grain independently", () => {
     localStorage.setItem("tonearm.transparency", "reduced");
     initializeMaterials();

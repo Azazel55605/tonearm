@@ -19,6 +19,7 @@ export {
   updateMaterials,
   useMaterials,
   useSystemReducedTransparency,
+  type GlowLevel,
   type Theme,
 } from "./materials";
 export { useCoverTilt, type TiltMode } from "./tilt";
@@ -35,7 +36,24 @@ export * from "./types/player";
 export * from "./components/ReceiverAddress";
 export * from "./components/ReceiverStatus";
 export * from "./types/signalPath";
-export { withViewTransition } from "./motion";
+export { useReducedMotion, withViewTransition } from "./motion";
+export * from "./visualizer/types";
+export { createVisualizerHub } from "./visualizer/hub";
+export {
+  readVisualizerSettings,
+  updateVisualizerSettings,
+  useVisualizerSettings,
+  type VisualizerSettings,
+} from "./visualizer/settings";
+export { simulatedFrame, simulatedVisualizer } from "./visualizer/simulated";
+export { Visualizer, meterReadout, type VisualizerProps } from "./visualizer/Visualizer";
+export {
+  restingGlow,
+  shapeGlow,
+  useReactiveGlow,
+  type GlowMemory,
+  type GlowShape,
+} from "./visualizer/glow";
 export { finishSwipe, useSwipe } from "./useSwipe";
 export { tokens, glassSolid } from "./generated/tokens";
 export { cx, formatDuration } from "./util";

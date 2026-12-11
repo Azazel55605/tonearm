@@ -3,6 +3,9 @@ import { tokens } from "./generated/tokens";
 
 export type Theme = "dark" | "light" | "system";
 const themes: readonly Theme[] = ["dark", "light", "system"];
+/** How the light behind the Now playing cover follows the music. */
+export type GlowLevel = "off" | "subtle" | "lively";
+const glowLevels: readonly GlowLevel[] = ["off", "subtle", "lively"];
 
 interface Materials {
   /** Colour theme; "system" follows the operating system's light or dark setting. */
@@ -13,6 +16,8 @@ interface Materials {
   transparency: number;
   /** Tilt the Now playing cover with the phone's motion (off by default). */
   motionTilt: boolean;
+  /** Glow behind the cover moving with the music (off by default). */
+  glow: GlowLevel;
 }
 
 const key = "tonearm.materials";
@@ -24,6 +29,7 @@ const defaults: Materials = {
   grainStrength: tokens.glass.defaultGrainStrength,
   transparency: tokens.glass.defaultTransparency,
   motionTilt: false,
+  glow: "off",
 };
 let current = defaults;
 const listeners = new Set<() => void>();
@@ -46,6 +52,9 @@ function read(): Materials {
       grainStrength: percentage(saved?.grainStrength, defaults.grainStrength),
       transparency: percentage(saved?.transparency, defaults.transparency),
       motionTilt: typeof saved?.motionTilt === "boolean" ? saved.motionTilt : defaults.motionTilt,
+      glow: glowLevels.includes(saved?.glow as GlowLevel)
+        ? (saved?.glow as GlowLevel)
+        : defaults.glow,
     };
   } catch {
     return { ...defaults, glass };
