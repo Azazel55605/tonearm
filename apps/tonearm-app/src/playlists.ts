@@ -55,8 +55,8 @@ export function makePlaylistApi(send: Send) {
     remove: (id: string, entryIds: string[]) =>
       send<Playlist>("POST", `${at(id)}/tracks/remove`, { entryIds }),
     /** The full new order: every entry ID once. */
-    reorder: (id: string, entryIds: string[]) =>
-      send<Playlist>("PUT", `${at(id)}/order`, { entryIds }),
+    reorder: (id: string, entryIds: string[], expectedUpdatedAt: number) =>
+      send<Playlist>("PUT", `${at(id)}/order`, { entryIds, expectedUpdatedAt }),
     delete: (id: string) => send<null>("DELETE", at(id)),
   };
 }
@@ -254,6 +254,7 @@ export class PlaylistStore {
         await this.api(scope).reorder(
           id,
           entries.map((e) => e.entryId),
+          before.updatedAt,
         ),
       );
     } catch (e) {

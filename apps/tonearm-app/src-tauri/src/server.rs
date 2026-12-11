@@ -213,7 +213,7 @@ impl Server {
         }
     }
 
-    /// Reads an API path as JSON. Only reads are possible from the UI.
+    /// Reads an API path as JSON, consulting downloaded tracks when offline.
     pub fn get(&self, path: &str) -> Result<serde_json::Value, String> {
         if path.contains("..") {
             return Err("That path isn't allowed.".into());
@@ -250,6 +250,22 @@ impl Server {
             }
             result => result.map_err(|e| e.to_string()),
         }
+    }
+
+    pub fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        tonearm_playlists::Route::parse(method, path).map_err(|e| e.to_string())?;
+        let conn = self.read().ok_or("Connect to a server first.")?;
+        let result = conn.client.send_json(method, path, body);
+        conn.offline.store(
+            matches!(&result, Err(tonearm_client::ClientError::Network(_))),
+            Ordering::Release,
+        );
+        result.map_err(|e| e.to_string())
     }
 
     /// Tells the server what this app is playing, for its Now streaming page.
@@ -521,6 +537,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         let id = track["id"].as_i64().expect("scanned track");
+        check_playlist_requests(&server, &track);
         let opener = server
             .track(id, track["fileName"].as_str().unwrap())
             .unwrap();
@@ -547,6 +564,50 @@ mod tests {
         drop(downloaded);
         assert_samples(opener, id, &samples, false);
         verify_offline(server, rt, &app_dir, &album, &url, &track, &samples);
+    }
+
+    fn check_playlist_requests(server: &Server, track: &serde_json::Value) {
+        use serde_json::json;
+        let playlist = server
+            .send(
+                "POST",
+                "playlists",
+                Some(&json!({"name":"From app","trackIds":[track["id"]]})),
+            )
+            .unwrap();
+        let path = format!("playlists/{}", playlist["id"].as_str().unwrap());
+        assert_eq!(playlist["entries"][0]["track"], *track);
+        assert_eq!(server.send("GET", &path, None).unwrap(), playlist);
+        assert_eq!(
+            server
+                .send("PATCH", &path, Some(&json!({"name":"Renamed"})))
+                .unwrap()["name"],
+            "Renamed"
+        );
+        assert_eq!(
+            server
+                .send(
+                    "PUT",
+                    &format!("{path}/order"),
+                    Some(&json!({"entryIds":[]}))
+                )
+                .unwrap_err(),
+            "This playlist changed on another device. Open it again to see the changes."
+        );
+        assert!(server.send("DELETE", &path, None).unwrap().is_null());
+        for path in [
+            "users/1",
+            "playlists-admin",
+            "playlists/../users",
+            "playlists/%2e%2e",
+            "playlists/a?x",
+            "playlists//",
+        ] {
+            assert_eq!(
+                server.send("DELETE", path, None).unwrap_err(),
+                "That playlist request isn't allowed."
+            );
+        }
     }
 
     fn assert_samples(opener: ServerTrack, id: i64, samples: &[i32], local: bool) {
@@ -633,6 +694,16 @@ mod tests {
         drop(server);
         drop(rt);
         let reopened = Server::load(app_dir);
+        assert!(
+            reopened
+                .send(
+                    "POST",
+                    "playlists",
+                    Some(&serde_json::json!({"name":"Offline"}))
+                )
+                .unwrap_err()
+                .starts_with("Can't reach the server")
+        );
         let downloads = reopened.downloads().unwrap();
         assert_eq!(
             reopened

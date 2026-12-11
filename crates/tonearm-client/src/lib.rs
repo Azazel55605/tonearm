@@ -276,6 +276,46 @@ impl Client {
             .map_err(|e| ClientError::Decode(e.to_string()))
     }
 
+    /// Sends an authenticated API request, including an optional JSON body.
+    ///
+    /// # Errors
+    /// Preserves server error messages and distinguishes an interrupted connection from invalid JSON.
+    pub fn send_json(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let mut req = ureq::http::Request::builder()
+            .method(method)
+            .uri(self.url(path));
+        if let Some(auth) = self.auth() {
+            req = req.header("Authorization", auth);
+        }
+        let invalid = |e: ureq::http::Error| ClientError::Decode(e.to_string());
+        let res = match body {
+            Some(body) => self.agent.run(
+                req.header("Content-Type", "application/json")
+                    .body(body.to_string())
+                    .map_err(invalid)?,
+            ),
+            None => self.agent.run(req.body(()).map_err(invalid)?),
+        }
+        .map_err(|e| network(&e))?;
+        let mut res = check(res)?;
+        if res.status().as_u16() == 204 {
+            return Ok(serde_json::Value::Null);
+        }
+        // A 10,000-track playlist can exceed the HTTP helper's default JSON buffer.
+        serde_json::from_reader(io::BufReader::new(res.body_mut().as_reader())).map_err(|e| {
+            if e.is_io() {
+                ClientError::Network(e.to_string())
+            } else {
+                ClientError::Decode(e.to_string())
+            }
+        })
+    }
+
     /// POSTs JSON to an API path and returns the JSON reply (`null` for an
     /// empty one).
     ///

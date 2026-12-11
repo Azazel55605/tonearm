@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO playlist_entries(playlist_id,position,track_id,last_track_id,file_path,start_ms,added_at)\n         SELECT ?, (SELECT coalesce(max(position)+1,0) FROM playlist_entries WHERE playlist_id=?) + j.key,\n                t.id,t.id,t.file_path,t.start_ms,? FROM json_each(?) j JOIN playlist_tracks t ON t.id=j.value\n         WHERE true ON CONFLICT(playlist_id,track_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "8b521906a453fb3bc039eb374e1c8a7e86534c98dea4a04160e9a4ce063ce615"
+}

@@ -80,12 +80,15 @@ struct Catalog {
 }
 impl Catalog {
     fn add(&mut self, info: Item, mut tracks: Vec<Track>) -> Result<(), String> {
-        if self.entries.iter().any(|e| e.item.key == info.key) {
+        let existing = self.entries.iter().position(|e| e.item.key == info.key);
+        if existing.is_some() && !info.key.starts_with("playlist:") {
             return Ok(());
         }
         let mut seen = BTreeSet::new();
         tracks.retain(|t| seen.insert(t.id));
-        if tracks.is_empty() || tracks.iter().any(|t| t.id <= 0 || t.file_size == 0) {
+        if (existing.is_none() && tracks.is_empty())
+            || tracks.iter().any(|t| t.id <= 0 || t.file_size == 0)
+        {
             return Err("No downloadable tracks in this item.".into());
         }
         let known = self.sizes();
@@ -95,23 +98,17 @@ impl Catalog {
         {
             return Err("A track changed on the server. Remove its old download first.".into());
         }
-        self.entries.push(Entry {
-            item: info,
-            tracks,
-            state: Status::Waiting,
-            added_at: u64::try_from(
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis(),
-            )
-            .unwrap_or_default(),
-            error: None,
-        });
         if let Some(limit) = self.settings.limit_bytes {
+            let other = self
+                .entries
+                .iter()
+                .filter(|e| e.item.key != info.key)
+                .flat_map(|e| &e.tracks);
+            let projected: BTreeMap<_, _> =
+                other.chain(&tracks).map(|t| (t.id, t.file_size)).collect();
             let total =
                 |sizes: &BTreeMap<i64, u64>| sizes.values().copied().fold(0, u64::saturating_add);
-            let after = total(&self.sizes());
+            let after = total(&projected);
             let before = total(&known);
             if after > limit && after > before {
                 return Err(format!(
@@ -120,6 +117,35 @@ impl Catalog {
                     limit.saturating_sub(before)
                 ));
             }
+        }
+        if let Some(index) = existing {
+            let entry = &mut self.entries[index];
+            if entry.state == Status::Failed
+                && entry
+                    .tracks
+                    .iter()
+                    .map(|t| t.id)
+                    .ne(tracks.iter().map(|t| t.id))
+            {
+                entry.state = Status::Waiting;
+                entry.error = None;
+            }
+            entry.item = info;
+            entry.tracks = tracks;
+        } else {
+            self.entries.push(Entry {
+                item: info,
+                tracks,
+                state: Status::Waiting,
+                added_at: u64::try_from(
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis(),
+                )
+                .unwrap_or_default(),
+                error: None,
+            });
         }
         Ok(())
     }
@@ -443,10 +469,11 @@ impl Downloads {
         crate::save_json(&self.dir.join("catalog.json"), &next)?;
         if let Some(active) = &s.active
             && (next.paused
-                || !next
-                    .entries
-                    .iter()
-                    .any(|e| e.item.key == active.key && e.state == Status::Waiting))
+                || !next.entries.iter().any(|e| {
+                    e.item.key == active.key
+                        && e.state == Status::Waiting
+                        && e.tracks.iter().any(|t| t.id == active.progress.id)
+                }))
         {
             s.active = None;
         }
@@ -661,5 +688,133 @@ fn wifi_available() -> bool {
     #[cfg(not(target_os = "android"))]
     {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, extract::Path as TrackPath, routing::get};
+    use tokio::sync::Notify as Gate;
+
+    fn add(key: &str, ids: &[i64]) -> Action {
+        serde_json::from_value(json!({
+            "kind":"add", "info":{"key":key,"kind":key.split(':').next().unwrap(),"title":key,"subtitle":"","artworkId":null,"seed":key},
+            "tracks":ids.iter().map(|id|json!({"id":id,"fileName":"song.flac","fileSize":8})).collect::<Vec<_>>(),
+        })).unwrap()
+    }
+
+    async fn stored(d: &Downloads, id: i64) {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while d.file(id).is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replacing_a_playlist_download_accounts_for_shared_and_in_flight_tracks() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let started = Arc::new(Gate::new());
+        let release = Arc::new(Gate::new());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let route = get({
+            let (started, release, requests) = (started.clone(), release.clone(), requests.clone());
+            move |TrackPath(id): TrackPath<i64>| {
+                let (started, release, requests) =
+                    (started.clone(), release.clone(), requests.clone());
+                async move {
+                    requests.lock().unwrap().push(id);
+                    if id == 4 {
+                        started.notify_one();
+                        release.notified().await;
+                    }
+                    [0_u8; 8].to_vec()
+                }
+            }
+        });
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route("/api/v1/tracks/{id}/stream", route),
+            )
+            .await
+            .unwrap();
+        });
+        let client = Client::new(&address).unwrap();
+        let account = json!([address, "listener"]).to_string();
+        let open = || Downloads::open(dir.path(), client.clone(), "listener", Arc::new(|_, _| {}));
+        let download = open();
+        let apply = |action| download.apply(&account, action);
+        let key = "playlist:mix";
+        apply(add(key, &[1, 2])).unwrap();
+        apply(add("album:shared", &[2])).unwrap();
+        stored(&download, 2).await;
+        apply(Action::SetPaused { paused: true }).unwrap();
+        apply(Action::SetLimit { bytes: Some(16) }).unwrap();
+        assert!(
+            apply(add(key, &[3, 2, 4]))
+                .unwrap_err()
+                .contains("8 more bytes")
+        );
+        assert_eq!(download.tracks(&account, key).unwrap().len(), 2);
+        apply(add(key, &[3, 2, 3])).unwrap();
+        assert!(download.file(1).is_none() && download.file(2).is_some());
+        assert_eq!(
+            download.snapshot(&account).unwrap()["entries"][0]["state"],
+            "waiting"
+        );
+        apply(Action::SetPaused { paused: false }).unwrap();
+        stored(&download, 3).await;
+        assert_eq!(
+            download
+                .tracks(&account, key)
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            [3, 2]
+        );
+        // Replace a track that is already being fetched. A late reply cannot restore it.
+        apply(add(key, &[4, 2])).unwrap();
+        tokio::time::timeout(Duration::from_secs(8), started.notified())
+            .await
+            .unwrap();
+        apply(add(key, &[5, 2])).unwrap();
+        release.notify_one();
+        stored(&download, 5).await;
+        assert!(download.file(4).is_none());
+        assert_eq!(
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|id| **id == 2)
+                .count(),
+            1
+        );
+        assert_eq!(
+            download.snapshot(&account).unwrap()["entries"][0]["state"],
+            "done"
+        );
+        download.close();
+        let reopened = open();
+        assert_eq!(
+            reopened
+                .tracks(&account, key)
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            [5, 2]
+        );
+        reopened.apply(&account, add(key, &[])).unwrap();
+        assert!(reopened.file(2).is_some() && reopened.file(5).is_none());
+        assert!(reopened.tracks(&account, key).unwrap().is_empty());
+        reopened.close();
     }
 }

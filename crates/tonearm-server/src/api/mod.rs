@@ -13,6 +13,7 @@ pub mod folders;
 pub mod library;
 pub mod media;
 pub mod playback;
+pub mod playlists;
 pub mod scans;
 pub mod users;
 
@@ -39,6 +40,7 @@ use crate::AppState;
         (name = "auth", description = "Setup, login, sessions and API tokens"),
         (name = "users", description = "Accounts (admins)"),
         (name = "library", description = "Browsing, search and library folders"),
+        (name = "playlists", description = "The signed-in user's playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
         (name = "media", description = "Streaming and artwork"),
         (name = "scans", description = "Library scans"),
@@ -106,6 +108,11 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(library::get_lyrics))
         .routes(routes!(library::random_tracks))
         .routes(routes!(library::search))
+        .routes(routes!(playlists::list, playlists::create))
+        .routes(routes!(playlists::get, playlists::edit, playlists::delete))
+        .routes(routes!(playlists::add))
+        .routes(routes!(playlists::remove))
+        .routes(routes!(playlists::reorder))
         .routes(routes!(casting::devices, casting::add))
         .routes(routes!(casting::remove))
         .routes(routes!(casting::check))

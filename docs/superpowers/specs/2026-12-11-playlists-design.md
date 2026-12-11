@@ -10,8 +10,7 @@ Playlists exist in two kinds, matching the library picker:
 A playlist never mixes the two. Tracks from the other library (for example, from a mixed queue)
 are left out, and the notice says how many.
 
-The UI is built. This document describes it and lists what the Rust side needs: the server API,
-the app's native commands, and one change to the downloads store.
+The desktop and mobile apps use the same playlist interface and request bodies for both libraries.
 
 ## UI
 
@@ -67,8 +66,7 @@ The ⋯ menu on a card or the page has:
 - A downloaded playlist is a download entry with kind `playlist` and key `playlist:<id>`. Tracks are
   stored once, so tracks an album download already saved aren't downloaded again.
 - When tracks are added to a downloaded playlist, the app sends `add` again with the full track
-  list, and a notice says "Downloading 3 tracks added to Road trip". **This needs the downloads change
-  below.**
+  list, and a notice says "Downloading 3 tracks added to Road trip".
 - Deleting a playlist removes its download.
 
 ## Server API
@@ -107,7 +105,7 @@ Playlist extends PlaylistSummary {
 | `PATCH playlists/{id}` | `{name?, description?}` | `Playlist` |
 | `POST playlists/{id}/tracks` | `{trackIds}` | `{playlist, added, skipped}` |
 | `POST playlists/{id}/tracks/remove` | `{entryIds}` | `Playlist` |
-| `PUT playlists/{id}/order` | `{entryIds}` (every entry once) | `Playlist` |
+| `PUT playlists/{id}/order` | `{entryIds, expectedUpdatedAt?}` (every entry once) | `Playlist` |
 | `DELETE playlists/{id}` | — | 204 |
 
 Rules:
@@ -120,6 +118,11 @@ Rules:
 - `order` must list exactly the current entry IDs. Otherwise it answers 409 "This playlist changed
   on another device. Open it again to see the changes." The app then reverts its optimistic move
   and shows the message.
+- Both apps send the `updatedAt` from the displayed playlist as `expectedUpdatedAt`. The server
+  checks it in the write transaction, so concurrent moves of the same entries also return 409
+  to the second writer. A request supplying only `entryIds` checks membership and duplicates.
+- Signed-in users can manage their own playlists. Scoped API tokens need `read` to browse and
+  both `read` and `stream` to edit.
 - Unknown `entryIds` in remove are ignored.
 - At most 10,000 entries per playlist. Beyond that the request answers 422 and says so.
 - Removing a user deletes their playlists.
@@ -145,6 +148,7 @@ CREATE TABLE playlist_entries (
     position    INTEGER NOT NULL,
     -- NULL once the track leaves the library; the entry stays as "Unavailable".
     track_id    INTEGER REFERENCES tracks (id) ON DELETE SET NULL,
+    last_track_id INTEGER NOT NULL,
     -- Kept so a track that comes back at the same place is linked again on rescan.
     file_path   TEXT NOT NULL,
     start_ms    INTEGER NOT NULL DEFAULT 0,
@@ -160,6 +164,8 @@ Why `file_path` and `start_ms`:
   disappears, so a moved file comes back with a new ID.
 - After a scan, entries with `track_id IS NULL` can be re-linked by `(file_path, start_ms)`.
   `start_ms` tells CUE tracks in one file apart.
+- While a track is unavailable, the response uses `last_track_id` for `trackId` and returns
+  `null` for `track`. Re-linking updates both IDs and preserves `entryId`.
 
 Positions can be renumbered on every reorder. Playlists are small enough that rewriting them in
 one transaction is fine.
@@ -208,16 +214,12 @@ async fn local_send(app, method: String, path: String, body: Option<serde_json::
 
 ### Downloads store change
 
-- `downloads.rs` `add` currently returns `Ok(())` without changes when the key exists (line 83).
-- For keys that start with `playlist:`, `add` on an existing entry should replace the entry's
+- For keys that start with `playlist:`, `add` on an existing entry replaces the entry's
   track list:
   - New tracks are queued, and the entry goes back to `waiting` if it was `done`.
   - Tracks no longer in the list are freed unless another entry holds them.
   - The storage limit is checked only against the new tracks.
-- Add a test next to the existing `add` tests.
-- `kind` is already a free string, so `"playlist"` needs no other change.
-- `downloads_tracks` for a playlist key should return tracks in the entry's order. It already
-  keeps the order given to `add`.
+- `downloads_tracks` returns the saved tracks in the order given to `add`.
 
 ### Optional later
 
@@ -228,5 +230,4 @@ async fn local_send(app, method: String, path: String, body: Option<serde_json::
 
 ## Manual checks
 
-See the "Playlists" section of `docs/testing/manual-checklist.md`. Those checks need the Rust side
-above.
+See the "Playlists" section of `docs/testing/manual-checklist.md`.

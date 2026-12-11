@@ -5,6 +5,14 @@ use std::time::Duration;
 use tonearm_engine::{Command, Event, MemoryOutput, Player, TrackSource, TrackSpec, testing};
 use tonearm_library::testing::{FixtureTags, png, write_wav};
 
+fn before_playlists(db: &Connection) {
+    db.execute_batch(
+        "DROP TRIGGER playlist_relink; DROP VIEW playlist_summaries; DROP VIEW playlist_tracks;
+        DROP TABLE playlist_entries; DROP TABLE playlists;",
+    )
+    .unwrap();
+}
+
 #[test]
 fn incremental_catalog_matches_the_library_routes_and_forgets_only_its_index() {
     let temp = tempfile::tempdir().unwrap();
@@ -64,6 +72,7 @@ fn incremental_catalog_matches_the_library_routes_and_forgets_only_its_index() {
     assert_eq!(lib.state().unwrap()["folders"][0]["trackCount"], 1);
     // The first native index didn't journal interrupted metadata updates.
     // Upgrade its views and rescan its existing files without changing their IDs.
+    before_playlists(&lib.db());
     lib.db()
         .execute_batch(
             "DROP TABLE dirty_dirs; DROP TABLE file_issues; DROP TABLE cover_thumbnails;
@@ -372,6 +381,7 @@ fn scanned_and_on_demand_covers_are_reused_across_restarts_and_upgrades() {
             params![picture, -art],
         )
         .unwrap();
+    before_playlists(&lib.db());
     lib.db()
         .execute_batch("DROP TABLE file_issues; DROP TABLE cover_thumbnails; PRAGMA user_version=2")
         .unwrap();
@@ -387,5 +397,112 @@ fn scanned_and_on_demand_covers_are_reused_across_restarts_and_upgrades() {
                 .get::<_, i64>(0))
             .unwrap(),
         0
+    );
+}
+
+#[tokio::test]
+async fn device_playlists_survive_upgrade_removal_and_reattachment() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("catalog");
+    let root = dir.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Song.wav");
+    write_wav(
+        &file,
+        &FixtureTags::default(),
+        48_000,
+        16,
+        48000,
+        Some(&png(20, 25, [60, 90, 120])),
+    );
+    let lib = Library::open(&data, || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let song = lib.get("tracks/random").unwrap()[0].clone();
+    let id = song["id"].as_i64().unwrap();
+    before_playlists(&lib.db());
+    lib.db().pragma_update(None, "user_version", 3).unwrap();
+    drop(lib);
+
+    let lib = Library::open(&data, || {}).unwrap();
+    assert_eq!(
+        lib.playlist_request("GET", "playlists", None)
+            .await
+            .unwrap(),
+        json!([])
+    );
+    let made = lib
+        .playlist_request(
+            "POST",
+            "playlists",
+            Some(json!({"name":"Local mix","trackIds":[id,id]})),
+        )
+        .await
+        .unwrap();
+    let path = format!("playlists/{}", made["id"].as_str().unwrap());
+    assert_eq!(made["entries"][0]["track"], song);
+    assert_eq!(made["trackCount"], 1);
+    assert_eq!(made["artworkIds"], json!([song["artworkId"]]));
+    assert!(made["artworkIds"][0].as_i64().unwrap() < 0);
+    for invalid in [0, -id, i64::MIN] {
+        assert_eq!(
+            lib.playlist_request(
+                "POST",
+                &format!("{path}/tracks"),
+                Some(json!({"trackIds":[invalid]}))
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "Some of these tracks are no longer in the library."
+        );
+    }
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    assert_eq!(
+        lib.playlist_request("GET", &path, None).await.unwrap(),
+        made
+    );
+    lib.remove(-root_id).unwrap();
+    let gone = lib.playlist_request("GET", &path, None).await.unwrap();
+    assert_eq!(gone["trackCount"], 1);
+    assert_eq!(gone["durationMs"], 0);
+    assert_eq!(gone["artworkIds"], json!([]));
+    assert_eq!(gone["entries"][0]["trackId"], id);
+    assert!(gone["entries"][0]["track"].is_null());
+    // An identically named file in a different folder must not claim the entry.
+    let other = dir.path().join("Second library");
+    fs::create_dir(&other).unwrap();
+    fs::copy(&file, other.join("Song.wav")).unwrap();
+    lib.index_fixture(&other);
+    assert!(
+        lib.playlist_request("GET", &path, None).await.unwrap()["entries"][0]["track"].is_null()
+    );
+
+    lib.index_fixture(&root);
+    let back = lib.playlist_request("GET", &path, None).await.unwrap();
+    let entry = &back["entries"][0];
+    assert_eq!(entry["entryId"], made["entries"][0]["entryId"]);
+    assert_ne!(entry["trackId"], id);
+    assert_eq!(entry["track"]["id"], entry["trackId"]);
+    assert_eq!(back["durationMs"], made["durationMs"]);
+    fs::remove_file(file).unwrap();
+    lib.index_fixture(&root);
+    let unavailable = lib.playlist_request("GET", &path, None).await.unwrap();
+    assert!(unavailable["entries"][0]["track"].is_null());
+    assert_eq!(
+        lib.playlist_request(
+            "POST",
+            &format!("{path}/tracks/remove"),
+            Some(json!({"entryIds":[entry["entryId"]]}))
+        )
+        .await
+        .unwrap()["entries"],
+        json!([])
+    );
+    assert!(
+        lib.playlist_request("DELETE", &path, None)
+            .await
+            .unwrap()
+            .is_null()
     );
 }

@@ -32,6 +32,7 @@ gtk = "0.19.0"
 rfd = { version = "0.18.0", default-features = false }
 rusqlite = { version = "0.43.0", features = ["bundled", "serde_json"] }
 tonearm-library = { path = "crates/tonearm-library" }
+tonearm-playlists = { path = "crates/tonearm-playlists" }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 lofty = "0.26.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }

@@ -56,11 +56,11 @@ describe("playlist requests", () => {
     const { send, calls } = fakeServer(playlist("a b", [1]));
     const api = makePlaylistApi(send);
     await api.add("a b", [3]);
-    await api.reorder("a b", ["e1"]);
+    await api.reorder("a b", ["e1"], 23);
     await api.remove("a b", ["e1"]);
     expect(calls).toEqual([
       ["POST", "playlists/a%20b/tracks", { trackIds: [3] }],
-      ["PUT", "playlists/a%20b/order", { entryIds: ["e1"] }],
+      ["PUT", "playlists/a%20b/order", { entryIds: ["e1"], expectedUpdatedAt: 23 }],
       ["POST", "playlists/a%20b/tracks/remove", { entryIds: ["e1"] }],
     ]);
   });

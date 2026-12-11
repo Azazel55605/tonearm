@@ -19,6 +19,8 @@ tauri-build = { version = "2.8.0", features = [] }
 [dependencies]
 http-range-header.workspace = true
 rusqlite.workspace = true
+sqlx.workspace = true
+tonearm-playlists.workspace = true
 tonearm-library.workspace = true
 url.workspace = true
 tempfile.workspace = true

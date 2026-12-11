@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE playlists SET name=coalesce(?1,name), description=coalesce(?2,description)\n                 WHERE id=?3 AND (name IS NOT coalesce(?1,name) OR description IS NOT coalesce(?2,description))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "f532e6db7abcb77ccdaf129528c83157ef5fcfebcdd0fd212f94bcbf0a37564d"
+}

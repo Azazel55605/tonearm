@@ -14,6 +14,7 @@ url.workspace = true
 tempfile.workspace = true
 tonearm-core.workspace = true
 tonearm-library.workspace = true
+tonearm-playlists = { workspace = true, features = ["openapi"] }
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

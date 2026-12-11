@@ -81,7 +81,7 @@ impl Library {
         }
         self.warm_grid_covers(id)?;
         let mut db = self.db();
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if changed {
             clean(&tx)?;
             tx.execute("DELETE FROM dirty_dirs WHERE root=?", [id])?;
@@ -139,7 +139,7 @@ impl Library {
             .filter_map(|p| p.parent().map(Path::to_path_buf))
             .collect();
         let mut db = self.db();
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for dir in &affected {
             tx.execute(
                 "INSERT OR IGNORE INTO dirty_dirs(root,dir) VALUES(?,?)",
@@ -385,7 +385,7 @@ impl Library {
         let dir = storage::relative(dir);
         let covers = self.prepare_covers(sidecars.covers)?;
         let mut db = self.db();
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if !tx.query_row("SELECT EXISTS(SELECT 1 FROM roots WHERE id=?)", [id], |r| {
             r.get::<_, bool>(0)
         })? {

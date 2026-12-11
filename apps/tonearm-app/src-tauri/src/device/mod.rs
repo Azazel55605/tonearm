@@ -1,6 +1,7 @@
 //! The app-owned catalog. Only folders selected through the picker enter this database.
 mod covers;
 mod index;
+mod playlists;
 mod query;
 mod storage;
 #[cfg(test)]
@@ -26,6 +27,7 @@ type Reply<T> = std::result::Result<T, String>;
 pub(crate) struct Library {
     pub(crate) directory: std::path::PathBuf,
     db: Mutex<Connection>,
+    playlist_pool: tokio::sync::OnceCell<sqlx::SqlitePool>,
     thumbnail_work: Mutex<()>,
     catalog_revision: AtomicU64,
     scans: Mutex<BTreeMap<i64, u64>>,
@@ -56,17 +58,21 @@ impl Library {
                     )?;
                 }
             }
-            2 | 3 => {}
+            2..=4 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
             migration.execute_batch(include_str!("scan_cache.sql"))?;
-            migration.pragma_update(None, "user_version", 3)?;
+        }
+        if version < 4 {
+            migration.execute_batch(include_str!("playlists.sql"))?;
+            migration.pragma_update(None, "user_version", 4)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {
             directory: dir.to_owned(),
             db: Mutex::new(db),
+            playlist_pool: tokio::sync::OnceCell::new(),
             thumbnail_work: Mutex::default(),
             catalog_revision: AtomicU64::default(),
             scans: Mutex::default(),
@@ -138,7 +144,7 @@ impl Library {
 
     fn remove(&self, id: i64) -> Result<()> {
         let mut db = self.db();
-        let tx = db.transaction()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let locator: String = tx.query_row(
             "DELETE FROM roots WHERE id=? RETURNING locator",
             [id],
@@ -319,5 +325,22 @@ pub(super) async fn local_action(
 }
 #[tauri::command]
 pub(super) async fn local_get(app: tauri::AppHandle, path: String) -> Reply<Value> {
+    if path == "playlists" || path.starts_with("playlists/") {
+        return local_send(app, "GET".into(), path, None).await;
+    }
     blocking(app, move |s| s.device.get(&path).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub(super) async fn local_send(
+    app: tauri::AppHandle,
+    method: String,
+    path: String,
+    body: Option<Value>,
+) -> Reply<Value> {
+    use tauri::Manager;
+    let lib = app.state::<AppState>().device.clone();
+    lib.playlist_request(&method, &path, body)
+        .await
+        .map_err(|e| e.to_string())
 }

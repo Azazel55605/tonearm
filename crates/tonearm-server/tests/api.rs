@@ -20,10 +20,12 @@ use tower::ServiceExt;
 
 #[path = "casting/hosted.rs"]
 mod casting;
+#[path = "playlists/requests.rs"]
+mod playlists;
 
 struct Server {
     app: Router,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     music: PathBuf,
 }
 
@@ -72,7 +74,7 @@ impl Server {
         let state = AppState::start(settings).await.unwrap();
         Self {
             app: router(state),
-            _dir: dir,
+            dir,
             music,
         }
     }

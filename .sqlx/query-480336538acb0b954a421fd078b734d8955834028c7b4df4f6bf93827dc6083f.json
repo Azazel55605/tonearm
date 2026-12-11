@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH requested AS MATERIALIZED (SELECT value AS id, key AS pos FROM json_each(?))\n         UPDATE playlist_entries SET position=r.pos FROM requested r\n         WHERE playlist_id=? AND playlist_entries.id=r.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "480336538acb0b954a421fd078b734d8955834028c7b4df4f6bf93827dc6083f"
+}

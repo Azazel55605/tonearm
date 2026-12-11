@@ -225,6 +225,16 @@ async fn api_get(app: tauri::AppHandle, path: String) -> Result<serde_json::Valu
     blocking(app, move |s| s.server.get(&path)).await
 }
 
+#[tauri::command]
+async fn api_send(
+    app: tauri::AppHandle,
+    method: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |s| s.server.send(&method, &path, body.as_ref())).await
+}
+
 /// Reports playback to the server (best effort; failures are only logged).
 #[tauri::command]
 async fn report_playback(
@@ -734,6 +744,7 @@ pub fn run() {
             device::local_state,
             device::local_action,
             device::local_get,
+            device::local_send,
             downloads_state,
             downloads_action,
             downloads_tracks,
@@ -741,6 +752,7 @@ pub fn run() {
             server_connect,
             server_disconnect,
             api_get,
+            api_send,
             casting::cast_discover,
             casting_system::cast_focus,
             casting_system::cast_observe,
