@@ -242,3 +242,17 @@
   gap: var(--ta-space-3);
   margin-block-start: var(--ta-space-6);
 }
+
+/* A corner of a desktop, with the mini player where a compositor would put it. */
+.g-frame--corner {
+  display: grid;
+  justify-items: end;
+  align-items: start;
+  padding: var(--ta-space-4);
+  block-size: 420px;
+}
+
+.g-flyout {
+  inline-size: 360px;
+  max-inline-size: 100%;
+}

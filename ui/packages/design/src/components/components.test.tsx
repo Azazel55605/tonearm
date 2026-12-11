@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import example from "../../../../../fixtures/signal-path.example.json";
 import { parseSignalPath } from "../types/signalPath";
@@ -10,6 +10,7 @@ import { StatusBadge } from "./Status";
 import { ToastRegion } from "./Toast";
 import { ArtMosaic } from "./Library";
 import { ReorderableList } from "./Queue";
+import { PlayerFlyout, signalSummary } from "./PlayerFlyout";
 import { formatDuration } from "../util";
 
 const path = parseSignalPath(example);
@@ -131,5 +132,83 @@ describe("playlist pieces", () => {
     expect(screen.getByText(/Unavailable/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Gone/ }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Remove Gone from Mix" })).toBeTruthy();
+  });
+});
+
+describe("PlayerFlyout", () => {
+  beforeEach(cleanup);
+  const handlers = () => ({
+    onSeek: vi.fn(),
+    onPlayPause: vi.fn(),
+    onPrevious: vi.fn(),
+    onNext: vi.fn(),
+    onShuffle: vi.fn(),
+    onRepeat: vi.fn(),
+    onOpenSignalPath: vi.fn(),
+    onOpenOutput: vi.fn(),
+    onPin: vi.fn(),
+    onClose: vi.fn(),
+    onOpenApp: vi.fn(),
+  });
+  const track = { title: "Blue Room", artist: "Ada", album: "Rooms", durationSec: 245 };
+
+  it("shows the track, its signal path and what plays next", async () => {
+    const h = handlers();
+    render(
+      <PlayerFlyout
+        {...h}
+        track={track}
+        playing
+        position={30}
+        shuffle={false}
+        repeat="off"
+        signalPath={path}
+        outputName="USB DAC"
+        next={{ title: "Green Room", artist: "Ada" }}
+        pinned={false}
+      />,
+    );
+    expect(screen.getByText("Ada · Rooms")).toBeTruthy();
+    expect(screen.getByText("Modified")).toBeTruthy();
+    expect(screen.getByText(/Green Room — Ada/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(h.onPlayPause).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /Show signal path/ }));
+    expect(h.onOpenSignalPath).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Output: USB DAC. Choose another" }));
+    expect(h.onOpenOutput).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Keep open" }));
+    expect(h.onPin).toHaveBeenCalledWith(true);
+  });
+
+  it("offers only Open Tonearm when nothing plays, and closes on Escape", () => {
+    const h = handlers();
+    render(
+      <PlayerFlyout
+        {...h}
+        track={null}
+        playing={false}
+        position={0}
+        shuffle={false}
+        repeat="off"
+        signalPath={{ stages: [] }}
+        outputName="USB DAC"
+        pinned
+      />,
+    );
+    expect(screen.getByText("Nothing playing")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Keep open" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(h.onClose).toHaveBeenCalled();
+  });
+});
+
+describe("signalSummary", () => {
+  it("gives the overall status and the format that reaches the output", () => {
+    expect(signalSummary(path).status).toBe("modified");
+    expect(signalSummary({ stages: [] })).toEqual({ status: "unknown", format: null });
   });
 });

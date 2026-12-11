@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties } from "react";
 import {
   Pause,
+  PictureInPicture2,
   Play,
   Repeat,
   Repeat1,
@@ -223,6 +224,8 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   className?: string;
   /** Opens the dedicated Now Playing view. */
   onOpenNowPlaying?: () => void;
+  /** Desktop: opens the mini player window. */
+  onOpenMini?: (() => void) | undefined;
   artTransitionName?: string | undefined;
 }
 
@@ -282,6 +285,13 @@ export function PlayerBar(props: PlayerBarProps) {
           <span className="ta-player-bar__output ta-secondary" title={outputName}>
             {outputName}
           </span>
+        )}
+        {props.onOpenMini && (
+          <IconButton
+            label="Open mini player"
+            icon={<PictureInPicture2 size={18} />}
+            onClick={props.onOpenMini}
+          />
         )}
         {onVolume && volume !== undefined && (
           <span className="ta-player-bar__volume">

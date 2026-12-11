@@ -34,6 +34,7 @@ import {
   NowPlayingView,
   NowStreaming,
   PlayerBar,
+  PlayerFlyout,
   QueueView,
   SignalPathPanel,
   Sidebar,
@@ -318,6 +319,43 @@ function AdminFrame() {
   );
 }
 
+function FlyoutFrame({ empty = false }: { empty?: boolean }) {
+  const p = useDemoPlayer(2);
+  const palette = useArtPalette(p.track.artUrl);
+  const [pinned, setPinned] = useState(empty);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<"off" | "all" | "one">("off");
+  const noop = () => {};
+  return (
+    <div className="g-frame g-frame--corner ta-art" style={artStyle(palette)}>
+      <AmbientBackdrop src={p.track.artUrl} contained />
+      <PlayerFlyout
+        className="g-flyout"
+        track={empty ? null : p.track}
+        playing={p.playing}
+        position={p.position}
+        onSeek={p.onSeek}
+        onPlayPause={p.onPlayPause}
+        onPrevious={p.onPrevious}
+        onNext={p.onNext}
+        shuffle={shuffle}
+        onShuffle={() => setShuffle((v) => !v)}
+        repeat={repeat}
+        onRepeat={() => setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off"))}
+        signalPath={p.signalPath}
+        onOpenSignalPath={noop}
+        outputName="USB DAC"
+        onOpenOutput={noop}
+        next={p.nextTrack ? { title: p.nextTrack.title, artist: p.nextTrack.artist } : null}
+        pinned={pinned}
+        onPin={setPinned}
+        onClose={noop}
+        onOpenApp={noop}
+      />
+    </div>
+  );
+}
+
 function Swatch({ name, value }: { name: string; value: string }) {
   return (
     <div className="g-swatch">
@@ -389,6 +427,20 @@ function Gallery() {
             </Glass>
           </section>
         </div>
+
+        <section className="g-section" aria-labelledby="mini">
+          <h2 id="mini" className="ta-title">
+            Mini player
+          </h2>
+          <p className="ta-secondary">
+            Opens above the tray on Windows and in a corner of the screen on Wayland. Unpinned, it
+            closes when you click elsewhere; Keep open leaves it on screen.
+          </p>
+          <div className="g-split">
+            <FlyoutFrame />
+            <FlyoutFrame empty />
+          </div>
+        </section>
 
         <section className="g-section" aria-labelledby="server">
           <h2 id="server" className="ta-title">
