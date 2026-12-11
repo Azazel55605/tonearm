@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from ui/packages/design/tokens.json by scripts/build-tokens.ts. Do not edit. Theme: dark. -->
+<resources>
+    <color name="ta_surface">#FF141211</color>
+    <color name="ta_surface_raised">#FF1C1A18</color>
+    <color name="ta_hairline">#29FFF6EC</color>
+    <color name="ta_text_primary">#FFF0EBE4</color>
+    <color name="ta_text_secondary">#FFBAB2A8</color>
+    <color name="ta_accent">#FFA3C2DE</color>
+    <color name="ta_accent_on">#FF0F161D</color>
+    <color name="ta_status_bit_perfect">#FF7DD39F</color>
+    <color name="ta_status_modified">#FFECA94E</color>
+    <color name="ta_status_problem">#FFF6857A</color>
+    <color name="ta_status_unknown">#FFAEA79F</color>
+</resources>

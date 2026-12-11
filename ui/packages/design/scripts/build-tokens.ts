@@ -16,6 +16,7 @@ const repo = resolve(pkg, "../../..");
 const OUT_CSS = resolve(pkg, "src/generated/tokens.css");
 const OUT_TS = resolve(pkg, "src/generated/tokens.ts");
 const OUT_RS = resolve(repo, "crates/tonearm-core/src/tokens.rs");
+const ANDROID_RES = resolve(repo, "apps/tonearm-app/src-tauri/gen/android/app/src/main/res");
 
 type Json = string | number | { [k: string]: Json };
 type Tree = { [k: string]: Json };
@@ -408,6 +409,62 @@ function buildRs(): string {
   return out.join("\n");
 }
 
+/** Colours for native Android surfaces (the home-screen widget). Android
+    writes alpha first: #AARRGGBB. The light theme is the default resource
+    and the dark theme goes in values-night, so widgets follow the system. */
+function buildAndroid(theme: string): string {
+  const d = derive(theme);
+  const argb = (c: Rgba) =>
+    "#" +
+    [Math.round(c.a * 255), c.r, c.g, c.b]
+      .map((v) => v.toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase();
+  const colors: [string, Rgba][] = [
+    ["ta_surface", d.glassSolid.thick],
+    ["ta_surface_raised", d.color("color.base.plinthRaised")],
+    ["ta_hairline", d.color("color.line.strong")],
+    ["ta_text_primary", d.color("color.text.primary")],
+    ["ta_text_secondary", d.color("color.text.secondary")],
+    ["ta_accent", d.color("color.accent.default")],
+    ["ta_accent_on", d.color("color.accent.on")],
+    ["ta_status_bit_perfect", d.color("color.status.bitPerfect")],
+    ["ta_status_modified", d.color("color.status.modified")],
+    ["ta_status_problem", d.color("color.status.problem")],
+    ["ta_status_unknown", d.color("color.status.unknown")],
+  ];
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    `<!-- ${header} Theme: ${theme}. -->`,
+    "<resources>",
+    ...colors.map(([name, c]) => `    <color name="${name}">${argb(c)}</color>`),
+    "</resources>",
+    "",
+  ].join("\n");
+}
+
+/** Spacing, corner radii and type sizes for Android, in dp and sp (1 CSS px = 1 dp; 1rem = 16sp). */
+function buildAndroidDimens(): string {
+  const lines: string[] = [];
+  for (const [p, v] of flat) {
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(v);
+    const rem = /^(\d+(?:\.\d+)?)rem$/.exec(v);
+    const name = "ta_" + p.map((x) => x.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())).join("_");
+    if (px && (p[0] === "space" || (p[0] === "radius" && p[1] !== "pill")))
+      lines.push(`    <dimen name="${name}">${Number(px[1])}dp</dimen>`);
+    if (rem && p[0] === "font" && p[1] === "size")
+      lines.push(`    <dimen name="${name}">${Number(rem[1]) * 16}sp</dimen>`);
+  }
+  return [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    `<!-- ${header} -->`,
+    "<resources>",
+    ...lines,
+    "</resources>",
+    "",
+  ].join("\n");
+}
+
 // ---------- grain tiles ----------
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -466,6 +523,9 @@ const outputs: [string, string | Buffer][] = [
   [OUT_CSS, buildCss()],
   [OUT_TS, buildTs()],
   [OUT_RS, buildRs()],
+  [resolve(ANDROID_RES, "values/tonearm_colors.xml"), buildAndroid("light")],
+  [resolve(ANDROID_RES, "values-night/tonearm_colors.xml"), buildAndroid("dark")],
+  [resolve(ANDROID_RES, "values/tonearm_dimens.xml"), buildAndroidDimens()],
   ...themes.map((t): [string, Buffer] => [
     resolve(pkg, `src/generated/grain-${t}.png`),
     grainTile(derive(t).grain, tileSize),
