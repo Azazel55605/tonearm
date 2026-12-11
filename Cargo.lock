@@ -5630,6 +5630,7 @@ dependencies = [
  "alsa",
  "audioadapter-buffers",
  "pipewire",
+ "realfft",
  "rubato",
  "symphonia",
  "tempfile",

@@ -145,6 +145,12 @@ pub trait OutputSession: Send {
         None
     }
 
+    /// Current playback delay when the backend measures it separately from `buffer_status`.
+    /// Queried only while a visualizer is subscribed.
+    fn playback_delay_ms(&self) -> Option<u64> {
+        None
+    }
+
     /// True once when a running output learns its route or its reported parameters change.
     fn take_report_change(&mut self) -> bool {
         false

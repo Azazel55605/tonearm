@@ -174,6 +174,7 @@ pub enum Event {
 /// Handle to the player thread. Dropping it stops playback.
 #[derive(Debug)]
 pub struct Player {
+    tap: Arc<crate::analysis::Tap>,
     tx: Option<Sender<PlayerMessage>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -192,17 +193,26 @@ impl Player {
     pub fn spawn(output: Box<dyn AudioOutput>) -> (Self, Receiver<Event>) {
         let (tx, rx) = mpsc::channel();
         let (events, event_rx) = mpsc::channel();
+        let tap = Arc::new(crate::analysis::Tap::default());
+        let engine_tap = Arc::clone(&tap);
         let thread = std::thread::Builder::new()
             .name("tonearm-player".into())
-            .spawn(move || Engine::new(output, events).run(&rx))
+            .spawn(move || Engine::new(output, events, engine_tap).run(&rx))
             .expect("start the player thread");
         (
             Self {
+                tap,
                 tx: Some(tx),
                 thread: Some(thread),
             },
             event_rx,
         )
+    }
+
+    /// Read-only analysis of PCM accepted by the current output.
+    #[must_use]
+    pub fn tap(&self) -> Arc<crate::analysis::Tap> {
+        Arc::clone(&self.tap)
     }
 
     /// Sends a command. Commands after the thread stopped are ignored.
@@ -249,6 +259,7 @@ struct Current {
 struct Sink {
     /// The decoded format this sink was opened for.
     source: AudioFormat,
+    accepted: AudioFormat,
     session: Box<dyn OutputSession>,
     converter: Option<Converter>,
     /// Why conversion is needed, for the Signal Path.
@@ -256,18 +267,20 @@ struct Sink {
 }
 
 impl Sink {
-    fn write(&mut self, block: &Block) -> tonearm_core::Result<()> {
-        match self.converter.as_mut() {
-            Some(c) => {
-                let out = c.process(block);
-                if out.is_empty() {
-                    Ok(())
-                } else {
-                    self.session.write(out.samples())
-                }
+    fn write(&mut self, block: &Block, tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
+        let converted;
+        let samples = if let Some(converter) = &mut self.converter {
+            converted = converter.process(block);
+            if converted.is_empty() {
+                return Ok(());
             }
-            None => self.session.write(block.samples()),
-        }
+            converted.samples()
+        } else {
+            block.samples()
+        };
+        self.session.write(samples)?;
+        tap.push(samples, self.accepted);
+        Ok(())
     }
 
     /// Drops buffered audio (seek, skip, stop).
@@ -279,11 +292,12 @@ impl Sink {
     }
 
     /// Plays out everything, including the converter's tail.
-    fn drain(&mut self) -> tonearm_core::Result<()> {
+    fn drain(&mut self, tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
         if let Some(c) = self.converter.as_mut() {
             let tail = c.flush();
             if !tail.is_empty() {
                 self.session.write(tail.samples())?;
+                tap.push(tail.samples(), self.accepted);
             }
         }
         self.session.drain()
@@ -291,6 +305,7 @@ impl Sink {
 }
 
 struct Engine {
+    tap: Arc<crate::analysis::Tap>,
     output: Box<dyn AudioOutput>,
     events: Sender<Event>,
     queue: Vec<TrackSpec>,
@@ -315,8 +330,13 @@ fn ms_to_frames(ms: u64, rate: u32) -> u64 {
 }
 
 impl Engine {
-    fn new(output: Box<dyn AudioOutput>, events: Sender<Event>) -> Self {
+    fn new(
+        output: Box<dyn AudioOutput>,
+        events: Sender<Event>,
+        tap: Arc<crate::analysis::Tap>,
+    ) -> Self {
         Self {
+            tap,
             output,
             events,
             queue: Vec::new(),
@@ -343,6 +363,7 @@ impl Engine {
     fn set_state(&mut self, s: PlaybackState) {
         if self.state != s {
             self.state = s;
+            self.tap.set_playing(s == PlaybackState::Playing);
             if s == PlaybackState::Stopped
                 && self
                     .sink
@@ -379,7 +400,7 @@ impl Engine {
         }
         // Let what was written finish before the session closes.
         if let Some(mut k) = self.sink.take() {
-            let _ = k.drain();
+            let _ = k.drain(&self.tap);
         }
     }
 
@@ -387,8 +408,10 @@ impl Engine {
         if let Some(mut old) = self.sink.take()
             && self.state == PlaybackState::Playing
         {
-            let _ = old.drain();
+            let _ = old.drain(&self.tap);
         }
+        self.tap.clear();
+        self.last_position_ms = None;
         self.output = output;
     }
 
@@ -640,6 +663,7 @@ impl Engine {
     }
 
     fn flush(&mut self) {
+        self.tap.clear();
         if let Some(k) = self.sink.as_mut() {
             k.flush();
         }
@@ -663,6 +687,22 @@ impl Engine {
                 index: Some(self.index),
                 message: e.to_string(),
             }),
+        }
+    }
+
+    fn report_output_buffer(&self) {
+        let Some(sink) = &self.sink else { return };
+        let levels = sink.session.buffer_status();
+        let depth = levels.and_then(|b| b.queued_ms).or_else(|| {
+            if self.tap.active() {
+                sink.session.playback_delay_ms()
+            } else {
+                None
+            }
+        });
+        self.tap.set_delay_ms(depth);
+        if let Some(levels) = levels {
+            self.emit(Event::OutputBuffer(levels));
         }
     }
 
@@ -791,7 +831,7 @@ impl Engine {
 
     fn finish_queue(&mut self) {
         if let Some(k) = self.sink.as_mut() {
-            let _ = k.drain();
+            let _ = k.drain(&self.tap);
         }
         self.index = self.queue.len().saturating_sub(1);
         self.set_state(PlaybackState::Stopped);
@@ -826,7 +866,9 @@ impl Engine {
             return Ok(());
         }
         if let Some(mut old) = self.sink.take() {
-            old.drain()?;
+            let drained = old.drain(&self.tap);
+            self.tap.clear();
+            drained?;
         }
         let request = |format| OutputRequest {
             format,
@@ -851,6 +893,7 @@ impl Engine {
             .transpose()?;
         self.sink = Some(Sink {
             source: format,
+            accepted,
             session,
             converter,
             reason: if reason.is_empty() {
@@ -881,7 +924,7 @@ impl Engine {
                 let result = self
                     .ensure_session(format)
                     .and_then(|()| match self.sink.as_mut() {
-                        Some(k) => k.write(&block),
+                        Some(k) => k.write(&block, &self.tap),
                         None => Ok(()),
                     });
                 if let Err(e) = result {
@@ -893,6 +936,7 @@ impl Engine {
                         // A disconnected device can fail before the platform reports its removal.
                         // Keep the decoder and queue ready for Play on the replacement output.
                         self.sink.take();
+                        self.tap.clear();
                         self.set_state(PlaybackState::Paused);
                     } else {
                         self.current = None;
@@ -914,10 +958,7 @@ impl Engine {
                 {
                     self.last_position_ms = Some(ms);
                     self.emit(Event::Position { ms });
-                    if let Some(levels) = self.sink.as_ref().and_then(|s| s.session.buffer_status())
-                    {
-                        self.emit(Event::OutputBuffer(levels));
-                    }
+                    self.report_output_buffer();
                     self.report_buffer();
                 }
             }
@@ -1051,7 +1092,7 @@ mod output_tests {
         let old = MemoryOutput::new();
         let new = MemoryOutput::new();
         let (tx, _) = mpsc::channel();
-        let mut engine = Engine::new(Box::new(old.clone()), tx);
+        let mut engine = Engine::new(Box::new(old.clone()), tx, Arc::default());
         engine.handle(Command::Load {
             queue: vec![TrackSpec::file("track", &path)],
             start: 0,
@@ -1068,5 +1109,74 @@ mod output_tests {
         }
         assert_eq!(old.log().int, samples[..boundary]);
         assert_eq!(new.log().int, samples[boundary..]);
+    }
+
+    #[test]
+    fn a_subscribed_tap_leaves_the_output_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tap.wav");
+        let samples = signal(48_000, 2, 24, 9);
+        write_wav(&path, 48_000, 24, 2, &samples);
+        let out = MemoryOutput::new();
+        let (tx, events) = mpsc::channel();
+        let mut engine = Engine::new(Box::new(out.clone()), tx, Arc::default());
+        let worker = crate::analysis::Visualizer::start(
+            engine.tap.clone(),
+            crate::analysis::Kinds {
+                meters: true,
+                ..Default::default()
+            },
+            30,
+            |_| true,
+        )
+        .unwrap();
+        engine.handle(Command::Load {
+            queue: vec![TrackSpec::file("t", &path)],
+            start: 0,
+            play: true,
+        });
+        while engine.state == PlaybackState::Playing {
+            engine.pump();
+        }
+        assert_eq!(out.log().int, samples);
+        assert!(events.try_iter().any(|event| matches!(event, Event::SignalPath(path) if path.overall() == tonearm_core::signal_path::StageStatus::BitPerfect)));
+        drop(worker);
+    }
+
+    #[test]
+    fn the_tap_contains_the_resampled_output_including_the_converter_tail() {
+        let out = MemoryOutput::limited(crate::process::Capabilities {
+            rates: vec![48_000],
+            int_bits: vec![16],
+            float: false,
+        });
+        let tap = Arc::default();
+        let (tx, _) = mpsc::channel();
+        let mut engine = Engine::new(Box::new(out.clone()), tx, Arc::clone(&tap));
+        let source = AudioFormat {
+            sample_rate: 96_000,
+            bit_depth: 24,
+            channels: 2,
+            encoding: tonearm_core::signal_path::SampleEncoding::PcmInt,
+        };
+        engine.ensure_session(source).unwrap();
+        let sink = engine.sink.as_mut().unwrap();
+        let (rate, tapped) = tap.capture_for_test(|| {
+            sink.write(&Block::Int(signal(6158, 2, 24, 9)), &tap)
+                .unwrap();
+            let before = out.log().int.len();
+            sink.drain(&tap).unwrap();
+            let total = out.log().int.len();
+            assert!(before > 0 && before < total);
+            total / 2
+        });
+        assert_eq!(rate, 48_000);
+        let expected: Vec<_> = out
+            .log()
+            .int
+            .into_iter()
+            .map(|sample| f32::from(i16::try_from(sample).unwrap()) / 32768.0)
+            .collect();
+        assert_eq!(tapped, expected);
     }
 }

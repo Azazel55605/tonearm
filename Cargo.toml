@@ -60,6 +60,7 @@ wasapi = "0.28.0"
 # Needs libpipewire-0.3 headers and clang (bindgen) to build. 0.3.50: pw_stream_get_time_n.
 pipewire = { version = "0.10.1", features = ["v0_3_50"] }
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+realfft = "3.5.1"
 rubato = "5.1.0"
 audioadapter-buffers = "5.2.0"
 ureq = { version = "3.6.0", default-features = false, features = ["json", "rustls-no-provider", "platform-verifier"] }

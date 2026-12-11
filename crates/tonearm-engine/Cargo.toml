@@ -12,6 +12,7 @@ tonearm-core.workspace = true
 symphonia.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+realfft.workspace = true
 rubato.workspace = true
 audioadapter-buffers.workspace = true
 
