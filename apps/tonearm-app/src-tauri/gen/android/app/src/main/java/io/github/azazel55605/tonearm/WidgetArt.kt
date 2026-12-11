@@ -99,7 +99,12 @@ internal object WidgetLook {
         val w = width.toFloat(); val h = height.toFloat()
         val cover = when (layout) {
             R.layout.widget_wide -> dp(context, R.dimen.widget_cover_wide).let { floatArrayOf(dp(context, R.dimen.ta_space_3), (h - it) / 2, it, inner) }
-            R.layout.widget_large -> floatArrayOf(dp(context, R.dimen.ta_space_3), dp(context, R.dimen.ta_space_2), dp(context, R.dimen.widget_cover_large), inner)
+            R.layout.widget_large -> {
+                val side = if (Build.VERSION.SDK_INT >= 31) TonearmWidget.largeCover(width, height).toFloat()
+                    else dp(context, R.dimen.widget_cover_large)
+                val pad = dp(context, R.dimen.ta_space_2)
+                floatArrayOf(pad, (h - side) / 2, side, inner)
+            }
             else -> null
         }
         val band = if (layout == R.layout.widget_square) dp(context, R.dimen.widget_band_height) else null

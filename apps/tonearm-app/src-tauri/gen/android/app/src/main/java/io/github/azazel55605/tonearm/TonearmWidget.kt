@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.util.TypedValue
 import java.util.concurrent.Executors
 import android.view.View
 import android.widget.RemoteViews
@@ -63,6 +64,12 @@ class TonearmWidget : AppWidgetProvider() {
         /** Below this height the 4 × 1 layout has no room for the trace under the artist. */
         private const val WIDE_TRACE = 56
         private const val IDLE_SEED = "Tonearm"
+        /** 4 × 2: from this height (dp) a second subtitle line and the status and format in words fit. */
+        private const val LARGE_DETAIL = 164
+        /** 4 × 2: padding around the content, the gap after the cover, and transport's width. */
+        private const val LARGE_PADDING = 8
+        private const val LARGE_GAP = 12
+        private const val LARGE_TRANSPORT = 136
         // Drawing the glass takes a moment; keep it off the main looper, one update at a time.
         private val renderer = Executors.newSingleThreadExecutor()
 
@@ -86,6 +93,10 @@ class TonearmWidget : AppWidgetProvider() {
                 }
             }
         }
+
+        /** The 4 × 2 cover's side in dp on Android 12+: the full height, leaving room for transport. */
+        internal fun largeCover(width: Int, height: Int): Int =
+            minOf(height - 2 * LARGE_PADDING, width - 2 * LARGE_PADDING - LARGE_GAP - LARGE_TRANSPORT).coerceAtLeast(56)
 
         internal fun layout(width: Int, height: Int): Int = when {
             height >= TALL -> if (width >= WIDE) R.layout.widget_large else R.layout.widget_square
@@ -145,7 +156,14 @@ class TonearmWidget : AppWidgetProvider() {
                     if (state != null) setOnClickPendingIntent(R.id.widget_previous, PlaybackService.controlIntent(context, "previous"))
                 }
                 if (layout == R.layout.widget_large) {
-                    if (state == null) {
+                    val detail = height >= LARGE_DETAIL
+                    setInt(R.id.widget_subtitle, "setMaxLines", if (detail) 2 else 1)
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val side = largeCover(width, height).toFloat()
+                        setViewLayoutWidth(R.id.widget_art, side, TypedValue.COMPLEX_UNIT_DIP)
+                        setViewLayoutHeight(R.id.widget_art, side, TypedValue.COMPLEX_UNIT_DIP)
+                    }
+                    if (state == null || !detail) {
                         setViewVisibility(R.id.widget_signal, View.GONE)
                         return@apply
                     }
@@ -155,7 +173,8 @@ class TonearmWidget : AppWidgetProvider() {
                         "problem" -> R.color.ta_status_problem
                         else -> R.color.ta_status_unknown
                     }
-                    setTextViewText(R.id.widget_signal, state.signal.text)
+                    // The column is narrow: the status on one line, the format on the next.
+                    setTextViewText(R.id.widget_signal, state.signal.text.replace(" · ", "\n"))
                     if (Build.VERSION.SDK_INT >= 31) setColor(R.id.widget_signal, "setTextColor", color)
                     else setTextColor(R.id.widget_signal, context.getColor(color))
                     setViewVisibility(R.id.widget_signal, View.VISIBLE)

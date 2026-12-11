@@ -104,7 +104,9 @@ internal object WidgetGlass {
     private const val INNER_LIGHT = 16f
     private const val SHEEN_DEPTH = 0.38f
     private const val SHADOW_DROP = 3f
-    private const val SHADOW_SIGMA = 5f
+    private const val SHADOW_SIGMA = 6f
+    /** A share of color.shadow.soft, so the shadow reads as depth and not as a darker panel. */
+    private const val SHADOW_STRENGTH = 0.55f
     private const val AMBIENT_SCALE = 1.2f
 
     fun pixelSize(dp: Float, scale: Float) = max(1, (dp * scale).roundToInt())
@@ -171,7 +173,7 @@ internal object WidgetGlass {
                 b.cover?.let { (left, top, size, r) ->
                     val dist = roundedRect(dx, dy, left, top + SHADOW_DROP, size, size, r)
                     if (dist > 0f) {
-                        val a = exp(-(dist * dist) / (2 * SHADOW_SIGMA * SHADOW_SIGMA))
+                        val a = SHADOW_STRENGTH * exp(-(dist * dist) / (2 * SHADOW_SIGMA * SHADOW_SIGMA))
                         c = Rgb.over(Rgb.scaleAlpha(t.shadow, a), c)
                     }
                 }

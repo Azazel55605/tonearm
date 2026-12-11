@@ -72,7 +72,8 @@ class TonearmWidgetTest {
                 }
                 if (layout == R.layout.widget_large) {
                     assertEquals("Artist · Album", view.findViewById<TextView>(R.id.widget_subtitle).text.toString())
-                    assertEquals(playing.signal.text, view.findViewById<TextView>(R.id.widget_signal).text.toString())
+                    // At the minimum height the status in words gives way to transport.
+                    assertFalse(visible(view, R.id.widget_signal))
                     val cover = view.findViewById<View>(R.id.widget_art)
                     assertEquals("The cover stays square", cover.width, cover.height)
                 }
@@ -100,8 +101,19 @@ class TonearmWidgetTest {
                 TonearmWidget.fill(context, layout, playing, width, height).reapply(context, view)
                 size(view, width, height)
                 for (id in listOf(R.id.widget_previous, R.id.widget_play, R.id.widget_next)) checkControl(view, id)
-                if (layout == R.layout.widget_large) assertTrue(visible(view, R.id.widget_signal))
             }
+            // A usual 4 × 2 widget: the cover fills the height, the status shows in words.
+            val large = TonearmWidget.fill(context, R.layout.widget_large, playing, 348, 176).apply(context, parent) as ViewGroup
+            size(large, 348, 176)
+            for (id in listOf(R.id.widget_previous, R.id.widget_play, R.id.widget_next)) checkControl(large, id)
+            assertTrue(visible(large, R.id.widget_signal))
+            assertEquals("Modified\n96 kHz / 24-bit", large.findViewById<TextView>(R.id.widget_signal).text.toString())
+            val cover = large.findViewById<View>(R.id.widget_art)
+            assertEquals(cover.width, cover.height)
+            if (Build.VERSION.SDK_INT >= 31) {
+                assertEquals(TonearmWidget.largeCover(348, 176) * context.resources.displayMetrics.density, cover.height.toFloat(), 1.5f)
+            }
+
             // A 4 × 1 widget of a usual height shows the trace under the artist.
             val tallWide = TonearmWidget.fill(context, R.layout.widget_wide, playing, 250, 72).apply(context, parent) as ViewGroup
             size(tallWide, 250, 72)
