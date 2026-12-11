@@ -62,6 +62,9 @@ import {
   type SourceChoice,
 } from "./Sources";
 import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
+import { DesktopSettingsSection } from "./DesktopSettings";
+import { startDesktopPrefs } from "./desktop";
+import { useMiniHost, windows, type MiniAction, type MiniState } from "./miniBridge";
 import {
   DownloadSettingsSection,
   DownloadsButton,
@@ -351,11 +354,13 @@ function useLibrarySources() {
 function Connected({
   info,
   android,
+  os,
   onDisconnect,
   onConnect,
 }: {
   info: ServerInfo | null;
   android: boolean;
+  os: string;
   onDisconnect: () => void;
   /** Without a server: opens the Connect screen. */
   onConnect: () => void;
@@ -571,6 +576,51 @@ function Connected({
       setNowOpen(false);
     });
   };
+  // The mini player window mirrors the player and sends its buttons here, so
+  // they also work while casting. Phones have no mini player.
+  const desktop = !android;
+  const nextUp = p.queue[p.index + 1];
+  const miniState: MiniState = {
+    track: p.current
+      ? {
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artUrl: track.artUrl,
+          durationSec: track.durationSec,
+        }
+      : null,
+    playing: p.playing,
+    positionMs: p.seekTargetMs ?? p.positionMs,
+    signalPath: p.signalPath,
+    outputName: route.target?.device.name ?? outputName,
+    next: nextUp ? { title: nextUp.title, artist: nextUp.artist.name } : null,
+    shuffle: p.shuffle,
+    repeat: p.repeat,
+  };
+  const miniAct = (a: MiniAction) => {
+    switch (a.type) {
+      case "playPause":
+        return p.playPause();
+      case "next":
+        return p.next();
+      case "previous":
+        return p.previous();
+      case "shuffle":
+        return p.toggleShuffle();
+      case "repeat":
+        return p.cycleRepeat();
+      case "seek":
+        return p.seek(a.sec);
+      case "openOutput":
+        void windows.showMain();
+        return openOutput();
+      case "openSignalPath":
+        void windows.showMain();
+        return setSignalOpen(true);
+    }
+  };
+  useMiniHost(miniState, miniAct, desktop);
   const openAlbum = useCallback(
     (album: Album) => {
       if (narrow)
@@ -825,6 +875,11 @@ function Connected({
         artUrl={track.artUrl}
         server={info ? null : <ConnectServerSection onConnect={onConnect} />}
         device={<DeviceFoldersSection />}
+        desktop={
+          desktop ? (
+            <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
+          ) : null
+        }
         downloads={
           info ? <DownloadSettingsSection android={android} onManage={openDownloads} /> : null
         }
@@ -1139,6 +1194,7 @@ function Connected({
                 outputName={route.target?.device.name ?? outputName}
                 onOpenOutput={openOutput}
                 onOpenNowPlaying={() => toggleNow(!nowOpen)}
+                onOpenMini={desktop ? () => void windows.showMini() : undefined}
                 artTransitionName={nowOpen ? undefined : "now-art"}
               />
             }
@@ -1214,6 +1270,7 @@ export function TonearmApp() {
   const [info, setInfo] = useState<ServerInfo | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [android, setAndroid] = useState(false);
+  const [os, setOs] = useState("");
   const [deviceOnly, setDeviceOnly] = useState(() => remembered(DEVICE_ONLY, false));
   const chooseDeviceOnly = (on: boolean) => {
     setDeviceOnly(on);
@@ -1224,6 +1281,8 @@ export function TonearmApp() {
     Promise.all([appInfo(), server.status()]).then(
       ([app, connection]) => {
         setAndroid(app?.os === "android");
+        setOs(app?.os ?? "");
+        if (app && app.os !== "android") startDesktopPrefs();
         setInfo(connection);
       },
       (e: unknown) => setError(errorText(e)),
@@ -1253,6 +1312,7 @@ export function TonearmApp() {
       key={info ? JSON.stringify([info.url, info.username]) : "device"}
       info={info}
       android={android}
+      os={os}
       disconnect={() => {
         void server.disconnect().finally(() => setInfo(null));
       }}
@@ -1265,11 +1325,14 @@ export function TonearmApp() {
 function Stores({
   info,
   android,
+  os,
   disconnect,
   connect,
 }: {
   info: ServerInfo | null;
   android: boolean;
+  /** Operating system from the app ("linux", "windows", "android"); empty outside Tauri. */
+  os: string;
   disconnect: () => void;
   connect: () => void;
 }) {
@@ -1305,6 +1368,7 @@ function Stores({
                 <Connected
                   info={info}
                   android={android}
+                  os={os}
                   onDisconnect={disconnect}
                   onConnect={connect}
                 />

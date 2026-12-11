@@ -1,0 +1,32 @@
+/* The mini player window draws nothing itself: the panel is the window. */
+:root,
+body {
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  min-height: 0;
+  margin: 0;
+}
+
+/* Nothing behind the window blurs it (no Mica/Acrylic, no compositor rule):
+   the glass is drawn opaque, like reduced transparency. */
+:root[data-backdrop="none"] {
+  --ta-glass-transparency: 0%;
+  --ta-glass-filter-mode: none;
+}
+
+/* The fine grain overlay would cover the transparent corners of the window. */
+:root[data-grain="on"] body::after {
+  display: none;
+}
+
+.mini {
+  inline-size: 100%;
+}
+
+/* A plain window has square corners on some desktops; keep the panel's edge clear of them. */
+:root[data-placement="window"] .ta-flyout {
+  border-radius: var(--ta-radius-md);
+}

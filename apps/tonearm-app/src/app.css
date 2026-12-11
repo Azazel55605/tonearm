@@ -1504,3 +1504,16 @@ body {
 .app-settings-more > :is(h2, p) {
   margin: 0;
 }
+
+/* Settings → Desktop */
+.app-desktop-settings {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-4);
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+
+.app-desktop-settings > .ta-field {
+  justify-self: stretch;
+}
