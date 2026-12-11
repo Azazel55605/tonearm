@@ -94,7 +94,28 @@ body {
 .diag {
   display: grid;
   gap: var(--ta-space-4);
-  max-inline-size: 760px;
+}
+
+/* Two stacks of cards side by side when there's room, one stack otherwise. */
+.app-stacks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  align-items: start;
+  gap: var(--ta-space-4);
+}
+
+.app-stack {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+}
+
+.app-stack:empty {
+  display: none;
+}
+
+.app-stack > .ta-material-settings {
+  max-inline-size: none;
 }
 
 .diag-card {
@@ -1136,11 +1157,9 @@ body {
 }
 
 .app-dl-settings {
-  max-inline-size: calc(var(--ta-space-20) * 8);
   display: grid;
   justify-items: start;
   gap: var(--ta-space-4);
-  margin-block-end: var(--ta-space-5);
   padding: var(--ta-space-5);
   border-radius: var(--ta-radius-lg);
 }
@@ -1327,5 +1346,59 @@ body {
 }
 
 .app-connect__alt p {
+  margin: 0;
+}
+
+/* Notices ------------------------------------------------------------------ */
+/* Bottom-right of the content pane on desktop, just above the dock on
+   phones. They float over the content, so nothing shifts. */
+.app-toasts {
+  position: absolute;
+  z-index: 5;
+  inset-block-end: var(--ta-space-4);
+  inset-inline-end: var(--ta-space-4);
+  inline-size: min(26rem, calc(100% - 2 * var(--ta-space-4)));
+  pointer-events: none;
+}
+
+.app-mobile__dock > .app-toasts {
+  inset-block-end: calc(100% + var(--ta-space-2));
+  inset-inline: 0;
+  inline-size: auto;
+}
+
+.app-mobile__dock > .app-toasts .ta-toasts {
+  justify-items: stretch;
+}
+
+.app-mobile__dock > .app-toasts .ta-toast {
+  inline-size: 100%;
+}
+
+.app-dl-library {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-2);
+  inline-size: 100%;
+  padding-block: var(--ta-space-3);
+  border-block: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-dl-library h3 {
+  margin: 0;
+}
+
+.app-dl-library .ta-progress {
+  inline-size: 100%;
+}
+
+.app-dl-library__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+
+.app-dl-settings > p {
   margin: 0;
 }

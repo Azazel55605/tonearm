@@ -20,10 +20,16 @@ export function Settings({
       <header className="app-head">
         <h1 className="ta-headline">Settings</h1>
       </header>
-      {server}
-      {device}
-      {downloads}
-      <MaterialSettings artUrl={artUrl} />
+      <div className="app-stacks">
+        <div className="app-stack">
+          {server}
+          {device}
+          {downloads}
+        </div>
+        <div className="app-stack">
+          <MaterialSettings artUrl={artUrl} />
+        </div>
+      </div>
     </div>
   );
 }

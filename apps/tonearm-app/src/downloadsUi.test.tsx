@@ -15,6 +15,15 @@ const { DownloadsButton, DownloadsProvider, DownloadsScreen, DownloadSettingsSec
 
 afterEach(cleanup);
 
+/** jsdom has no showModal, so find a dialog by its title. */
+function dialogTitled(title: string): HTMLElement {
+  const found = [...document.querySelectorAll("dialog")].find((d) =>
+    d.textContent?.includes(title),
+  );
+  if (!(found instanceof HTMLElement)) throw new Error(`no dialog titled ${title}`);
+  return found;
+}
+
 const account = "test library";
 const entry = (
   key: string,
@@ -104,10 +113,10 @@ describe("downloads screens", () => {
     expect(invoke).not.toHaveBeenCalledWith("api_get", expect.anything());
   });
 
-  it("downloads every root of the library, sharing overlapping tracks", async () => {
+  it("reads every root of the library and asks before downloading it", async () => {
     setup(<DownloadSettingsSection android={false} onManage={() => {}} />);
-    const one = { id: 1, title: "First" },
-      two = { id: 2, title: "Second" };
+    const one = { id: 1, title: "First", fileSize: 2_000_000 },
+      two = { id: 2, title: "Second", fileSize: 3_000_000 };
     vi.mocked(invoke)
       .mockResolvedValueOnce({
         folders: [
@@ -118,7 +127,15 @@ describe("downloads screens", () => {
       .mockResolvedValueOnce([one])
       .mockResolvedValueOnce([one, two]);
     await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "Download entire library" })),
+      fireEvent.click(screen.getByRole("button", { name: "Download entire library…" })),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("downloads_action", expect.anything());
+    const dialog = dialogTitled("Download the entire library?");
+    expect(dialog.textContent).toContain("2 tracks (5 MB)");
+    await act(async () =>
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Download library", hidden: true }),
+      ),
     );
     expect(invoke).toHaveBeenCalledWith("downloads_action", {
       account,
@@ -127,6 +144,36 @@ describe("downloads screens", () => {
         info: expect.objectContaining({ key: "library" }),
         tracks: [one, two],
       },
+    });
+  });
+
+  it("can cancel reading the library, and asks before stopping its download", async () => {
+    const { store } = setup(<DownloadSettingsSection android={false} onManage={() => {}} />);
+    let answer!: (v: unknown) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    fireEvent.click(screen.getByRole("button", { name: "Download entire library…" }));
+    expect(screen.getByRole("status").textContent).toBe("Reading the library…");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => answer({ folders: [] }));
+    expect(document.body.textContent).not.toContain("will be saved on this device");
+    expect(screen.getByRole("button", { name: "Download entire library…" })).toBeTruthy();
+
+    act(() =>
+      store.receive({
+        ...store.getSnapshot(),
+        entries: [{ ...entry("library", "Entire library", [1], "downloading"), kind: "library" }],
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop downloading" }));
+    expect(invoke).not.toHaveBeenCalledWith("downloads_action", {
+      account,
+      action: { kind: "remove", key: "library" },
+    });
+    const dialog = dialogTitled("Stop downloading the library?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop and remove", hidden: true }));
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account,
+      action: { kind: "remove", key: "library" },
     });
   });
 

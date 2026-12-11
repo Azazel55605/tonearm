@@ -1,5 +1,5 @@
 /** Downloads: the Library button, the activity panel, the Manage page and its settings. */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CircleAlert, Download, Pause, Play, RotateCw, Trash2, X } from "lucide-react";
 import {
   Artwork,
@@ -450,10 +450,27 @@ export function DownloadsScreen({
 }
 
 const GB = 1_000_000_000;
-const limits = [
+const limitLabel = (gb: number) => (gb >= 1000 ? `${gb / 1000} TB` : `${gb} GB`);
+export const storageLimits = [
   { value: "none", label: "No limit" },
-  ...[5, 10, 25, 50].map((n) => ({ value: String(n * GB), label: `${n} GB` })),
+  ...[1, 2, 5, 10, 20, 50, 100, 250, 500, 1000].map((gb) => ({
+    value: String(gb * GB),
+    label: limitLabel(gb),
+  })),
 ];
+
+/** Every track in the server's library, folder by folder; stops early when `cancelled`. */
+async function libraryTracks(cancelled: () => boolean): Promise<Track[] | null> {
+  const tracks = new Map<number, Track>();
+  for (const root of (await library.folders()).folders) {
+    if (cancelled()) return null;
+    for (const track of await library.folderTracks(root)) tracks.set(track.id, track);
+  }
+  return cancelled() ? null : [...tracks.values()];
+}
+
+type LibraryStep =
+  { kind: "idle" } | { kind: "reading" } | { kind: "confirm"; tracks: Track[] } | { kind: "stop" };
 
 /** Settings → Downloads. */
 export function DownloadSettingsSection({
@@ -464,16 +481,34 @@ export function DownloadSettingsSection({
   onManage: () => void;
 }) {
   const store = useDownloadStore();
-  const { settings, entries, error } = useDownloads();
-  const [collecting, setCollecting] = useState(false);
-  async function downloadLibrary() {
-    setCollecting(true);
+  const s = useDownloads();
+  const { settings, entries, error } = s;
+  const [step, setStep] = useState<LibraryStep>({ kind: "idle" });
+  const reading = useRef(0);
+  const whole = entries.find((e) => e.key === "library");
+  const used = usedBytes(s);
+
+  async function readLibrary() {
+    const run = ++reading.current;
+    setStep({ kind: "reading" });
     try {
-      const tracks = new Map<number, Track>();
-      for (const root of (await library.folders()).folders) {
-        for (const track of await library.folderTracks(root)) tracks.set(track.id, track);
+      const tracks = await libraryTracks(() => reading.current !== run);
+      if (tracks && reading.current === run) setStep({ kind: "confirm", tracks });
+    } catch (e) {
+      if (reading.current === run) {
+        store.problem(e);
+        setStep({ kind: "idle" });
       }
-      await store.add(
+    }
+  }
+  const cancelReading = () => {
+    reading.current += 1;
+    setStep({ kind: "idle" });
+  };
+  const start = (tracks: Track[]) => {
+    setStep({ kind: "idle" });
+    store
+      .add(
         {
           key: "library",
           kind: "library",
@@ -482,26 +517,90 @@ export function DownloadSettingsSection({
           artworkId: null,
           seed: "library",
         },
-        [...tracks.values()],
-      );
-    } catch (e) {
-      store.problem(e);
-    } finally {
-      setCollecting(false);
-    }
-  }
+        tracks,
+      )
+      .catch((e: unknown) => store.problem(e));
+  };
+  const total = whole ? entryTotal(whole) : 0;
+  const confirmBytes =
+    step.kind === "confirm" ? step.tracks.reduce((sum, t) => sum + t.fileSize, 0) : 0;
+  const limit = settings.limitBytes;
+
   return (
-    <Glass as="section" className="app-dl-settings" aria-label="Downloads">
-      <h2 className="ta-title">Downloads</h2>
+    <Glass as="section" className="app-dl-settings" aria-labelledby="downloads-title">
+      <h2 id="downloads-title" className="ta-title">
+        Downloads
+      </h2>
+      <p className="ta-secondary">
+        <span className="ta-data">{formatSize(used)}</span> used on this device
+        {limit !== null ? ` of your ${formatSize(limit)} limit` : ""}.
+      </p>
       <Button onClick={onManage} icon={<Download size={16} />}>
         Manage downloads
       </Button>
-      <Button
-        onClick={() => void downloadLibrary()}
-        disabled={collecting || entries.some((e) => e.key === "library")}
-      >
-        {collecting ? "Reading library…" : "Download entire library"}
-      </Button>
+
+      <div className="app-dl-library">
+        <h3 className="ta-label">Entire library</h3>
+        {whole && whole.state !== "done" ? (
+          <>
+            <Progress
+              label="Entire library downloaded"
+              value={whole.state === "waiting" || !total ? 0 : entryDone(whole, s) / total}
+            />
+            <span className="ta-secondary">{statusText(whole, s)}</span>
+            <div className="app-dl-library__actions">
+              {whole.state === "paused" ? (
+                <Button size="sm" icon={<Play size={16} />} onClick={() => store.resume("library")}>
+                  Resume
+                </Button>
+              ) : whole.state === "failed" ? (
+                <Button
+                  size="sm"
+                  icon={<RotateCw size={16} />}
+                  onClick={() => store.retry("library")}
+                >
+                  Try again
+                </Button>
+              ) : (
+                <Button size="sm" icon={<Pause size={16} />} onClick={() => store.pause("library")}>
+                  Pause
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<X size={16} />}
+                onClick={() => setStep({ kind: "stop" })}
+              >
+                Stop downloading
+              </Button>
+            </div>
+          </>
+        ) : whole ? (
+          <span className="ta-secondary">
+            Downloaded · {statusText(whole, s)}. Remove it in Manage downloads.
+          </span>
+        ) : step.kind === "reading" ? (
+          <div className="app-dl-library__actions">
+            <span className="ta-secondary" role="status">
+              Reading the library…
+            </span>
+            <Button size="sm" variant="ghost" icon={<X size={16} />} onClick={cancelReading}>
+              Cancel
+            </Button>
+          </div>
+        ) : (
+          <>
+            <span className="ta-secondary">
+              Saves every track on the server to this device, to play without a connection.
+            </span>
+            <Button icon={<Download size={16} />} onClick={() => void readLibrary()}>
+              Download entire library…
+            </Button>
+          </>
+        )}
+      </div>
+
       {error && (
         <p role="alert" className="app-error">
           {error}
@@ -517,14 +616,71 @@ export function DownloadSettingsSection({
       )}
       <SelectField
         label="Storage limit"
-        value={settings.limitBytes === null ? "none" : String(settings.limitBytes)}
+        hint="New downloads that don't fit are refused. What's saved stays."
+        value={limit === null ? "none" : String(limit)}
         onChange={(e) =>
           store.setSettings({
             limitBytes: e.target.value === "none" ? null : Number(e.target.value),
           })
         }
-        options={limits}
+        options={storageLimits}
       />
+
+      <Dialog
+        open={step.kind === "confirm"}
+        onClose={() => setStep({ kind: "idle" })}
+        title="Download the entire library?"
+        actions={
+          <>
+            <Button onClick={() => setStep({ kind: "idle" })}>Cancel</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (step.kind === "confirm") start(step.tracks);
+              }}
+            >
+              Download library
+            </Button>
+          </>
+        }
+      >
+        {step.kind === "confirm" && (
+          <p>
+            <span className="ta-data">{step.tracks.length.toLocaleString()}</span>{" "}
+            {step.tracks.length === 1 ? "track" : "tracks"} (
+            <span className="ta-data">{formatSize(confirmBytes)}</span>) will be saved on this
+            device. Tracks you already downloaded aren&apos;t downloaded again.
+            {limit !== null && confirmBytes > limit
+              ? ` That's more than your ${formatSize(limit)} storage limit, so it will stop when the limit is reached.`
+              : ""}
+            {android && settings.wifiOnly ? " It downloads over Wi-Fi only." : ""}
+          </p>
+        )}
+      </Dialog>
+      <Dialog
+        open={step.kind === "stop"}
+        onClose={() => setStep({ kind: "idle" })}
+        title="Stop downloading the library?"
+        actions={
+          <>
+            <Button onClick={() => setStep({ kind: "idle" })}>Keep downloading</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                store.remove("library");
+                setStep({ kind: "idle" });
+              }}
+            >
+              Stop and remove
+            </Button>
+          </>
+        }
+      >
+        <p>
+          Tracks it already saved are removed, unless another download uses them. To keep them,
+          pause instead.
+        </p>
+      </Dialog>
     </Glass>
   );
 }

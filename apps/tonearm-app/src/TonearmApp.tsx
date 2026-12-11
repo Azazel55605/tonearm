@@ -25,6 +25,7 @@ import {
   useConnectionMonitor,
 } from "./connection";
 import { DeviceStore, DeviceStoreProvider, useDevice } from "./device";
+import { NoticeProvider, NoticeStore, playbackNotice, useNoticeStore, useNotices } from "./notices";
 import {
   offlineSource,
   serverSource,
@@ -88,6 +89,7 @@ import {
   type QueueItem,
   type NowPlayingTrack,
   generatedCover,
+  ToastRegion,
 } from "@tonearm/design";
 import {
   appInfo,
@@ -342,6 +344,21 @@ function Connected({
     if (local.skippedOffline) reachability?.report("Can't reach the server");
   }, [local.skippedOffline, reachability]);
   const { p, route } = useCastPlayer(local);
+  const notices = useNoticeStore();
+  useEffect(() => {
+    if (p.error) notices?.show(playbackNotice(p.error));
+  }, [p.error, notices]);
+  useEffect(() => {
+    const n = local.skippedOffline;
+    if (n)
+      notices?.show({
+        id: "skipped",
+        message:
+          n === 1
+            ? "Skipped 1 track that isn't downloaded"
+            : `Skipped ${n.toLocaleString()} tracks that aren't downloaded`,
+      });
+  }, [local.skippedOffline, notices]);
   const actions = useStableActions(p);
   const track = nowPlaying(p.current);
   const fallbackArt = useMemo(
@@ -825,18 +842,7 @@ function Connected({
     },
   };
 
-  const skipNotice = local.skippedOffline ? (
-    <p className="app-source-notice" role="status">
-      {local.skippedOffline === 1
-        ? "Skipped 1 track that isn't downloaded"
-        : `Skipped ${local.skippedOffline} tracks that aren't downloaded`}
-    </p>
-  ) : null;
-  const errorBanner = p.error && (
-    <p className="app-error" role="alert">
-      {p.error}
-    </p>
-  );
+  const toasts = <Notices />;
 
   if (narrow) {
     const previous = p.queue[p.index - 1];
@@ -888,8 +894,7 @@ function Connected({
                 <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
               </main>
               <div className="app-mobile__dock" ref={dock}>
-                {skipNotice}
-                {errorBanner}
+                {toasts}
                 <MiniPlayer
                   track={track}
                   playing={p.playing}
@@ -1034,9 +1039,8 @@ function Connected({
               className="app-pane app-pane--panes"
               hidden={nowOpen}
             >
-              {skipNotice}
-              {errorBanner}
               <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+              {toasts}
             </Glass>
           </AppShell>
           <Dialog
@@ -1144,16 +1148,35 @@ function Stores({
   );
   const [monitor] = useState(() => (info ? new ConnectionMonitor() : null));
   const [device] = useState(() => new DeviceStore());
+  const [notices] = useState(() => new NoticeStore());
   useEffect(() => (info ? store.start() : undefined), [store, info]);
   useEffect(() => monitor?.start(), [monitor]);
   useEffect(() => device.start(), [device]);
   return (
-    <DownloadsStoreProvider value={store}>
-      <ConnectionProvider value={monitor}>
-        <DeviceStoreProvider value={device}>
-          <Connected info={info} android={android} onDisconnect={disconnect} onConnect={connect} />
-        </DeviceStoreProvider>
-      </ConnectionProvider>
-    </DownloadsStoreProvider>
+    <NoticeProvider value={notices}>
+      <DownloadsStoreProvider value={store}>
+        <ConnectionProvider value={monitor}>
+          <DeviceStoreProvider value={device}>
+            <Connected
+              info={info}
+              android={android}
+              onDisconnect={disconnect}
+              onConnect={connect}
+            />
+          </DeviceStoreProvider>
+        </ConnectionProvider>
+      </DownloadsStoreProvider>
+    </NoticeProvider>
+  );
+}
+
+/** Notices in a corner of the content: above the player on desktop, above the dock on phones. */
+function Notices() {
+  const items = useNotices();
+  const store = useNoticeStore();
+  return (
+    <div className="app-toasts">
+      <ToastRegion toasts={items} onDismiss={(id) => store?.dismiss(id)} />
+    </div>
   );
 }

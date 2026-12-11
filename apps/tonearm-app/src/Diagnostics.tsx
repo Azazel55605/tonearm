@@ -102,157 +102,168 @@ export function Diagnostics({
         </p>
       </header>
 
-      {info && info !== "loading" && info.os === "android" && <AndroidAudioDiagnostics />}
+      <div className="app-stacks">
+        <div className="app-stack">
+          {info && info !== "loading" && info.os === "android" && <AndroidAudioDiagnostics />}
 
-      {info && info !== "loading" && !info.mobile && playback && (
-        <Glass level="regular" className="diag-card">
-          <h2 className="ta-title">Audio output</h2>
-          <dl className="diag-list">
-            <dt>Output</dt>
-            <dd>{outputName}</dd>
-            {outputStage?.input && (
-              <>
-                <dt>PCM sent to the output</dt>
-                <dd>{formatAudio(outputStage.input)}</dd>
-              </>
+          {info && info !== "loading" && !info.mobile && playback && (
+            <Glass level="regular" className="diag-card">
+              <h2 className="ta-title">Audio output</h2>
+              <dl className="diag-list">
+                <dt>Output</dt>
+                <dd>{outputName}</dd>
+                {outputStage?.input && (
+                  <>
+                    <dt>PCM sent to the output</dt>
+                    <dd>{formatAudio(outputStage.input)}</dd>
+                  </>
+                )}
+                <dt>Playback</dt>
+                <dd>{playback.state}</dd>
+                <dt>Server audio buffered ahead</dt>
+                <dd>
+                  {playback.bufferedMs === null
+                    ? "—"
+                    : `${(Math.max(0, playback.bufferedMs - playback.positionMs) / 1000).toFixed(1)} s`}
+                </dd>
+                <dt>PCM queued at the output</dt>
+                <dd>
+                  {playback.outputBuffer?.queued == null
+                    ? "—"
+                    : `${playback.outputBuffer.queued} ms`}
+                </dd>
+                <dt>Output buffer capacity</dt>
+                <dd>
+                  {playback.outputBuffer?.capacity == null
+                    ? "—"
+                    : `${playback.outputBuffer.capacity} ms`}
+                </dd>
+                <dt>Output underruns</dt>
+                <dd>{playback.outputBuffer?.underruns ?? "—"}</dd>
+                {outputStage?.properties
+                  .filter(
+                    (p) =>
+                      ["sampleRate", "graphRate", "mixerRate", "sampleFormat"].includes(p.key) &&
+                      p.reported,
+                  )
+                  .map((p) => (
+                    <Fragment key={p.key}>
+                      <dt>
+                        {
+                          {
+                            sampleRate: "Stream rate",
+                            graphRate: "PipeWire graph rate",
+                            mixerRate: "Windows mixer rate",
+                            sampleFormat: "PCM format",
+                          }[p.key]
+                        }
+                      </dt>
+                      <dd>
+                        {p.reported}
+                        {p.key === "sampleFormat" ? "" : " Hz"}
+                      </dd>
+                    </Fragment>
+                  ))}
+              </dl>
+            </Glass>
+          )}
+
+          <Glass level="regular" className="diag-card">
+            <h2 className="ta-title">App</h2>
+            {info === "loading" && <p className="ta-secondary">Checking…</p>}
+            {info === null && (
+              <p className="ta-secondary">
+                Running in a browser preview, so there is no Rust backend. Start the app with{" "}
+                <span className="ta-data">pnpm tauri dev</span> to test the bridge.
+              </p>
             )}
-            <dt>Playback</dt>
-            <dd>{playback.state}</dd>
-            <dt>Server audio buffered ahead</dt>
-            <dd>
-              {playback.bufferedMs === null
-                ? "—"
-                : `${(Math.max(0, playback.bufferedMs - playback.positionMs) / 1000).toFixed(1)} s`}
-            </dd>
-            <dt>PCM queued at the output</dt>
-            <dd>
-              {playback.outputBuffer?.queued == null ? "—" : `${playback.outputBuffer.queued} ms`}
-            </dd>
-            <dt>Output buffer capacity</dt>
-            <dd>
-              {playback.outputBuffer?.capacity == null
-                ? "—"
-                : `${playback.outputBuffer.capacity} ms`}
-            </dd>
-            <dt>Output underruns</dt>
-            <dd>{playback.outputBuffer?.underruns ?? "—"}</dd>
-            {outputStage?.properties
-              .filter(
-                (p) =>
-                  ["sampleRate", "graphRate", "mixerRate", "sampleFormat"].includes(p.key) &&
-                  p.reported,
-              )
-              .map((p) => (
-                <Fragment key={p.key}>
-                  <dt>
-                    {
-                      {
-                        sampleRate: "Stream rate",
-                        graphRate: "PipeWire graph rate",
-                        mixerRate: "Windows mixer rate",
-                        sampleFormat: "PCM format",
-                      }[p.key]
-                    }
-                  </dt>
-                  <dd>
-                    {p.reported}
-                    {p.key === "sampleFormat" ? "" : " Hz"}
-                  </dd>
-                </Fragment>
-              ))}
-          </dl>
-        </Glass>
-      )}
-
-      <Glass level="regular" className="diag-card">
-        <h2 className="ta-title">App</h2>
-        {info === "loading" && <p className="ta-secondary">Checking…</p>}
-        {info === null && (
-          <p className="ta-secondary">
-            Running in a browser preview, so there is no Rust backend. Start the app with{" "}
-            <span className="ta-data">pnpm tauri dev</span> to test the bridge.
-          </p>
-        )}
-        {info && info !== "loading" && (
-          <dl className="diag-list">
-            <dt>Version</dt>
-            <dd className="ta-data">{info.version}</dd>
-            <dt>Platform</dt>
-            <dd className="ta-data">
-              {info.os} · {info.arch} · {info.mobile ? "mobile" : "desktop"}
-            </dd>
-            <dt>Build</dt>
-            <dd className="ta-data">{info.debug ? "debug" : "release"}</dd>
-          </dl>
-        )}
-        {error && <p className="ta-secondary">The Rust side returned an error: {error}</p>}
-        <dl className="diag-list">
-          <dt>Webview</dt>
-          <dd className="ta-data diag-ua">{navigator.userAgent}</dd>
-          <dt>Viewport</dt>
-          <dd className="ta-data">
-            {window.innerWidth} × {window.innerHeight} ·{" "}
-            {Math.round(window.devicePixelRatio * 100) / 100}x
-          </dd>
-        </dl>
-      </Glass>
-
-      <Glass level="regular" className="diag-card">
-        <h2 className="ta-title">Webview features</h2>
-        <ul className="diag-features" role="list">
-          {featureChecks().map(([name, ok, what]) => (
-            <li key={name}>
-              <span className="diag-mark" data-ok={ok || undefined}>
-                {ok ? <Check size={16} aria-hidden="true" /> : <X size={16} aria-hidden="true" />}
-                {ok ? "Supported" : "Not supported"}
-              </span>
-              <span>
-                <strong>{name}</strong>
-                <span className="ta-secondary"> — {what}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <dl className="diag-list">
-          <dt>Reduce motion</dt>
-          <dd>{preference("(prefers-reduced-motion: reduce)") ? "On (system)" : "Off"}</dd>
-          <dt>Reduce transparency</dt>
-          <dd>{systemReduced ? "On (system)" : !glass ? "On (this app)" : "Off"}</dd>
-        </dl>
-        <div className="diag-actions">
-          <Button
-            onClick={() => {
-              setFrames("measuring");
-              void measureFrames(5000).then(setFrames);
-            }}
-            disabled={frames === "measuring"}
-          >
-            {frames === "measuring" ? "Measuring for 5 s…" : "Measure frame rate"}
-          </Button>
+            {info && info !== "loading" && (
+              <dl className="diag-list">
+                <dt>Version</dt>
+                <dd className="ta-data">{info.version}</dd>
+                <dt>Platform</dt>
+                <dd className="ta-data">
+                  {info.os} · {info.arch} · {info.mobile ? "mobile" : "desktop"}
+                </dd>
+                <dt>Build</dt>
+                <dd className="ta-data">{info.debug ? "debug" : "release"}</dd>
+              </dl>
+            )}
+            {error && <p className="ta-secondary">The Rust side returned an error: {error}</p>}
+            <dl className="diag-list">
+              <dt>Webview</dt>
+              <dd className="ta-data diag-ua">{navigator.userAgent}</dd>
+              <dt>Viewport</dt>
+              <dd className="ta-data">
+                {window.innerWidth} × {window.innerHeight} ·{" "}
+                {Math.round(window.devicePixelRatio * 100) / 100}x
+              </dd>
+            </dl>
+          </Glass>
         </div>
-        {frames && frames !== "measuring" && (
-          <p className="ta-data">
-            {frames.fps.toFixed(1)} fps average · slowest frame {frames.worstMs.toFixed(1)} ms
-          </p>
-        )}
-        <p className="ta-tertiary diag-hint">
-          Tip: measure while scrolling the album grid or with Now Playing open to see how blur
-          performs on this device.
-        </p>
-      </Glass>
+        <div className="app-stack">
+          <Glass level="regular" className="diag-card">
+            <h2 className="ta-title">Webview features</h2>
+            <ul className="diag-features" role="list">
+              {featureChecks().map(([name, ok, what]) => (
+                <li key={name}>
+                  <span className="diag-mark" data-ok={ok || undefined}>
+                    {ok ? (
+                      <Check size={16} aria-hidden="true" />
+                    ) : (
+                      <X size={16} aria-hidden="true" />
+                    )}
+                    {ok ? "Supported" : "Not supported"}
+                  </span>
+                  <span>
+                    <strong>{name}</strong>
+                    <span className="ta-secondary"> — {what}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <dl className="diag-list">
+              <dt>Reduce motion</dt>
+              <dd>{preference("(prefers-reduced-motion: reduce)") ? "On (system)" : "Off"}</dd>
+              <dt>Reduce transparency</dt>
+              <dd>{systemReduced ? "On (system)" : !glass ? "On (this app)" : "Off"}</dd>
+            </dl>
+            <div className="diag-actions">
+              <Button
+                onClick={() => {
+                  setFrames("measuring");
+                  void measureFrames(5000).then(setFrames);
+                }}
+                disabled={frames === "measuring"}
+              >
+                {frames === "measuring" ? "Measuring for 5 s…" : "Measure frame rate"}
+              </Button>
+            </div>
+            {frames && frames !== "measuring" && (
+              <p className="ta-data">
+                {frames.fps.toFixed(1)} fps average · slowest frame {frames.worstMs.toFixed(1)} ms
+              </p>
+            )}
+            <p className="ta-tertiary diag-hint">
+              Tip: measure while scrolling the album grid or with Now Playing open to see how blur
+              performs on this device.
+            </p>
+          </Glass>
 
-      <Glass level="regular" className="diag-card">
-        <h2 className="ta-title">Engine bridge</h2>
-        {engine ? (
-          <SignalPathPanel path={engine} />
-        ) : (
-          <p className="ta-secondary">
-            {inTauri()
-              ? "Waiting for the engine self-test…"
-              : "Available in the app only: a test signal is sent through the Rust engine and its Signal Path is shown here."}
-          </p>
-        )}
-      </Glass>
+          <Glass level="regular" className="diag-card">
+            <h2 className="ta-title">Engine bridge</h2>
+            {engine ? (
+              <SignalPathPanel path={engine} />
+            ) : (
+              <p className="ta-secondary">
+                {inTauri()
+                  ? "Waiting for the engine self-test…"
+                  : "Available in the app only: a test signal is sent through the Rust engine and its Signal Path is shown here."}
+              </p>
+            )}
+          </Glass>
+        </div>
+      </div>
     </div>
   );
 }
