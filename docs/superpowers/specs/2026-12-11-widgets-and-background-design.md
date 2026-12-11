@@ -29,7 +29,7 @@ from the minimum width and height the launcher reports, and again in
 | `small`  | 110 × 40  | Play/pause and Next                                             |
 | `wide`   | 250 × 40  | Cover, title, artist, Signal Path trace (from 56 dp tall), Previous, Play/pause, Next |
 | `square` | 110 × 120 | Cover filling the widget, a frosted glass band with title, artist and trace, Play/pause |
-| `large`  | 250 × 120 | Cover filling the height; beside it title, artist · album, trace, status in words (from 164 dp tall), Previous, Play/pause, Next |
+| `large`  | 250 × 120 | Cover filling the height; beside it title, artist · album, trace, status in words (from 148 dp tall), Previous, Play/pause, Next |
 
 With nothing loaded, every size keeps its layout and shows default text: the title
 "Nothing playing", the subtitle "Tonearm", the app's generated cover for "Tonearm", no Signal Path,
@@ -56,8 +56,9 @@ large   ┌────────┐ Title
 
 The 4 × 2 cover is square and fills the height inside 8 dp of padding (Android 12+
 sizes it with `setViewLayoutWidth/Height`; before that it stays 72 dp), capped so
-transport keeps 136 dp. Below 164 dp tall the subtitle takes one line and the
-status in words is left to the trace's content description.
+transport keeps 136 dp. The status and format in words show from 148 dp tall (below
+that the trace's content description carries them), and the subtitle takes a second
+line from 164 dp.
 ```
 
 ### Look

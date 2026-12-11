@@ -64,8 +64,9 @@ class TonearmWidget : AppWidgetProvider() {
         /** Below this height the 4 × 1 layout has no room for the trace under the artist. */
         private const val WIDE_TRACE = 56
         private const val IDLE_SEED = "Tonearm"
-        /** 4 × 2: from this height (dp) a second subtitle line and the status and format in words fit. */
-        private const val LARGE_DETAIL = 164
+        /** 4 × 2: from these heights (dp) the status and format in words, then a second subtitle line, fit. */
+        private const val LARGE_STATUS = 148
+        private const val LARGE_TWO_LINES = 164
         /** 4 × 2: padding around the content, the gap after the cover, and transport's width. */
         private const val LARGE_PADDING = 8
         private const val LARGE_GAP = 12
@@ -156,8 +157,8 @@ class TonearmWidget : AppWidgetProvider() {
                     if (state != null) setOnClickPendingIntent(R.id.widget_previous, PlaybackService.controlIntent(context, "previous"))
                 }
                 if (layout == R.layout.widget_large) {
-                    val detail = height >= LARGE_DETAIL
-                    setInt(R.id.widget_subtitle, "setMaxLines", if (detail) 2 else 1)
+                    val detail = height >= LARGE_STATUS
+                    setInt(R.id.widget_subtitle, "setMaxLines", if (height >= LARGE_TWO_LINES) 2 else 1)
                     if (Build.VERSION.SDK_INT >= 31) {
                         val side = largeCover(width, height).toFloat()
                         setViewLayoutWidth(R.id.widget_art, side, TypedValue.COMPLEX_UNIT_DIP)

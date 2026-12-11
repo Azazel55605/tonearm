@@ -115,6 +115,30 @@ class WidgetGlassTest {
         assertEquals(255, Rgb.a(pixels[(2 * 150) * w + 150]))
     }
 
+    /** The glow fades out inside the image: no visible box edge, and only a soft halo. */
+    @Test fun traceGlowHasNoEdges() {
+        val theme = themes.getValue("dark")
+        val all = List<Int?>(5) { theme.color("ta_status_modified") }
+        val scale = 3f
+        val pixels = WidgetGlass.trace(theme.tokens, all, scale)
+        val w = WidgetGlass.pixelSize(WidgetGlass.TRACE_WIDTH, scale)
+        val h = WidgetGlass.pixelSize(WidgetGlass.TRACE_HEIGHT, scale)
+        for (x in 0 until w) {
+            assertEquals("top edge at $x", 0, Rgb.a(pixels[x]))
+            assertEquals("bottom edge at $x", 0, Rgb.a(pixels[(h - 1) * w + x]))
+        }
+        // The pills themselves reach the sides, as in the app; the halo beside them doesn't.
+        val pill = ((WidgetGlass.TRACE_HEIGHT - 3f) / 2 * scale).toInt() - 1..((WidgetGlass.TRACE_HEIGHT + 3f) / 2 * scale).toInt()
+        for (y in 0 until h) {
+            if (y in pill) continue
+            assertEquals("left edge at $y", 0, Rgb.a(pixels[y * w]))
+            assertEquals("right edge at $y", 0, Rgb.a(pixels[y * w + w - 1]))
+        }
+        // Just above a segment the halo of a 3 dp pill blurred by 4 dp is faint, as in the app.
+        val segmentTop = ((WidgetGlass.TRACE_HEIGHT - 3f) / 2 * scale).toInt()
+        assertTrue(Rgb.a(pixels[(segmentTop - 2) * w + w / 2]) < 70)
+    }
+
     @Test fun traceGlowsOnlyForPresentStages() {
         val theme = themes.getValue("dark")
         val green = theme.color("ta_status_bit_perfect")

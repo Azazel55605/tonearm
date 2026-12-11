@@ -220,6 +220,13 @@ internal object WidgetGlass {
     private const val SEGMENT_GAP = 3f
     private const val SEGMENT_HEIGHT = 3f
     private const val GLOW_SIGMA = 4f
+    /** The 70% of the status colour in the app's glow. */
+    private const val GLOW_STRENGTH = 0.7f
+    /** The halo fades to nothing over this distance (dp) from the image's edges. */
+    private const val GLOW_FADE = 2.5f
+
+    /** The standard normal CDF (logistic approximation): the share of a blur past [z] sigmas. */
+    private fun phi(z: Float) = 1f / (1f + exp(-1.702f * z))
 
     /** [colors] holds one colour per stage kind, or null for a missing stage. */
     fun trace(t: GlassTokens, colors: List<Int?>, scale: Float): IntArray {
@@ -228,15 +235,24 @@ internal object WidgetGlass {
         val segment = (TRACE_WIDTH - SEGMENT_GAP * (colors.size - 1)) / colors.size
         val top = (TRACE_HEIGHT - SEGMENT_HEIGHT) / 2
         val out = IntArray(w * h)
+        // box-shadow: 0 0 8px of the pill: the pill blurred (sigma 4 dp), which for a 3 dp
+        // pill is a faint halo. The image can't overflow like CSS, so the halo fades to
+        // nothing before the image's edges instead of being cut off.
+        fun spread(near: Float, far: Float) = phi(far / GLOW_SIGMA) - phi(near / GLOW_SIGMA)
+        val fade = GLOW_FADE
         for (y in 0 until h) for (x in 0 until w) {
             val dx = (x + 0.5f) / scale
             val dy = (y + 0.5f) / scale
+            val edge = min(min(dx, TRACE_WIDTH - dx), min(dy, TRACE_HEIGHT - dy)) - 0.5f / scale
+            val window = (edge / fade).coerceIn(0f, 1f)
+            val vertical = spread(top - dy, top + SEGMENT_HEIGHT - dy)
             var c = 0
             colors.forEachIndexed { i, color ->
                 val left = i * (segment + SEGMENT_GAP)
                 val d = roundedRect(dx, dy, left, top, segment, SEGMENT_HEIGHT, SEGMENT_HEIGHT / 2)
-                if (color != null && d > 0f) {
-                    c = Rgb.over(Rgb.scaleAlpha(color, 0.7f * exp(-(d * d) / (2 * GLOW_SIGMA * GLOW_SIGMA))), c)
+                if (color != null && d > 0f && window > 0f) {
+                    val glow = GLOW_STRENGTH * spread(left - dx, left + segment - dx) * vertical * window
+                    c = Rgb.over(Rgb.scaleAlpha(color, glow), c)
                 }
                 val fill = coverage(d, scale)
                 if (fill > 0f) c = Rgb.over(Rgb.scaleAlpha(color ?: t.absent, fill), c)

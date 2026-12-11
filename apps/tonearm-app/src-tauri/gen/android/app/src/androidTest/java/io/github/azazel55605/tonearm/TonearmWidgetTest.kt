@@ -114,6 +114,12 @@ class TonearmWidgetTest {
                 assertEquals(TonearmWidget.largeCover(348, 176) * context.resources.displayMetrics.density, cover.height.toFloat(), 1.5f)
             }
 
+            // Just under two subtitle lines' height, the status still shows and transport still fits.
+            val shorter = TonearmWidget.fill(context, R.layout.widget_large, playing, 348, 150).apply(context, parent) as ViewGroup
+            size(shorter, 348, 150)
+            for (id in listOf(R.id.widget_previous, R.id.widget_play, R.id.widget_next)) checkControl(shorter, id)
+            assertTrue(visible(shorter, R.id.widget_signal))
+
             // A 4 × 1 widget of a usual height shows the trace under the artist.
             val tallWide = TonearmWidget.fill(context, R.layout.widget_wide, playing, 250, 72).apply(context, parent) as ViewGroup
             size(tallWide, 250, 72)
