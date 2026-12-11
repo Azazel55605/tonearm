@@ -380,7 +380,7 @@ function Connected({
   useEffect(() => {
     if (local.skippedOffline) reachability?.report("Can't reach the server");
   }, [local.skippedOffline, reachability]);
-  const { p, route } = useCastPlayer(local);
+  const { p, route } = useCastPlayer(local, os === "linux" || os === "windows");
   const notices = useNoticeStore();
   useEffect(() => {
     if (p.error) notices?.show(playbackNotice(p.error));

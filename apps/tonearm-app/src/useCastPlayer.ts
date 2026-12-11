@@ -32,7 +32,7 @@ function missingTrack(id: number): Track {
   };
 }
 
-export function useCastPlayer(local: Player) {
+export function useCastPlayer(local: Player, desktop = false) {
   const [target, setTarget] = useState<Target | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [queue, setQueue] = useState<Track[]>([]);
@@ -92,12 +92,30 @@ export function useCastPlayer(local: Player) {
   useEffect(() => {
     if (!target) return;
     let live = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten: (() => void) | undefined;
+    const updated = () => {
+      if (live) void refresh(target);
+    };
     const poll = async () => {
-      if (!document.hidden) await refresh(target);
+      if (desktop || !document.hidden) await refresh(target);
       if (live) timer = setTimeout(() => void poll(), 1000);
     };
-    timer = setTimeout(() => void poll(), 1000);
+    if (desktop) {
+      // The native receiver monitor runs even when the OS throttles hidden webview timers.
+      void cast.onUpdate(updated).then(
+        (off) => {
+          if (!live) return off();
+          unlisten = off;
+          updated();
+        },
+        () => {
+          if (live) void poll();
+        },
+      );
+    } else {
+      timer = setTimeout(() => void poll(), 1000);
+    }
     const visible = () => {
       if (!document.hidden) void refresh(target);
     };
@@ -105,9 +123,10 @@ export function useCastPlayer(local: Player) {
     return () => {
       live = false;
       clearTimeout(timer);
+      unlisten?.();
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [target, refresh]);
+  }, [target, refresh, desktop]);
 
   // A stale gesture must never edit different queue indices after another remote's change.
   useEffect(() => {

@@ -188,7 +188,9 @@ Tray menu ──Rust──▶ windows (Show Tonearm, Mini player, Quit)
 
 Transport goes through the main webview, never straight to the engine, because
 while casting to a receiver the main webview's cast player is the one in charge.
-The hidden main webview keeps running, so it can answer.
+The native receiver monitor signals `cast-updated` to the desktop main webview
+when its cached snapshot changes. This keeps the hidden player's controls and
+track details in sync with changes from another remote.
 
 ```ts
 type MiniAction =

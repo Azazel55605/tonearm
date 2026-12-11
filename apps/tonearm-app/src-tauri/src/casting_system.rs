@@ -189,7 +189,19 @@ async fn monitor(
         } else if previous.take().is_some() {
             publish_state(Some("stopped"), 0, None);
         }
-        *latest.lock().unwrap_or_else(PoisonError::into_inner) = result;
+        {
+            let mut cached = latest.lock().unwrap_or_else(PoisonError::into_inner);
+            if *cached != result {
+                *cached = result;
+                #[cfg(any(target_os = "linux", windows))]
+                {
+                    use tauri::Emitter;
+                    drop(cached);
+                    // The hidden main page supplies both the tray and the mini player.
+                    let _ = app.emit_to("main", "cast-updated", ());
+                }
+            }
+        }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }

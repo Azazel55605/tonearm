@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { server, type Track } from "./bridge";
 
 import type { Receiver, Protocol, SavedReceiver } from "@tonearm/design";
@@ -45,6 +46,7 @@ export const cast = {
   focus: (focus: Target | null, snapshot?: Snapshot) =>
     invoke<undefined>("cast_focus", { focus, snapshot }),
   current: () => invoke<Target | null>("cast_current"),
+  onUpdate: (refresh: () => void) => listen("cast-updated", refresh),
   snapshot: (focus: Target) => invoke<Snapshot>("cast_observe", { focus }),
   command: (
     t: Target,

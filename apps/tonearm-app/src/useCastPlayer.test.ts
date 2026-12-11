@@ -10,6 +10,7 @@ vi.mock("./castBridge", () => ({
     join: vi.fn(),
     focus: vi.fn(),
     current: vi.fn(),
+    onUpdate: vi.fn(),
     snapshot: vi.fn(),
     tracks: vi.fn(),
     command: vi.fn(),
@@ -132,6 +133,26 @@ describe("casting from the regular player", () => {
     expect(result.current.p.positionMs).toBe(4000);
     await act(() => result.current.route.leave());
     expect(cast.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the current shared receiver state for transport while the desktop window is hidden", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const off = vi.fn();
+    vi.mocked(cast.onUpdate).mockResolvedValue(off);
+    vi.mocked(cast.snapshot).mockResolvedValue(snap);
+    const engine = local();
+    const { result, unmount } = renderHook(() => useCastPlayer(engine, true));
+    await act(() => result.current.route.choose(target));
+    expect(result.current.p.playing).toBe(true);
+    vi.mocked(cast.snapshot).mockResolvedValue({ ...snap, revision: 8, state: "paused" });
+    await act(async () => vi.mocked(cast.onUpdate).mock.lastCall?.[0]());
+    expect(result.current.p.playing).toBe(false);
+    vi.mocked(cast.command).mockResolvedValue({ ...snap, revision: 9 });
+    await act(async () => result.current.p.playPause());
+    expect(cast.command).toHaveBeenCalledWith(target, { type: "play" }, null, "session");
+    expect(engine.playPause).not.toHaveBeenCalled();
+    unmount();
+    expect(off).toHaveBeenCalledOnce();
   });
 
   it("keeps local audio when a handoff fails and accepts a fresh server session after restart", async () => {
