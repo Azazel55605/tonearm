@@ -162,12 +162,17 @@ export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.";
 }
 
+export type SendMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+
 export const server = {
   status: () => invoke<ServerInfo | null>("server_status"),
   connect: (url: string, username: string, password: string, checkCertificate = true) =>
     invoke<ServerInfo>("server_connect", { url, username, password, checkCertificate }),
   disconnect: () => invoke<undefined>("server_disconnect"),
   get: <T>(path: string) => invoke<T>("api_get", { path }),
+  /** A request that changes something on the server, e.g. a playlist. */
+  send: <T>(method: SendMethod, path: string, body?: unknown) =>
+    invoke<T>("api_send", { method, path, body: body ?? null }),
   /** What this app is playing, for the server's Now streaming page. */
   report: (report: {
     trackId: number;
@@ -241,6 +246,10 @@ export const library: LibraryApi = makeLibrary(server.get);
  * never collide with server IDs in the queue, caches, marks or artwork.
  */
 export const deviceLibrary: LibraryApi = makeLibrary((path) => invoke("local_get", { path }));
+
+/** Requests to data kept on this device, e.g. device playlists; the same paths as the server. */
+export const deviceSend = <T>(method: SendMethod, path: string, body?: unknown) =>
+  invoke<T>("local_send", { method, path, body: body ?? null });
 
 /** True for tracks, albums and artists from the device library. */
 export const onDevice = (id: number) => id < 0;

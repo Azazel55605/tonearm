@@ -66,6 +66,7 @@ const kindLabel = {
   album: "Album",
   artist: "Artist",
   folder: "Folder",
+  playlist: "Playlist",
   library: "Library",
 };
 

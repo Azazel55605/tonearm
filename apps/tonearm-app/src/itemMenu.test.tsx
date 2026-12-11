@@ -114,6 +114,62 @@ describe("item menu actions", () => {
     expect(setup({ kind: "folder", folder }).labels[1]).toEqual([]);
   });
 
+  it("adds to playlists, and edits playlists only when it can", async () => {
+    serve({ "albums/7": { ...album, tracks: [track(1), track(2)] } });
+    const addToPlaylist = vi.fn();
+    const groups = menuActions(
+      { kind: "album", album },
+      { ...setup({ kind: "album", album }).h, addToPlaylist },
+      (_, f) => void f(),
+      vi.fn(),
+    );
+    expect(groups[2]?.map((a) => a.label)).toEqual(["Add to playlist…", "Download", "Info"]);
+    groups[2]?.[0]?.onSelect();
+    await vi.waitFor(() => expect(addToPlaylist).toHaveBeenCalledWith([track(1), track(2)]));
+
+    const playlist = {
+      id: "p1",
+      name: "Road trip",
+      description: "",
+      trackCount: 2,
+      durationMs: 2000,
+      artworkIds: [],
+      updatedAt: 1,
+    };
+    const handlers = {
+      ...setup({ kind: "album", album }).h,
+      addToPlaylist,
+      playlistTracks: vi.fn(async () => [track(1)]),
+      editPlaylist: vi.fn(),
+      deletePlaylist: vi.fn(),
+    };
+    const offline = menuActions(
+      { kind: "playlist", playlist, scope: "server", editable: false },
+      handlers,
+      (_, f) => void f(),
+      vi.fn(),
+    );
+    expect(offline.map((g) => g.map((a) => a.label))).toEqual([
+      ["Play", "Shuffle", "Play next", "Add to queue"],
+      ["Edit name and description…", "Delete playlist…"],
+      ["Download", "Info"],
+    ]);
+    expect(offline[1]?.every((a) => a.disabled && a.hint === "Needs the server")).toBe(true);
+    offline[0]?.[0]?.onSelect();
+    await vi.waitFor(() => expect(handlers.playTracks).toHaveBeenCalledWith([track(1)], 0));
+    expect(handlers.playlistTracks).toHaveBeenCalledWith("server", "p1");
+
+    // Device playlists have nothing to download.
+    const device = menuActions(
+      { kind: "playlist", playlist, scope: "device", editable: true },
+      handlers,
+      (_, f) => void f(),
+      vi.fn(),
+    );
+    expect(device[2]?.map((a) => a.label)).toEqual(["Info"]);
+    expect(device[1]?.some((a) => a.disabled)).toBe(false);
+  });
+
   it("downloads an item, or says why it can't", async () => {
     serve({ "albums/7": { ...album, tracks: [track(1)] } });
     const { h, select, failures } = setup({ kind: "album", album });

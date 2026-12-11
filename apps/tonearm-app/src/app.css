@@ -1402,3 +1402,105 @@ body {
 .app-dl-settings > p {
   margin: 0;
 }
+
+/* Playlists ---------------------------------------------------------------- */
+.app-playlists__count {
+  margin-block: var(--ta-space-4) var(--ta-space-3);
+}
+
+.app-playlists__note {
+  margin-block: var(--ta-space-3) 0;
+}
+
+/* The mosaic fills the same square the album page's cover does. */
+.app-playlist .app-album__art {
+  flex: none;
+}
+
+.app-playlist__description {
+  margin: 0;
+  max-inline-size: 60ch;
+  color: var(--ta-color-text-secondary);
+}
+
+.app-playlist__downloaded {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  padding-inline: var(--ta-space-3);
+}
+
+/* Sidebar: a small cover in place of the icon. */
+.app-nav-art {
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: var(--ta-radius-xs);
+}
+
+.app-playlist-form {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: min(26rem, 80vw);
+}
+
+.app-playlist-pick__list {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: min(60vh, 28rem);
+  overflow-y: auto;
+  min-inline-size: min(24rem, 80vw);
+}
+
+.app-playlist-pick__row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  padding: var(--ta-space-2);
+  border-radius: var(--ta-radius-md);
+  text-align: start;
+}
+
+.app-playlist-pick__row:is(:hover, :focus-visible) {
+  background: var(--ta-color-line-hairline);
+}
+
+.app-playlist-pick__art,
+.app-playlist-pick__new {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: var(--ta-radius-sm);
+}
+
+.app-playlist-pick__new {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--ta-color-line-strong);
+}
+
+.app-playlist-pick__text {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.app-playlist-pick__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-settings-more {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+
+.app-settings-more > :is(h2, p) {
+  margin: 0;
+}

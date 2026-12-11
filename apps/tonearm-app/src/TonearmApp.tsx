@@ -27,6 +27,23 @@ import {
 import { DeviceStore, DeviceStoreProvider, useDevice } from "./device";
 import { NoticeProvider, NoticeStore, playbackNotice, useNoticeStore, useNotices } from "./notices";
 import {
+  PlaylistProvider,
+  PlaylistStore,
+  makePlaylistApi,
+  usePlaylists,
+  type Send,
+  type PlaylistScope,
+  type PlaylistSummary,
+} from "./playlists";
+import {
+  PlaylistActionsHost,
+  PlaylistArt,
+  PlaylistScreen,
+  PlaylistsScreen,
+  splitByScope,
+  usePlaylistActions,
+} from "./Playlists";
+import {
   offlineSource,
   serverSource,
   SourceProvider,
@@ -54,9 +71,11 @@ import {
 import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Receivers";
 import {
   Activity,
+  ArrowLeft,
   Cast,
   Disc3,
   Library,
+  ListMusic,
   LogOut,
   Settings as SettingsIcon,
   Speaker,
@@ -99,11 +118,13 @@ import {
   library,
   makeLibrary,
   media,
+  deviceSend,
   onDevice,
   outputs,
   server,
   type Album,
   type Artist,
+  type SendMethod,
   type ServerInfo,
   type Track,
 } from "./bridge";
@@ -136,7 +157,9 @@ type Screen =
   | { kind: "receivers" }
   | { kind: "receiver"; key: string }
   | { kind: "diagnostics" }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  | { kind: "playlists" }
+  | { kind: "playlist"; scope: PlaylistScope; playlist: PlaylistSummary };
 
 /** Reads a remembered UI choice; storage can be unavailable. */
 function remembered<T>(key: string, fallback: T): T {
@@ -234,10 +257,13 @@ const QueueList = memo(function QueueList({
   queue,
   index,
   actions,
+  onSave,
 }: {
   queue: Track[];
   index: number;
   actions: Actions;
+  /** Save as playlist: asks for a name and saves every track in the queue. */
+  onSave?: ((tracks: Track[]) => void) | undefined;
 }) {
   const value = useMemo(() => {
     const item = (t: Track, i: number): QueueItem => ({
@@ -270,7 +296,13 @@ const QueueList = memo(function QueueList({
   if (queue.length === 0) {
     return <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />;
   }
-  return <QueueView queue={value} {...handlers} />;
+  return (
+    <QueueView
+      queue={value}
+      {...handlers}
+      onSaveAsPlaylist={onSave ? () => onSave(queue) : undefined}
+    />
+  );
 });
 
 const deviceSource: LibrarySource = { kind: "device", ...deviceLibrary };
@@ -360,6 +392,21 @@ function Connected({
       });
   }, [local.skippedOffline, notices]);
   const actions = useStableActions(p);
+  const playlistActions = usePlaylistActions();
+  // Playlists follow the library picker: server playlists, or this device's.
+  const playlistScope: PlaylistScope = !info || source.kind === "device" ? "device" : "server";
+  const playlistsEditable = playlistScope === "device" || source.kind !== "offline";
+  const recentPlaylists = usePlaylists(playlistScope).list?.slice(0, 8) ?? [];
+  const saveQueue = useMemo(
+    () =>
+      playlistActions
+        ? (tracks: Track[]) => {
+            const split = splitByScope(tracks);
+            playlistActions.create(split.scope, split.tracks);
+          }
+        : undefined,
+    [playlistActions],
+  );
   const track = nowPlaying(p.current);
   const fallbackArt = useMemo(
     () => generatedCover(`${track.artist} — ${track.album}`),
@@ -641,7 +688,7 @@ function Connected({
   const chooseSource = (next: SourceChoice) => {
     setChoice(next);
     setQuery("");
-    setStack([{ kind: "library" }]);
+    setStack((st) => [{ kind: st[0]?.kind === "playlists" ? "playlists" : "library" }]);
   };
   const device = source.kind === "device";
   const libraryEl = (
@@ -711,7 +758,7 @@ function Connected({
         entry={entry}
         route={route}
         receivers={receivers}
-        queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+        queue={<QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />}
         nowPlaying={
           entry.connected && p.current ? `${p.current.title} · ${p.current.artist.name}` : null
         }
@@ -747,6 +794,30 @@ function Connected({
       />
     ) : screen.kind === "receiver" ? (
       receiverEntry(screen.key)
+    ) : screen.kind === "playlists" ? (
+      <PlaylistsScreen
+        key={playlistScope}
+        scope={playlistScope}
+        editable={playlistsEditable}
+        mobile={narrow}
+        picker={
+          info ? (
+            <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} />
+          ) : null
+        }
+        onOpen={(playlist) => push({ kind: "playlist", scope: playlistScope, playlist })}
+      />
+    ) : screen.kind === "playlist" ? (
+      <PlaylistScreen
+        key={`${screen.scope}:${screen.playlist.id}`}
+        scope={screen.scope}
+        summary={screen.playlist}
+        editable={screen.scope === "device" || source.kind !== "offline"}
+        offline={screen.scope === "server" && status === "offline"}
+        mobile={narrow}
+        onPlay={actions.playTracks}
+        onBack={back}
+      />
     ) : screen.kind === "downloads" ? (
       <DownloadsScreen onPlay={actions.playTracks} />
     ) : screen.kind === "settings" ? (
@@ -757,23 +828,48 @@ function Connected({
         downloads={
           info ? <DownloadSettingsSection android={android} onManage={openDownloads} /> : null
         }
+        more={
+          narrow ? (
+            <>
+              <Glass as="section" className="app-settings-more" aria-label="Testing">
+                <h2 className="ta-title">Diagnostics</h2>
+                <p className="ta-secondary">
+                  What this device supports, audio buffers, and a check that the app works.
+                </p>
+                <Button icon={<Activity size={16} />} onClick={() => push({ kind: "diagnostics" })}>
+                  Open diagnostics
+                </Button>
+              </Glass>
+              {info && (
+                <section className="app-account" aria-label="Server connection">
+                  <span>
+                    {info.username} · {info.url}
+                  </span>
+                  {!info.checkCertificate && (
+                    <span className="app-account__warning">Certificate not checked</span>
+                  )}
+                  <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
+                    Disconnect
+                  </Button>
+                </section>
+              )}
+            </>
+          ) : null
+        }
       />
     ) : screen.kind === "diagnostics" ? (
       <>
-        <Diagnostics playback={route.target ? undefined : local} outputName={outputName} />
-        {narrow && info && (
-          <section className="app-account" aria-label="Server connection">
-            <span>
-              {info.username} · {info.url}
-            </span>
-            {!info.checkCertificate && (
-              <span className="app-account__warning">Certificate not checked</span>
-            )}
-            <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
-              Disconnect
-            </Button>
-          </section>
+        {narrow && (
+          <Button
+            variant="ghost"
+            icon={<ArrowLeft size={16} />}
+            onClick={back}
+            className="app-back"
+          >
+            Back
+          </Button>
         )}
+        <Diagnostics playback={route.target ? undefined : local} outputName={outputName} />
       </>
     ) : null;
 
@@ -814,6 +910,12 @@ function Connected({
   const menuHandlers: MenuHandlers = {
     playTracks: actions.playTracks,
     enqueue: actions.enqueue,
+    ...(playlistActions && {
+      addToPlaylist: playlistActions.addTracks,
+      playlistTracks: playlistActions.tracks,
+      editPlaylist: playlistActions.edit,
+      deletePlaylist: playlistActions.remove,
+    }),
     openAlbum: (album) => {
       if (trackSource(album.id) === source) openAlbum(album);
       else {
@@ -871,7 +973,9 @@ function Connected({
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
                 details={trackDetails(p.current)}
-                queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+                queue={
+                  <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
+                }
                 onSeek={p.seek}
                 onPlayPause={p.playPause}
                 onPrevious={p.previous}
@@ -912,21 +1016,21 @@ function Connected({
                     onSelect={() => root({ kind: "library" })}
                   />
                   <TabItem
+                    icon={<ListMusic size={20} />}
+                    label="Playlists"
+                    active={stack[0]?.kind === "playlists"}
+                    onSelect={() => root({ kind: "playlists" })}
+                  />
+                  <TabItem
                     icon={<Speaker size={20} />}
                     label="Output"
                     active={playbackScreen}
                     onSelect={() => root({ kind: "outputs" })}
                   />
                   <TabItem
-                    icon={<Activity size={20} />}
-                    label="Diagnostics"
-                    active={screen.kind === "diagnostics"}
-                    onSelect={() => root({ kind: "diagnostics" })}
-                  />
-                  <TabItem
                     icon={<SettingsIcon size={20} />}
                     label="Settings"
-                    active={screen.kind === "settings"}
+                    active={stack[0]?.kind === "settings"}
                     onSelect={() => root({ kind: "settings" })}
                   />
                 </TabBar>
@@ -964,6 +1068,30 @@ function Connected({
                   active={nowOpen}
                   onSelect={() => toggleNow(!nowOpen)}
                 />
+                <NavItem
+                  icon={<ListMusic size={18} />}
+                  label="Playlists"
+                  active={!nowOpen && screen.kind === "playlists"}
+                  onSelect={() => root({ kind: "playlists" })}
+                />
+                {recentPlaylists.map((pl) => (
+                  <NavItem
+                    key={pl.id}
+                    icon={<PlaylistArt playlist={pl} size={64} className="app-nav-art" />}
+                    label={pl.name}
+                    active={!nowOpen && screen.kind === "playlist" && screen.playlist.id === pl.id}
+                    onSelect={() =>
+                      navigate(() => {
+                        setDirection("forward");
+                        setStack([
+                          { kind: "playlists" },
+                          { kind: "playlist", scope: playlistScope, playlist: pl },
+                        ]);
+                        setNowOpen(false);
+                      })
+                    }
+                  />
+                ))}
                 <NavSection title="Playback">
                   <NavItem
                     icon={<Speaker size={18} />}
@@ -1024,7 +1152,9 @@ function Connected({
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
                 details={trackDetails(p.current)}
-                queue={<QueueList queue={p.queue} index={p.index} actions={actions} />}
+                queue={
+                  <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
+                }
                 onSeek={p.seek}
                 onClose={() => toggleNow(false)}
                 tab={tab}
@@ -1149,6 +1279,19 @@ function Stores({
   const [monitor] = useState(() => (info ? new ConnectionMonitor() : null));
   const [device] = useState(() => new DeviceStore());
   const [notices] = useState(() => new NoticeStore());
+  const [playlists] = useState(() => {
+    const viaServer: Send = <T,>(method: SendMethod, path: string, body?: unknown) =>
+      server.send<T>(method, path, body).catch((e: unknown) => {
+        monitor?.report(e);
+        throw e;
+      });
+    return new PlaylistStore(
+      { server: info ? makePlaylistApi(viaServer) : null, device: makePlaylistApi(deviceSend) },
+      typeof localStorage === "undefined" ? null : localStorage,
+      `tonearm.playlists.${info ? JSON.stringify([info.url, info.username]) : "device"}`,
+    );
+  });
+  const sheet = useNarrow() || android;
   useEffect(() => (info ? store.start() : undefined), [store, info]);
   useEffect(() => monitor?.start(), [monitor]);
   useEffect(() => device.start(), [device]);
@@ -1157,12 +1300,16 @@ function Stores({
       <DownloadsStoreProvider value={store}>
         <ConnectionProvider value={monitor}>
           <DeviceStoreProvider value={device}>
-            <Connected
-              info={info}
-              android={android}
-              onDisconnect={disconnect}
-              onConnect={connect}
-            />
+            <PlaylistProvider value={playlists}>
+              <PlaylistActionsHost sheet={sheet}>
+                <Connected
+                  info={info}
+                  android={android}
+                  onDisconnect={disconnect}
+                  onConnect={connect}
+                />
+              </PlaylistActionsHost>
+            </PlaylistProvider>
           </DeviceStoreProvider>
         </ConnectionProvider>
       </DownloadsStoreProvider>

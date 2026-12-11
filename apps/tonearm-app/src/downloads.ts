@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { errorText, type Track } from "./bridge";
 
-export type DownloadKind = "track" | "album" | "artist" | "folder" | "library";
+export type DownloadKind = "track" | "album" | "artist" | "folder" | "playlist" | "library";
 export type DownloadState = "waiting" | "downloading" | "paused" | "failed" | "done";
 
 export interface DownloadTrack {
@@ -226,7 +226,8 @@ export function downloadKey(
     | { kind: "track"; track: { id: number } }
     | { kind: "album"; album: { id: number } }
     | { kind: "artist"; artist: { id: number } }
-    | { kind: "folder"; folder: { rootId: number; path: string } },
+    | { kind: "folder"; folder: { rootId: number; path: string } }
+    | { kind: "playlist"; playlist: { id: string } },
 ): string {
   switch (item.kind) {
     case "track":
@@ -237,5 +238,7 @@ export function downloadKey(
       return `artist:${item.artist.id}`;
     case "folder":
       return `folder:${item.folder.rootId}:${item.folder.path}`;
+    case "playlist":
+      return `playlist:${item.playlist.id}`;
   }
 }

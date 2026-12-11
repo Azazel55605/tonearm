@@ -6,6 +6,7 @@ export function Settings({
   downloads,
   device,
   server,
+  more,
 }: {
   artUrl?: string | undefined;
   /** The Downloads section. */
@@ -14,6 +15,8 @@ export function Settings({
   device?: ReactNode;
   /** Connecting a server, when the app is used without one. */
   server?: ReactNode;
+  /** Phones: Diagnostics and the server account, which have no tab of their own. */
+  more?: ReactNode;
 }) {
   return (
     <div className="app-settings">
@@ -28,6 +31,7 @@ export function Settings({
         </div>
         <div className="app-stack">
           <MaterialSettings artUrl={artUrl} />
+          {more}
         </div>
       </div>
     </div>

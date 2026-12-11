@@ -5,7 +5,9 @@ import {
   Download,
   Folder as FolderIcon,
   Info,
+  ListMusic,
   ListPlus,
+  Pencil,
   ListStart,
   Play,
   Shuffle,
@@ -33,6 +35,12 @@ import {
 } from "./bridge";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
+  playlistCount,
+  playlistLength,
+  type PlaylistScope,
+  type PlaylistSummary,
+} from "./playlists";
+import {
   downloadKey,
   entryDone,
   entryTotal,
@@ -47,7 +55,9 @@ export type MenuItem =
   | { kind: "track"; track: Track; list?: Track[]; index?: number }
   | { kind: "album"; album: Album }
   | { kind: "artist"; artist: Artist }
-  | { kind: "folder"; folder: Folder };
+  | { kind: "folder"; folder: Folder }
+  /** `editable`: false offline, when server playlists can't be changed. */
+  | { kind: "playlist"; playlist: PlaylistSummary; scope: PlaylistScope; editable: boolean };
 
 export interface MenuApi {
   open: (item: MenuItem, at: MenuPoint) => void;
@@ -71,6 +81,11 @@ export interface MenuHandlers {
   removeDownload?: (key: string) => void;
   /** Opens the downloads activity panel. */
   showDownloads?: () => void;
+  /** Opens the playlist picker for these tracks. */
+  addToPlaylist?: (tracks: Track[]) => void;
+  playlistTracks?: (scope: PlaylistScope, id: string) => Promise<Track[]>;
+  editPlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  deletePlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
 }
 
 /** The item's download, if any, for the menu's Download action. */
@@ -155,6 +170,16 @@ export function describe(item: MenuItem) {
         seed: f.name,
       };
     }
+    case "playlist": {
+      const p = item.playlist;
+      return {
+        title: p.name,
+        subtitle: `Playlist · ${playlistCount(p.trackCount)}`,
+        art: artUrl(p.artworkIds[0], 192),
+        artworkId: p.artworkIds[0] ?? null,
+        seed: `Playlist ${p.name}`,
+      };
+    }
   }
 }
 
@@ -172,6 +197,8 @@ export async function tracksOf(
       return library.artistTracks(item.artist.id);
     case "folder":
       return library.folderTracks(item.folder);
+    case "playlist":
+      throw new Error("Playlist tracks come from the playlist store.");
   }
 }
 
@@ -197,7 +224,10 @@ export function menuActions(
   const offline = library.kind === "offline";
   const withTracks = (failed: string, use: (tracks: Track[]) => void | Promise<void>) => () =>
     run(failed, async () => {
-      const tracks = await tracksOf(item, library);
+      const tracks =
+        item.kind === "playlist" && h.playlistTracks
+          ? await h.playlistTracks(item.scope, item.playlist.id)
+          : await tracksOf(item, library);
       if (!tracks.length) throw new Error("There's nothing to play here.");
       await use(tracks);
     });
@@ -275,14 +305,47 @@ export function menuActions(
     });
   }
 
+  if (item.kind === "playlist") {
+    const p = item.playlist;
+    const locked = item.editable ? {} : { disabled: true, hint: NEEDS_SERVER };
+    if (h.editPlaylist)
+      go.push({
+        label: "Edit name and description…",
+        icon: <Pencil size={16} />,
+        ...locked,
+        onSelect: () => h.editPlaylist?.(item.scope, p),
+      });
+    if (h.deletePlaylist)
+      go.push({
+        label: "Delete playlist…",
+        icon: <Trash2 size={16} />,
+        ...locked,
+        onSelect: () => h.deletePlaylist?.(item.scope, p),
+      });
+  }
+
+  // Device music is already here; offline, only finished downloads can be removed.
+  const downloads =
+    library.kind === "device" || (item.kind === "playlist" && item.scope === "device")
+      ? []
+      : [downloadAction(item, h, dl, withTracks, offline)];
+  const addTo: MenuAction[] =
+    h.addToPlaylist && item.kind !== "playlist"
+      ? [
+          {
+            label: "Add to playlist…",
+            icon: <ListMusic size={16} />,
+            ...(offline ? { disabled: true, hint: NEEDS_SERVER } : {}),
+            onSelect: withTracks(`Couldn't add ${title} to a playlist`, (t) =>
+              h.addToPlaylist?.(t),
+            ),
+          },
+        ]
+      : [];
   return [
     play,
     go,
-    [
-      // Device music is already here; offline, only finished downloads can be removed.
-      ...(library.kind === "device" ? [] : [downloadAction(item, h, dl, withTracks, offline)]),
-      { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
-    ],
+    [...addTo, ...downloads, { label: "Info", icon: <Info size={16} />, onSelect: showInfo }],
   ];
 }
 
@@ -395,6 +458,20 @@ export function ItemInfo({ item }: { item: MenuItem }) {
           ]}
         />
       );
+    case "playlist": {
+      const p = item.playlist;
+      return (
+        <Rows
+          rows={[
+            ...(p.description ? ([["Description", p.description]] as [string, ReactNode][]) : []),
+            ["Tracks", p.trackCount, true],
+            ["Length", playlistLength(p.durationMs), true],
+            ["Kept", item.scope === "server" ? "On the server" : "On this device"],
+            ["Changed", new Date(p.updatedAt).toLocaleString()],
+          ]}
+        />
+      );
+    }
   }
 }
 
