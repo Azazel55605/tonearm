@@ -492,3 +492,22 @@ pass.
       plays after restarting the phone.
 - [ ] Play a local track: Signal Path's transport reads "Local file". Cast a
       local track to a receiver on the network through the app's relay.
+
+## Playlists
+
+Needs the server API, `api_send`, `local_send` and the downloads change from
+`docs/superpowers/specs/2026-12-11-playlists-design.md`.
+
+- [ ] Desktop: Playlists in the sidebar opens the grid; the most recent playlists are listed under it and open in one click.
+- [ ] Phone: the tab bar shows Library, Playlists, Output and Settings; Diagnostics opens from Settings, and Back returns to Settings.
+- [ ] New playlist with a name and description; it appears first in the list and in the sidebar.
+- [ ] Add to playlist… on a track, an album, an artist and a folder; the notice counts tracks that were already there.
+- [ ] Save as playlist from the queue; with server and device tracks in the queue, only one library's tracks are saved and the notice says how many were left out.
+- [ ] Reorder by dragging, and with the arrow keys on the handle; the order survives reopening the app.
+- [ ] Remove a track; rename; delete (asks first).
+- [ ] A server playlist made on one device shows up on a second device signed in as the same user.
+- [ ] Delete a file on the server and rescan: its entry shows "Unavailable track", Play skips it, and Remove works. Put the file back and rescan: the entry plays again.
+- [ ] Download a playlist; tracks already downloaded with an album aren't downloaded again (storage use doesn't grow for them).
+- [ ] Add tracks to a downloaded playlist: they start downloading, with a notice.
+- [ ] Offline: server playlists still show, read-only; tracks that aren't downloaded are dimmed and skipped; editing says "Needs the server".
+- [ ] This device: device playlists work without a server, and stay after disconnecting.
