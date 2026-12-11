@@ -20,18 +20,20 @@ desktop-environment plug-ins (a Plasma widget or a GNOME extension).
 
 ### One widget that adapts to its size
 
-A single widget, "Tonearm", resizable in both directions. Android 12+ chooses
-the layout from the size the launcher gives it; older versions choose in
-`onAppWidgetOptionsChanged` from the minimum width and height.
+A single widget, "Tonearm", resizable in both directions. Tonearm picks the layout
+from the minimum width and height the launcher reports, and again in
+`onAppWidgetOptionsChanged` after a resize.
 
 | Layout   | From (dp) | Contents                                                        |
 | -------- | --------- | --------------------------------------------------------------- |
 | `small`  | 110 × 40  | Play/pause and Next                                             |
 | `wide`   | 250 × 40  | Cover, title, artist, Previous, Play/pause, Next                |
-| `square` | 110 × 110 | Cover filling the widget, a solid band with title and artist, Play/pause |
-| `large`  | 250 × 110 | Cover, title, artist · album, Signal Path line, Previous, Play/pause, Next |
-| `empty`  | 250 × 40  | "Nothing playing" and an "Open Tonearm" button                  |
-| `empty_small` | 110 × 40 | Only the "Open Tonearm" button                             |
+| `square` | 110 × 120 | Cover filling the widget, a solid band with title and artist, Play/pause |
+| `large`  | 250 × 120 | Cover, title, artist · album, Signal Path line, Previous, Play/pause, Next |
+
+With nothing loaded, every size keeps its layout and shows default text: the title
+"Nothing playing", the subtitle "Tonearm", the cover placeholder, no Signal Path line,
+and Play only (it opens the app; Previous and Next are hidden).
 
 ```
 small   [▶] [⏭]
@@ -46,8 +48,8 @@ square  ┌────────┐
 
 large   ┌─────┐ Title
         │cover│ Artist · Album
-        │     │ ● Bit-perfect · 96 kHz / 24-bit
-        └─────┘ [⏮]   [ ▶ ]   [⏭]
+        └─────┘ ● Bit-perfect · 96 kHz / 24-bit
+             [⏮]   [ ▶ ]   [⏭]
 ```
 
 ### Look
@@ -80,9 +82,11 @@ large   ┌─────┐ Title
   `next`, `previous`). A widget tap counts as user interaction, so starting the
   foreground service from it is allowed on Android 12+.
 - The cover or titles open the app (the same `PendingIntent` as the notification).
-- When nothing is queued, or the service isn't running (after the app was swiped
-  away, or after a reboot), the widget shows the `empty` layout. Without a running
-  app there's no queue to resume, so there is no play button that would do nothing.
+- The widget follows the player, not the playback service: a paused queue restored
+  at app start shows its track before the service has started.
+- When nothing is loaded (stopped, after the app was swiped away, or after a reboot),
+  the widget shows the default text described above. Without a running app there's
+  no queue to resume, so Play opens the app instead of a control that would do nothing.
 
 ## Desktop
 
@@ -274,29 +278,33 @@ most once a second. Artwork URLs work in both windows because both use the same
    `res/xml/tonearm_widget_info.xml` (already added: target 4 × 1, resizable,
    preview layout `widget_wide`, `updatePeriodMillis` 0).
 2. `TonearmWidget.update(context, state)` builds the layouts in `res/layout/widget_*.xml`
-   (already added): Android 12+ with `RemoteViews(mapOf(SizeF(110f, 40f) to small,
-   SizeF(250f, 40f) to wide, SizeF(110f, 110f) to square, SizeF(250f, 110f) to large))`;
-   older versions by `OPTION_APPWIDGET_MIN_WIDTH/HEIGHT`. With nothing queued, the same
-   map with `empty_small` and `empty`.
+   (already added): one layout per widget id, picked from `OPTION_APPWIDGET_MIN_WIDTH`
+   and `OPTION_APPWIDGET_MIN_HEIGHT` on every Android version, and redrawn from
+   `onAppWidgetOptionsChanged` on resize. Android 12's size map (`RemoteViews(Map<SizeF,
+   RemoteViews>)`) is not used: it leaves the pick to the launcher, and MIUI kept a stale
+   size after a resize and fell back to the smallest layout on a 2 × 2 widget.
    - Every layout uses the same ids: `widget_art`, `widget_titles`, `widget_title`,
      `widget_subtitle`, `widget_signal` (large only), `widget_previous`, `widget_play`,
-     `widget_next`, and `widget_open` on the empty layouts.
+     `widget_next`.
+   - Every update sets every view (text, image, click, visibility): a launcher may
+     reapply an update onto the views of the previous one.
    - Play/pause: swap `ic_widget_play` / `ic_widget_pause` and the content description
      (`widget_play` / `widget_pause` strings).
    - Signal line: `setTextViewCompoundDrawablesRelative(widget_signal,
      R.drawable.widget_dot_<status>, 0, 0, 0)`, the text, and make it visible.
    - Cover: Android 12+ clips it with the outline (`clipToOutline`); before that, round
      the bitmap's corners (16 dp, `ta_radius_md`) before setting it.
-   - `widget_art` and `widget_titles` open the app; `widget_open` too.
-3. `PlaybackService.refresh()` calls it with title, artist, album, the cover (scaled
-   to at most 512 px: RemoteViews bitmaps count against a memory limit), playing,
-   and the Signal Path line. `onDestroy` sends the empty state.
+   - `widget_art` and `widget_titles` open the app; so does Play with nothing loaded.
+3. `PlaybackService.update()` (the media events from Rust) calls it on every track,
+   state, signal and cover change, whether or not the service is running, with
+   title, artist, album, the cover (scaled to at most 512 px: RemoteViews bitmaps
+   count against a memory limit), playing, and the Signal Path line.
 4. The Signal Path line comes from Rust with the media event (`media.rs` already has
    the path): `signal: { status: "bitPerfect" | "modified" | "problem" | "unknown",
    text: "Bit-perfect · 96 kHz / 24-bit" }`. Kotlin picks the colour
    `ta_status_<status>` and the dot drawable, and shows `text` unchanged.
-5. `onUpdate` (launcher restart, reboot) draws the empty layout unless the service
-   is running.
+5. `onUpdate` (launcher restart, reboot) draws the current player state, or the
+   default text when the app process has nothing loaded.
 
 ## Testing
 
@@ -307,7 +315,8 @@ most once a second. Artwork URLs work in both windows because both use the same
 - Tokens: `pnpm tokens:check` covers the generated Android colour and dimension files.
 - Android resources: the widget layouts and drawables compile and link with `aapt2`
   against the Android 37 platform.
-- Android instrumentation exercises all six layouts at their minimum sizes
+- Android instrumentation exercises all four layouts at their minimum sizes, with a
+  track and with nothing loaded, switching between the two in place,
   and follows playback and service teardown through a registered system widget host.
 - Device and desktop checks are listed under "Widget and background playback" in
   `docs/testing/manual-checklist.md`.

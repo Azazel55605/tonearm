@@ -12,7 +12,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
-import android.util.SizeF
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -33,7 +33,11 @@ internal data class WidgetPlayback(
     val cover: Bitmap?, val playing: Boolean, val signal: WidgetSignal,
 )
 
-/** The launcher can start this provider before the activity or playback service exists. */
+/**
+ * The launcher can start this provider before the activity or playback service exists.
+ * With nothing loaded every size shows the regular layout with default text, never a
+ * separate "open the app" layout.
+ */
 class TonearmWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         render(context, manager, ids, PlaybackService.widgetState())
@@ -45,7 +49,7 @@ class TonearmWidget : AppWidgetProvider() {
 
     companion object {
         private const val WIDE = 250
-        private const val TALL = 110
+        internal const val TALL = 120
         private const val MAX_ART = 512
 
         internal fun update(context: Context, state: WidgetPlayback?) {
@@ -53,64 +57,67 @@ class TonearmWidget : AppWidgetProvider() {
             render(context, manager, manager.getAppWidgetIds(ComponentName(context, TonearmWidget::class.java)), state)
         }
 
+        // One layout per widget, picked from the size the launcher reports. Android 12's size
+        // map leaves the pick to the launcher, and some launchers (MIUI) keep a stale size
+        // after a resize and fall back to the smallest layout.
         private fun render(context: Context, manager: AppWidgetManager, ids: IntArray, state: WidgetPlayback?) {
-            if (ids.isEmpty()) return
-            if (Build.VERSION.SDK_INT >= 31) {
-                manager.updateAppWidget(ids, views(context, state, Bundle.EMPTY))
-            } else {
-                for (id in ids) manager.updateAppWidget(id, views(context, state, manager.getAppWidgetOptions(id)))
-            }
+            for (id in ids) manager.updateAppWidget(id, views(context, state, manager.getAppWidgetOptions(id)))
         }
 
-        internal fun layout(width: Int, height: Int, empty: Boolean): Int = when {
-            empty -> if (width >= WIDE) R.layout.widget_empty else R.layout.widget_empty_small
+        internal fun layout(width: Int, height: Int): Int = when {
             height >= TALL -> if (width >= WIDE) R.layout.widget_large else R.layout.widget_square
             width >= WIDE -> R.layout.widget_wide
             else -> R.layout.widget_small
         }
 
+        /** The smaller size of the two orientations, so a layout is never clipped. */
         internal fun views(context: Context, state: WidgetPlayback?, options: Bundle): RemoteViews {
-            fun at(width: Int, height: Int) = fill(context, layout(width, height, state == null), state)
-            if (Build.VERSION.SDK_INT >= 31) {
-                val sizes = mutableMapOf(SizeF(110f, 40f) to at(110, 40), SizeF(WIDE.toFloat(), 40f) to at(WIDE, 40))
-                // The two empty layouts apply at all heights.
-                if (state != null) {
-                    sizes[SizeF(110f, TALL.toFloat())] = at(110, TALL)
-                    sizes[SizeF(WIDE.toFloat(), TALL.toFloat())] = at(WIDE, TALL)
-                }
-                return RemoteViews(sizes)
-            }
-            return at(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, WIDE),
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 40))
+            val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: WIDE
+            val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: 40
+            Log.d("TonearmWidget", "size ${width}x$height dp (max ${options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)}x" +
+                "${options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)})")
+            return fill(context, layout(width, height), state)
         }
 
+        // Every call sets every view: a launcher may reapply onto the views of the previous update.
         internal fun fill(context: Context, layout: Int, state: WidgetPlayback?): RemoteViews =
             RemoteViews(context.packageName, layout).apply {
                 val open = PlaybackService.openApp(context)
-                if (state == null) {
-                    setOnClickPendingIntent(R.id.widget_open, open)
-                    if (layout == R.layout.widget_empty) setOnClickPendingIntent(R.id.widget_titles, open)
-                    return@apply
-                }
-                val playing = state.playing
+                val playing = state?.playing == true
+                val skip = if (state == null) View.GONE else View.VISIBLE
                 setImageViewResource(R.id.widget_play, if (playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
-                setContentDescription(R.id.widget_play, context.getString(if (playing) R.string.widget_pause else R.string.widget_play))
-                setOnClickPendingIntent(R.id.widget_play, PlaybackService.controlIntent(context, if (playing) "pause" else "play"))
+                setContentDescription(R.id.widget_play, context.getString(when {
+                    state == null -> R.string.widget_open
+                    playing -> R.string.widget_pause
+                    else -> R.string.widget_play
+                }))
+                setOnClickPendingIntent(R.id.widget_play,
+                    if (state == null) open else PlaybackService.controlIntent(context, if (playing) "pause" else "play"))
                 if (layout != R.layout.widget_square) {
-                    setOnClickPendingIntent(R.id.widget_next, PlaybackService.controlIntent(context, "next"))
+                    setViewVisibility(R.id.widget_next, skip)
+                    if (state != null) setOnClickPendingIntent(R.id.widget_next, PlaybackService.controlIntent(context, "next"))
                 }
                 if (layout == R.layout.widget_small) return@apply
-                setTextViewText(R.id.widget_title, state.title)
-                val subtitle = if (layout == R.layout.widget_large) listOf(state.artist, state.album).filter { it.isNotBlank() }.joinToString(" · ") else state.artist
+                setTextViewText(R.id.widget_title, state?.title ?: context.getString(R.string.widget_nothing_playing))
+                val subtitle = when {
+                    state == null -> context.getString(R.string.app_name)
+                    layout == R.layout.widget_large -> listOf(state.artist, state.album).filter { it.isNotBlank() }.joinToString(" · ")
+                    else -> state.artist
+                }
                 setTextViewText(R.id.widget_subtitle, subtitle)
-                if (state.cover == null) setImageViewResource(R.id.widget_art, 0)
+                if (state?.cover == null) setImageViewResource(R.id.widget_art, 0)
                 else setImageViewBitmap(R.id.widget_art, state.cover)
                 setOnClickPendingIntent(R.id.widget_art, open)
                 setOnClickPendingIntent(R.id.widget_titles, open)
                 if (layout != R.layout.widget_square) {
-                    setOnClickPendingIntent(R.id.widget_previous, PlaybackService.controlIntent(context, "previous"))
+                    setViewVisibility(R.id.widget_previous, skip)
+                    if (state != null) setOnClickPendingIntent(R.id.widget_previous, PlaybackService.controlIntent(context, "previous"))
                 }
                 if (layout == R.layout.widget_large) {
+                    if (state == null) {
+                        setViewVisibility(R.id.widget_signal, View.GONE)
+                        return@apply
+                    }
                     val (dot, color) = when (state.signal.status) {
                         "bitPerfect" -> R.drawable.widget_dot_bit_perfect to R.color.ta_status_bit_perfect
                         "modified" -> R.drawable.widget_dot_modified to R.color.ta_status_modified

@@ -520,11 +520,12 @@ Needs the native work in
 Android widget:
 
 - [ ] Add the Tonearm widget from the launcher; the picker shows the 4 × 1 preview.
-- [ ] Resize it through 2 × 1, 4 × 1, 2 × 2 and 4 × 2: each size shows its layout and nothing is cut off.
+- [ ] Resize it through 2 × 1, 4 × 1, 2 × 2 and 4 × 2: each size switches to its layout right after the resize (2 × 2 shows the cover with the title band, 4 × 2 a square cover) and nothing is cut off. On MIUI too.
 - [ ] Play, pause, previous and next work from the widget with the app in the background and the screen recently unlocked (Android 12+ and an older version).
 - [ ] Track changes update the title, artist and cover within a second; the 4 × 2 widget shows the Signal Path status in words with its colour.
 - [ ] Switch the system between light and dark mode: the widget follows.
-- [ ] Swipe the app away, and restart the phone: the widget shows "Nothing playing" and Open Tonearm opens the app.
+- [ ] Swipe the app away, and restart the phone: every size shows "Nothing playing" and "Tonearm" with Play only, and Play opens the app.
+- [ ] Open the app with a paused queue, without pressing play: the widget shows that track with Play, before playback has ever started.
 
 Desktop:
 

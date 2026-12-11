@@ -53,9 +53,22 @@ class PlaybackService : Service() {
         private var hasTrack = false
         private var signal = WidgetSignal.read(null)
 
+        // The widget follows the player, not the service: a restored, paused queue has a track
+        // before anything has started the service.
         internal fun widgetState(): WidgetPlayback? =
-            if (instance == null || state == "stopped" || !hasTrack) null else
+            if (state == "stopped" || !hasTrack) null else
                 WidgetPlayback(title, artist, album, widgetBitmap, state == "playing" || state == "loading", signal)
+
+        private var widgetShown = false
+        private var lastWidget: WidgetPlayback? = null
+
+        private fun publishWidget(context: Context) {
+            val now = widgetState()
+            if (widgetShown && now == lastWidget) return
+            widgetShown = true
+            lastWidget = now
+            TonearmWidget.update(context.applicationContext, now)
+        }
 
         internal fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -85,7 +98,7 @@ class PlaybackService : Service() {
                         bitmap = image
                         widgetBitmap = rounded
                         instance?.metadata()
-                        instance?.publishWidget()
+                        publishWidget(context)
                         if (state != "stopped") instance?.notifyPlayer()
                     }
                 }
@@ -111,6 +124,7 @@ class PlaybackService : Service() {
                 state = "loading"
                 start(context)
                 instance?.refresh()
+                publishWidget(context)
             }
         }
 
@@ -129,6 +143,7 @@ class PlaybackService : Service() {
                             Cover(event.getLong("connectionEpoch"), event.getLong("artworkId")))
                         instance?.metadata()
                         instance?.refresh()
+                        publishWidget(context)
                     }
                     "state" -> {
                         castMode = if (event.isNull("castMode")) null else event.getString("castMode")
@@ -139,10 +154,11 @@ class PlaybackService : Service() {
                         }
                         if (state == "playing") start(context)
                         instance?.refresh()
+                        publishWidget(context)
                     }
                     "signal" -> {
                         signal = WidgetSignal.read(event.optJSONObject("signal"))
-                        instance?.publishWidget()
+                        publishWidget(context)
                     }
                     "position" -> {
                         position = event.getLong("ms")
@@ -267,7 +283,6 @@ class PlaybackService : Service() {
 
     private fun refresh() {
         publishPosition()
-        publishWidget()
         when (state) {
             "playing", "loading" -> {
                 if (!foreground) promote() else notifyPlayer()
@@ -320,15 +335,6 @@ class PlaybackService : Service() {
             .build())
     }
 
-    private var lastWidget: WidgetPlayback? = null
-
-    private fun publishWidget() {
-        val now = widgetState()
-        if (now == lastWidget) return
-        lastWidget = now
-        TonearmWidget.update(this, now)
-    }
-
     private fun action(command: String, icon: Int, label: String): Notification.Action {
         return Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, controlIntent(this, command)).build()
     }
@@ -358,7 +364,6 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         instance = null
-        TonearmWidget.update(this, null)
         keepPlaybackAwake(false)
         releaseFocus()
         unregisterReceiver(noisy)

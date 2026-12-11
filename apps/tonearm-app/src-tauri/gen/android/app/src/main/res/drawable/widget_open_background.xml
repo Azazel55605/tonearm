@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/ta_accent_on">
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="@color/ta_accent" />
-            <corners android:radius="@dimen/ta_radius_lg" />
-        </shape>
-    </item>
-</ripple>
