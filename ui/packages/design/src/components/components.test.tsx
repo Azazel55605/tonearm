@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import example from "../../../../../fixtures/signal-path.example.json";
 import { parseSignalPath } from "../types/signalPath";
@@ -7,6 +7,7 @@ import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { SignalPathPanel, SignalTrace } from "./SignalPath";
 import { StatusBadge } from "./Status";
+import { ToastRegion } from "./Toast";
 import { formatDuration } from "../util";
 
 const path = parseSignalPath(example);
@@ -74,4 +75,23 @@ describe("formatDuration", () => {
     [245, "4:05"],
     [3725, "1:02:05"],
   ])("%d → %s", (s, out) => expect(formatDuration(s)).toBe(out));
+});
+
+describe("toasts", () => {
+  it("announces problems as alerts and can be dismissed", () => {
+    const onDismiss = vi.fn();
+    render(
+      <ToastRegion
+        toasts={[
+          { id: "a", message: "Back online" },
+          { id: "b", message: "Couldn't play", tone: "problem" },
+        ]}
+        onDismiss={onDismiss}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Back online");
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't play");
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[1] as HTMLElement);
+    expect(onDismiss).toHaveBeenCalledWith("b");
+  });
 });

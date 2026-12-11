@@ -83,6 +83,31 @@ export interface SelectFieldProps {
   className?: string | undefined;
 }
 
+/** The list's tallest size (18rem) at the default root font size. */
+const LIST_MAX = 288;
+
+/**
+ * Opens the list above the field when the space below, inside the nearest
+ * clipping container, is too short and there is more room above.
+ */
+function placement(el: HTMLElement | null): "below" | "above" {
+  if (!el || typeof window === "undefined") return "below";
+  const field = el.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p);
+    if (overflowY !== "visible") {
+      const box = p.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+    }
+  }
+  const below = bottom - field.bottom;
+  const above = field.top - top;
+  return below < LIST_MAX && above > below ? "above" : "below";
+}
+
 /**
  * A labelled select drawn in the design language: a button that opens a glass
  * list. Keyboard: arrows, Home/End and typing a letter move; Enter or Space
@@ -121,10 +146,17 @@ export function SelectField({
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
 
+  const [place, setPlace] = useState<"below" | "above">("below");
+  const list = useRef<HTMLUListElement>(null);
   const show = () => {
     setActive(selected);
+    setPlace(placement(root.current));
     setOpen(true);
   };
+  // Bring a list that opened below into view when its container scrolls.
+  useEffect(() => {
+    if (open && place === "below") list.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, place]);
   const choose = (i: number) => {
     const o = options[i];
     setOpen(false);
@@ -182,7 +214,12 @@ export function SelectField({
 
   return (
     <FieldFrame label={label} hint={hint} error={error} id={id} className={className}>
-      <div className="ta-select" ref={root} data-open={open ? "" : undefined}>
+      <div
+        className="ta-select"
+        ref={root}
+        data-open={open ? "" : undefined}
+        data-place={place === "above" ? "above" : undefined}
+      >
         <button
           id={id}
           type="button"
@@ -202,6 +239,7 @@ export function SelectField({
           <ChevronDown size={16} aria-hidden="true" className="ta-select__chevron" />
         </button>
         <ul
+          ref={list}
           id={listId}
           role="listbox"
           aria-labelledby={id}

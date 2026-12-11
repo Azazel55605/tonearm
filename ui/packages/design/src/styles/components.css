@@ -2196,6 +2196,10 @@ button.ta-crumbs__item:hover {
   animation: ta-pop var(--ta-motion-duration-fast) var(--ta-motion-easing-standard) both;
 }
 
+.ta-select[data-place="above"] .ta-select__list {
+  inset-block: auto calc(100% + var(--ta-space-1));
+}
+
 @keyframes ta-pop {
   from {
     opacity: 0;
@@ -2580,4 +2584,53 @@ button.ta-crumbs__item:hover {
   align-items: center;
   gap: var(--ta-space-2);
   min-inline-size: 0;
+}
+
+/* Toasts ----------------------------------------------------------------- */
+/* Placed by the app (corner, above the player); they float over content. */
+.ta-toasts {
+  display: grid;
+  justify-items: end;
+  gap: var(--ta-space-2);
+  pointer-events: none;
+}
+
+.ta-toast {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+  inline-size: min(26rem, 100%);
+  padding: var(--ta-space-2) var(--ta-space-2) var(--ta-space-2) var(--ta-space-4);
+  border-radius: var(--ta-radius-md);
+  pointer-events: auto;
+  animation: ta-toast-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard) both;
+}
+
+.ta-toast__icon {
+  display: inline-flex;
+  color: var(--ta-color-text-secondary);
+}
+
+.ta-toast[data-tone="problem"] .ta-toast__icon {
+  color: var(--ta-color-text-primary);
+}
+
+.ta-toast__message {
+  margin: 0;
+  font-size: var(--ta-font-size-small);
+  overflow-wrap: anywhere;
+}
+
+@keyframes ta-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ta-space-2));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-toast {
+    animation: none;
+  }
 }

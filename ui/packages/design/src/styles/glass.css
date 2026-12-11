@@ -127,6 +127,12 @@
   }
 }
 
+/* A glass section is its own layer, so an open menu inside it would paint
+   under the next section. Lift the section while its select is open. */
+.ta-glass:has(.ta-select[data-open]) {
+  z-index: 30;
+}
+
 .ta-glass {
   position: relative;
   isolation: isolate;
