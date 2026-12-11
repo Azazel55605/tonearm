@@ -1,7 +1,6 @@
 # Home-screen widget and desktop background playback
 
-Status: UI built; native wiring (Rust, Kotlin) to do. This document describes the
-design and is the contract for the native work.
+The desktop tray, mini player and Android home-screen widget are implemented.
 
 ## Goals
 
@@ -162,6 +161,11 @@ Surfaces: the window is transparent and the page draws its own rounded panel.
   keeps its glass tint over it.
 - Hyprland can blur layer surfaces:
   `layerrule = blur, tonearm-mini` and `layerrule = ignorezero, tonearm-mini`.
+  With a Lua configuration, use
+  `hl.layer_rule({ match = { namespace = "tonearm-mini" }, blur = true })`.
+  Tonearm checks that compositor blur is enabled and looks for an explicit
+  namespace rule when opening the panel. It uses the opaque surface when it
+  cannot confirm the rule.
 - Without any blur from the desktop, the panel is drawn opaque, as with reduced
   transparency. The page sets `data-backdrop="none"` on `<html>` unless the native
   side opens it with `?backdrop=blur`.
@@ -213,22 +217,21 @@ The main webview sends it whenever something in it changes; position is sent at
 most once a second. Artwork URLs work in both windows because both use the same
 `art:` protocol.
 
-## Native work to do
+## Native implementation
 
 ### Rust (desktop, `apps/tonearm-app/src-tauri`)
 
-1. `tauri` feature `tray-icon`; add `tauri-plugin-single-instance` (the 2.x line
-   that matches Tauri 2.13), pinned through `[workspace.dependencies]`.
-2. Tray built in `setup` with the menu above. Labels update from the metadata the UI
-   already sends (`media_metadata`, today Linux-only for MPRIS: make it desktop-wide)
-   and from engine state. Play/Pause, Previous and Next emit `mini-action`
+1. The desktop enables Tauri's `tray-icon` feature and registers
+   `tauri-plugin-single-instance` before the other plugins.
+2. The tray is built in `setup`. Its labels follow `media_metadata` and the
+   active player's `mini-state`. Play/Pause, Previous and Next emit `mini-action`
    (`{ type: "playPause" }` and so on) for the main webview to carry out, so they
    also work while casting. Show Tonearm, Mini player and Quit are handled in Rust.
 3. Main window `CloseRequested`: when `keepRunning` is on, `prevent_close()` and
    `hide()`. "Quit Tonearm" calls `app.exit(0)`.
 4. Commands:
-   - `desktop_prefs({ keepRunning: bool, miniCorner: "top-right" | "top-left" |
-     "bottom-right" | "bottom-left" })`. The UI sends it at startup and on every
+   - `desktop_prefs({ prefs: { keepRunning: bool, miniCorner: "top-right" | "top-left" |
+     "bottom-right" | "bottom-left" } })`. The UI sends it at startup and on every
      change; Rust keeps it in memory.
    - `mini_show()`, `mini_hide()`, `mini_toggle()`, `mini_pin(pinned: bool)`,
      `mini_resize(height: u32)` (the page reports its content height, in CSS px).
@@ -238,11 +241,11 @@ most once a second. Artwork URLs work in both windows because both use the same
    `skip_taskbar(true)`, `always_on_top(true)`, `resizable(false)`,
    `shadow(false)` (the page draws its own).
    - `WindowEvent::Focused(false)` hides it unless pinned.
-   - Windows: placed from the tray click `rect` (above the taskbar on the bottom,
-     below it on the top); Mica (Windows 11) or Acrylic via `set_effects`, and the
-     URL gets `?backdrop=blur`.
-6. Linux layer shell: a small crate (for example `crates/tonearm-layer-shell`) that
-   opts out of `unsafe_code` and documents why. It loads `libgtk-layer-shell.so.0`
+   - Windows uses the tray click rectangle and the monitor's work area. The
+     window requests Mica, falls back to Acrylic, and sets `backdrop=blur`
+     when Windows accepts a material.
+6. The Linux adapter in `crates/tonearm-layer-shell` documents the GTK calls
+   that require `unsafe`. It loads `libgtk-layer-shell.so.0`
    at runtime with `libloading`, so the app still starts where the library isn't
    installed. The `gtk-layer-shell` Rust crate is marked unmaintained and tied to an
    older `gtk`, so don't use it. Functions needed: `gtk_layer_is_supported`,
@@ -256,8 +259,8 @@ most once a second. Artwork URLs work in both windows because both use the same
    - Changing the corner re-anchors the existing surface; no new window is needed.
    - Not supported, or library missing: an ordinary undecorated window, dragged by
      its header (`data-tauri-drag-region`), always on top while pinned.
-   - Blur is the compositor's choice (see Hyprland rules above), so the URL keeps
-     `backdrop=none` unless a later setting says otherwise.
+   - The initial URL uses `backdrop=none`. A confirmed Hyprland blur rule updates
+     the page in place.
 7. MPRIS `Raise` → `main_show()`. Second launch → `main_show()`, or `mini_toggle()`
    with `--mini`.
 8. Capabilities: allow the `mini` window the event and window permissions it uses
@@ -302,5 +305,7 @@ most once a second. Artwork URLs work in both windows because both use the same
 - Tokens: `pnpm tokens:check` covers the generated Android colour and dimension files.
 - Android resources: the widget layouts and drawables compile and link with `aapt2`
   against the Android 37 platform.
+- Android instrumentation exercises all six layouts at their minimum sizes
+  and follows playback and service teardown through a registered system widget host.
 - Device and desktop checks are listed under "Widget and background playback" in
   `docs/testing/manual-checklist.md`.

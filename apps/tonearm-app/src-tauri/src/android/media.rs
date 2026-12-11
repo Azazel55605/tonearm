@@ -233,7 +233,7 @@ pub fn cast_track(t: &Value) {
         s.connection_epoch
     };
     publish(
-        &json!({"type":"track","title":t["title"],"artist":t["artist"]["name"],"album":t["album"]["name"],"durationMs":t["durationMs"],"artworkId":t["artworkId"],"connectionEpoch":epoch}),
+        &json!({"type":"track","title":t["title"],"artist":t["artist"]["name"],"album":t["album"]["name"],"durationMs":t["durationMs"],"artworkId":t["artworkId"],"connectionEpoch":epoch,"signal":crate::widget_signal::line(&SignalPath::default())}),
     );
 }
 
@@ -296,7 +296,8 @@ pub fn event(event: &PlayerEvent) {
             s.error = None;
             s.tracks.get(id).map(|t| json!({"type":"track", "title":t["title"],
                 "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"],
-                "artworkId":t["artworkId"], "connectionEpoch":s.connection_epoch}))
+                "artworkId":t["artworkId"], "connectionEpoch":s.connection_epoch,
+                "signal":crate::widget_signal::line(&s.path)}))
         }
         PlayerEvent::State { state } => {
             s.state = state;
@@ -322,7 +323,7 @@ pub fn event(event: &PlayerEvent) {
         PlayerEvent::SignalPath { path } => {
             s.path.clone_from(path);
             s.error = None;
-            None
+            Some(json!({"type":"signal","signal":crate::widget_signal::line(path)}))
         }
         PlayerEvent::Queue { ids, index } => {
             s.ids.clone_from(ids);

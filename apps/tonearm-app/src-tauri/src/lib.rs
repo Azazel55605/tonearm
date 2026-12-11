@@ -26,6 +26,8 @@ mod downloads;
 mod mpris;
 mod playback;
 mod server;
+#[cfg(any(test, target_os = "android"))]
+mod widget_signal;
 
 use std::sync::{Arc, Mutex, PoisonError};
 

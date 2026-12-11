@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -50,22 +49,43 @@ class PlaybackService : Service() {
         private var artworkJob: Future<*>? = null
         private var cover: Cover? = null
         private var bitmap: Bitmap? = null
+        private var widgetBitmap: Bitmap? = null
+        private var hasTrack = false
+        private var signal = WidgetSignal.read(null)
 
-        private fun changeCover(next: Cover?) {
+        internal fun widgetState(): WidgetPlayback? =
+            if (instance == null || state == "stopped" || !hasTrack) null else
+                WidgetPlayback(title, artist, album, widgetBitmap, state == "playing" || state == "loading", signal)
+
+        internal fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+        internal fun controlIntent(context: Context, command: String): PendingIntent {
+            val intent = Intent(context, PlaybackService::class.java).setAction(command)
+            return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+            else PendingIntent.getService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+
+        private fun changeCover(context: Context, next: Cover?) {
             if (next == cover && (next == null || bitmap != null || artworkJob != null)) return
             artworkJob?.cancel(false)
             artworkJob = null
             cover = next
             bitmap = null
+            widgetBitmap = null
             if (next == null) return
             artworkJob = artworkLoader.submit {
                 val bytes = AudioBridge.loadArtwork(next.connection, next.id)
-                val image = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                val image = bytes?.let { TonearmWidget.artwork(it) }
+                val rounded = image?.let { TonearmWidget.widgetCover(context, it) }
                 main.post {
                     if (cover == next) {
                         artworkJob = null
                         bitmap = image
+                        widgetBitmap = rounded
                         instance?.metadata()
+                        instance?.publishWidget()
                         if (state != "stopped") instance?.notifyPlayer()
                     }
                 }
@@ -98,12 +118,14 @@ class PlaybackService : Service() {
             main.post {
                 when (event.getString("type")) {
                     "track" -> {
+                        hasTrack = true
+                        signal = WidgetSignal.read(event.optJSONObject("signal"))
                         title = event.optString("title", "Tonearm")
                         artist = event.optString("artist")
                         album = event.optString("album")
                         duration = event.optLong("durationMs")
                         position = 0L
-                        changeCover(if (event.isNull("artworkId")) null else
+                        changeCover(context, if (event.isNull("artworkId")) null else
                             Cover(event.getLong("connectionEpoch"), event.getLong("artworkId")))
                         instance?.metadata()
                         instance?.refresh()
@@ -111,9 +133,16 @@ class PlaybackService : Service() {
                     "state" -> {
                         castMode = if (event.isNull("castMode")) null else event.getString("castMode")
                         state = event.getString("state")
-                        if (state == "stopped") changeCover(null)
+                        if (state == "stopped") {
+                            hasTrack = false
+                            changeCover(context, null)
+                        }
                         if (state == "playing") start(context)
                         instance?.refresh()
+                    }
+                    "signal" -> {
+                        signal = WidgetSignal.read(event.optJSONObject("signal"))
+                        instance?.publishWidget()
                     }
                     "position" -> {
                         position = event.getLong("ms")
@@ -178,7 +207,7 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
         session = MediaSession(this, "Tonearm").apply {
-            setSessionActivity(openApp())
+            setSessionActivity(openApp(this@PlaybackService))
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = transport("play")
                 override fun onPause() = transport("pause")
@@ -238,6 +267,7 @@ class PlaybackService : Service() {
 
     private fun refresh() {
         publishPosition()
+        publishWidget()
         when (state) {
             "playing", "loading" -> {
                 if (!foreground) promote() else notifyPlayer()
@@ -290,16 +320,17 @@ class PlaybackService : Service() {
             .build())
     }
 
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(this, 0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private var lastWidget: WidgetPlayback? = null
+
+    private fun publishWidget() {
+        val now = widgetState()
+        if (now == lastWidget) return
+        lastWidget = now
+        TonearmWidget.update(this, now)
+    }
 
     private fun action(command: String, icon: Int, label: String): Notification.Action {
-        val intent = Intent(this, PlaybackService::class.java).setAction(command)
-        val pending = if (command == "play" && Build.VERSION.SDK_INT >= 26)
-            PendingIntent.getForegroundService(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-        else PendingIntent.getService(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, pending).build()
+        return Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, controlIntent(this, command)).build()
     }
 
     @Suppress("DEPRECATION")
@@ -308,7 +339,7 @@ class PlaybackService : Service() {
         val playing = state == "playing" || state == "loading"
         return builder.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist)
             .setLargeIcon(bitmap)
-            .setContentIntent(openApp()).setOnlyAlertOnce(true).setOngoing(playing).setShowWhen(false)
+            .setContentIntent(openApp(this)).setOnlyAlertOnce(true).setOngoing(playing).setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(action("previous", android.R.drawable.ic_media_previous, "Previous"))
             .addAction(if (playing) action("pause", android.R.drawable.ic_media_pause, "Pause")
@@ -327,6 +358,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         instance = null
+        TonearmWidget.update(this, null)
         keepPlaybackAwake(false)
         releaseFocus()
         unregisterReceiver(noisy)

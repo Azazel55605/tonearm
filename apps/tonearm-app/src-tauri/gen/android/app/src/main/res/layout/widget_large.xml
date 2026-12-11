@@ -7,23 +7,25 @@
     android:background="@drawable/widget_background"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="@dimen/ta_space_3">
+    android:paddingStart="@dimen/ta_space_3"
+    android:paddingEnd="@dimen/ta_space_3"
+    android:paddingTop="@dimen/ta_space_1"
+    android:paddingBottom="@dimen/ta_space_1">
 
     <ImageView
             android:id="@+id/widget_art"
-            android:layout_width="match_parent"
+            android:layout_width="@dimen/ta_space_16"
             android:layout_height="match_parent"
             android:background="@drawable/widget_art_placeholder"
             android:clipToOutline="true"
             android:contentDescription="@string/widget_cover"
             android:scaleType="centerCrop"
-            android:adjustViewBounds="true"
-            android:maxWidth="160dp" />
+            android:adjustViewBounds="true" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_marginStart="@dimen/ta_space_4"
+        android:layout_marginStart="@dimen/ta_space_3"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -37,6 +39,7 @@
                 android:id="@+id/widget_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:includeFontPadding="false"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/ta_text_primary"
@@ -47,6 +50,7 @@
                 android:id="@+id/widget_subtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:includeFontPadding="false"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/ta_text_secondary"
@@ -58,8 +62,9 @@
             android:id="@+id/widget_signal"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/ta_space_2"
+            android:layout_marginTop="@dimen/ta_space_1"
             android:drawablePadding="@dimen/ta_space_2"
+            android:includeFontPadding="false"
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
@@ -67,7 +72,7 @@
             android:textSize="@dimen/ta_font_size_caption"
             android:visibility="gone" />
 
-        <Space
+        <FrameLayout
             android:layout_width="1dp"
             android:layout_height="0dp"
             android:layout_weight="1" />
@@ -89,7 +94,7 @@
             android:src="@drawable/ic_widget_previous"
             android:tint="@color/ta_text_primary" />
 
-            <Space
+            <FrameLayout
                 android:layout_width="@dimen/ta_space_3"
                 android:layout_height="1dp" />
 
@@ -104,7 +109,7 @@
             android:src="@drawable/ic_widget_play"
             android:tint="@color/ta_accent_on" />
 
-            <Space
+            <FrameLayout
                 android:layout_width="@dimen/ta_space_3"
                 android:layout_height="1dp" />
 
