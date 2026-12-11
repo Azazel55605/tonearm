@@ -49,7 +49,7 @@ class PlaybackService : Service() {
         private var artworkJob: Future<*>? = null
         private var cover: Cover? = null
         private var bitmap: Bitmap? = null
-        private var widgetBitmap: Bitmap? = null
+        private var widgetArt: WidgetArt? = null
         private var hasTrack = false
         private var signal = WidgetSignal.read(null)
 
@@ -57,7 +57,7 @@ class PlaybackService : Service() {
         // before anything has started the service.
         internal fun widgetState(): WidgetPlayback? =
             if (state == "stopped" || !hasTrack) null else
-                WidgetPlayback(title, artist, album, widgetBitmap, state == "playing" || state == "loading", signal)
+                WidgetPlayback(title, artist, album, widgetArt, state == "playing" || state == "loading", signal)
 
         private var widgetShown = false
         private var lastWidget: WidgetPlayback? = null
@@ -86,17 +86,17 @@ class PlaybackService : Service() {
             artworkJob = null
             cover = next
             bitmap = null
-            widgetBitmap = null
+            widgetArt = null
             if (next == null) return
             artworkJob = artworkLoader.submit {
                 val bytes = AudioBridge.loadArtwork(next.connection, next.id)
                 val image = bytes?.let { TonearmWidget.artwork(it) }
-                val rounded = image?.let { TonearmWidget.widgetCover(context, it) }
+                val art = image?.let { WidgetArt.of(context.applicationContext, it) }
                 main.post {
                     if (cover == next) {
                         artworkJob = null
                         bitmap = image
-                        widgetBitmap = rounded
+                        widgetArt = art
                         instance?.metadata()
                         publishWidget(context)
                         if (state != "stopped") instance?.notifyPlayer()

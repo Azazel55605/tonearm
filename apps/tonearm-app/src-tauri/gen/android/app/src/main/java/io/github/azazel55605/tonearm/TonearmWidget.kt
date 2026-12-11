@@ -13,24 +13,31 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import java.util.concurrent.Executors
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-internal data class WidgetSignal(val status: String, val text: String) {
+/** The Signal Path verdict in words, and one status per stage kind (null: stage missing). */
+internal data class WidgetSignal(val status: String, val text: String, val stages: List<String?> = List(5) { null }) {
     companion object {
-        fun read(value: JSONObject?) = WidgetSignal(
-            value?.optString("status", "unknown") ?: "unknown",
-            value?.optString("text", "Unknown") ?: "Unknown",
-        )
+        fun read(value: JSONObject?): WidgetSignal {
+            val stages = value?.optJSONArray("stages")
+            return WidgetSignal(
+                value?.optString("status", "unknown") ?: "unknown",
+                value?.optString("text", "Unknown") ?: "Unknown",
+                List(5) { i -> stages?.takeUnless { it.isNull(i) }?.optString(i) },
+            )
+        }
     }
 }
 
+/** [art] is null until the cover has loaded, or for tracks without artwork. */
 internal data class WidgetPlayback(
     val title: String, val artist: String, val album: String,
-    val cover: Bitmap?, val playing: Boolean, val signal: WidgetSignal,
+    val art: WidgetArt?, val playing: Boolean, val signal: WidgetSignal,
 )
 
 /**
@@ -40,17 +47,24 @@ internal data class WidgetPlayback(
  */
 class TonearmWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        render(context, manager, ids, PlaybackService.widgetState())
+        val pending = goAsync()
+        render(context, manager, ids, PlaybackService.widgetState()) { pending.finish() }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
-        manager.updateAppWidget(id, views(context, PlaybackService.widgetState(), options))
+        val pending = goAsync()
+        render(context, manager, intArrayOf(id), PlaybackService.widgetState()) { pending.finish() }
     }
 
     companion object {
         private const val WIDE = 250
         internal const val TALL = 120
         private const val MAX_ART = 512
+        /** Below this height the 4 × 1 layout has no room for the trace under the artist. */
+        private const val WIDE_TRACE = 56
+        private const val IDLE_SEED = "Tonearm"
+        // Drawing the glass takes a moment; keep it off the main looper, one update at a time.
+        private val renderer = Executors.newSingleThreadExecutor()
 
         internal fun update(context: Context, state: WidgetPlayback?) {
             val manager = AppWidgetManager.getInstance(context)
@@ -60,8 +74,17 @@ class TonearmWidget : AppWidgetProvider() {
         // One layout per widget, picked from the size the launcher reports. Android 12's size
         // map leaves the pick to the launcher, and some launchers (MIUI) keep a stale size
         // after a resize and fall back to the smallest layout.
-        private fun render(context: Context, manager: AppWidgetManager, ids: IntArray, state: WidgetPlayback?) {
-            for (id in ids) manager.updateAppWidget(id, views(context, state, manager.getAppWidgetOptions(id)))
+        private fun render(context: Context, manager: AppWidgetManager, ids: IntArray, state: WidgetPlayback?, done: () -> Unit = {}) {
+            if (ids.isEmpty()) return done()
+            renderer.execute {
+                try {
+                    for (id in ids) manager.updateAppWidget(id, views(context, state, manager.getAppWidgetOptions(id)))
+                } catch (e: RuntimeException) {
+                    Log.w("TonearmWidget", "Could not draw the widget", e)
+                } finally {
+                    done()
+                }
+            }
         }
 
         internal fun layout(width: Int, height: Int): Int = when {
@@ -76,13 +99,16 @@ class TonearmWidget : AppWidgetProvider() {
             val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT).takeIf { it > 0 } ?: 40
             Log.d("TonearmWidget", "size ${width}x$height dp (max ${options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)}x" +
                 "${options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)})")
-            return fill(context, layout(width, height), state)
+            return fill(context, layout(width, height), state, width, height)
         }
 
         // Every call sets every view: a launcher may reapply onto the views of the previous update.
-        internal fun fill(context: Context, layout: Int, state: WidgetPlayback?): RemoteViews =
+        internal fun fill(context: Context, layout: Int, state: WidgetPlayback?, width: Int, height: Int): RemoteViews =
             RemoteViews(context.packageName, layout).apply {
                 val open = PlaybackService.openApp(context)
+                // Without artwork (or before it loads) the app's generated cover stands in.
+                val art = state?.art ?: WidgetArt.generated(context, state?.let { "${it.artist} — ${it.album}" } ?: IDLE_SEED)
+                WidgetLook.backdrop(this, context, layout, width, height, art)
                 val playing = state?.playing == true
                 val skip = if (state == null) View.GONE else View.VISIBLE
                 setImageViewResource(R.id.widget_play, if (playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
@@ -105,8 +131,13 @@ class TonearmWidget : AppWidgetProvider() {
                     else -> state.artist
                 }
                 setTextViewText(R.id.widget_subtitle, subtitle)
-                if (state?.cover == null) setImageViewResource(R.id.widget_art, 0)
-                else setImageViewBitmap(R.id.widget_art, state.cover)
+                setImageViewBitmap(R.id.widget_art, art.bitmap)
+                val trace = state != null && (layout != R.layout.widget_wide || height >= WIDE_TRACE)
+                if (trace) {
+                    WidgetLook.trace(this, context, state!!.signal.stages)
+                    setContentDescription(R.id.widget_trace, context.getString(R.string.widget_signal_path, state.signal.text))
+                }
+                setViewVisibility(R.id.widget_trace, if (trace) View.VISIBLE else View.GONE)
                 setOnClickPendingIntent(R.id.widget_art, open)
                 setOnClickPendingIntent(R.id.widget_titles, open)
                 if (layout != R.layout.widget_square) {
@@ -118,14 +149,13 @@ class TonearmWidget : AppWidgetProvider() {
                         setViewVisibility(R.id.widget_signal, View.GONE)
                         return@apply
                     }
-                    val (dot, color) = when (state.signal.status) {
-                        "bitPerfect" -> R.drawable.widget_dot_bit_perfect to R.color.ta_status_bit_perfect
-                        "modified" -> R.drawable.widget_dot_modified to R.color.ta_status_modified
-                        "problem" -> R.drawable.widget_dot_problem to R.color.ta_status_problem
-                        else -> R.drawable.widget_dot_unknown to R.color.ta_status_unknown
+                    val color = when (state.signal.status) {
+                        "bitPerfect" -> R.color.ta_status_bit_perfect
+                        "modified" -> R.color.ta_status_modified
+                        "problem" -> R.color.ta_status_problem
+                        else -> R.color.ta_status_unknown
                     }
                     setTextViewText(R.id.widget_signal, state.signal.text)
-                    setTextViewCompoundDrawablesRelative(R.id.widget_signal, dot, 0, 0, 0)
                     if (Build.VERSION.SDK_INT >= 31) setColor(R.id.widget_signal, "setTextColor", color)
                     else setTextColor(R.id.widget_signal, context.getColor(color))
                     setViewVisibility(R.id.widget_signal, View.VISIBLE)

@@ -27,12 +27,12 @@ from the minimum width and height the launcher reports, and again in
 | Layout   | From (dp) | Contents                                                        |
 | -------- | --------- | --------------------------------------------------------------- |
 | `small`  | 110 × 40  | Play/pause and Next                                             |
-| `wide`   | 250 × 40  | Cover, title, artist, Previous, Play/pause, Next                |
-| `square` | 110 × 120 | Cover filling the widget, a solid band with title and artist, Play/pause |
-| `large`  | 250 × 120 | Cover, title, artist · album, Signal Path line, Previous, Play/pause, Next |
+| `wide`   | 250 × 40  | Cover, title, artist, Signal Path trace (from 56 dp tall), Previous, Play/pause, Next |
+| `square` | 110 × 120 | Cover filling the widget, a frosted glass band with title, artist and trace, Play/pause |
+| `large`  | 250 × 120 | Cover, title, artist · album, trace and status in words, Previous, Play/pause, Next |
 
 With nothing loaded, every size keeps its layout and shows default text: the title
-"Nothing playing", the subtitle "Tonearm", the cover placeholder, no Signal Path line,
+"Nothing playing", the subtitle "Tonearm", the app's generated cover for "Tonearm", no Signal Path,
 and Play only (it opens the app; Previous and Next are hidden).
 
 ```
@@ -40,15 +40,16 @@ small   [▶] [⏭]
 
 wide    ┌──┐ Title                [⏮][▶][⏭]
         └──┘ Artist
+             ▬ ▬ ▬ ▬ ▬
 
 square  ┌────────┐
         │ cover  │
-        │▬▬▬▬▬▬▬▬│  Title · Artist on the solid band   [▶]
+        │░░░░░░░░│  Title, Artist, trace on frosted glass   [▶]
         └────────┘
 
 large   ┌─────┐ Title
         │cover│ Artist · Album
-        └─────┘ ● Bit-perfect · 96 kHz / 24-bit
+        └─────┘ ▬ ▬ ▬ ▬ ▬  Bit-perfect · 96 kHz / 24-bit
              [⏮]   [ ▶ ]   [⏭]
 ```
 
@@ -60,16 +61,38 @@ large   ┌─────┐ Title
   `res/values/tonearm_dimens.xml`, so the widget follows the system's dark mode.
   The layouts and drawables only reference `@color/ta_*` and `@dimen/ta_*`;
   `tokens:check` fails if those files are stale.
-- The background is the opaque thick glass colour (`glassSolid.thick`): the
-  launcher can't blur behind a widget, and that pair is already checked for
-  contrast. Text uses `text.primary` and `text.secondary`.
-- The title on the square layout sits on a solid band, not on a scrim over the
-  cover, so its contrast doesn't depend on the artwork.
+- Smoked glass lit by the record, as in the app. The launcher can't blur behind a
+  widget, so `WidgetGlass.kt` draws the glass into a bitmap (`widget_backdrop`)
+  the way the app layers it: the cover, blurred, saturated and capped at
+  `ambient.opacity` over the album-tinted ground, fading into the plinth at the
+  edges; a thick pane over it that attenuates the light (`glass.transmission`) under
+  the art-tinted tint at the default transparency (65%); the sheen, inner light and
+  specular line at the top; the 1 dp edge and rim, lit top-left by the album's
+  vibrant colour; fine grain; and a soft shadow under the cover. `pnpm tokens`
+  exports the glass tokens to the colour files for this.
+- Text contrast is proven, not eyeballed: the compositing is the token build's
+  contrast check, and a JVM test (`WidgetGlassTest`) paints white, black and
+  saturated covers in both themes and checks primary, secondary and status text on
+  every pixel where text can sit.
+- Album colours come from the cover itself (`WidgetGlass.palette`, a port of
+  `tonearm_core::palette`, tested against `fixtures/palette.example.json`), because
+  not every source sends a palette with the track.
+- Tracks without artwork, and the empty widget, show the app's generated cover
+  (`generatedCover` in `Artwork.tsx`, ported with the same hash) and take their light
+  from it.
+- The square layout's titles sit on a frosted band: the cover behind it, blurred and
+  attenuated like glass laid over a cover (`glass.overlayTransmission`), which the
+  contrast check covers with white and black covers.
+- Android 12+ gets the glass and the trace in both themes (`RemoteViews.setIcon` with
+  light and dark icons), so they switch with the system without an update. Before
+  Android 12 the current theme is drawn.
 - Corners use `@android:dimen/system_app_widget_background_radius` on Android 12+
   and `radius.lg` (24 dp) before that. The cover's corners use the inner radius.
 - The accent fills only the play button (`accent.default` with `accent.on` icon).
-- The Signal Path line uses the status colour and always says the status in words,
-  as in the player (status colours are for the Signal Path only).
+- The Signal Path trace is the app's `SignalTrace`: five pills, Source → Output, each
+  in its stage's status colour with a soft glow, grey for a missing stage. Its
+  content description says the status in words. The large layout also shows the
+  status and format in words in the status colour.
 - No progress bar: a widget can only show progress by being redrawn every second,
   which costs battery. The notification has a seek bar.
 
@@ -284,14 +307,16 @@ most once a second. Artwork URLs work in both windows because both use the same
    RemoteViews>)`) is not used: it leaves the pick to the launcher, and MIUI kept a stale
    size after a resize and fell back to the smallest layout on a 2 × 2 widget.
    - Every layout uses the same ids: `widget_art`, `widget_titles`, `widget_title`,
-     `widget_subtitle`, `widget_signal` (large only), `widget_previous`, `widget_play`,
-     `widget_next`.
+     `widget_subtitle`, `widget_signal` (large only), `widget_trace`, `widget_backdrop`,
+     `widget_previous`, `widget_play`, `widget_next`.
+   - Drawing runs on one background thread (`goAsync` for launcher broadcasts); the
+     glass is cached per size, theme and cover, so play/pause doesn't redraw it.
    - Every update sets every view (text, image, click, visibility): a launcher may
      reapply an update onto the views of the previous one.
    - Play/pause: swap `ic_widget_play` / `ic_widget_pause` and the content description
      (`widget_play` / `widget_pause` strings).
-   - Signal line: `setTextViewCompoundDrawablesRelative(widget_signal,
-     R.drawable.widget_dot_<status>, 0, 0, 0)`, the text, and make it visible.
+   - Signal: the trace bitmap from the stage statuses, and on the large layout the text
+     in `ta_status_<status>`.
    - Cover: Android 12+ clips it with the outline (`clipToOutline`); before that, round
      the bitmap's corners (16 dp, `ta_radius_md`) before setting it.
    - `widget_art` and `widget_titles` open the app; so does Play with nothing loaded.
@@ -301,8 +326,9 @@ most once a second. Artwork URLs work in both windows because both use the same
    count against a memory limit), playing, and the Signal Path line.
 4. The Signal Path line comes from Rust with the media event (`media.rs` already has
    the path): `signal: { status: "bitPerfect" | "modified" | "problem" | "unknown",
-   text: "Bit-perfect · 96 kHz / 24-bit" }`. Kotlin picks the colour
-   `ta_status_<status>` and the dot drawable, and shows `text` unchanged.
+   text: "Bit-perfect · 96 kHz / 24-bit", stages: [status | null; 5] }` (stage kinds
+   in order, Source to Output). Kotlin picks the colours `ta_status_<status>` and
+   shows `text` unchanged.
 5. `onUpdate` (launcher restart, reboot) draws the current player state, or the
    default text when the app process has nothing loaded.
 
@@ -313,6 +339,9 @@ most once a second. Artwork URLs work in both windows because both use the same
 - App: `miniBridge` throttles position updates and builds `MiniState` from the player;
   the desktop settings section saves and sends its values (`desktopUi.test.tsx`).
 - Tokens: `pnpm tokens:check` covers the generated Android colour and dimension files.
+- Widget glass (`WidgetGlassTest`, JVM): text contrast on every glass pixel, the
+  palette against the shared fixture, the generated cover against the app's formula,
+  and the trace's glow.
 - Android resources: the widget layouts and drawables compile and link with `aapt2`
   against the Android 37 platform.
 - Android instrumentation exercises all four layouts at their minimum sizes, with a

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget geometry shared by the layouts and the glass drawn behind them (TonearmWidget). -->
+<resources>
+    <dimen name="widget_cover_wide">40dp</dimen>
+    <dimen name="widget_cover_large">56dp</dimen>
+    <dimen name="widget_band_height">64dp</dimen>
+    <dimen name="widget_trace_width">68dp</dimen>
+    <dimen name="widget_trace_height">10dp</dimen>
+</resources>

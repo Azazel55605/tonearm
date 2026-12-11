@@ -1,20 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2 × 1: play/pause and next. Views are filled in by TonearmWidget (Kotlin); ids are shared by every layout. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 2 × 1: play/pause and next on the glass.
+     widget_backdrop is the smoked glass TonearmWidget draws for this size (WidgetGlass.kt).
+     Views are filled in by TonearmWidget (Kotlin); ids are shared by every layout. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_background"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="@dimen/ta_space_1"
-    android:paddingEnd="@dimen/ta_space_1">
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/widget_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:gravity="center"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/ta_space_1"
+        android:paddingEnd="@dimen/ta_space_1">
 
         <ImageView
             android:id="@+id/widget_play"
@@ -27,20 +35,17 @@
             android:src="@drawable/ic_widget_play"
             android:tint="@color/ta_accent_on" />
 
-        <FrameLayout
-            android:layout_width="@dimen/ta_space_4"
-            android:layout_height="1dp" />
-
         <ImageView
             android:id="@+id/widget_next"
-            android:visibility="gone"
             android:layout_width="40dp"
             android:layout_height="40dp"
+            android:layout_marginStart="@dimen/ta_space_4"
             android:background="@drawable/widget_button_background"
             android:contentDescription="@string/widget_next"
             android:padding="@dimen/ta_space_2"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_next"
-            android:tint="@color/ta_text_primary" />
+            android:tint="@color/ta_text_primary"
+            android:visibility="gone" />
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

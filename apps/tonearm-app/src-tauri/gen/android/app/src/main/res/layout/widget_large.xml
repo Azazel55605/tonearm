@@ -1,127 +1,158 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 4 × 2: a square cover beside the titles and the Signal Path line, transport centred below.
+<!-- 4 × 2: a square cover beside the titles and the Signal Path, transport centred below.
      Fits 250 × 120 dp; taller widgets add space between the two rows.
+     widget_backdrop is the smoked glass TonearmWidget draws for this size (WidgetGlass.kt).
      Views are filled in by TonearmWidget (Kotlin); ids are shared by every layout. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_background"
-    android:orientation="vertical"
-    android:paddingStart="@dimen/ta_space_3"
-    android:paddingTop="@dimen/ta_space_2"
-    android:paddingEnd="@dimen/ta_space_3"
-    android:paddingBottom="@dimen/ta_space_2">
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/widget_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <ImageView
-            android:id="@+id/widget_art"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:background="@drawable/widget_art_placeholder"
-            android:clipToOutline="true"
-            android:contentDescription="@string/widget_cover"
-            android:scaleType="centerCrop" />
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/ta_space_3"
+        android:paddingTop="@dimen/ta_space_2"
+        android:paddingEnd="@dimen/ta_space_3"
+        android:paddingBottom="@dimen/ta_space_2">
 
         <LinearLayout
-            android:id="@+id/widget_titles"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/ta_space_3"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/widget_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/widget_nothing_playing"
-                android:textColor="@color/ta_text_primary"
-                android:textSize="@dimen/ta_font_size_body"
-                android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/widget_art"
+                android:layout_width="@dimen/widget_cover_large"
+                android:layout_height="@dimen/widget_cover_large"
+                android:background="@drawable/widget_art_placeholder"
+                android:clipToOutline="true"
+                android:contentDescription="@string/widget_cover"
+                android:foreground="@drawable/widget_art_rim"
+                android:scaleType="centerCrop" />
 
-            <TextView
-                android:id="@+id/widget_subtitle"
-                android:layout_width="match_parent"
+            <LinearLayout
+                android:id="@+id/widget_titles"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="@string/app_name"
-                android:textColor="@color/ta_text_secondary"
-                android:textSize="@dimen/ta_font_size_small" />
+                android:layout_marginStart="@dimen/ta_space_3"
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-            <!-- Status in words with its colour dot (set by Kotlin); hidden until the path is known. -->
-            <TextView
-                android:id="@+id/widget_signal"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/ta_space_1"
-                android:drawablePadding="@dimen/ta_space_2"
-                android:ellipsize="end"
-                android:fontFamily="monospace"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:textColor="@color/ta_text_secondary"
-                android:textSize="@dimen/ta_font_size_caption"
+                <TextView
+                    android:id="@+id/widget_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/widget_nothing_playing"
+                    android:textColor="@color/ta_text_primary"
+                    android:textSize="@dimen/ta_font_size_body"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_subtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/app_name"
+                    android:textColor="@color/ta_text_secondary"
+                    android:textSize="@dimen/ta_font_size_small" />
+
+                <!-- The trace and the status in words; hidden with nothing loaded. -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/ta_space_1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/widget_trace"
+                        android:layout_width="@dimen/widget_trace_width"
+                        android:layout_height="@dimen/widget_trace_height"
+                        android:scaleType="fitXY"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/widget_signal"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/ta_space_2"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:textColor="@color/ta_text_secondary"
+                        android:textSize="@dimen/ta_font_size_caption"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_previous"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="@dimen/ta_space_4"
+                android:background="@drawable/widget_button_background"
+                android:contentDescription="@string/widget_previous"
+                android:padding="@dimen/ta_space_2"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_previous"
+                android:tint="@color/ta_text_primary"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/widget_play"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/widget_play_background"
+                android:contentDescription="@string/widget_play"
+                android:padding="@dimen/ta_space_2"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_play"
+                android:tint="@color/ta_accent_on" />
+
+            <ImageView
+                android:id="@+id/widget_next"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="@dimen/ta_space_4"
+                android:background="@drawable/widget_button_background"
+                android:contentDescription="@string/widget_next"
+                android:padding="@dimen/ta_space_2"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_widget_next"
+                android:tint="@color/ta_text_primary"
                 android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
-
-    <FrameLayout
-        android:layout_width="1dp"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:orientation="horizontal">
-
-        <ImageView
-            android:id="@+id/widget_previous"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="@dimen/ta_space_4"
-            android:background="@drawable/widget_button_background"
-            android:contentDescription="@string/widget_previous"
-            android:padding="@dimen/ta_space_2"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_widget_previous"
-            android:tint="@color/ta_text_primary"
-            android:visibility="gone" />
-
-        <ImageView
-            android:id="@+id/widget_play"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="@drawable/widget_play_background"
-            android:contentDescription="@string/widget_play"
-            android:padding="@dimen/ta_space_2"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_widget_play"
-            android:tint="@color/ta_accent_on" />
-
-        <ImageView
-            android:id="@+id/widget_next"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="@dimen/ta_space_4"
-            android:background="@drawable/widget_button_background"
-            android:contentDescription="@string/widget_next"
-            android:padding="@dimen/ta_space_2"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_widget_next"
-            android:tint="@color/ta_text_primary"
-            android:visibility="gone" />
-    </LinearLayout>
-</LinearLayout>
+</FrameLayout>

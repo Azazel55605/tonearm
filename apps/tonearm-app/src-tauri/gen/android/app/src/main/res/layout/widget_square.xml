@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2 × 2: the cover fills the widget; titles and play/pause sit on a solid band, so their
-     contrast never depends on the artwork. Views are filled in by TonearmWidget (Kotlin). -->
+<!-- 2 × 2: the cover fills the widget; titles and play/pause sit on a frosted glass band
+     at the bottom, so their contrast never depends on the artwork.
+     widget_backdrop is the smoked glass TonearmWidget draws for this size (WidgetGlass.kt).
+     Views are filled in by TonearmWidget (Kotlin); ids are shared by every layout. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
@@ -13,21 +15,24 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/widget_art_placeholder"
-        android:clipToOutline="true"
         android:contentDescription="@string/widget_cover"
         android:scaleType="centerCrop" />
 
+    <ImageView
+        android:id="@+id/widget_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
+
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="@dimen/widget_band_height"
         android:layout_gravity="bottom"
-        android:background="@color/ta_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="@dimen/ta_space_3"
-        android:paddingTop="@dimen/ta_space_2"
-        android:paddingEnd="@dimen/ta_space_2"
-        android:paddingBottom="@dimen/ta_space_2">
+        android:paddingEnd="@dimen/ta_space_2">
 
         <LinearLayout
             android:id="@+id/widget_titles"
@@ -39,24 +44,35 @@
 
             <TextView
                 android:id="@+id/widget_title"
-                android:text="@string/widget_nothing_playing"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
+                android:text="@string/widget_nothing_playing"
                 android:textColor="@color/ta_text_primary"
                 android:textSize="@dimen/ta_font_size_body"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_subtitle"
-                android:text="@string/app_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
+                android:text="@string/app_name"
                 android:textColor="@color/ta_text_secondary"
                 android:textSize="@dimen/ta_font_size_small" />
+
+            <ImageView
+                android:id="@+id/widget_trace"
+                android:layout_width="@dimen/widget_trace_width"
+                android:layout_height="@dimen/widget_trace_height"
+                android:layout_marginTop="@dimen/ta_space_1"
+                android:scaleType="fitXY"
+                android:visibility="gone" />
         </LinearLayout>
 
         <ImageView
