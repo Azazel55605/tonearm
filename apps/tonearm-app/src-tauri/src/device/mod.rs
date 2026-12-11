@@ -1,4 +1,5 @@
 //! The app-owned catalog. Only folders selected through the picker enter this database.
+mod covers;
 mod index;
 mod query;
 mod storage;
@@ -8,6 +9,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,6 +26,8 @@ type Reply<T> = std::result::Result<T, String>;
 pub(crate) struct Library {
     pub(crate) directory: std::path::PathBuf,
     db: Mutex<Connection>,
+    thumbnail_work: Mutex<()>,
+    catalog_revision: AtomicU64,
     scans: Mutex<BTreeMap<i64, u64>>,
     errors: Mutex<BTreeMap<i64, String>>,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -51,15 +55,20 @@ impl Library {
                         "INSERT OR IGNORE INTO dirty_dirs(root,dir) SELECT DISTINCT root,dir FROM files;",
                     )?;
                 }
-                migration.pragma_update(None, "user_version", 2)?;
             }
-            2 => {}
+            2 | 3 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
+        }
+        if version < 3 {
+            migration.execute_batch(include_str!("scan_cache.sql"))?;
+            migration.pragma_update(None, "user_version", 3)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {
             directory: dir.to_owned(),
             db: Mutex::new(db),
+            thumbnail_work: Mutex::default(),
+            catalog_revision: AtomicU64::default(),
             scans: Mutex::default(),
             errors: Mutex::default(),
             changed: Box::new(changed),
@@ -72,15 +81,37 @@ impl Library {
     fn state(&self) -> Result<Value> {
         let db = self.db();
         let scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut stmt = db.prepare("SELECT r.id,r.name,r.location,r.scanned_at,(SELECT count(*) FROM files f JOIN tracks t ON t.file=f.id WHERE f.root=r.id) FROM roots r ORDER BY r.name COLLATE NOCASE,r.id")?;
+        let mut stmt = db.prepare(
+            "SELECT r.id,r.name,r.location,r.scanned_at,
+                    (SELECT count(*) FROM files f JOIN tracks t ON t.file=f.id WHERE f.root=r.id),
+                    (SELECT count(*) FROM file_issues i JOIN files f ON f.id=i.file WHERE f.root=r.id)
+             FROM roots r ORDER BY r.name COLLATE NOCASE,r.id",
+        )?;
+        let mut examples = db.prepare(
+            "SELECT f.rel,i.message FROM file_issues i JOIN files f ON f.id=i.file
+             WHERE f.root=? ORDER BY f.rel LIMIT 5",
+        )?;
         let folders = stmt.query_map([], |r| {
-            let id:i64 = r.get(0)?;
-            Ok(json!({"id":-id,"name":r.get::<_,String>(1)?,"location":r.get::<_,String>(2)?,"scannedAt":r.get::<_,Option<i64>>(3)?,
-                "trackCount":r.get::<_,i64>(4)?,"scanning":scans.contains_key(&id)}))
+            let id: i64 = r.get(0)?;
+            let issue_count: i64 = r.get(5)?;
+            let mut issues = Vec::new();
+            if issue_count > 0 {
+                issues = examples.query_map([id], |row| {
+                    Ok(json!({"path": row.get::<_, String>(0)?, "message": row.get::<_, String>(1)?}))
+                })?.collect::<rusqlite::Result<_>>()?;
+            }
+            Ok(json!({
+                "id": -id, "name": r.get::<_,String>(1)?, "location": r.get::<_,String>(2)?,
+                "scannedAt": r.get::<_,Option<i64>>(3)?, "scanning": scans.contains_key(&id),
+                "trackCount": r.get::<_,i64>(4)?, "issueCount": issue_count, "issues": issues
+            }))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         let scan = (!scans.is_empty()).then(|| json!({"found":scans.values().sum::<u64>()}));
         let errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(json!({"folders":folders,"scan":scan,"error":errors.values().next()}))
+        Ok(
+            json!({"folders":folders,"scan":scan,"error":errors.values().next(),
+            "catalogRevision":self.catalog_revision.load(Ordering::Relaxed)}),
+        )
     }
 
     fn add(&self, folder: &storage::Folder) -> Result<i64> {
@@ -96,8 +127,13 @@ impl Library {
                 }
             }
         }
-        Ok(db.query_row("INSERT INTO roots(locator,name,location) VALUES(?,?,?) ON CONFLICT(locator) DO UPDATE SET name=excluded.name,location=excluded.location RETURNING id",
-            params![folder.locator,folder.name,folder.location], |r| r.get(0))?)
+        let id = db.query_row(
+            "INSERT INTO roots(locator,name,location) VALUES(?,?,?)
+             ON CONFLICT(locator) DO UPDATE SET name=excluded.name,location=excluded.location RETURNING id",
+            params![folder.locator,folder.name,folder.location], |r| r.get(0),
+        )?;
+        self.catalog_revision.fetch_add(1, Ordering::Relaxed);
+        Ok(id)
     }
 
     fn remove(&self, id: i64) -> Result<()> {
@@ -110,6 +146,7 @@ impl Library {
         )?;
         index::clean(&tx)?;
         tx.commit()?;
+        self.catalog_revision.fetch_add(1, Ordering::Relaxed);
         self.errors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -130,9 +167,11 @@ impl Library {
     }
 
     fn start(self: &Arc<Self>, id: i64) -> Result<()> {
-        let locator: String =
+        let (locator, name): (String, String) =
             self.db()
-                .query_row("SELECT locator FROM roots WHERE id=?", [id], |r| r.get(0))?;
+                .query_row("SELECT locator,name FROM roots WHERE id=?", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
         {
             let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
             if scans.contains_key(&id) {
@@ -146,11 +185,11 @@ impl Library {
             .remove(&id);
         (self.changed)();
         let library = Arc::clone(self);
-        tauri::async_runtime::spawn_blocking(move || library.run_scan(id, &locator));
+        tauri::async_runtime::spawn_blocking(move || library.run_scan(id, &locator, &name));
         Ok(())
     }
 
-    fn run_scan(&self, id: i64, locator: &str) {
+    fn run_scan(&self, id: i64, locator: &str, name: &str) {
         let result = self.scan(id, locator);
         let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
         if scans.remove(&id).is_some()
@@ -159,7 +198,7 @@ impl Library {
             self.errors
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(id, format!("Couldn't finish scanning {locator}: {e}"));
+                .insert(id, format!("Couldn't finish scanning {name}: {e}"));
         }
         drop(scans);
         (self.changed)();
@@ -187,24 +226,6 @@ impl Library {
         self.scans.lock().unwrap().remove(&id);
         result.unwrap();
         -id
-    }
-
-    pub(crate) fn artwork(&self, id: i64, size: Option<u32>) -> Reply<(Vec<u8>, Option<String>)> {
-        let (bytes, mime): (Vec<u8>, String) = self
-            .db()
-            .query_row(
-                "SELECT bytes,mime FROM covers WHERE id=?",
-                [key(id).map_err(|e| e.to_string())?],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(|e| e.to_string())?;
-        if let Some(size) = size {
-            let bytes = tonearm_library::artwork::thumbnail(&bytes, size.clamp(1, 2048))
-                .map_err(|e| e.to_string())?;
-            Ok((bytes, Some("image/jpeg".into())))
-        } else {
-            Ok((bytes, Some(mime)))
-        }
     }
 
     pub(crate) fn open_file(&self, id: i64) -> Result<File> {

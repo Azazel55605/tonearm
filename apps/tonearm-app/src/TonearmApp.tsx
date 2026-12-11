@@ -311,9 +311,7 @@ function useLibrarySources() {
       }),
     [store, marks],
   );
-  const device = useDevice();
-  const indexed = useMemo(() => ({ ...deviceSource, revision: device }), [device]);
-  return { device: indexed, remote: status === "offline" ? offline : online };
+  return { device: deviceSource, remote: status === "offline" ? offline : online };
 }
 
 function Connected({
@@ -363,6 +361,10 @@ function Connected({
   if (caches.source !== source) setCaches({ source, cache: new LibraryCache() });
   // Setting state while rendering re-renders at once, so the old cache is never committed.
   const browseCache = caches.cache;
+  const deviceRevision = useDevice().catalogRevision ?? 0;
+  useLayoutEffect(() => {
+    if (source.kind === "device") browseCache.refresh(deviceRevision);
+  }, [browseCache, deviceRevision, source.kind]);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");

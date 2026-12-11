@@ -332,6 +332,27 @@ export function DeviceFoldersSection() {
                       <span className="ta-data">{f.trackCount.toLocaleString()}</span>{" "}
                       {f.trackCount === 1 ? "track" : "tracks"} · {scannedText(f)}
                     </span>
+                    {!!f.issueCount && (
+                      <details className="app-scan-issues">
+                        <summary>
+                          Couldn’t read {f.issueCount.toLocaleString()}{" "}
+                          {f.issueCount === 1 ? "file" : "files"}
+                        </summary>
+                        <ul>
+                          {f.issues?.map((issue) => (
+                            <li key={issue.path}>
+                              <span>{issue.path}</span>
+                              <span className="ta-secondary">{issue.message}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        {f.issueCount > (f.issues?.length ?? 0) && (
+                          <span className="ta-secondary">
+                            Showing the first {f.issues?.length ?? 0} files.
+                          </span>
+                        )}
+                      </details>
+                    )}
                   </div>
                   <IconButton
                     size="sm"

@@ -1,10 +1,31 @@
-import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { errorText, type FolderListing, type FolderRef } from "./bridge";
 
 /** Short-lived browse results for one signed-in session. */
 export class LibraryCache {
-  private readonly entries = new Map<string, { value: unknown; time: number }>();
+  private readonly entries = new Map<string, { value: unknown; time: number; revision: number }>();
   private readonly pending = new Map<string, Promise<unknown>>();
+  private revision = 0;
+  private listeners = new Set<() => void>();
+  getRevision = () => this.revision;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  refresh(revision: number) {
+    if (revision === this.revision) return;
+    this.revision = revision;
+    this.pending.clear();
+    for (const listener of this.listeners) listener();
+  }
 
   peek<T>(key: string) {
     return this.entries.get(key)?.value as T | undefined;
@@ -12,26 +33,37 @@ export class LibraryCache {
 
   load<T>(key: string, fetch: () => Promise<T>): Promise<T> {
     const saved = this.entries.get(key);
-    if (saved && Date.now() - saved.time < 30_000) return Promise.resolve(saved.value as T);
+    const revision = this.revision;
+    if (saved?.revision === revision && Date.now() - saved.time < 30_000)
+      return Promise.resolve(saved.value as T);
     const pending = this.pending.get(key);
     if (pending) return pending as Promise<T>;
     const request = fetch()
       .then((value) => {
+        if (revision !== this.revision) return value;
         this.entries.delete(key);
-        this.entries.set(key, { value, time: Date.now() });
+        this.entries.set(key, { value, time: Date.now(), revision });
         if (this.entries.size > 32) {
           const oldest = this.entries.keys().next();
           if (!oldest.done) this.entries.delete(oldest.value);
         }
         return value;
       })
-      .finally(() => this.pending.delete(key));
+      .finally(() => {
+        if (revision === this.revision) this.pending.delete(key);
+      });
     this.pending.set(key, request);
     return request;
   }
 }
 
 export const BrowseCache = createContext<LibraryCache | null>(null);
+const noCache = () => () => {};
+const zero = () => 0;
+export function useBrowseRevision() {
+  const cache = useContext(BrowseCache);
+  return useSyncExternalStore(cache?.subscribe ?? noCache, cache?.getRevision ?? zero);
+}
 
 export function folderKey(at: { rootId: number; path: string } | null) {
   return at ? `folder/${at.rootId}/${at.path}` : "folders";
@@ -54,25 +86,31 @@ export function parentFolders(at: FolderRef | null, cache: LibraryCache | null):
   ];
 }
 
-export function useLibraryData<T>(key: string, load: () => Promise<T>) {
+export function useLibraryData<T>(key: string, load: () => Promise<T>, group = key) {
   const cache = useContext(BrowseCache);
+  const revision = useBrowseRevision();
   const fetch = useEffectEvent(load);
-  const [last, setLast] = useState<{ key: string; data?: T; error?: string }>();
+  const [last, setLast] = useState<{
+    cache: LibraryCache | null;
+    group: string;
+    data?: T;
+    error?: string;
+  }>();
   useEffect(() => {
     let active = true;
     const request = cache ? cache.load(key, fetch) : fetch();
     request.then(
       (data) => {
-        if (active) setLast({ key, data });
+        if (active) setLast({ cache, group, data });
       },
       (e: unknown) => {
-        if (active) setLast({ key, error: errorText(e) });
+        if (active) setLast({ cache, group, error: errorText(e) });
       },
     );
     return () => {
       active = false;
     };
-  }, [cache, key]);
-  const current = last?.key === key ? last : undefined;
-  return { data: current?.data ?? cache?.peek<T>(key), error: current?.error };
+  }, [cache, key, group, revision]);
+  const current = last?.cache === cache && last.group === group ? last : undefined;
+  return { data: cache?.peek<T>(key) ?? current?.data, error: current?.error };
 }

@@ -126,6 +126,8 @@ describe("music on this device", () => {
                 trackCount: 1204,
                 scannedAt: null,
                 scanning: false,
+                issueCount: 1,
+                issues: [{ path: "Records/02.flac", message: "Missing FLAC header" }],
               },
             ],
             scan: null,
@@ -140,6 +142,10 @@ describe("music on this device", () => {
       </DeviceStoreProvider>,
     );
     expect(screen.getByText("1 folder · 1,204 tracks")).toBeTruthy();
+    const details = screen.getByText("Couldn’t read 1 file");
+    fireEvent.click(details);
+    expect(screen.getByText("Records/02.flac")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Scan Music again" }));
       fireEvent.click(screen.getByRole("button", { name: "Add folder" }));

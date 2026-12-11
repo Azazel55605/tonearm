@@ -75,7 +75,13 @@ import {
   type Track,
 } from "./bridge";
 
-import { BrowseCache, folderKey, parentFolders, useLibraryData } from "./useLibraryData";
+import {
+  BrowseCache,
+  folderKey,
+  parentFolders,
+  useBrowseRevision,
+  useLibraryData,
+} from "./useLibraryData";
 import { useLibrarySource } from "./sources";
 
 export function Problem({ message }: { message: string }) {
@@ -738,33 +744,38 @@ function AlbumPages({
   const menu = useItemMenu();
   const marks = useDownloadMarks();
   const library = useLibrarySource();
-  const { data: first, error: firstError } = useLibraryData(`albums/${sort}`, () =>
-    library.albums(sort, 0, PAGE),
+  const cache = useContext(BrowseCache);
+  const [pages, setPages] = useState(1);
+  const group = `albums/${sort}`;
+  // Keep the entire visible window together when a scan inserts albums ahead of
+  // page two. Its current cards stay mounted until the updated pages are ready.
+  const { data, error } = useLibraryData(
+    `${group}/pages/${pages}`,
+    async () => {
+      const items = new Map<number, Album>();
+      let offset = 0;
+      let total = 0;
+      for (let i = 0; i < pages; i++) {
+        const read = () => library.albums(sort, offset, PAGE);
+        const page = await (cache ? cache.load(`${group}/offset/${offset}`, read) : read());
+        for (const album of page.items) items.set(album.id, album);
+        offset += page.items.length;
+        total = page.total;
+        if (!page.items.length || offset >= total) break;
+      }
+      return { albums: [...items.values()], total, more: offset < total && offset > 0, pages };
+    },
+    group,
   );
-  const [extra, setExtra] = useState<Album[]>([]);
-  const albums = first ? (extra.length ? [...first.items, ...extra] : first.items) : [];
-  const total = first?.total ?? null;
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const albums = data?.albums ?? [];
+  const total = data?.total ?? null;
+  const loading = data?.pages !== pages;
+  const more = data?.more ?? false;
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const pending = useRef(false);
   const loadMore = useCallback(() => {
-    if (pending.current) return;
-    pending.current = true;
-    setLoading(true);
-    library
-      .albums(sort, albums.length, PAGE)
-      .then(
-        (page) => setExtra((items) => [...items, ...page.items]),
-        (e: unknown) => setError(errorText(e)),
-      )
-      .finally(() => {
-        pending.current = false;
-        setLoading(false);
-      });
-  }, [library, sort, albums.length]);
-  const more = total !== null && albums.length < total;
+    if (!loading && more) setPages(pages + 1);
+  }, [loading, more, pages]);
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !active || !more || loading || typeof IntersectionObserver === "undefined") return;
@@ -778,9 +789,8 @@ function AlbumPages({
     return () => io.disconnect();
   }, [active, more, loading, loadMore]);
 
-  const problem = error ?? firstError;
-  if (problem) return <Problem message={problem} />;
-  if (!first)
+  if (error) return <Problem message={error} />;
+  if (!data)
     return (
       <p role="status" className="ta-secondary">
         Loading albums…
@@ -832,7 +842,9 @@ function AlbumPages({
       {more && (
         <div ref={sentinel} className="app-more">
           <Button variant="ghost" disabled={loading} onClick={loadMore}>
-            {loading ? "Loading…" : `Show more (${(total - albums.length).toLocaleString()} left)`}
+            {loading
+              ? "Loading…"
+              : `Show more (${(data.total - albums.length).toLocaleString()} left)`}
           </Button>
         </div>
       )}
@@ -1367,6 +1379,7 @@ export function SearchResults({
   const marks = useDownloadMarks();
   const library = useLibrarySource();
   const [results, setResults] = useState<SearchResults | null>(null);
+  const revision = useBrowseRevision();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1389,7 +1402,7 @@ export function SearchResults({
       live = false;
       clearTimeout(t);
     };
-  }, [library, query]);
+  }, [library, query, revision]);
 
   if (error) return <Problem message={error} />;
   if (!results) return null;

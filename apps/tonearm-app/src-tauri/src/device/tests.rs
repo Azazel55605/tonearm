@@ -66,7 +66,7 @@ fn incremental_catalog_matches_the_library_routes_and_forgets_only_its_index() {
     // Upgrade its views and rescan its existing files without changing their IDs.
     lib.db()
         .execute_batch(
-            "DROP TABLE dirty_dirs;
+            "DROP TABLE dirty_dirs; DROP TABLE file_issues; DROP TABLE cover_thumbnails;
          DROP VIEW track_rows;
          CREATE VIEW track_rows AS SELECT id, '{}' AS data FROM tracks;
          UPDATE tracks SET title = 'Old metadata';
@@ -236,5 +236,156 @@ fn flat_folders_publish_playable_batches_and_resume_an_interrupted_refresh() {
     assert_eq!(
         library.get(&format!("tracks/{id}")).unwrap()["title"],
         "Track"
+    );
+}
+
+#[test]
+fn malformed_flac_only_warns_for_that_file_and_a_rescan_recovers_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    let data = temp.path().join("catalog");
+    let album = root.join("Album");
+    fs::create_dir_all(&album).unwrap();
+    let samples = testing::signal(5000, 2, 16, 5);
+    for name in ["01.flac", "03.flac"] {
+        testing::write_flac(&album.join(name), 48_000, 16, 2, &samples);
+    }
+    let bad = album.join("02.flac");
+    fs::write(&bad, b"fLaC").unwrap();
+    let lib = Library::open(&data, || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let s = lib.state().unwrap();
+    assert!(s["error"].is_null() && s["scan"].is_null());
+    let folder = &s["folders"][0];
+    assert_eq!(folder["id"], root_id);
+    assert_eq!(folder["trackCount"], 2);
+    assert!(folder["scannedAt"].is_i64());
+    assert_eq!(folder["issueCount"], 1);
+    assert_eq!(folder["issues"][0]["path"], "Album/02.flac");
+    assert_ne!(folder["issues"][0]["message"].as_str().unwrap(), "");
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    // A retry shouldn't reparse the good siblings of an unchanged bad file.
+    lib.db()
+        .execute("UPDATE tracks SET title='Already indexed'", [])
+        .unwrap();
+    lib.index_fixture(&root);
+    assert_eq!(
+        lib.get("tracks/random").unwrap()[0]["title"],
+        "Already indexed"
+    );
+    assert_eq!(lib.state().unwrap()["folders"][0]["issueCount"], 1);
+    testing::write_flac(&bad, 48_000, 16, 2, &samples);
+    lib.index_fixture(&root);
+    let s = lib.state().unwrap();
+    assert_eq!(s["folders"][0]["trackCount"], 3);
+    assert_eq!(s["folders"][0]["issueCount"], 0);
+    assert_eq!(s["folders"][0]["issues"], json!([]));
+}
+
+#[test]
+fn a_playable_flac_with_leading_junk_keeps_its_audio_properties() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Recovered.flac");
+    let samples = testing::signal(5000, 2, 16, 7);
+    testing::write_flac(&file, 48_000, 16, 2, &samples);
+    let mut bytes = vec![0; 16];
+    bytes.extend(fs::read(&file).unwrap());
+    fs::write(&file, bytes).unwrap();
+    assert!(tonearm_library::tags::read(&file).is_err());
+    let mut decoder = tonearm_engine::Decoder::open_file(&file).unwrap();
+    let mut output = Vec::new();
+    while let Some(block) = decoder.next_block().unwrap() {
+        let tonearm_engine::Block::Int(pcm) = block else {
+            panic!("expected integer FLAC")
+        };
+        output.extend(pcm);
+    }
+    assert_eq!(output, samples);
+    let lib = Library::open(&temp.path().join("catalog"), || {}).unwrap();
+    lib.index_fixture(&root);
+    let song = &lib.get("tracks/random").unwrap()[0];
+    assert_eq!(song["title"], "Recovered");
+    assert_eq!(song["format"]["sampleRate"], 48_000);
+    assert_eq!(song["format"]["bitDepth"], 16);
+    assert_eq!(lib.state().unwrap()["folders"][0]["issueCount"], 0);
+}
+
+#[test]
+fn scanned_and_on_demand_covers_are_reused_across_restarts_and_upgrades() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    let data = temp.path().join("catalog");
+    fs::create_dir(&root).unwrap();
+    let picture = png(480, 320, [25, 50, 75]);
+    for file in ["First.wav", "Second.wav"] {
+        write_wav(
+            &root.join(file),
+            &FixtureTags::default(),
+            48_000,
+            16,
+            600,
+            Some(&picture),
+        );
+    }
+    let lib = Library::open(&data, || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let art = lib.get("tracks/random").unwrap()[0]["artworkId"]
+        .as_i64()
+        .unwrap();
+    // The grid preview exists before any art: request.
+    let cached = |lib: &Library, size: u32| -> Vec<u8> {
+        lib.db()
+            .query_row(
+                "SELECT jpeg FROM cover_thumbnails WHERE cover=? AND size=?",
+                params![-art, size],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let preview = cached(&lib, 384);
+    assert_eq!(
+        tonearm_library::artwork::inspect(&preview).unwrap().width,
+        384
+    );
+    assert_eq!(
+        lib.db()
+            .query_row("SELECT count(*) FROM covers", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let small = lib.artwork(art, Some(192)).unwrap().0;
+    assert_eq!(small, cached(&lib, 192));
+    // A hit must work even when its original cannot be decoded again.
+    lib.db()
+        .execute("UPDATE covers SET bytes=x'00' WHERE id=?", [-art])
+        .unwrap();
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    assert_eq!(lib.artwork(art, Some(192)).unwrap().0, small);
+    assert_eq!(lib.artwork(art, Some(384)).unwrap().0, preview);
+    lib.db()
+        .execute(
+            "UPDATE covers SET bytes=? WHERE id=?",
+            params![picture, -art],
+        )
+        .unwrap();
+    lib.db()
+        .execute_batch("DROP TABLE file_issues; DROP TABLE cover_thumbnails; PRAGMA user_version=2")
+        .unwrap();
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    lib.index_fixture(&root);
+    assert_eq!(cached(&lib, 384), preview);
+    lib.remove(-root_id).unwrap();
+    assert!(lib.artwork(art, Some(384)).is_err());
+    assert_eq!(
+        lib.db()
+            .query_row("SELECT count(*) FROM cover_thumbnails", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
     );
 }

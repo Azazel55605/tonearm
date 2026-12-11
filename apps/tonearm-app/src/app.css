@@ -1268,7 +1268,7 @@ body {
   list-style: none;
 }
 
-.app-device-folders li {
+.app-device-folders > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
@@ -1295,6 +1295,26 @@ body {
 
 .app-device-folders__text > .ta-tertiary {
   font-size: var(--ta-font-size-small);
+}
+
+.app-scan-issues {
+  font-size: var(--ta-font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.app-scan-issues summary {
+  cursor: pointer;
+}
+
+.app-scan-issues ul {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin-block: var(--ta-space-2);
+  padding-inline-start: var(--ta-space-4);
+}
+
+.app-scan-issues li span {
+  display: block;
 }
 
 .app-connect__alt {

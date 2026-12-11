@@ -567,7 +567,14 @@ fn art_response(
     match app.state::<AppState>().artwork(id, size) {
         Ok((bytes, mime)) => builder
             .header("Content-Type", mime.unwrap_or_else(|| "image/jpeg".into()))
-            .header("Cache-Control", "max-age=86400")
+            .header(
+                "Cache-Control",
+                if id < 0 {
+                    "private, max-age=31536000, immutable"
+                } else {
+                    "max-age=86400"
+                },
+            )
             // The palette is read from a canvas, which needs a CORS-enabled image;
             // without this every cover falls back to the default colours.
             .header("Access-Control-Allow-Origin", "*")
@@ -703,7 +710,9 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             // Network fetches stay off the webview's thread.
-            std::thread::spawn(move || responder.respond(art_response(&app, &request)));
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(art_response(&app, &request));
+            });
         })
         .invoke_handler(tauri::generate_handler![
             app_info,

@@ -1,5 +1,6 @@
 //! Reading tags and audio properties from music files.
 
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
@@ -128,7 +129,7 @@ pub fn read(path: &Path) -> Result<TrackTags, TagError> {
 ///
 /// # Errors
 /// Returns a tag error if the audio cannot be identified or read.
-pub fn read_file(path: &Path, file: std::fs::File) -> Result<TrackTags, TagError> {
+pub fn read_file(path: &Path, file: impl Read + Seek) -> Result<TrackTags, TagError> {
     let err = |message: String| TagError {
         path: path.display().to_string(),
         message,
@@ -143,8 +144,14 @@ pub fn read_file(path: &Path, file: std::fs::File) -> Result<TrackTags, TagError
         .guess_file_type()
         .map_err(|e| err(e.to_string()))?
         .read()
-        .map_err(|e| err(e.to_string()))?;
-
+        .map_err(|error| {
+            // Lofty's outer error only names the format; its cause identifies the problem.
+            let mut cause: &dyn std::error::Error = &error;
+            while let Some(next) = cause.source() {
+                cause = next;
+            }
+            err(cause.to_string())
+        })?;
     Ok(track_tags(&tagged))
 }
 

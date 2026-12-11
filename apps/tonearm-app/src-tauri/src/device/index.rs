@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
@@ -11,9 +12,10 @@ use tonearm_library::{
     artwork::{self, ArtworkSource},
     directory::{self, NewTrack},
     scan::{self, FileKind, FoundFile, KnownFile},
+    tags::{self, AudioProperties, TagError, TrackTags},
 };
 
-use super::{Library, Result, storage};
+use super::{Library, Result, covers, storage};
 
 fn now_ms() -> i64 {
     i64::try_from(
@@ -44,7 +46,6 @@ impl Library {
         let dirs = self.plan(id, &walk.files)?;
         let changed = !dirs.is_empty();
         let mut last_event = None;
-        let mut errors = Vec::new();
         let open = |p: &Path| {
             let locator = walk
                 .locators
@@ -62,8 +63,7 @@ impl Library {
                 {
                     return Ok(());
                 }
-                let music = directory::read_dir_files(&batch, open);
-                errors.extend(music.errors.values().take(1).cloned());
+                let music = directory::read_dir_with_tags(&batch, open, device_tags);
                 let sidecars = Sidecars::read(&batch, &music, &open);
                 self.index_folder(
                     id,
@@ -73,12 +73,13 @@ impl Library {
                     &batch,
                     FolderRead { music, sidecars },
                 )?;
-                if last_event.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(250)) {
+                if last_event.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(1)) {
                     self.progress(id)?;
                     last_event = Some(Instant::now());
                 }
             }
         }
+        self.warm_grid_covers(id)?;
         let mut db = self.db();
         let tx = db.transaction()?;
         if changed {
@@ -90,8 +91,8 @@ impl Library {
             params![now_ms(), id],
         )?;
         tx.commit()?;
-        if let Some(error) = errors.first() {
-            return Err(error.clone().into());
+        if changed {
+            self.catalog_revision.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -109,6 +110,7 @@ impl Library {
         {
             *found = n.unsigned_abs();
         }
+        self.catalog_revision.fetch_add(1, Ordering::Relaxed);
         (self.changed)();
         Ok(())
     }
@@ -155,16 +157,74 @@ impl Library {
                 .query_map([id], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?,
         );
+        // Retry unreadable files, including temporarily inaccessible Android documents,
+        // without rereading every healthy track in the same flat Music folder.
+        let failed = tx
+            .prepare("SELECT f.rel FROM files f JOIN file_issues i ON i.file=f.id WHERE f.root=?")?
+            .query_map([id], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
         tx.commit()?;
-        let mut dirs: BTreeMap<PathBuf, Vec<FoundFile>> =
-            affected.into_iter().map(|dir| (dir, Vec::new())).collect();
+        let retry_dirs: HashSet<_> = failed.iter().filter_map(|path| path.parent()).collect();
+        // CUE tracks depend on their siblings. Refresh the whole group if it has a failed member.
+        for cue in files.iter().filter(|f| f.kind == FileKind::Cue) {
+            if let Some(dir) = cue.path.parent()
+                && retry_dirs.contains(dir)
+            {
+                affected.insert(dir.to_owned());
+            }
+        }
+        let mut dirs: BTreeMap<PathBuf, Vec<FoundFile>> = affected
+            .iter()
+            .cloned()
+            .map(|dir| (dir, Vec::new()))
+            .collect();
         for f in files {
-            if let Some(entries) = f.path.parent().and_then(|p| dirs.get_mut(p)) {
-                entries.push(f.clone());
+            let Some(dir) = f.path.parent() else { continue };
+            if affected.contains(dir)
+                || (retry_dirs.contains(dir)
+                    && (failed.contains(&f.path)
+                        || matches!(f.kind, FileKind::Image | FileKind::Lyrics)))
+            {
+                dirs.entry(dir.to_owned()).or_default().push(f.clone());
             }
         }
         Ok(dirs)
     }
+}
+
+fn device_tags(path: &Path, mut file: std::fs::File) -> std::result::Result<TrackTags, TagError> {
+    tags::read_file(path, &mut file).or_else(|error| playable_flac(path, file).ok_or(error))
+}
+
+/// Recover a FLAC with unreadable tags only if the playback decoder can produce audio.
+fn playable_flac(path: &Path, mut file: std::fs::File) -> Option<TrackTags> {
+    if !path.extension()?.eq_ignore_ascii_case("flac") {
+        return None;
+    }
+    file.rewind().ok()?;
+    let mut decoder = tonearm_engine::Decoder::open(Box::new(file), Some("flac")).ok()?;
+    if !decoder.info().codec.eq_ignore_ascii_case("flac") {
+        return None;
+    }
+    decoder.next_block().ok()??;
+    let info = decoder.info();
+    let format = &info.format;
+    Some(TrackTags {
+        audio: AudioProperties {
+            codec: "FLAC".into(),
+            duration_ms: info
+                .total_frames
+                .unwrap_or(0)
+                .saturating_mul(1000)
+                .checked_div(u64::from(format.sample_rate))?,
+            sample_rate: Some(format.sample_rate),
+            bit_depth: Some(format.bit_depth),
+            channels: u8::try_from(format.channels).ok(),
+            bitrate_kbps: None,
+            lossless: info.lossless,
+        },
+        ..TrackTags::default()
+    })
 }
 
 /// Keep CUE sheets together with their audio. A flat music folder can publish
@@ -217,19 +277,13 @@ fn stem(p: &Path) -> String {
         .to_lowercase()
 }
 
-struct Cover {
-    hash: [u8; 32],
-    bytes: Vec<u8>,
-    info: artwork::ArtworkInfo,
-}
-type CoverKey = (PathBuf, Option<usize>);
 struct FolderRead {
     music: directory::DirRead,
     sidecars: Sidecars,
 }
 struct Sidecars {
-    covers: HashMap<CoverKey, Option<Cover>>,
-    choices: Vec<Option<CoverKey>>,
+    covers: HashMap<covers::Hash, Vec<u8>>,
+    choices: Vec<Option<covers::Hash>>,
     lyrics: HashMap<PathBuf, (String, String)>,
 }
 impl Sidecars {
@@ -239,6 +293,7 @@ impl Sidecars {
         open: &impl Fn(&Path) -> io::Result<std::fs::File>,
     ) -> Self {
         let mut covers = HashMap::new();
+        let mut folder_images = HashMap::new();
         let mut choices = Vec::new();
         let mut lyrics = HashMap::new();
         let sidecars: HashMap<_, _> = files
@@ -257,26 +312,24 @@ impl Sidecars {
             .collect();
         for track in &read.tracks {
             let choice = artwork::choose(&read.images, &track.tags.pictures);
-            let art_key = choice.map(|choice| match choice {
-                ArtworkSource::File(path) => (path, None),
-                ArtworkSource::Embedded(i) => (track.file.clone(), Some(i)),
-            });
-            if let Some((path, index)) = &art_key {
-                covers.entry((path.clone(), *index)).or_insert_with(|| {
-                    let bytes = if let Some(i) = index {
-                        track.tags.pictures[*i].data.clone()
-                    } else {
-                        read_bytes(open, path, 32 * 1024 * 1024).ok()?
-                    };
-                    let info = artwork::inspect(&bytes).ok()?;
-                    Some(Cover {
-                        hash: Sha256::digest(&bytes).into(),
-                        info,
-                        bytes,
+            let hash = match choice {
+                Some(ArtworkSource::File(path)) => {
+                    *folder_images.entry(path.clone()).or_insert_with(|| {
+                        let bytes = read_bytes(open, &path, 32 * 1024 * 1024).ok()?;
+                        let hash: covers::Hash = Sha256::digest(&bytes).into();
+                        covers.entry(hash).or_insert(bytes);
+                        Some(hash)
                     })
-                });
-            }
-            choices.push(art_key);
+                }
+                Some(ArtworkSource::Embedded(i)) => {
+                    let bytes = &track.tags.pictures[i].data;
+                    let hash: covers::Hash = Sha256::digest(bytes).into();
+                    covers.entry(hash).or_insert_with(|| bytes.clone());
+                    Some(hash)
+                }
+                None => None,
+            };
+            choices.push(hash);
             if track
                 .tags
                 .lyrics
@@ -330,6 +383,7 @@ impl Library {
             sidecars,
         } = folder;
         let dir = storage::relative(dir);
+        let covers = self.prepare_covers(sidecars.covers)?;
         let mut db = self.db();
         let tx = db.transaction()?;
         if !tx.query_row("SELECT EXISTS(SELECT 1 FROM roots WHERE id=?)", [id], |r| {
@@ -338,7 +392,7 @@ impl Library {
             return Ok(());
         }
         let file_ids = sync_files(&tx, id, &dir, walk, files, &read.errors)?;
-        let covers = store_covers(&tx, sidecars.covers)?;
+        let covers = covers::store(&tx, covers)?;
         let mut kept = HashSet::new();
         for (track, choice) in read.tracks.iter().zip(sidecars.choices) {
             let (file_id, size) = file_ids[track.file.as_path()];
@@ -397,42 +451,23 @@ fn sync_files<'a>(
     for file in files {
         let rel = storage::relative(&file.path);
         let locator = &walk.locators[&file.path];
-        // An unreadable file is retried even when its size and timestamp have not changed.
-        let mtime = if errors.contains_key(&file.path) {
-            i64::MIN
-        } else {
-            file.mtime
-        };
         let file_id=db.query_row(
             "INSERT INTO files(root,rel,dir,locator,size,mtime) VALUES(?,?,?,?,?,?)
              ON CONFLICT(root,rel) DO UPDATE SET locator=excluded.locator,size=excluded.size,mtime=excluded.mtime RETURNING id",
-            params![id,rel,dir,locator,i64::try_from(file.size)?,mtime],|r|r.get(0)
+            params![id,rel,dir,locator,i64::try_from(file.size)?,file.mtime],|r|r.get(0)
         )?;
+        if let Some(message) = errors.get(&file.path) {
+            db.execute(
+                "INSERT INTO file_issues(file,message) VALUES(?,?)
+                 ON CONFLICT(file) DO UPDATE SET message=excluded.message",
+                params![file_id, message],
+            )?;
+        } else {
+            db.execute("DELETE FROM file_issues WHERE file=?", [file_id])?;
+        }
         current.insert(file.path.as_path(), (file_id, file.size));
     }
     Ok(current)
-}
-
-fn store_covers(
-    db: &Connection,
-    covers: HashMap<CoverKey, Option<Cover>>,
-) -> rusqlite::Result<HashMap<CoverKey, i64>> {
-    let mut ids = HashMap::new();
-    for (key, cover) in covers {
-        let Some(Cover { hash, info, bytes }) = cover else {
-            continue;
-        };
-        let (dominant, vibrant) = info
-            .palette
-            .map_or((None, None), |p| (Some(p.dominant), Some(p.vibrant)));
-        db.execute(
-            "INSERT INTO covers(hash,bytes,mime,width,height,dominant,vibrant) VALUES(?,?,?,?,?,?,?) ON CONFLICT(hash) DO NOTHING",
-            params![hash,bytes,info.mime,info.width,info.height,dominant,vibrant]
-        )?;
-        let id = db.query_row("SELECT id FROM covers WHERE hash=?", [hash], |r| r.get(0))?;
-        ids.insert(key, id);
-    }
-    Ok(ids)
 }
 
 fn store_track(

@@ -107,9 +107,13 @@ fn decode(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), ArtworkError> {
 /// Returns [`ArtworkError`] if the image can't be decoded.
 pub fn inspect(bytes: &[u8]) -> Result<ArtworkInfo, ArtworkError> {
     let (img, format) = decode(bytes)?;
+    Ok(image_info(&img, format))
+}
+
+fn image_info(img: &DynamicImage, format: ImageFormat) -> ArtworkInfo {
     let small = img.resize_exact(32, 32, FilterType::Triangle).to_rgb8();
     let pixels: Vec<[u8; 3]> = small.pixels().map(|p| p.0).collect();
-    Ok(ArtworkInfo {
+    ArtworkInfo {
         width: img.width(),
         height: img.height(),
         mime: match format {
@@ -118,7 +122,19 @@ pub fn inspect(bytes: &[u8]) -> Result<ArtworkInfo, ArtworkError> {
             _ => "image/jpeg",
         },
         palette: palette::extract(&pixels),
-    })
+    }
+}
+
+/// Reads the palette and generates a cover preview from one decoded image.
+///
+/// # Errors
+/// Returns an error if decoding or JPEG encoding fails.
+pub fn inspect_with_thumbnail(
+    bytes: &[u8],
+    max_side: u32,
+) -> Result<(ArtworkInfo, Vec<u8>), ArtworkError> {
+    let (img, format) = decode(bytes)?;
+    Ok((image_info(&img, format), encode_thumbnail(img, max_side)?))
 }
 
 /// Makes a JPEG thumbnail whose longest side is at most `max_side` pixels.
@@ -128,6 +144,10 @@ pub fn inspect(bytes: &[u8]) -> Result<ArtworkInfo, ArtworkError> {
 /// Returns [`ArtworkError`] if the image can't be decoded or encoded.
 pub fn thumbnail(bytes: &[u8], max_side: u32) -> Result<Vec<u8>, ArtworkError> {
     let (img, _) = decode(bytes)?;
+    encode_thumbnail(img, max_side)
+}
+
+fn encode_thumbnail(img: DynamicImage, max_side: u32) -> Result<Vec<u8>, ArtworkError> {
     let img = if img.width() > max_side || img.height() > max_side {
         img.resize(max_side, max_side, FilterType::Lanczos3)
     } else {

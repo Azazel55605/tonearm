@@ -443,6 +443,50 @@ describe("Library albums and search", () => {
     expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
   });
 
+  it("keeps a visible cover mounted and refreshes all open pages when a scan adds an album", async () => {
+    const cache = new LibraryCache();
+    const cover = (id: number) => ({
+      ...album(id),
+      artwork: { id: id - 100, dominant: null, vibrant: null },
+    });
+    let order = [-1, -2, -3, -4];
+    let unblock: (() => void) | undefined;
+    invoke.mockImplementation(async (_cmd: string, args: { path: string }) => {
+      const offset = Number(new URLSearchParams(args.path.split("?")[1]).get("offset"));
+      if (order.length === 5 && offset === 0)
+        await new Promise<void>((done) => {
+          unblock = done;
+        });
+      return {
+        items: order.slice(offset, offset + 2).map(cover),
+        total: order.length,
+        offset,
+        limit: 2,
+      };
+    });
+    const { container } = render(
+      <BrowseCache.Provider value={cache}>
+        <LibraryScreen {...base} query="" />
+      </BrowseCache.Provider>,
+    );
+    await screen.findByText("Album -2");
+    fireEvent.click(screen.getByRole("button", { name: /Show more/ }));
+    await screen.findByText("Album -4");
+    const image = () => container.querySelector('img[src="art://localhost/-101/384"]');
+    const before = image();
+    expect(before).toBeTruthy();
+    order = [-5, ...order];
+    act(() => cache.refresh(1));
+    await vi.waitFor(() => expect(unblock).toBeTypeOf("function"));
+    expect(image()).toBe(before);
+    expect(screen.queryByText("Loading albums…")).toBeNull();
+    await act(async () => unblock?.());
+    await screen.findByText("Album -5");
+    expect(image()).toBe(before);
+    expect(screen.queryAllByText("Album -2")).toHaveLength(1);
+    expect(screen.queryByText("Album -4")).toBeNull();
+  });
+
   it("shows search results in place of the views while a query is typed", async () => {
     invoke.mockResolvedValue({
       artists: [{ id: 7, name: "Lena Osk", albumCount: 2, trackCount: 9, artworkId: null }],

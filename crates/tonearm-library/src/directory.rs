@@ -151,6 +151,16 @@ pub fn read_dir_files(
     files: &[FoundFile],
     open: impl Fn(&Path) -> std::io::Result<std::fs::File>,
 ) -> DirRead {
+    read_dir_with_tags(files, open, tags::read_file)
+}
+
+/// Reads the same directory using the caller's audio metadata reader. Device
+/// scans can consult the playback decoder when a file's tags cannot be parsed.
+pub fn read_dir_with_tags(
+    files: &[FoundFile],
+    open: impl Fn(&Path) -> std::io::Result<std::fs::File>,
+    read_tags: impl Fn(&Path, std::fs::File) -> Result<TrackTags, tags::TagError>,
+) -> DirRead {
     let mut out = DirRead::default();
     let audio: Vec<PathBuf> = files
         .iter()
@@ -167,7 +177,7 @@ pub fn read_dir_files(
     for p in &audio {
         match open(p)
             .map_err(|e| e.to_string())
-            .and_then(|f| tags::read_file(p, f).map_err(|e| e.message))
+            .and_then(|f| read_tags(p, f).map_err(|e| e.message))
         {
             Ok(t) => {
                 tags_by_file.insert(p.clone(), t);
