@@ -1,11 +1,13 @@
-//! The Android launcher displays the verdict and the last format actually present in the path.
+//! The Android launcher displays the verdict, the last format actually present in the path,
+//! and the five-segment trace (one status per stage kind, `None` for a missing stage).
 use serde::Serialize;
-use tonearm_core::signal_path::{AudioFormat, SampleEncoding, SignalPath, StageStatus};
+use tonearm_core::signal_path::{AudioFormat, SampleEncoding, SignalPath, StageKind, StageStatus};
 
 #[derive(Serialize)]
 pub(super) struct WidgetSignal {
     status: StageStatus,
     text: String,
+    stages: [Option<StageStatus>; 5],
 }
 
 pub(super) fn line(path: &SignalPath) -> WidgetSignal {
@@ -20,6 +22,12 @@ pub(super) fn line(path: &SignalPath) -> WidgetSignal {
     WidgetSignal {
         status,
         text: output.map_or_else(|| label.into(), |f| format!("{label} · {}", format(f))),
+        stages: StageKind::ALL.map(|kind| {
+            path.stages
+                .iter()
+                .find(|s| s.kind == kind)
+                .map(|s| s.status)
+        }),
     }
 }
 
@@ -54,7 +62,7 @@ mod tests {
         let empty = serde_json::to_value(line(&SignalPath::default())).unwrap();
         assert_eq!(
             empty,
-            serde_json::json!({"status":"unknown","text":"Unknown"})
+            serde_json::json!({"status":"unknown","text":"Unknown","stages":[null,null,null,null,null]})
         );
         let path: SignalPath = serde_json::from_str(include_str!(
             "../../../../fixtures/signal-path.example.json"
@@ -63,6 +71,24 @@ mod tests {
         let actual = serde_json::to_value(line(&path)).unwrap();
         assert_eq!(actual["status"], "modified");
         assert!(actual["text"].as_str().unwrap().starts_with("Modified · "));
+        let expected: Vec<_> = StageKind::ALL
+            .iter()
+            .map(|kind| {
+                path.stages
+                    .iter()
+                    .find(|s| s.kind == *kind)
+                    .map(|s| serde_json::to_value(s.status).unwrap())
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(actual["stages"], serde_json::Value::Array(expected));
+        assert!(
+            actual["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s == "modified")
+        );
         let fmt = AudioFormat {
             sample_rate: 44_100,
             bit_depth: 24,
