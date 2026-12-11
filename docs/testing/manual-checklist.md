@@ -511,3 +511,34 @@ Needs the server API, `api_send`, `local_send` and the downloads change from
 - [ ] Add tracks to a downloaded playlist: they start downloading, with a notice.
 - [ ] Offline: server playlists still show, read-only; tracks that aren't downloaded are dimmed and skipped; editing says "Needs the server".
 - [ ] This device: device playlists work without a server, and stay after disconnecting.
+
+## Widget and background playback
+
+Needs the native work in
+`docs/superpowers/specs/2026-12-11-widgets-and-background-design.md`.
+
+Android widget:
+
+- [ ] Add the Tonearm widget from the launcher; the picker shows the 4 × 1 preview.
+- [ ] Resize it through 2 × 1, 4 × 1, 2 × 2 and 4 × 2: each size shows its layout and nothing is cut off.
+- [ ] Play, pause, previous and next work from the widget with the app in the background and the screen recently unlocked (Android 12+ and an older version).
+- [ ] Track changes update the title, artist and cover within a second; the 4 × 2 widget shows the Signal Path status in words with its colour.
+- [ ] Switch the system between light and dark mode: the widget follows.
+- [ ] Swipe the app away, and restart the phone: the widget shows "Nothing playing" and Open Tonearm opens the app.
+
+Desktop:
+
+- [ ] With "Keep playing when the window is closed" on, closing the window keeps the music playing; Show Tonearm brings the window back, Quit Tonearm stops everything.
+- [ ] With it off, closing the window quits.
+- [ ] Starting Tonearm a second time shows the running window instead of opening another.
+- [ ] Tray menu: the first line shows the current song; Play/Pause, Previous and Next work, also while casting to a receiver.
+- [ ] Linux, GNOME without the AppIndicator extension: the desktop's media controls bring the window back.
+- [ ] Hyprland: "Mini player" in the tray menu and `tonearm --mini` open the mini player in the chosen corner; changing the corner in Settings moves it.
+- [ ] Hyprland with `layerrule = blur, tonearm-mini`: the panel is blurred glass; without the rule it is opaque and readable.
+- [ ] KDE Plasma (Wayland) and Sway: the mini player opens in the corner too.
+- [ ] GNOME: the mini player opens as a small window that can be dragged by its top.
+- [ ] Unpinned, the mini player closes when another window is clicked; with Keep open it stays. Escape and ✕ close it.
+- [ ] Windows: left-clicking the tray icon opens the mini player above the tray (taskbar at the bottom and at the top); right-click shows the menu.
+- [ ] Windows 11: the mini player has Mica behind its glass; Windows 10: Acrylic.
+- [ ] Mini player: the signal line opens the Signal Path in the main window; the output name opens the output picker there; Open Tonearm shows the main window.
+- [ ] The mini player follows the music within a second when the track changes in the main window, and the other way round.

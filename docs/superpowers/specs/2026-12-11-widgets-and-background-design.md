@@ -1,0 +1,306 @@
+# Home-screen widget and desktop background playback
+
+Status: UI built; native wiring (Rust, Kotlin) to do. This document describes the
+design and is the contract for the native work.
+
+## Goals
+
+- **Android:** a home-screen widget with quick controls that looks like the player.
+- **Desktop:** playback continues when the window is closed. A tray icon gives quick
+  controls, and a small mini player can be opened without the main window.
+  - Linux: a plain tray menu, plus a mini player pinned to a screen corner on
+    Wayland compositors that support it (Hyprland, KDE Plasma, Sway, niri and other
+    wlroots compositors).
+  - Windows: a native menu on right-click, and the mini player as a flyout above the
+    tray on left-click.
+
+Not in scope: macOS, iOS, lock-screen widgets, a live progress bar on the widget,
+desktop-environment plug-ins (a Plasma widget or a GNOME extension).
+
+## Android widget
+
+### One widget that adapts to its size
+
+A single widget, "Tonearm", resizable in both directions. Android 12+ chooses
+the layout from the size the launcher gives it; older versions choose in
+`onAppWidgetOptionsChanged` from the minimum width and height.
+
+| Layout   | From (dp) | Contents                                                        |
+| -------- | --------- | --------------------------------------------------------------- |
+| `small`  | 110 × 40  | Play/pause and Next                                             |
+| `wide`   | 250 × 40  | Cover, title, artist, Previous, Play/pause, Next                |
+| `square` | 110 × 110 | Cover filling the widget, a solid band with title and artist, Play/pause |
+| `large`  | 250 × 110 | Cover, title, artist · album, Signal Path line, Previous, Play/pause, Next |
+| `empty`  | 250 × 40  | "Nothing playing" and an "Open Tonearm" button                  |
+| `empty_small` | 110 × 40 | Only the "Open Tonearm" button                             |
+
+```
+small   [▶] [⏭]
+
+wide    ┌──┐ Title                [⏮][▶][⏭]
+        └──┘ Artist
+
+square  ┌────────┐
+        │ cover  │
+        │▬▬▬▬▬▬▬▬│  Title · Artist on the solid band   [▶]
+        └────────┘
+
+large   ┌─────┐ Title
+        │cover│ Artist · Album
+        │     │ ● Bit-perfect · 96 kHz / 24-bit
+        └─────┘ [⏮]   [ ▶ ]   [⏭]
+```
+
+### Look
+
+- Colours, spacing, radii and type sizes come from `tokens.json`. `pnpm tokens`
+  writes `res/values/tonearm_colors.xml` (light theme),
+  `res/values-night/tonearm_colors.xml` (dark theme) and
+  `res/values/tonearm_dimens.xml`, so the widget follows the system's dark mode.
+  The layouts and drawables only reference `@color/ta_*` and `@dimen/ta_*`;
+  `tokens:check` fails if those files are stale.
+- The background is the opaque thick glass colour (`glassSolid.thick`): the
+  launcher can't blur behind a widget, and that pair is already checked for
+  contrast. Text uses `text.primary` and `text.secondary`.
+- The title on the square layout sits on a solid band, not on a scrim over the
+  cover, so its contrast doesn't depend on the artwork.
+- Corners use `@android:dimen/system_app_widget_background_radius` on Android 12+
+  and `radius.lg` (24 dp) before that. The cover's corners use the inner radius.
+- The accent fills only the play button (`accent.default` with `accent.on` icon).
+- The Signal Path line uses the status colour and always says the status in words,
+  as in the player (status colours are for the Signal Path only).
+- No progress bar: a widget can only show progress by being redrawn every second,
+  which costs battery. The notification has a seek bar.
+
+### Behaviour
+
+- The widget shows what the media session shows. `PlaybackService` pushes an update
+  whenever the track, the cover, play/pause or the Signal Path changes; position
+  changes don't redraw the widget.
+- Buttons use the same service actions as the notification (`play`, `pause`,
+  `next`, `previous`). A widget tap counts as user interaction, so starting the
+  foreground service from it is allowed on Android 12+.
+- The cover or titles open the app (the same `PendingIntent` as the notification).
+- When nothing is queued, or the service isn't running (after the app was swiped
+  away, or after a reboot), the widget shows the `empty` layout. Without a running
+  app there's no queue to resume, so there is no play button that would do nothing.
+
+## Desktop
+
+### Closing the window
+
+- New setting in Settings → Desktop: **"Keep playing when the window is closed"**,
+  on by default, with the hint "Tonearm stays in the system tray. Quit from its menu."
+- On: the close button hides the window. The engine and the main webview keep
+  running, so playback, MPRIS, server reports and the mini player keep working.
+- Off: closing quits, as now.
+- Starting Tonearm again while it runs shows the existing window instead of a second
+  copy (single instance). `tonearm --mini` toggles the mini player instead.
+- On Linux, MPRIS "Raise" (the desktop's media controls) shows the window too. This
+  matters on GNOME, which hides tray icons unless the AppIndicator extension is on.
+
+### Tray
+
+The same native menu on Linux and Windows (on Windows on right-click):
+
+```
+Song title — Artist     (greyed out; "Nothing playing" when empty)
+──────────────
+Pause / Play
+Previous
+Next
+──────────────
+Mini player
+Show Tonearm
+──────────────
+Quit Tonearm
+```
+
+Play/Pause swaps its label with the state. Linux trays never report clicks to
+Tauri, so on Linux the menu is the only way in.
+
+### Mini player
+
+One page (`mini.html`) shown in a second window. It's built from the design system
+like the rest of the app (`PlayerFlyout`):
+
+```
+┌──────────────────────────────────┐
+│ ┌──────┐ Title             [📌][✕]│
+│ │ art  │ Artist · Album          │
+│ └──────┘ ● Bit-perfect · 96/24   │
+│ 1:42 ━━━━━━━●──────────────  4:05 │
+│    [⤮]  [⏮]  [ ▶ ]  [⏭]  [↻]    │
+│ Next: Song — Artist               │
+│ USB DAC            Open Tonearm   │
+└──────────────────────────────────┘
+```
+
+- Width 360 px; the height follows the content.
+- The pin button ("Keep open") decides what losing focus does. Unpinned, the mini
+  player hides as soon as it loses focus, like a flyout. Pinned, it stays until
+  closed with ✕ or Escape.
+- The Signal Path line opens the Signal Path in the main window; the output name
+  opens the Output screen there; "Open Tonearm" shows the main window.
+- Nothing queued: "Nothing playing" and "Open Tonearm".
+
+How it opens and where it sits:
+
+| Platform                            | Opens from                                          | Placement                                   |
+| ----------------------------------- | --------------------------------------------------- | ------------------------------------------- |
+| Windows                             | Left-click on the tray icon; "Mini player"; the player bar | Above the tray icon, using the click rectangle |
+| Linux, layer shell (Hyprland, KDE, Sway, niri …) | "Mini player"; `tonearm --mini`; the player bar | Pinned to a screen corner chosen in Settings |
+| Linux without layer shell (GNOME, X11) | The same                                          | An ordinary small window; the desktop places it |
+
+The corner is a setting (Linux only): **"Mini player corner"**, with Top right
+(default), Top left, Bottom right and Bottom left. A Hyprland user can bind a key:
+`bind = SUPER, M, exec, tonearm --mini`.
+
+Surfaces: the window is transparent and the page draws its own rounded panel.
+
+- Windows 11 applies Mica to the window (Acrylic on Windows 10 1903+). The panel
+  keeps its glass tint over it.
+- Hyprland can blur layer surfaces:
+  `layerrule = blur, tonearm-mini` and `layerrule = ignorezero, tonearm-mini`.
+- Without any blur from the desktop, the panel is drawn opaque, as with reduced
+  transparency. The page sets `data-backdrop="none"` on `<html>` unless the native
+  side opens it with `?backdrop=blur`.
+- The native side also says how it placed the window: `?placement=tray`
+  (Windows flyout), `layer` (Wayland corner) or `window` (an ordinary window, the
+  default). Only `window` makes the header a drag handle.
+
+## Data flow
+
+```
+Engine ──"player" events──▶ main webview (usePlayer + cast player; owns queue and track details)
+                                │
+                                └─"mini-state" (MiniState) ──▶ mini webview
+mini webview ──"mini-action" (MiniAction)──▶ main webview
+mini webview ──"mini-ready"──▶ main webview (answers with the current state)
+mini webview ──invoke(mini_hide | mini_pin | mini_resize | main_show)──▶ Rust (windows)
+Tray menu ──"mini-action" (playPause | next | previous)──▶ main webview
+Tray menu ──Rust──▶ windows (Show Tonearm, Mini player, Quit)
+```
+
+Transport goes through the main webview, never straight to the engine, because
+while casting to a receiver the main webview's cast player is the one in charge.
+The hidden main webview keeps running, so it can answer.
+
+```ts
+type MiniAction =
+  | { type: "playPause" | "next" | "previous" | "shuffle" | "repeat" }
+  | { type: "seek"; sec: number }
+  | { type: "openOutput" | "openSignalPath" }; // the main webview also calls main_show
+```
+
+`MiniState` is the public contract between the two pages (in
+`apps/tonearm-app/src/miniBridge.ts`):
+
+```ts
+interface MiniState {
+  track: { title; artist; album; artUrl?; durationSec } | null;
+  playing: boolean;
+  positionMs: number;
+  signalPath: SignalPath;
+  outputName: string;
+  next: { title; artist } | null;
+  shuffle: boolean;
+  repeat: "off" | "all" | "one";
+}
+```
+
+The main webview sends it whenever something in it changes; position is sent at
+most once a second. Artwork URLs work in both windows because both use the same
+`art:` protocol.
+
+## Native work to do
+
+### Rust (desktop, `apps/tonearm-app/src-tauri`)
+
+1. `tauri` feature `tray-icon`; add `tauri-plugin-single-instance` (the 2.x line
+   that matches Tauri 2.13), pinned through `[workspace.dependencies]`.
+2. Tray built in `setup` with the menu above. Labels update from the metadata the UI
+   already sends (`media_metadata`, today Linux-only for MPRIS: make it desktop-wide)
+   and from engine state. Play/Pause, Previous and Next emit `mini-action`
+   (`{ type: "playPause" }` and so on) for the main webview to carry out, so they
+   also work while casting. Show Tonearm, Mini player and Quit are handled in Rust.
+3. Main window `CloseRequested`: when `keepRunning` is on, `prevent_close()` and
+   `hide()`. "Quit Tonearm" calls `app.exit(0)`.
+4. Commands:
+   - `desktop_prefs({ keepRunning: bool, miniCorner: "top-right" | "top-left" |
+     "bottom-right" | "bottom-left" })`. The UI sends it at startup and on every
+     change; Rust keeps it in memory.
+   - `mini_show()`, `mini_hide()`, `mini_toggle()`, `mini_pin(pinned: bool)`,
+     `mini_resize(height: u32)` (the page reports its content height, in CSS px).
+   - `main_show()`, which shows, unminimises and focuses the main window.
+5. Mini window `mini`, created hidden at startup so it opens instantly:
+   `mini.html?placement=…&backdrop=…`, 360 px wide, `decorations(false)`, `transparent(true)`,
+   `skip_taskbar(true)`, `always_on_top(true)`, `resizable(false)`,
+   `shadow(false)` (the page draws its own).
+   - `WindowEvent::Focused(false)` hides it unless pinned.
+   - Windows: placed from the tray click `rect` (above the taskbar on the bottom,
+     below it on the top); Mica (Windows 11) or Acrylic via `set_effects`, and the
+     URL gets `?backdrop=blur`.
+6. Linux layer shell: a small crate (for example `crates/tonearm-layer-shell`) that
+   opts out of `unsafe_code` and documents why. It loads `libgtk-layer-shell.so.0`
+   at runtime with `libloading`, so the app still starts where the library isn't
+   installed. The `gtk-layer-shell` Rust crate is marked unmaintained and tied to an
+   older `gtk`, so don't use it. Functions needed: `gtk_layer_is_supported`,
+   `gtk_layer_init_for_window`, `gtk_layer_set_namespace` ("tonearm-mini"),
+   `gtk_layer_set_layer` (TOP), `gtk_layer_set_anchor` (the two edges of the corner),
+   `gtk_layer_set_margin` (12 px on those edges) and `gtk_layer_set_keyboard_mode`
+   (ON_DEMAND, so Escape works and focus loss is reported).
+   - The surface must be made a layer surface before GTK maps it: build the window
+     with `visible(false)`, take `gtk_window()`, unrealise it if it is realised,
+     initialise the layer, then show it.
+   - Changing the corner re-anchors the existing surface; no new window is needed.
+   - Not supported, or library missing: an ordinary undecorated window, dragged by
+     its header (`data-tauri-drag-region`), always on top while pinned.
+   - Blur is the compositor's choice (see Hyprland rules above), so the URL keeps
+     `backdrop=none` unless a later setting says otherwise.
+7. MPRIS `Raise` → `main_show()`. Second launch → `main_show()`, or `mini_toggle()`
+   with `--mini`.
+8. Capabilities: allow the `mini` window the event and window permissions it uses
+   (`mini-state`, `mini-action`, `mini-ready`; `start_dragging`).
+
+### Kotlin (Android, `gen/android`)
+
+1. `TonearmWidget : AppWidgetProvider`, registered in the manifest with
+   `res/xml/tonearm_widget_info.xml` (already added: target 4 × 1, resizable,
+   preview layout `widget_wide`, `updatePeriodMillis` 0).
+2. `TonearmWidget.update(context, state)` builds the layouts in `res/layout/widget_*.xml`
+   (already added): Android 12+ with `RemoteViews(mapOf(SizeF(110f, 40f) to small,
+   SizeF(250f, 40f) to wide, SizeF(110f, 110f) to square, SizeF(250f, 110f) to large))`;
+   older versions by `OPTION_APPWIDGET_MIN_WIDTH/HEIGHT`. With nothing queued, the same
+   map with `empty_small` and `empty`.
+   - Every layout uses the same ids: `widget_art`, `widget_titles`, `widget_title`,
+     `widget_subtitle`, `widget_signal` (large only), `widget_previous`, `widget_play`,
+     `widget_next`, and `widget_open` on the empty layouts.
+   - Play/pause: swap `ic_widget_play` / `ic_widget_pause` and the content description
+     (`widget_play` / `widget_pause` strings).
+   - Signal line: `setTextViewCompoundDrawablesRelative(widget_signal,
+     R.drawable.widget_dot_<status>, 0, 0, 0)`, the text, and make it visible.
+   - Cover: Android 12+ clips it with the outline (`clipToOutline`); before that, round
+     the bitmap's corners (16 dp, `ta_radius_md`) before setting it.
+   - `widget_art` and `widget_titles` open the app; `widget_open` too.
+3. `PlaybackService.refresh()` calls it with title, artist, album, the cover (scaled
+   to at most 512 px: RemoteViews bitmaps count against a memory limit), playing,
+   and the Signal Path line. `onDestroy` sends the empty state.
+4. The Signal Path line comes from Rust with the media event (`media.rs` already has
+   the path): `signal: { status: "bitPerfect" | "modified" | "problem" | "unknown",
+   text: "Bit-perfect · 96 kHz / 24-bit" }`. Kotlin picks the colour
+   `ta_status_<status>` and the dot drawable, and shows `text` unchanged.
+5. `onUpdate` (launcher restart, reboot) draws the empty layout unless the service
+   is running.
+
+## Testing
+
+- Design system: `PlayerFlyout` renders the track, the empty state, the pin state, and
+  wires its buttons (`components.test.tsx`).
+- App: `miniBridge` throttles position updates and builds `MiniState` from the player;
+  the desktop settings section saves and sends its values (`desktopUi.test.tsx`).
+- Tokens: `pnpm tokens:check` covers the generated Android colour and dimension files.
+- Android resources: the widget layouts and drawables compile and link with `aapt2`
+  against the Android 37 platform.
+- Device and desktop checks are listed under "Widget and background playback" in
+  `docs/testing/manual-checklist.md`.
