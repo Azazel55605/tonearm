@@ -22,9 +22,19 @@ export function createEngineVisualizer(
 ): VisualizerSource {
   return createVisualizerHub((kinds, fps, onFrame) => {
     const channel = new ChannelType<VisualizerFrame>();
-    channel.onmessage = onFrame;
-    const id = call<number>("visualizer_subscribe", { kinds, fps, channel });
-    return () => void id.then((i) => call("visualizer_stop", { id: i })).catch(() => {});
+    let closed = false;
+    channel.onmessage = (frame) => {
+      if (!closed) onFrame(frame);
+    };
+    const id = call<number>("visualizer_subscribe", { kinds, fps, channel }).catch(() => undefined);
+    return () => {
+      closed = true;
+      void id
+        .then((i) => {
+          if (i !== undefined) return call("visualizer_stop", { id: i });
+        })
+        .catch(() => {});
+    };
   });
 }
 

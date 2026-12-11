@@ -78,18 +78,6 @@ export function useReactiveGlow(
     let drift = 1;
     let raf = 0;
     let off: (() => void) | null = null;
-    const listen = () => {
-      if (document.visibilityState === "hidden") {
-        off?.();
-        off = null;
-        input = { loudness: 0, bass: 0 };
-      } else
-        off ??= source.subscribe(["glow"], fps, (f) => {
-          if (f.glow) input = f.glow;
-        });
-    };
-    listen();
-    document.addEventListener("visibilitychange", listen);
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const s = shapeGlow(glow, mem, input, Math.min(0.1, (now - last) / 1000));
@@ -101,7 +89,22 @@ export function useReactiveGlow(
         setDrift(el, drift);
       }
     };
-    raf = requestAnimationFrame(tick);
+    const listen = () => {
+      if (document.visibilityState === "hidden") {
+        off?.();
+        off = null;
+        cancelAnimationFrame(raf);
+        input = { loudness: 0, bass: 0 };
+      } else if (!off) {
+        off = source.subscribe(["glow"], fps, (f) => {
+          if (f.glow) input = f.glow;
+        });
+        last = performance.now();
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    listen();
+    document.addEventListener("visibilitychange", listen);
     return () => {
       off?.();
       document.removeEventListener("visibilitychange", listen);

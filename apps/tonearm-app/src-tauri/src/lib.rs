@@ -26,6 +26,7 @@ mod downloads;
 mod mpris;
 mod playback;
 mod server;
+mod visualizer;
 #[cfg(any(test, target_os = "android"))]
 mod widget_signal;
 
@@ -111,6 +112,7 @@ struct AppState {
     device: Arc<device::Library>,
     direct: casting::Direct,
     cast_system: casting_system::System,
+    visualizer: visualizer::State,
     server: server::Server,
     playback: Mutex<playback::Playback>,
     config_dir: std::path::PathBuf,
@@ -702,6 +704,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         desktop,
         direct: casting::Direct::default(),
         cast_system: casting_system::System::default(),
+        visualizer: visualizer::State::default(),
         server,
         playback: Mutex::new(playback),
         config_dir,
@@ -718,12 +721,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Entry point shared by the desktop binary and the mobile libraries.
-///
-/// # Panics
-/// Panics if the Tauri runtime fails to start, which is unrecoverable.
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
     let context = tauri::generate_context!();
     let builder = tauri::Builder::default();
     #[cfg(any(target_os = "linux", windows))]
@@ -746,8 +744,26 @@ pub fn run() {
             .on_window_event(desktop::on_window_event);
         (context, builder)
     };
+    (context, builder)
+}
+
+/// Entry point shared by the desktop binary and the mobile libraries.
+///
+/// # Panics
+/// Panics if the Tauri runtime fails to start, which is unrecoverable.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let (context, builder) = runtime();
     builder
         .setup(setup)
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+                && let Some(s) = webview.try_state::<AppState>()
+            {
+                s.visualizer.stop(None);
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             // Network fetches stay off the webview's thread.
@@ -757,6 +773,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            visualizer::visualizer_subscribe,
+            visualizer::visualizer_stop,
             #[cfg(any(target_os = "linux", windows))]
             desktop::desktop_prefs,
             #[cfg(any(target_os = "linux", windows))]

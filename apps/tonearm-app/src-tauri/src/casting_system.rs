@@ -76,7 +76,6 @@ impl System {
         }
     }
 
-    #[cfg(any(target_os = "android", target_os = "linux", windows))]
     pub fn active(&self) -> bool {
         self.0
             .lock()
@@ -241,6 +240,7 @@ pub(super) async fn cast_focus(
         latest,
         task,
     });
+    s.visualizer.stop(None);
     Ok(())
 }
 

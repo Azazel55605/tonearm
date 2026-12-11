@@ -265,6 +265,10 @@ pub struct Playback {
 }
 
 impl Playback {
+    pub fn tap(&self) -> Arc<tonearm_engine::analysis::Tap> {
+        self.player.tap()
+    }
+
     pub fn start(output: &str, forward: impl Fn(PlayerEvent) + Send + 'static) -> Self {
         let (player, events) = Player::spawn(open_output(output));
         spawn_forwarder(events, forward);

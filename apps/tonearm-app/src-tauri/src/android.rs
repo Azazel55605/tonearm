@@ -599,6 +599,20 @@ impl OutputSession for Session {
         Ok(())
     }
 
+    fn playback_delay_ms(&self) -> Option<u64> {
+        let queued = with_bridge(|env, _| {
+            env.call_method(
+                &self.stream,
+                jni_str!("queuedMs"),
+                jni_sig!(() -> long),
+                &[],
+            )?
+            .j()
+        })
+        .ok()?;
+        u64::try_from(queued).ok()
+    }
+
     fn take_report_change(&mut self) -> bool {
         std::mem::take(&mut self.report_changed)
     }

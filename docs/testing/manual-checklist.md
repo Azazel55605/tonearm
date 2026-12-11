@@ -547,3 +547,12 @@ Desktop:
 - [ ] Windows 11: the mini player has Mica behind its glass; Windows 10: Acrylic.
 - [ ] Mini player: the signal line opens the Signal Path in the main window; the output name opens the output picker there; Open Tonearm shows the main window.
 - [ ] The mini player follows the music within a second when the track changes in the main window, and the other way round.
+
+## Visualizer
+
+- [ ] On PipeWire and ALSA `hw:` with a USB DAC, check that the spectrum, meters and scope follow audible transients. Pause and let the display settle, then seek across a loud-to-quiet transition and check for stale audio. A 1 kHz tone should peak in the 1 kHz band.
+- [ ] On Android, try system output and a USB DAC. Check smooth movement at 30 fps. Compare battery use over ten minutes of the same track with the visualizer open and closed, then background the app and check that only playback continues.
+- [ ] Play a clipping file and a clean master. Check the Clip indicator against each and compare true peak to sample peak on an inter-sample test tone.
+- [ ] Open the visualizer during bit-perfect playback and confirm that Signal Path still reads Bit-perfect.
+- [ ] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
+- [ ] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.

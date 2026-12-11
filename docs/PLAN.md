@@ -214,6 +214,7 @@ See the [casting setup and hardware checks](testing/manual-checklist.md#phase-4-
 ### Phase 5 — Extras
 Offline downloads are available on desktop and Android for tracks, albums,
 artists, folders and the entire library. Saved originals play without the server.
+Now Playing includes a spectrum, meters, a scope and an optional cover glow that follows the music.
 Other extras include the OpenSubsonic layer, DSD/DoP, EQ, lyrics, handoff and
 AirPlay. macOS and iOS clients when test hardware is available.
 

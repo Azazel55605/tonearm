@@ -96,9 +96,22 @@ describe("Visualizer", () => {
           removeEventListener() {},
         }) as unknown as MediaQueryList,
     );
+    let tick: FrameRequestCallback = () => {};
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      tick = cb;
+      return 1;
+    });
     const { source, subs } = fakeSource();
     render(<Visualizer source={source} pickers="inline" fps={60} />);
     expect(subs[0]?.fps).toBe(4);
+    const canvas = screen.getByTestId<HTMLCanvasElement>("visualizer-canvas");
+    Object.defineProperties(canvas, { clientWidth: { value: 120 }, clientHeight: { value: 60 } });
+    const width = canvas.width;
+    act(() => tick(249));
+    expect(canvas.width).toBe(width);
+    act(() => tick(250));
+    expect(canvas.width).toBe(Math.round(120 * (window.devicePixelRatio || 1)));
   });
 
   it("gives the meters a text readout", () => {

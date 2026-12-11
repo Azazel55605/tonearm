@@ -87,7 +87,7 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
     let raf = 0;
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
-      const dt = Math.min(0.1, (now - last) / 1000);
+      const dt = (now - last) / 1000;
       // With reduced motion, redraw only when a new frame can have arrived.
       if (reduced && dt < 1 / REDUCED_FPS) return;
       last = now;

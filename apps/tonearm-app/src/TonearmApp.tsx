@@ -117,6 +117,7 @@ import {
   appInfo,
   artUrl,
   deviceLibrary,
+  engineVisualizer,
   errorText,
   library,
   makeLibrary,
@@ -579,6 +580,7 @@ function Connected({
   // The mini player window mirrors the player and sends its buttons here, so
   // they also work while casting. Phones have no mini player.
   const desktop = !android;
+  const visualizer = engineVisualizer && (route.target ? null : engineVisualizer);
   const nextUp = p.queue[p.index + 1];
   const miniState: MiniState = {
     track: p.current
@@ -1011,6 +1013,7 @@ function Connected({
             <AmbientBackdrop src={track.artUrl} />
             <div className="app-mobile-player">
               <MobileNowPlaying
+                visualizer={visualizer}
                 open={nowOpen}
                 shuffle={p.shuffle}
                 onShuffle={p.toggleShuffle}
@@ -1201,6 +1204,7 @@ function Connected({
           >
             {nowOpen && (
               <NowPlayingView
+                visualizer={visualizer}
                 track={track}
                 palette={palette}
                 playing={p.playing}

@@ -40,5 +40,10 @@ describe("engine visualizer", () => {
     off();
     await new Promise((r) => setTimeout(r, 0));
     expect(calls[1]).toEqual(["visualizer_stop", { id: 7 }]);
+    const laterFrames: unknown[] = [];
+    const stopNext = source.subscribe(["meters"], 30, (f) => laterFrames.push(f));
+    (args.channel as FakeChannel).onmessage({ available: true, spectrum: [] });
+    expect(laterFrames).toEqual([]);
+    stopNext();
   });
 });

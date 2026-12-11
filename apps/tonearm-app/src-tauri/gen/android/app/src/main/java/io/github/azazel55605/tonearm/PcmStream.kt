@@ -54,6 +54,9 @@ class PcmStream internal constructor(
             .put("writtenFrames", written).put("playedFrames", frames).toString().also { AudioBridge.lastStream = it }
     }
 
+    // Called on the stream owner thread. Read just the playhead for visualizer sync.
+    fun queuedMs(): Long = (written - played()).coerceAtLeast(0L) * 1000L / rate
+
     fun report() = snapshot(endpoint.stats(), true)
 
     fun write(data: ByteBuffer, size: Int): Int {
