@@ -1,0 +1,22 @@
+{
+  "presets": [
+    {
+      "id": "user:hp",
+      "name": "Headphone correction",
+      "preampDb": -6.1,
+      "autoHeadroom": false,
+      "graphic": false,
+      "bands": [
+        { "kind": "lowShelf", "freqHz": 105, "gainDb": 6.5, "q": 0.7 },
+        { "kind": "peak", "freqHz": 3200, "gainDb": -2.6, "q": 3 },
+        { "kind": "highShelf", "freqHz": 10000, "gainDb": -1.5, "q": 0.7 }
+      ]
+    }
+  ],
+  "outputs": {
+    "hw:CARD=DAC": { "preset": "user:hp", "bypass": false, "crossfeed": "medium" },
+    "pw:node:speakers": { "preset": "builtin:bass-boost", "bypass": false, "crossfeed": "off" },
+    "bypassed": { "preset": "user:hp", "bypass": true, "crossfeed": "off" }
+  },
+  "crossfade": { "enabled": true, "seconds": 8 }
+}
