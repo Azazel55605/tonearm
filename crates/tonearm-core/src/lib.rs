@@ -9,3 +9,5 @@ pub mod signal_path;
 pub mod tokens;
 
 pub use error::{Error, Result};
+
+pub mod sound;
