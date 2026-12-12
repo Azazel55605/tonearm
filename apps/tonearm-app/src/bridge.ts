@@ -4,7 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import {
   createVisualizerHub,
   parseSignalPath,
+  type EqPreset,
   type SignalPath,
+  type SoundStore,
   type VisualizerFrame,
   type VisualizerSource,
 } from "@tonearm/design";
@@ -392,10 +394,17 @@ export const outputs = {
 };
 
 /** Android keeps display metadata with the native queue for lock-screen controls. */
-function queueTracks(tracks: Track[], withMetadata: boolean) {
+/** Queue entries for the engine. The album id keeps tracks of one album from crossfading. */
+export function queueTracks(tracks: Track[], withMetadata: boolean) {
   return withMetadata
-    ? tracks
-    : tracks.map(({ id, fileName, startMs, endMs }) => ({ id, fileName, startMs, endMs }));
+    ? tracks.map((t) => ({ ...t, albumId: t.album.id }))
+    : tracks.map(({ id, fileName, startMs, endMs, album }) => ({
+        id,
+        fileName,
+        startMs,
+        endMs,
+        albumId: album.id,
+      }));
 }
 
 export const player = {
@@ -457,4 +466,19 @@ export const media = {
       durationMs: t.durationMs,
       artworkId: t.artworkId,
     }),
+};
+
+export interface SoundView {
+  store: SoundStore;
+  builtins: EqPreset[];
+  notice: string | null;
+}
+
+/** EQ, crossfeed and crossfade settings, kept by the app in `sound.json`. */
+export const sound = {
+  get: () => invoke<SoundView>("sound_get"),
+  /** Applies now; writes the file when `save` is set. */
+  set: (store: SoundStore, save: boolean) => invoke<undefined>("sound_set", { store, save }),
+  /** Desktop: the saved file's path. Android: null (the share sheet opened). */
+  export: (name: string, text: string) => invoke<string | null>("sound_export", { name, text }),
 };

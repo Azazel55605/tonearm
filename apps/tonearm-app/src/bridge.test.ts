@@ -5,6 +5,7 @@ import {
   engineSelfTest,
   engineVisualizer,
   inTauri,
+  queueTracks,
 } from "./bridge";
 
 describe("bridge outside Tauri", () => {
@@ -45,5 +46,21 @@ describe("engine visualizer", () => {
     (args.channel as FakeChannel).onmessage({ available: true, spectrum: [] });
     expect(laterFrames).toEqual([]);
     stopNext();
+  });
+});
+
+describe("queue payloads", () => {
+  it("send each track's album, so one album never crossfades", () => {
+    const track = {
+      id: 1,
+      fileName: "a.flac",
+      startMs: 0,
+      endMs: null,
+      album: { id: 7, name: "A" },
+    };
+    expect(queueTracks([track as never], false)).toEqual([
+      { id: 1, fileName: "a.flac", startMs: 0, endMs: null, albumId: 7 },
+    ]);
+    expect(queueTracks([track as never], true)[0]).toMatchObject({ albumId: 7, album: { id: 7 } });
   });
 });
