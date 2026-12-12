@@ -13,6 +13,7 @@ const freqAt = (px: number) => F0 * Math.pow(F1 / F0, Math.min(Math.max(px, 0), 
 
 export interface EqCurveProps {
   preset: EqPreset;
+  sampleRate?: number | undefined;
   selected?: number | undefined;
   onSelect?: ((index: number) => void) | undefined;
   /** Makes the dots draggable: drag for frequency and gain, scroll on a dot for Q. */
@@ -24,7 +25,14 @@ export interface EqCurveProps {
  * The EQ's response from 20 Hz to 20 kHz with a dot per band. One image for assistive tech:
  * the sliders or the band table next to it carry the same values.
  */
-export function EqCurve({ preset, selected, onSelect, onBandChange, className }: EqCurveProps) {
+export function EqCurve({
+  preset,
+  sampleRate,
+  selected,
+  onSelect,
+  onBandChange,
+  className,
+}: EqCurveProps) {
   const svg = useRef<SVGSVGElement>(null);
   const dragging = useRef<number | null>(null);
   const latest = useRef({ preset, onBandChange });
@@ -33,7 +41,7 @@ export function EqCurve({ preset, selected, onSelect, onBandChange, className }:
   });
   const interactive = onBandChange !== undefined;
 
-  const points = curvePoints(preset);
+  const points = curvePoints(preset, 200, sampleRate);
   const peak = Math.max(
     0,
     ...points.map((p) => Math.abs(p.db)),
@@ -117,7 +125,10 @@ export function EqCurve({ preset, selected, onSelect, onBandChange, className }:
           </text>
         </g>
       ))}
-      <path className="ta-eq-curve__fill" d={`${line}L${W} ${y(0)}L0 ${y(0)}Z`} />
+      <path
+        className="ta-eq-curve__fill"
+        d={`${line}L${x(points.at(-1)?.freq ?? F1)} ${y(0)}L0 ${y(0)}Z`}
+      />
       <path className="ta-eq-curve__line" d={line} />
       {preset.bands.map((b, i) => (
         <circle

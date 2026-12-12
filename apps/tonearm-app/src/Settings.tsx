@@ -7,6 +7,7 @@ export function Settings({
   device,
   server,
   desktop,
+  playback,
   more,
 }: {
   artUrl?: string | undefined;
@@ -18,6 +19,8 @@ export function Settings({
   server?: ReactNode;
   /** Desktop: background playback and the mini player. */
   desktop?: ReactNode;
+  /** Crossfade. */
+  playback?: ReactNode;
   /** Phones: Diagnostics and the server account, which have no tab of their own. */
   more?: ReactNode;
 }) {
@@ -33,6 +36,7 @@ export function Settings({
           {downloads}
         </div>
         <div className="app-stack">
+          {playback}
           {desktop}
           <MaterialSettings artUrl={artUrl} />
           {more}

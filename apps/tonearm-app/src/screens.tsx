@@ -1,4 +1,5 @@
 /** Screens of the app when connected to a server. */
+import { SoundSection } from "./SoundSettings";
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { useItemMenu, type MenuApi } from "./ItemMenu";
@@ -36,6 +37,7 @@ import {
   HardDrive,
 } from "lucide-react";
 import {
+  type AudioFormat,
   AlbumCard,
   DownloadedMark,
   MenuButton,
@@ -1479,17 +1481,30 @@ export function SearchResults({
 
 export function DevicesScreen({
   android = false,
+  dsd = false,
+  format,
+  compact = false,
   castRoute,
   onReceivers,
 }: {
   android?: boolean;
+  dsd?: boolean;
+  format?: AudioFormat | undefined;
+  compact?: boolean;
   castRoute?: CastRoute;
   onReceivers?: () => void;
 }) {
   return (
     <>
       <Head label="Playback" title="Output device" />
-      <OutputList android={android} castRoute={castRoute} onReceivers={onReceivers} />
+      <OutputList
+        android={android}
+        dsd={dsd}
+        format={format}
+        compact={compact}
+        castRoute={castRoute}
+        onReceivers={onReceivers}
+      />
     </>
   );
 }
@@ -1543,17 +1558,24 @@ export function OutputList({
   onChosen,
   castRoute,
   android = false,
+  dsd = false,
+  format,
+  compact = false,
   onReceivers,
 }: {
   onChosen?: (id: string) => void;
   castRoute?: CastRoute | undefined;
   android?: boolean;
+  dsd?: boolean;
+  format?: AudioFormat | undefined;
+  compact?: boolean;
   /** Adds a row that opens the Receivers screen. */
   onReceivers?: (() => void) | undefined;
 }) {
   const [list, setList] = useState<{
     devices: OutputDevice[];
     selected: string;
+    soundId?: string;
     maxRate?: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1601,10 +1623,10 @@ export function OutputList({
           "Tonearm selects connected headphones and DACs automatically and remembers their playback settings. Choose USB exclusive for direct DAC access, or Android system output to use the system route until the next connection."
         ) : (
           <>
-            Devices marked <strong>Direct</strong> get the audio untouched and bit-perfect, but
-            other apps can&apos;t play sound through them while Tonearm uses them. Shared devices go
-            through the system mixer. Tonearm remembers the chosen output and rate limit when a
-            device reconnects.
+            Devices marked <strong>Direct</strong> support bit-perfect playback when sound
+            processing is off. Other apps can&apos;t play sound through them while Tonearm uses
+            them. Shared devices go through the system mixer. Tonearm remembers the chosen output
+            and rate limit when a device reconnects.
           </>
         )}
       </p>
@@ -1650,6 +1672,17 @@ export function OutputList({
             );
           })}
         </ul>
+      )}
+      {list && (list.selected !== "silent" || castRoute?.target) && (
+        <SoundSection
+          key={list.soundId ?? list.selected}
+          outputId={list.soundId ?? list.selected}
+          outputName={list.devices.find((d) => d.id === list.selected)?.name ?? list.selected}
+          casting={Boolean(castRoute?.target)}
+          dsd={dsd}
+          format={format}
+          compact={android || compact}
+        />
       )}
       {android && list && list.selected !== "silent" && (
         <AndroidOutputSettings selectedId={list.selected} />

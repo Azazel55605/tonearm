@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { flatGraphic, type SignalPath, type SoundStore } from "@tonearm/design";
-import { isDsd, soundModified } from "./sound";
+import { isDsd, processingFormat, soundModified } from "./sound";
 
 const bass = flatGraphic("Bass");
 const builtins = [
@@ -28,7 +28,28 @@ describe("sound helpers", () => {
     expect(soundModified(store, builtins, "bass")).toBe(true);
     expect(soundModified(store, builtins, "bypassed")).toBe(false);
     expect(soundModified(store, builtins, "xf")).toBe(true);
+    expect(
+      soundModified(store, builtins, "xf", {
+        sampleRate: 44100,
+        channels: 1,
+        bitDepth: 16,
+        encoding: "pcmInt",
+      }),
+    ).toBe(false);
     expect(soundModified(store, builtins, "unknown")).toBe(false);
+  });
+
+  it("uses the negotiated rate for the editor after conversion", () => {
+    const source = { sampleRate: 192000, channels: 2, bitDepth: 24, encoding: "pcmInt" } as const;
+    const output = { ...source, sampleRate: 44100 };
+    const stage = { status: "modified", summary: "", properties: [], notes: [] } as const;
+    const path = {
+      stages: [
+        { ...stage, kind: "source", output: source },
+        { ...stage, kind: "processing", output },
+      ],
+    } as unknown as SignalPath;
+    expect(processingFormat(path)).toEqual(output);
   });
 
   it("recognises DSD playback from the Signal Path", () => {

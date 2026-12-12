@@ -1517,3 +1517,7 @@ body {
 .app-desktop-settings > .ta-field {
   justify-self: stretch;
 }
+
+.app-eq-dialog {
+  inline-size: min(56rem, 100%);
+}

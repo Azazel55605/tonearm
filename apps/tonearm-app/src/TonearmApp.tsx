@@ -133,6 +133,8 @@ import {
   type Track,
 } from "./bridge";
 import { Diagnostics } from "./Diagnostics";
+import { isDsd, processingFormat } from "./sound";
+import { CrossfadeSection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
 import {
   AlbumScreen,
@@ -817,6 +819,8 @@ function Connected({
       />
     );
   };
+  const dsd = isDsd(p.signalPath);
+  const soundFormat = processingFormat(local.signalPath);
   const renderScreen = (screen: Screen) =>
     screen.kind === "album" ? (
       <AlbumScreen
@@ -830,7 +834,14 @@ function Connected({
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <DevicesScreen android={android} castRoute={route} onReceivers={openReceivers} />
+      <DevicesScreen
+        android={android}
+        dsd={dsd}
+        format={soundFormat}
+        compact={narrow}
+        castRoute={route}
+        onReceivers={openReceivers}
+      />
     ) : screen.kind === "outputs" ? (
       <OutputHub
         outputName={route.target ? `Playing on ${route.target.device.name}` : outputName}
@@ -874,6 +885,7 @@ function Connected({
       <DownloadsScreen onPlay={actions.playTracks} />
     ) : screen.kind === "settings" ? (
       <Settings
+        playback={<CrossfadeSection />}
         artUrl={track.artUrl}
         server={info ? null : <ConnectServerSection onConnect={onConnect} />}
         device={<DeviceFoldersSection />}
@@ -1249,6 +1261,9 @@ function Connected({
           >
             {outputOpen && (
               <OutputList
+                dsd={dsd}
+                format={soundFormat}
+                compact={narrow}
                 castRoute={route}
                 android={android}
                 onChosen={() => {
@@ -1364,23 +1379,25 @@ function Stores({
   useEffect(() => device.start(), [device]);
   return (
     <NoticeProvider value={notices}>
-      <DownloadsStoreProvider value={store}>
-        <ConnectionProvider value={monitor}>
-          <DeviceStoreProvider value={device}>
-            <PlaylistProvider value={playlists}>
-              <PlaylistActionsHost sheet={sheet}>
-                <Connected
-                  info={info}
-                  android={android}
-                  os={os}
-                  onDisconnect={disconnect}
-                  onConnect={connect}
-                />
-              </PlaylistActionsHost>
-            </PlaylistProvider>
-          </DeviceStoreProvider>
-        </ConnectionProvider>
-      </DownloadsStoreProvider>
+      <SoundProvider>
+        <DownloadsStoreProvider value={store}>
+          <ConnectionProvider value={monitor}>
+            <DeviceStoreProvider value={device}>
+              <PlaylistProvider value={playlists}>
+                <PlaylistActionsHost sheet={sheet}>
+                  <Connected
+                    info={info}
+                    android={android}
+                    os={os}
+                    onDisconnect={disconnect}
+                    onConnect={connect}
+                  />
+                </PlaylistActionsHost>
+              </PlaylistProvider>
+            </DeviceStoreProvider>
+          </ConnectionProvider>
+        </DownloadsStoreProvider>
+      </SoundProvider>
     </NoticeProvider>
   );
 }

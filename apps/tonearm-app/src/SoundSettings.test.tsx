@@ -24,7 +24,7 @@ vi.mock("./bridge", async (original) => ({
   },
 }));
 
-const { CrossfadeSection, SoundSection } = await import("./SoundSettings");
+const { CrossfadeSection, SoundSection, SoundProvider } = await import("./SoundSettings");
 
 beforeEach(() => {
   calls.length = 0;
@@ -42,8 +42,10 @@ describe("sound settings in the app", () => {
         dsd={false}
         compact={false}
       />,
+      { wrapper: SoundProvider },
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Strong" }));
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     const [, last] = calls.at(-1) ?? [];
     expect(last).toMatchObject({
       save: true,
@@ -54,12 +56,31 @@ describe("sound settings in the app", () => {
   it("says when the settings don't apply", async () => {
     render(
       <SoundSection outputId="hw:DAC" outputName="USB DAC" casting dsd={false} compact={false} />,
+      { wrapper: SoundProvider },
     );
     expect(await screen.findByText("Not applied while casting")).toBeTruthy();
   });
 
+  it("keeps crossfeed and crossfade when both settings are open", async () => {
+    render(
+      <>
+        <CrossfadeSection />
+        <SoundSection outputId="dac" outputName="DAC" casting={false} dsd={false} compact />
+      </>,
+      { wrapper: SoundProvider },
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Crossfade between tracks/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toMatchObject({
+        save: true,
+        s: { crossfade: { enabled: true }, outputs: { dac: { crossfeed: "light" } } },
+      }),
+    );
+  });
+
   it("turns crossfade on from Settings", async () => {
-    render(<CrossfadeSection />);
+    render(<CrossfadeSection />, { wrapper: SoundProvider });
     fireEvent.click(await screen.findByRole("checkbox", { name: /Crossfade between tracks/ }));
     await waitFor(() =>
       expect(calls.at(-1)?.[1]).toMatchObject({ save: true, s: { crossfade: { enabled: true } } }),

@@ -26,6 +26,8 @@ export interface EqEditorProps {
   builtin: boolean;
   /** Phones: a band list with steppers instead of the table, and no dragging. */
   compact?: boolean;
+  /** Negotiated PCM rate, when the engine has opened an output. */
+  sampleRate?: number | undefined;
   bypass: boolean;
   onBypass: (bypass: boolean) => void;
   /** Every edit of a user preset, as it happens. */
@@ -54,7 +56,7 @@ export function EqEditor(props: EqEditorProps) {
     if (m === "graphic" && !preset.graphic) setConverting(true);
     else setMode(m);
   };
-  const applied = effectivePreampDb(preset);
+  const applied = effectivePreampDb(preset, props.sampleRate);
 
   return (
     <div className={cx("ta-eq-editor", compact && "ta-eq-editor--compact")}>
@@ -89,6 +91,7 @@ export function EqEditor(props: EqEditorProps) {
         />
       </div>
       <EqCurve
+        sampleRate={props.sampleRate}
         preset={preset}
         selected={selected}
         onSelect={setSelected}
@@ -157,7 +160,7 @@ export function EqEditor(props: EqEditorProps) {
             <Button
               variant="primary"
               onClick={() => {
-                props.onSaveAs(toGraphic(preset));
+                props.onSaveAs(toGraphic(preset, props.sampleRate));
                 setMode("graphic");
                 setConverting(false);
               }}

@@ -32,13 +32,13 @@ export function flatGraphic(name: string): EqPreset {
 
 /** A new graphic preset approximating `preset`: each band takes the curve's gain at its
  * frequency, rounded to 0.5 dB. The original is left as it is. */
-export function toGraphic(preset: EqPreset): EqPreset {
+export function toGraphic(preset: EqPreset, rate = 48000): EqPreset {
   return {
     ...flatGraphic(`${preset.name} (10 bands)`),
     preampDb: preset.preampDb,
     autoHeadroom: preset.autoHeadroom,
     bands: GRAPHIC_FREQS.map((freqHz) => {
-      const g = Math.round(responseDb(preset, freqHz) * 2) / 2;
+      const g = Math.round(responseDb(preset, Math.min(freqHz, rate * 0.49), rate) * 2) / 2;
       const gainDb = Math.min(GRAPHIC_RANGE_DB, Math.max(-GRAPHIC_RANGE_DB, g)) || 0;
       return { kind: "peak", freqHz, gainDb, q: GRAPHIC_Q };
     }),

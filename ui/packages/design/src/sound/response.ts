@@ -84,9 +84,13 @@ export function isFlat(preset: EqPreset, rate = 48000): boolean {
 }
 
 /** Points from 20 Hz to 20 kHz, evenly spaced on a log scale, for drawing the curve. */
-export function curvePoints(preset: EqPreset, count = 200): { freq: number; db: number }[] {
+export function curvePoints(
+  preset: EqPreset,
+  count = 200,
+  rate = 48000,
+): { freq: number; db: number }[] {
   return Array.from({ length: count + 1 }, (_, i) => {
-    const freq = 20 * Math.pow(1000, i / count);
-    return { freq, db: responseDb(preset, freq) };
+    const freq = 20 * Math.pow(Math.min(20000, rate / 2) / 20, i / count);
+    return { freq, db: responseDb(preset, freq, rate) };
   });
 }
