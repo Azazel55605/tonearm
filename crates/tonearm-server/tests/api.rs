@@ -1127,6 +1127,11 @@ async fn folders_can_be_browsed_and_excluded() {
     assert_eq!(place["rootId"], music_id);
     assert_eq!(place["path"], "Kito & Rhee/Slow Signal");
     assert_eq!(place["name"], "Slow Signal");
+    // Every track says which folder it's in, so downloads can keep the folder tree.
+    assert_eq!(
+        first["folder"],
+        json!({"rootId": music_id, "rootName": "music", "path": "Kito & Rhee/Slow Signal"})
+    );
 
     // An artist's tracks, for playing all of them.
     let by_artist = s
@@ -1241,6 +1246,10 @@ async fn folders_can_be_browsed_and_excluded() {
         .await
         .json();
     assert!(album["tracks"][0]["path"].is_null(), "{album}");
+    assert_eq!(
+        album["tracks"][0]["folder"]["path"], "Marta Vell/Field Recordings",
+        "{album}"
+    );
     let browse = s.get("/api/v1/server/folders", &listener).await;
     assert_eq!(browse.status, StatusCode::FORBIDDEN);
 }

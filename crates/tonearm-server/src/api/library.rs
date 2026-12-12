@@ -17,8 +17,9 @@ use utoipa::IntoParams;
 use super::dto::{
     Album, AlbumDetail, Artist, ArtistDetail, Artwork, AudioFormat, FormatSummary, LibraryExclude,
     LibraryRoot, LibraryStats, LyricLine, Lyrics, NameRef, NewRoot, Page, Paging, ReplayGain,
-    SearchResults, Track,
+    SearchResults, Track, TrackFolder,
 };
+use super::folders::{last_name, relative_dir};
 use crate::AppState;
 use crate::auth::{Principal, Role, Scope};
 use crate::db::now;
@@ -141,6 +142,9 @@ pub(crate) struct TrackRow {
     artwork_id: Option<i64>,
     pub path: String,
     file_size: i64,
+    root_id: i64,
+    dir: String,
+    root_path: String,
 }
 
 pub(crate) fn track_dto(r: TrackRow, admin: bool) -> Track {
@@ -181,6 +185,11 @@ pub(crate) fn track_dto(r: TrackRow, admin: bool) -> Track {
         },
         file_size: r.file_size,
         file_name,
+        folder: TrackFolder {
+            root_id: r.root_id,
+            root_name: last_name(&r.root_path),
+            path: relative_dir(&r.dir, &r.root_path),
+        },
         path: admin.then_some(r.path),
         replay_gain: ReplayGain {
             track_gain: r.replaygain_track_gain,

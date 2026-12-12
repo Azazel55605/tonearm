@@ -36,6 +36,14 @@ fn dir_prefix(folder: &str) -> String {
     }
 }
 
+/// `dir` (a file's folder, ending in `/`) relative to the library folder `root`.
+pub(crate) fn relative_dir(dir: &str, root: &str) -> String {
+    dir.strip_prefix(&dir_prefix(root))
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_owned()
+}
+
 /// The exclusive upper bound of the subtree under `prefix` (which ends in `/`).
 fn subtree_end(prefix: &str) -> String {
     format!("{}0", &prefix[..prefix.len() - 1])
@@ -62,7 +70,7 @@ pub fn clean_relative(path: &str) -> ApiResult<String> {
     Ok(parts.join("/"))
 }
 
-fn last_name(path: &str) -> String {
+pub(crate) fn last_name(path: &str) -> String {
     FsPath::new(path)
         .file_name()
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
@@ -368,11 +376,7 @@ pub async fn track_folder(
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound("track"))?;
-    let rel = dir
-        .strip_prefix(&dir_prefix(&root))
-        .unwrap_or_default()
-        .trim_end_matches('/')
-        .to_owned();
+    let rel = relative_dir(&dir, &root);
     let name = if rel.is_empty() {
         last_name(&root)
     } else {

@@ -209,6 +209,8 @@ pub struct Track {
     /// Size of the whole file that is streamed.
     pub file_size: i64,
     pub file_name: String,
+    /// The library folder the file is in, without server paths.
+    pub folder: TrackFolder,
     /// Full path on the server. Only shown to admins.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -218,6 +220,17 @@ pub struct Track {
     pub artwork_id: Option<i64>,
     /// Range-capable URL of the original file.
     pub stream_url: String,
+}
+
+/// Where a track's file is: its library folder and the path inside it.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackFolder {
+    pub root_id: i64,
+    /// The library folder's name, as in the folder view.
+    pub root_name: String,
+    /// The folder inside the library folder, e.g. `Artist/Album`; empty at its top.
+    pub path: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
