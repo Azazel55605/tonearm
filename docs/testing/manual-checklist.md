@@ -568,3 +568,13 @@ Desktop:
 - [ ] Set a six-second crossfade and play a shuffled queue containing different albums. Check the overlap, the new track position and the Crossfade stage. Try a same-album pair, a short track, a format change and Repeat one. Each should play through without a fade. During a fade, try Next, seek and Stop.
 - [ ] Play a loud file with a boosted EQ and Auto headroom off. Check for Clipped in Signal Path. Lower the preamp and check again.
 - [ ] During DSD or DoP playback, confirm that the Sound card shows “Not applied to DSD” and Signal Path shows no sound processing. Cast a track and confirm that the Sound card shows “Not applied while casting”.
+
+## Favourites, history and mixes
+
+- [ ] Favourite a server track, album and artist on the phone. Reopen Favourites on desktop with the same account and check all three. Switch to another account, then This device, and check that each has its own list.
+- [ ] Play downloaded server tracks in airplane mode past half their length or four minutes. Restart the app and reconnect. Check that History shows each play once at its original start time.
+- [ ] Load a queue on a server receiver and close the app. Control playback from another account. Only the account that loaded the queue should see the plays.
+- [ ] Enable Pause history on one phone and load a new shared queue. Resume history on the phone and confirm that the receiver still records nothing until the queue is replaced. A second device on the same account should still record its own plays.
+- [ ] Cast directly from the app. Check that device tracks appear only in device history and server tracks only in the signed-in account. Confirm that pauses and seeks add no listening time.
+- [ ] Skip a track longer than 30 seconds three times within its first 30 seconds, with no counted play in the last 90 days. Check that it leaves the ready-made mixes. Play it past the counting threshold to make it eligible again.
+- [ ] Save a smart playlist with a favourite rule. Change a heart, reopen the mix and compare the tracks and duration with the editor preview. Check that removing an individual play and clearing history update Stats and mixes without removing favourites.
