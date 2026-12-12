@@ -58,7 +58,9 @@ and Q (0.1–10). Filters follow the RBJ Audio EQ Cookbook.
   types are skipped and listed in a notice ("2 filters were skipped: …"). More than 10 bands is
   an error that says so. The preset takes the file name as its name.
 - **Export** writes the same format, so an export imports back to the same preset.
-- Desktop uses the file dialog; phones use the system file picker and share sheet.
+- Import uses the system file picker on desktop and phones. Export saves the file to the
+  Downloads folder on desktop and says where; phones open the share sheet. (No new dialog
+  dependency is needed for either.)
 
 ### Editor
 
@@ -69,8 +71,9 @@ Opens from **Edit** on the Sound card.
     change frequency and gain; scroll on it to change Q.
   - Graphic: ten vertical sliders.
   - Preamp with Auto headroom, Import, Export, Save as, Reset to flat, Bypass.
-- **Phones**: full screen, Graphic by default. The curve on top, then ten sliders with 0.5 dB
-  steps; double-tap resets a slider to 0. The Parametric switch shows the curve and a band list;
+- **Phones**: full screen. Graphic presets (all built-in starters) open in Graphic; imported
+  parametric presets open in the band list. Graphic: the curve on top, then ten sliders with
+  0.5 dB steps; double-tap resets a slider to 0. Parametric: the curve and a band list;
   tapping a band opens a sheet with type, frequency, gain and Q steppers. Dots can't be dragged
   on phones.
 - Opening a non-graphic preset in Graphic asks "Convert to 10 bands? The curve will be
@@ -90,8 +93,8 @@ Off, Light, Medium or Strong, using the Bauer stereophonic-to-binaural (bs2b) fi
 | Medium | 700 Hz | 6.0 dB |
 | Strong | 650 Hz | 9.5 dB |
 
-Crossfeed only applies to stereo. With mono or multichannel audio it is skipped and the Sound
-card says so.
+Crossfeed only applies to stereo. With mono or multichannel audio it is skipped, and the Signal
+Path doesn't list it.
 
 ## Per output
 
@@ -107,8 +110,9 @@ A playback setting, the same for every output. Off by default; when on, 1–15 s
   and picking a track cut straight to the new track.
 - No fade between consecutive tracks of the same album (same album id), so live albums, mixes
   and CUE rips stay gapless.
-- No fade when the two tracks differ in sample rate or channel count. They change over the usual
-  way, and each track plays at its own rate.
+- No fade when the two tracks differ in format (sample rate, bit depth, channel count or
+  encoding). They change over the usual way, and each track plays in its own format. Mixing
+  needs one format, and converting the incoming track would keep it converted after the fade.
 - No fade with DSD/DoP, or when either track is shorter than twice the fade.
 - The fade is equal-power (cos/sin), starting the set time before the end of the outgoing track.
   The engine already opens the next track early; during the fade it decodes both and mixes them.
@@ -133,7 +137,7 @@ The selected output gets a **Sound on <output>** card:
 ### Settings → Playback
 
 **Crossfade**: a switch and a 1–15 s slider. Help text: "Only between tracks that play on their
-own. Never within an album, or between tracks with different sample rates."
+own. Never within an album, or between tracks in different formats."
 
 ## Storage
 
