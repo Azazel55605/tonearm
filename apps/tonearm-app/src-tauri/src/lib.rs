@@ -256,7 +256,7 @@ async fn report_playback(
 #[serde(rename_all = "camelCase")]
 struct Outputs {
     #[cfg(target_os = "android")]
-    sound_id: String,
+    sound_keys: Vec<String>,
     #[cfg(any(target_os = "linux", windows))]
     #[serde(rename = "maxRate")]
     max_rate: u32,
@@ -271,11 +271,11 @@ fn output_devices(state: tauri::State<'_, AppState>) -> Outputs {
     let player = state.playback();
     let selected = player.output().to_owned();
     #[cfg(target_os = "android")]
-    let sound_id = player.sound_id().to_owned();
+    let sound_keys = player.sound_keys().to_vec();
     drop(player);
     Outputs {
         #[cfg(target_os = "android")]
-        sound_id,
+        sound_keys,
         #[cfg(any(target_os = "linux", windows))]
         devices: desktop.list.clone(),
         #[cfg(any(target_os = "linux", windows))]

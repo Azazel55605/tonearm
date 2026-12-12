@@ -310,7 +310,12 @@ impl Playback {
         id.clone_into(&mut self.output);
     }
 
-    /// The key the Sound card edits is the same one used when opening the device.
+    #[cfg(target_os = "android")]
+    pub fn sound_keys(&self) -> &[String] {
+        &self.sound_keys
+    }
+
+    /// Prefer the identified unit, falling back to its model before a USB or Bluetooth grant.
     pub fn sound_id(&self) -> &str {
         #[cfg(target_os = "android")]
         if let Some(key) = self

@@ -1575,7 +1575,7 @@ export function OutputList({
   const [list, setList] = useState<{
     devices: OutputDevice[];
     selected: string;
-    soundId?: string;
+    soundKeys?: string[];
     maxRate?: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1675,8 +1675,9 @@ export function OutputList({
       )}
       {list && (list.selected !== "silent" || castRoute?.target) && (
         <SoundSection
-          key={list.soundId ?? list.selected}
-          outputId={list.soundId ?? list.selected}
+          key={list.soundKeys?.[0] ?? list.selected}
+          outputId={list.soundKeys?.[0] ?? list.selected}
+          fallbackId={list.soundKeys?.[1]}
           outputName={list.devices.find((d) => d.id === list.selected)?.name ?? list.selected}
           casting={Boolean(castRoute?.target)}
           dsd={dsd}

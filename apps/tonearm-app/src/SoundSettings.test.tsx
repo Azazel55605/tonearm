@@ -53,6 +53,33 @@ describe("sound settings in the app", () => {
     });
   });
 
+  it("inherits a DAC model setting and saves edits only for the identified unit", async () => {
+    store.outputs["usb-model"] = { preset: "builtin:flat", crossfeed: "strong", bypass: false };
+    render(
+      <SoundSection
+        outputId="usb-unit"
+        fallbackId="usb-model"
+        outputName="DAC"
+        casting={false}
+        dsd={false}
+        compact
+      />,
+      { wrapper: SoundProvider },
+    );
+    await screen.findByRole("radio", { name: "Strong", checked: true });
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toMatchObject({
+        s: {
+          outputs: {
+            "usb-model": { crossfeed: "strong" },
+            "usb-unit": { crossfeed: "light", preset: "builtin:flat" },
+          },
+        },
+      }),
+    );
+  });
+
   it("says when the settings don't apply", async () => {
     render(
       <SoundSection outputId="hw:DAC" outputName="USB DAC" casting dsd={false} compact={false} />,

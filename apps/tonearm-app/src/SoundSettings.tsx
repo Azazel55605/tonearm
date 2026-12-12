@@ -14,6 +14,7 @@ import {
   type EqPreset,
   type AudioFormat,
   type OutputSound,
+  type SoundStore,
 } from "@tonearm/design";
 import { errorText, sound } from "./bridge";
 import { soundModified, useSound } from "./sound";
@@ -28,6 +29,7 @@ export function SoundProvider({ children }: { children: ReactNode }) {
 /** EQ and crossfeed for the selected output, and the editor. */
 export function SoundSection({
   outputId,
+  fallbackId,
   outputName,
   casting,
   dsd,
@@ -35,6 +37,7 @@ export function SoundSection({
   compact,
 }: {
   outputId: string;
+  fallbackId?: string | undefined;
   outputName: string;
   casting: boolean;
   dsd: boolean;
@@ -49,7 +52,9 @@ export function SoundSection({
   if (!settings?.view) return null;
   const { update } = settings;
   const { store, builtins } = settings.view;
-  const value = outputSound(store, outputId);
+  // Once Android identifies a particular unit, inherit its model defaults until it is edited.
+  const readId = (s: SoundStore) => (s.outputs[outputId] ? outputId : (fallbackId ?? outputId));
+  const value = outputSound(store, readId(store));
   const all = [...builtins, ...store.presets];
   const preset = all.find((p) => p.id === value.preset);
   const setOutput = (next: OutputSound, save = true) =>
@@ -61,7 +66,7 @@ export function SoundSection({
         presets: s.presets.some((q) => q.id === p.id)
           ? s.presets.map((q) => (q.id === p.id ? p : q))
           : [...s.presets, p],
-        outputs: { ...s.outputs, [outputId]: { ...outputSound(s, outputId), preset: p.id } },
+        outputs: { ...s.outputs, [outputId]: { ...outputSound(s, readId(s)), preset: p.id } },
       }),
       save,
     );
@@ -80,7 +85,7 @@ export function SoundSection({
         value={value}
         onChange={(v) => setOutput(v)}
         onEdit={() => setEditing(true)}
-        modified={!casting && !dsd && soundModified(store, builtins, outputId, format)}
+        modified={!casting && !dsd && soundModified(store, builtins, readId(store), format)}
         unavailable={casting ? "Not applied while casting" : dsd ? "Not applied to DSD" : null}
       />
       <Dialog

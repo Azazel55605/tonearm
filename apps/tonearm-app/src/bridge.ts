@@ -389,7 +389,7 @@ export const outputs = {
     invoke<undefined>("desktop_output_limit", { id, rate }),
   onAndroidChange: (refresh: () => void) => listen("android-outputs", refresh),
   list: () =>
-    invoke<{ devices: OutputDevice[]; selected: string; maxRate?: number; soundId?: string }>(
+    invoke<{ devices: OutputDevice[]; selected: string; maxRate?: number; soundKeys?: string[] }>(
       "output_devices",
     ),
   select: (id: string) => invoke<undefined>("output_select", { id }),
