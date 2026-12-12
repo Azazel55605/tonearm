@@ -9,6 +9,8 @@ use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tonearm_cast::{Availability, Control, Device, Grants, Host, Media, Protocol, Snapshot};
+use tonearm_listening::count::{Counter, Entry, Observation, entry_key};
+use tonearm_listening::{NewPlay, Scope as ListeningScope};
 use utoipa::ToSchema;
 
 use super::cast_media::MediaCache;
@@ -456,8 +458,133 @@ pub async fn control(
     let _registry = s.casting.registry.read().await;
     let device = saved(&s, id).await?;
     host(&s, id, &device)?
-        .control(c)
+        .control_for(c, Some(p.user_id))
         .await
         .map(Json)
         .map_err(ApiError::Conflict)
+}
+
+/// Only the authenticated queue loader owns history. A new owner (or a queue
+/// with history paused) ends the previous owner's observation, including skips.
+#[derive(Default)]
+struct Listeners(HashMap<(i64, i64), Counter>);
+
+impl Listeners {
+    fn observe(
+        &mut self,
+        receivers: impl IntoIterator<Item = (i64, tonearm_cast::Playback)>,
+        now: i64,
+    ) -> Vec<(i64, NewPlay)> {
+        let mut active = HashMap::new();
+        let mut plays = Vec::new();
+        for (id, s) in receivers {
+            let Some(user) = s.user else { continue };
+            let mut counter = self.0.remove(&(id, user)).unwrap_or_default();
+            let observation = Observation {
+                entry: Some(Entry {
+                    key: entry_key((&s.session_id, s.load)),
+                    track_id: s.track_id,
+                    duration_ms: s.duration_ms,
+                }),
+                playing: s.playing,
+                position_ms: s.position_ms,
+                at_ms: now,
+            };
+            plays.extend(
+                counter
+                    .observe(observation)
+                    .into_iter()
+                    .map(|p| (user, p.into())),
+            );
+            active.insert((id, user), counter);
+        }
+        for ((_, user), mut counter) in self.0.drain() {
+            let stopped = Observation {
+                entry: None,
+                playing: false,
+                position_ms: 0,
+                at_ms: now,
+            };
+            plays.extend(
+                counter
+                    .observe(stopped)
+                    .into_iter()
+                    .map(|p| (user, p.into())),
+            );
+        }
+        self.0 = active;
+        plays
+    }
+}
+
+/// The receiver worker publishes duration and owner with the current media, so
+/// polling requires neither a database lookup nor a copy of the queue.
+pub(crate) async fn record_plays(db: sqlx::SqlitePool, casting: std::sync::Weak<Casting>) {
+    let mut listeners = Listeners::default();
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let plays = {
+            let Some(casting) = casting.upgrade() else {
+                return;
+            };
+            let hosts = casting.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+            listeners.observe(
+                hosts
+                    .iter()
+                    .filter_map(|(&id, (_, host))| Some((id, host.playback()?))),
+                now_ms(),
+            )
+        };
+        for (user, play) in plays {
+            if let Err(e) = tonearm_listening::record_plays(
+                &db,
+                ListeningScope::Server(user),
+                vec![play],
+                now_ms(),
+            )
+            .await
+            {
+                tracing::warn!("couldn't record receiver play: {e}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod listening_tests {
+    use super::*;
+
+    #[test]
+    fn receiver_counts_only_for_its_loader_and_ends_the_old_queue() {
+        let mut listeners = Listeners::default();
+        let media = |user, load, position_ms| {
+            [(
+                42,
+                tonearm_cast::Playback {
+                    user,
+                    session_id: "s1".into(),
+                    load,
+                    track_id: 10,
+                    duration_ms: 60_000,
+                    playing: true,
+                    position_ms,
+                },
+            )]
+        };
+        assert_eq!(listeners.observe(media(Some(1), 1, 0), 0), []);
+        assert_eq!(listeners.observe(media(Some(1), 1, 5000), 5000), []);
+        let skipped = listeners.observe(media(None, 2, 0), 6000);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, 1);
+        assert!(!skipped[0].1.counted);
+        assert_eq!(listeners.observe(media(None, 2, 30_000), 36_000), []);
+        assert_eq!(listeners.observe(media(Some(2), 3, 0), 37_000), []);
+        let counted = listeners.observe(media(Some(2), 3, 30_000), 67_000);
+        assert_eq!(counted.len(), 1);
+        assert_eq!(counted[0].0, 2);
+        assert!(counted[0].1.counted);
+        assert_eq!(listeners.observe([], 70_000), []);
+    }
 }

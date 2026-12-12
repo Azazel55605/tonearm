@@ -277,6 +277,7 @@ impl Direct {
             let _ = previous
                 .host
                 .control(Control {
+                    pause_history: false,
                     session_id: None,
                     revision: None,
                     command: Command::Stop,
@@ -366,6 +367,7 @@ pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result
         previous
             .host
             .control(Control {
+                pause_history: false,
                 session_id: None,
                 revision: None,
                 command: Command::Stop,

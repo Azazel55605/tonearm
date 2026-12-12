@@ -74,6 +74,10 @@ impl AppState {
             casting: Arc::default(),
         };
         state.seed().await?;
+        tokio::spawn(api::casting::record_plays(
+            state.db.clone(),
+            Arc::downgrade(&state.casting),
+        ));
         Ok(state)
     }
 

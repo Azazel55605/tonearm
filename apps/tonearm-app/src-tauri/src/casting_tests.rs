@@ -115,6 +115,7 @@ async fn assert_receiver_audio(instance: &Instance, r: &Renderer, addr: SocketAd
     let snap = instance
         .host
         .control(Control {
+            pause_history: false,
             session_id: None,
             revision: None,
             command: Command::Load {
@@ -147,6 +148,7 @@ async fn assert_receiver_audio(instance: &Instance, r: &Renderer, addr: SocketAd
     instance
         .host
         .control(Control {
+            pause_history: false,
             session_id: None,
             revision: None,
             command: Command::Stop,
@@ -190,6 +192,7 @@ async fn direct_receiver_pulls_a_picked_file_and_a_cue_segment_without_a_server(
         instance
             .host
             .control(Control {
+                pause_history: false,
                 session_id: None,
                 revision: None,
                 command: Command::Load {

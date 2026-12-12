@@ -275,3 +275,69 @@ async fn cue_track_is_a_seekable_standalone_file() {
     assert_eq!(range.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(range.body, res.body[4..12]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_successful_new_queue_changes_which_listener_gets_credit() {
+    use std::sync::Arc;
+    use tonearm_cast::{Command, Control, Grants, Host, Media};
+
+    let renderer = Renderer::start().await;
+    let grants = Arc::new(Grants::default());
+    let host = Host::new(
+        renderer.device.clone(),
+        Arc::new(move |id, _| {
+            let grant = grants.issue(id)?;
+            Ok(Media {
+                title: "Test".into(),
+                mime: "audio/flac".into(),
+                duration_ms: 60_000,
+                url: grant.url("http://127.0.0.1:8000"),
+                grant,
+            })
+        }),
+    )
+    .unwrap();
+    let command = |command, pause_history| Control {
+        session_id: None,
+        revision: None,
+        command,
+        pause_history,
+    };
+    let load = || Command::Load {
+        ids: vec![1, 1],
+        index: 0,
+    };
+    let snapshot = host
+        .control_for(command(load(), false), Some(42))
+        .await
+        .unwrap();
+    let first = host.playback().unwrap();
+    assert_eq!(first.user, Some(42));
+    assert!(
+        serde_json::to_value(snapshot)
+            .unwrap()
+            .get("user")
+            .is_none()
+    );
+    host.control_for(command(Command::Next, true), Some(98))
+        .await
+        .unwrap();
+    let second = host.playback().unwrap();
+    assert_eq!(second.user, Some(42));
+    assert_ne!(second.load, first.load);
+    let mut stale = command(load(), false);
+    stale.revision = Some(0);
+    assert!(host.control_for(stale, Some(98)).await.is_err());
+    assert_eq!(host.playback().unwrap().user, Some(42));
+    host.control_for(command(load(), true), Some(98))
+        .await
+        .unwrap();
+    host.control_for(command(Command::Next, false), Some(42))
+        .await
+        .unwrap();
+    assert_eq!(host.playback().unwrap().user, None);
+    host.control_for(command(load(), false), Some(98))
+        .await
+        .unwrap();
+    assert_eq!(host.playback().unwrap().user, Some(98));
+}

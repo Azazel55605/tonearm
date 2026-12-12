@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 
 pub use check::Availability;
 pub use discovery::discover;
-pub use session::{Command, Control, Host, Repeat, Snapshot, State};
+pub use session::{Command, Control, Host, Playback, Repeat, Snapshot, State};
 
 pub type Result<T> = std::result::Result<T, String>;
 const TIMEOUT: Duration = Duration::from_secs(5);

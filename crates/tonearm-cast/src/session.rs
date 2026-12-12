@@ -78,27 +78,53 @@ pub struct Control {
     pub session_id: Option<String>,
     pub revision: Option<u64>,
     pub command: Command,
+    /// The device sending this has listening history paused: a queue this command loads
+    /// isn't recorded on the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pause_history: bool,
 }
 
 type Reply = tokio::sync::oneshot::Sender<Result<Snapshot>>;
+
+/// Private to the host. Queue ownership comes from the authenticated controller,
+/// never from a client-supplied field or a public session response.
+#[derive(Clone, Debug)]
+pub struct Playback {
+    pub user: Option<i64>,
+    pub session_id: String,
+    pub load: u64,
+    pub track_id: i64,
+    pub duration_ms: u64,
+    pub playing: bool,
+    pub position_ms: u64,
+}
+
+#[derive(Debug)]
+struct Published {
+    snapshot: Snapshot,
+    playback: Option<Playback>,
+}
 
 /// One ordered worker owns the transport and queue for a physical output.
 /// Reading a snapshot never connects to or changes the receiver.
 #[derive(Clone, Debug)]
 pub struct Host {
-    tx: mpsc::SyncSender<(Control, Reply)>,
-    state: Arc<RwLock<Snapshot>>,
+    tx: mpsc::SyncSender<(Control, Option<i64>, Reply)>,
+    state: Arc<RwLock<Published>>,
 }
 impl Host {
     /// # Errors
     /// Returns an error when the playback worker cannot start.
     pub fn new(device: Device, source: MediaSource) -> Result<Self> {
-        let (tx, rx) = mpsc::sync_channel::<(Control, Reply)>(32);
+        let (tx, rx) = mpsc::sync_channel::<(Control, Option<i64>, Reply)>(32);
         let initial = Snapshot {
             session_id: format!("{:016x}", getrandom::u64().map_err(|e| e.to_string())?),
             ..Snapshot::default()
         };
-        let state = Arc::new(RwLock::new(initial.clone()));
+        let state = Arc::new(RwLock::new(Published {
+            snapshot: initial.clone(),
+            playback: None,
+        }));
         let snapshot = state.clone();
         std::thread::Builder::new()
             .name("tonearm-cast".into())
@@ -107,17 +133,28 @@ impl Host {
                     device,
                     source,
                     state: initial,
+                    user: None,
+                    load: 0,
                     media: None,
                     transport: None,
                     last_playing: Instant::now(),
                     waiting_for_play: true,
                     unshuffled: Vec::new(),
                 };
-                let publish = |s: &Snapshot| {
-                    snapshot
+                let publish = |s: &Session| {
+                    let mut view = snapshot
                         .write()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone_from(s);
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    view.snapshot.clone_from(&s.state);
+                    view.playback = s.media.as_ref().map(|media| Playback {
+                        user: s.user,
+                        session_id: s.state.session_id.clone(),
+                        load: s.load,
+                        track_id: media.grant.track,
+                        duration_ms: media.duration_ms,
+                        playing: s.state.state == State::Playing,
+                        position_ms: s.state.position_ms,
+                    });
                 };
                 let mut offline_since: Option<Instant> = None;
                 let mut poll_at = Instant::now() + POLL;
@@ -128,9 +165,9 @@ impl Host {
                         Duration::from_secs(3600)
                     };
                     match rx.recv_timeout(wait) {
-                        Ok((c, reply)) => {
-                            let result = session.apply(c);
-                            publish(&session.state);
+                        Ok((c, user, reply)) => {
+                            let result = session.apply(c, user);
+                            publish(&session);
                             let _ = reply.send(result.map(|()| session.state.clone()));
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -149,7 +186,7 @@ impl Host {
                         } else {
                             offline_since = None;
                         }
-                        publish(&session.state);
+                        publish(&session);
                         poll_at = Instant::now() + POLL;
                     }
                 }
@@ -161,15 +198,34 @@ impl Host {
         self.state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot
+            .clone()
+    }
+
+    /// The current media only, without copying a potentially large queue.
+    pub fn playback(&self) -> Option<Playback> {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .playback
             .clone()
     }
 
     /// # Errors
     /// Reports stale edits, invalid queues and device errors to the controller.
     pub async fn control(&self, c: Control) -> Result<Snapshot> {
+        self.control_for(c, None).await
+    }
+
+    /// Submit a command on behalf of an authenticated user. Ownership changes in
+    /// the ordered worker, even if the HTTP caller disconnects during the load.
+    ///
+    /// # Errors
+    /// Reports the same session and transport errors as [`Self::control`].
+    pub async fn control_for(&self, c: Control, user: Option<i64>) -> Result<Snapshot> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.tx
-            .try_send((c, tx))
+            .try_send((c, user, tx))
             .map_err(|_| "The receiver is busy. Try again.")?;
         rx.await.map_err(|_| "The receiver session ended.")?
     }
@@ -179,6 +235,8 @@ struct Session {
     device: Device,
     source: MediaSource,
     state: Snapshot,
+    user: Option<i64>,
+    load: u64,
     media: Option<Media>,
     transport: Option<Transport>,
     last_playing: Instant,
@@ -201,6 +259,7 @@ impl Session {
             Transport::Upnp(r) => r.load(&media),
             Transport::Cast(r) => r.load(&media),
         }?;
+        self.load = self.load.wrapping_add(1);
         self.media = Some(media);
         self.waiting_for_play = true;
         self.last_playing = Instant::now();
@@ -279,7 +338,7 @@ impl Session {
         }
     }
 
-    fn apply(&mut self, control: Control) -> Result<()> {
+    fn apply(&mut self, control: Control, user: Option<i64>) -> Result<()> {
         if control
             .session_id
             .as_ref()
@@ -288,7 +347,12 @@ impl Session {
         {
             return Err("The queue changed on another controller. Try again.".into());
         }
+        let replaces = matches!(control.command, Command::Load { .. })
+            || (self.state.queue.is_empty() && matches!(control.command, Command::Insert { .. }));
         self.command(control.command)?;
+        if replaces {
+            self.user = user.filter(|_| !control.pause_history);
+        }
         self.state.revision = self.state.revision.wrapping_add(1);
         self.state.error = None;
         Ok(())
@@ -564,5 +628,29 @@ mod tests {
         let mut upcoming = [5, 2, 4, 2, 7];
         super::restore_order(&mut upcoming, &[1, 2, 2, 3, 4]);
         assert_eq!(upcoming, [2, 2, 4, 5, 7]);
+    }
+}
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn pause_history_is_optional_and_only_sent_when_set() {
+        let c: Control = serde_json::from_value(
+            serde_json::json!({"sessionId":null,"revision":null,"command":{"type":"play"}}),
+        )
+        .unwrap();
+        assert!(!c.pause_history);
+        assert!(
+            serde_json::to_value(&c)
+                .unwrap()
+                .get("pauseHistory")
+                .is_none()
+        );
+        let c: Control = serde_json::from_value(
+            serde_json::json!({"command":{"type":"play"},"pauseHistory":true}),
+        )
+        .unwrap();
+        assert!(c.pause_history);
     }
 }

@@ -108,6 +108,7 @@ impl System {
         tauri::async_runtime::spawn(async move {
             let _ = remote
                 .request(Some(Control {
+                    pause_history: false,
                     session_id: None,
                     revision: None,
                     command,
