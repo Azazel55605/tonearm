@@ -22,6 +22,7 @@ mod desktop;
 mod desktop_audio;
 mod device;
 mod downloads;
+mod history;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playback;
@@ -114,6 +115,7 @@ struct AppState {
     direct: casting::Direct,
     cast_system: casting_system::System,
     visualizer: visualizer::State,
+    history: history::History,
     server: server::Server,
     playback: Mutex<playback::Playback>,
     config_dir: std::path::PathBuf,
@@ -178,8 +180,11 @@ async fn server_connect(
     check_certificate: bool,
 ) -> Result<server::ServerInfo, String> {
     blocking(app, move |s| {
-        s.server
-            .connect(&url, &username, &password, check_certificate)
+        let info = s
+            .server
+            .connect(&url, &username, &password, check_certificate)?;
+        s.history.connected(&s.server);
+        Ok(info)
     })
     .await
 }
@@ -198,6 +203,7 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
         }
         s.playback().send(tonearm_engine::Command::Stop);
         s.server.disconnect();
+        s.history.connected(&s.server);
         Ok(())
     })
     .await
@@ -459,6 +465,9 @@ fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
     #[cfg(target_os = "android")]
     android::output(output);
     playback::Playback::start(output, move |e| {
+        if let Some(s) = handle.try_state::<AppState>() {
+            history::engine_event(&s, &e);
+        }
         #[cfg(target_os = "android")]
         android::event(&e);
         #[cfg(target_os = "linux")]
@@ -709,7 +718,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         },
     )
     .map_err(std::io::Error::other)?;
+    let history = history::History::load(&config_dir);
+    history.connected(&server);
     app.manage(AppState {
+        history,
         device: device.clone(),
         #[cfg(any(target_os = "linux", windows))]
         desktop,
@@ -721,6 +733,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sound_notice: Mutex::new(sound_notice),
         config_dir,
     });
+    tauri::async_runtime::spawn(history::upload(app.handle().clone()));
+    tauri::async_runtime::spawn(history::record_direct(app.handle().clone()));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     device.rescan_saved().map_err(std::io::Error::other)?;
     #[cfg(target_os = "android")]
@@ -787,6 +801,9 @@ pub fn run() {
             app_info,
             visualizer::visualizer_subscribe,
             visualizer::visualizer_stop,
+            history::history_get,
+            history::history_set_paused,
+            history::history_remember,
             sound::sound_get,
             sound::sound_set,
             sound::sound_export,

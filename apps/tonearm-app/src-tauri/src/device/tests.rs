@@ -507,3 +507,97 @@ async fn device_playlists_survive_upgrade_removal_and_reattachment() {
             .is_null()
     );
 }
+
+#[tokio::test]
+async fn device_listening_uses_negative_ids_and_survives_reattachment() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("catalog");
+    let root = dir.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    write_wav(
+        &root.join("Song.wav"),
+        &FixtureTags::default(),
+        48_000,
+        16,
+        48_000,
+        None,
+    );
+    let lib = Library::open(&data, || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let song = lib.get("tracks/random").unwrap()[0].clone();
+    let id = song["id"].as_i64().unwrap();
+    assert!(id < 0);
+
+    let put = lib
+        .listening_request("PUT", &format!("favourites/track/{id}"), None)
+        .await
+        .unwrap();
+    assert_eq!(put, Value::Null);
+    let ids = || async {
+        lib.listening_request("GET", "favourites/ids", None)
+            .await
+            .unwrap()["tracks"]
+            .clone()
+    };
+    assert_eq!(ids().await, json!([id]));
+    let list = lib
+        .listening_request("GET", "favourites?kind=track", None)
+        .await
+        .unwrap();
+    assert_eq!(list["items"][0]["item"], song);
+    for kind in ["artist", "album"] {
+        let key = song[kind]["id"].as_i64().unwrap();
+        assert!(key < 0);
+        lib.listening_request("PUT", &format!("favourites/{kind}/{key}"), None)
+            .await
+            .unwrap();
+        let list = lib
+            .listening_request("GET", &format!("favourites?kind={kind}"), None)
+            .await
+            .unwrap();
+        assert_eq!(list["items"][0]["item"]["id"], key);
+    }
+    let plays =
+        json!({"plays":[{"id":"d1","trackId":id,"startedAt":1,"playedMs":24_000,"counted":true}]});
+    lib.listening_request("POST", "plays", Some(plays))
+        .await
+        .unwrap();
+    let page = lib.listening_request("GET", "plays", None).await.unwrap();
+    assert_eq!(page["plays"][0]["trackId"], id);
+    let mixes = lib.listening_request("GET", "mixes", None).await.unwrap();
+    assert!(
+        mixes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == "favourites")
+    );
+    let rules = json!({"rules":{"match":"all","rules":[{"field":"sampleRate","op":"is","value":48_000}],"sort":"title","limit":null}});
+    let preview = lib
+        .listening_request("POST", "smart-playlists/preview", Some(rules))
+        .await
+        .unwrap();
+    assert_eq!(preview["trackCount"], 1);
+
+    let stats = lib
+        .listening_request("GET", "stats?period=all", None)
+        .await
+        .unwrap();
+    assert_eq!(stats["artists"][0]["artist"]["id"], song["artist"]["id"]);
+    assert_eq!(stats["albums"][0]["album"]["id"], song["album"]["id"]);
+    let artist_mix = format!("mixes/artist-{}", song["artist"]["id"]);
+    assert_eq!(
+        lib.listening_request("GET", &artist_mix, None)
+            .await
+            .unwrap()["tracks"][0],
+        song
+    );
+    // Removing the folder hides the favourite; adding it back finds it by its file.
+    lib.remove(-root_id).unwrap();
+    assert_eq!(ids().await, json!([]));
+    lib.index_fixture(&root);
+    let again = lib.get("tracks/random").unwrap()[0]["id"].as_i64().unwrap();
+    assert_eq!(ids().await, json!([again]));
+    let page = lib.listening_request("GET", "plays", None).await.unwrap();
+    assert_eq!(page["plays"][0]["trackId"], again);
+}

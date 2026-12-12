@@ -145,6 +145,14 @@ impl Server {
             .ok_or_else(|| "Connect to a server first.".to_owned())
     }
 
+    /// The stable identity and authenticated client come from the same connection.
+    /// A session token never goes into the offline play file.
+    pub(super) fn history_connection(&self) -> Option<(String, Client)> {
+        let c = self.read()?;
+        let key = serde_json::json!([c.client.base_url(), c.user.id, c.user.username]);
+        Some((key.to_string(), c.client))
+    }
+
     pub fn info(&self) -> Option<ServerInfo> {
         self.read().map(|c| c.info())
     }
@@ -258,7 +266,11 @@ impl Server {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        tonearm_playlists::Route::parse(method, path).map_err(|e| e.to_string())?;
+        if tonearm_listening::is_listening_path(path) {
+            tonearm_listening::request(method, path, body.cloned()).map_err(|e| e.to_string())?;
+        } else {
+            tonearm_playlists::Route::parse(method, path).map_err(|e| e.to_string())?;
+        }
         let conn = self.read().ok_or("Connect to a server first.")?;
         let result = conn.client.send_json(method, path, body);
         conn.offline.store(
@@ -538,6 +550,7 @@ mod tests {
         }
         let id = track["id"].as_i64().expect("scanned track");
         check_playlist_requests(&server, &track);
+        check_listening_requests(&server, &track);
         let opener = server
             .track(id, track["fileName"].as_str().unwrap())
             .unwrap();
@@ -564,6 +577,58 @@ mod tests {
         drop(downloaded);
         assert_samples(opener, id, &samples, false);
         verify_offline(server, rt, &app_dir, &album, &url, &track, &samples);
+    }
+
+    fn check_listening_requests(server: &Server, track: &serde_json::Value) {
+        use serde_json::json;
+        let path = format!("favourites/track/{}", track["id"]);
+        assert!(server.send("PUT", &path, None).unwrap().is_null());
+        let favs = server.send("GET", "favourites?kind=track", None).unwrap();
+        assert_eq!(favs["items"][0]["item"], *track);
+        let rules = json!({"match":"all","rules":[{"field":"favourite","op":"is","value":true}],"sort":"title","limit":null});
+        let made = server
+            .send(
+                "POST",
+                "smart-playlists",
+                Some(&json!({"name":"Hearts","rules":rules})),
+            )
+            .unwrap();
+        assert!(made["createdAt"].is_i64());
+        let id = made["id"].as_str().unwrap();
+        let mix = server
+            .send("GET", &format!("mixes/smart-{id}"), None)
+            .unwrap();
+        assert_eq!(mix["tracks"][0], *track);
+        let batch = json!({"plays":[{"id":"test","trackId":track["id"],"startedAt":10,"playedMs":1000,"counted":true}]});
+        assert_eq!(
+            server.send("POST", "plays", Some(&batch)).unwrap()["recorded"],
+            1
+        );
+        assert_eq!(
+            server.send("GET", "plays?limit=1&before=11", None).unwrap()["plays"][0]["track"],
+            *track
+        );
+        assert_eq!(
+            server.send("GET", "stats?period=all", None).unwrap()["tracks"][0]["plays"],
+            1
+        );
+        assert!(server.send("DELETE", "plays", None).unwrap().is_null());
+        assert!(server.send("DELETE", &path, None).unwrap().is_null());
+        assert!(
+            server
+                .send("DELETE", &format!("smart-playlists/{id}"), None)
+                .unwrap()
+                .is_null()
+        );
+        for path in [
+            "plays/../users",
+            "plays/%2e%2e",
+            "plays?other=1",
+            "favourites/track/1?x=y",
+            "smart-playlists/a/b",
+        ] {
+            assert!(server.send("DELETE", path, None).is_err());
+        }
     }
 
     fn check_playlist_requests(server: &Server, track: &serde_json::Value) {

@@ -1,6 +1,7 @@
 //! The app-owned catalog. Only folders selected through the picker enter this database.
 mod covers;
 mod index;
+mod listening;
 mod playlists;
 mod query;
 mod storage;
@@ -12,10 +13,12 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tauri::State;
 use tonearm_engine::{StreamOpener, StreamReader};
 
@@ -27,7 +30,7 @@ type Reply<T> = std::result::Result<T, String>;
 pub(crate) struct Library {
     pub(crate) directory: std::path::PathBuf,
     db: Mutex<Connection>,
-    playlist_pool: tokio::sync::OnceCell<sqlx::SqlitePool>,
+    async_pool: tokio::sync::OnceCell<sqlx::SqlitePool>,
     thumbnail_work: Mutex<()>,
     catalog_revision: AtomicU64,
     scans: Mutex<BTreeMap<i64, u64>>,
@@ -36,6 +39,26 @@ pub(crate) struct Library {
 }
 
 impl Library {
+    /// The async pool for playlists and listening data, opened on first use.
+    pub(super) async fn async_pool(&self) -> Result<&sqlx::SqlitePool> {
+        // Both readers see the same WAL database. The scanner can publish batches while
+        // a playlist is open; its SQLite transaction also performs any relinking.
+        Ok(self
+            .async_pool
+            .get_or_try_init(|| async {
+                SqlitePoolOptions::new()
+                    .max_connections(2)
+                    .connect_with(
+                        SqliteConnectOptions::new()
+                            .filename(self.directory.join("library.sqlite3"))
+                            .foreign_keys(true)
+                            .busy_timeout(Duration::from_secs(10)),
+                    )
+                    .await
+            })
+            .await?)
+    }
+
     pub fn open(dir: &Path, changed: impl Fn() + Send + Sync + 'static) -> Result<Arc<Self>> {
         std::fs::create_dir_all(dir)?;
         let mut db = Connection::open(dir.join("library.sqlite3"))?;
@@ -58,7 +81,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=4 => {}
+            2..=5 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -66,13 +89,17 @@ impl Library {
         }
         if version < 4 {
             migration.execute_batch(include_str!("playlists.sql"))?;
-            migration.pragma_update(None, "user_version", 4)?;
+        }
+        if version < 5 {
+            migration.execute_batch(tonearm_listening::SCHEMA)?;
+            migration.execute_batch(include_str!("listening.sql"))?;
+            migration.pragma_update(None, "user_version", 5)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {
             directory: dir.to_owned(),
             db: Mutex::new(db),
-            playlist_pool: tokio::sync::OnceCell::new(),
+            async_pool: tokio::sync::OnceCell::new(),
             thumbnail_work: Mutex::default(),
             catalog_revision: AtomicU64::default(),
             scans: Mutex::default(),
@@ -325,7 +352,10 @@ pub(super) async fn local_action(
 }
 #[tauri::command]
 pub(super) async fn local_get(app: tauri::AppHandle, path: String) -> Reply<Value> {
-    if path == "playlists" || path.starts_with("playlists/") {
+    if path == "playlists"
+        || path.starts_with("playlists/")
+        || tonearm_listening::is_listening_path(&path)
+    {
         return local_send(app, "GET".into(), path, None).await;
     }
     blocking(app, move |s| s.device.get(&path).map_err(|e| e.to_string())).await
@@ -340,7 +370,10 @@ pub(super) async fn local_send(
 ) -> Reply<Value> {
     use tauri::Manager;
     let lib = app.state::<AppState>().device.clone();
-    lib.playlist_request(&method, &path, body)
-        .await
-        .map_err(|e| e.to_string())
+    let reply = if tonearm_listening::is_listening_path(&path) {
+        lib.listening_request(&method, &path, body).await
+    } else {
+        lib.playlist_request(&method, &path, body).await
+    };
+    reply.map_err(|e| e.to_string())
 }

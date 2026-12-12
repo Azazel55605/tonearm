@@ -262,6 +262,10 @@ impl Instance {
 }
 
 impl Direct {
+    pub(super) async fn playback(&self) -> Option<tonearm_cast::Playback> {
+        self.0.lock().await.as_ref()?.host.playback()
+    }
+
     pub async fn host(&self, id: &str) -> Result<Host, String> {
         self.0
             .lock()
@@ -413,6 +417,8 @@ pub(super) async fn cast_shared(
     if control.command.has_device_tracks() {
         return Err("Choose a receiver on this network.".into());
     }
+    let mut control = control;
+    control.pause_history = app.state::<AppState>().history.paused();
     blocking(app, move |s| {
         let json = s
             .server
