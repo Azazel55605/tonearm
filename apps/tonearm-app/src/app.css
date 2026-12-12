@@ -1518,6 +1518,13 @@ body {
   justify-self: stretch;
 }
 
+.app-playback-settings {
+  display: grid;
+  gap: var(--ta-space-4);
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+
 .app-eq-dialog {
   inline-size: min(56rem, 100%);
 }
