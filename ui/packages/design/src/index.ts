@@ -63,3 +63,8 @@ export * from "./sound/types";
 export * from "./sound/response";
 export * from "./sound/apo";
 export * from "./sound/graphic";
+export * from "./components/Segmented";
+export * from "./components/EqCurve";
+export * from "./components/GraphicEq";
+export * from "./components/BandTable";
+export * from "./components/BandSheet";

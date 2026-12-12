@@ -19,12 +19,14 @@ interface FieldFrameProps {
   id: string;
   children: ReactNode;
   className?: string | undefined;
+  /** Keeps the label for assistive tech only, e.g. in a table with column headings. */
+  hideLabel?: boolean | undefined;
 }
 
-function FieldFrame({ label, hint, error, id, children, className }: FieldFrameProps) {
+function FieldFrame({ label, hint, error, id, children, className, hideLabel }: FieldFrameProps) {
   return (
     <div className={cx("ta-field", className)} data-invalid={error ? "" : undefined}>
-      <label className="ta-field__label" htmlFor={id}>
+      <label className={cx("ta-field__label", hideLabel && "ta-visually-hidden")} htmlFor={id}>
         {label}
       </label>
       {children}
@@ -45,15 +47,24 @@ function FieldFrame({ label, hint, error, id, children, className }: FieldFrameP
 
 export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
   label: string;
+  /** Keeps the label for assistive tech only, e.g. in a table with column headings. */
+  hideLabel?: boolean | undefined;
   hint?: ReactNode;
   error?: string | null | undefined;
 }
 
 /** A labelled text input on glass. */
-export function TextField({ label, hint, error, className, ...rest }: TextFieldProps) {
+export function TextField({ label, hint, error, className, hideLabel, ...rest }: TextFieldProps) {
   const id = useId();
   return (
-    <FieldFrame label={label} hint={hint} error={error} id={id} className={className}>
+    <FieldFrame
+      label={label}
+      hint={hint}
+      error={error}
+      id={id}
+      className={className}
+      hideLabel={hideLabel}
+    >
       <input
         id={id}
         className="ta-input"
@@ -72,6 +83,8 @@ export interface SelectOption {
 
 export interface SelectFieldProps {
   label: string;
+  /** Keeps the label for assistive tech only, e.g. in a table with column headings. */
+  hideLabel?: boolean | undefined;
   hint?: ReactNode;
   error?: string | null | undefined;
   options: SelectOption[];
@@ -123,6 +136,7 @@ export function SelectField({
   onChange,
   disabled,
   className,
+  hideLabel,
 }: SelectFieldProps) {
   const id = useId();
   const listId = `${id}-list`;
@@ -213,7 +227,14 @@ export function SelectField({
   };
 
   return (
-    <FieldFrame label={label} hint={hint} error={error} id={id} className={className}>
+    <FieldFrame
+      label={label}
+      hint={hint}
+      error={error}
+      id={id}
+      className={className}
+      hideLabel={hideLabel}
+    >
       <div
         className="ta-select"
         ref={root}

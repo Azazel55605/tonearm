@@ -2965,3 +2965,165 @@ button.ta-crumbs__item:hover {
 .ta-queue-row__note {
   color: var(--ta-color-text-tertiary);
 }
+
+/* ---------- Sound: EQ, crossfeed, crossfade ---------- */
+
+.ta-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-base-well);
+}
+.ta-segmented__item {
+  position: relative;
+  cursor: pointer;
+  padding: var(--ta-space-1) var(--ta-space-3);
+  border-radius: var(--ta-radius-pill);
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+  transition:
+    background-color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard),
+    color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.ta-segmented__item[data-on] {
+  background: var(--ta-color-line-strong);
+  color: var(--ta-color-text-primary);
+}
+.ta-segmented__item input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.ta-segmented__item:has(input:focus-visible) {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+.ta-segmented__item:has(input:disabled) {
+  cursor: default;
+  color: var(--ta-color-text-disabled);
+}
+
+.ta-eq-curve {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  touch-action: none;
+}
+.ta-eq-curve__grid {
+  stroke: var(--ta-color-line-hairline);
+}
+.ta-eq-curve__grid--zero {
+  stroke: var(--ta-color-line-strong);
+}
+.ta-eq-curve__label {
+  fill: var(--ta-color-text-tertiary);
+  font-family: var(--ta-font-family-mono);
+  font-size: 10px;
+}
+.ta-eq-curve__line {
+  fill: none;
+  stroke: var(--ta-color-text-primary);
+  stroke-width: 2;
+}
+.ta-eq-curve__fill {
+  fill: color-mix(in srgb, var(--ta-color-text-primary) 8%, transparent);
+}
+.ta-eq-curve__dot {
+  fill: var(--ta-color-base-plinth);
+  stroke: var(--ta-color-text-primary);
+  stroke-width: 2;
+}
+.ta-eq-curve--interactive .ta-eq-curve__dot {
+  cursor: grab;
+}
+.ta-eq-curve__dot[data-selected] {
+  stroke: var(--ta-color-accent-default);
+}
+
+.ta-graphic-eq {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: var(--ta-space-1);
+  justify-items: center;
+}
+.ta-graphic-eq__band {
+  display: grid;
+  justify-items: center;
+  gap: var(--ta-space-1);
+}
+.ta-graphic-eq__slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  inline-size: var(--ta-layout-touch-target);
+  block-size: 9rem;
+  accent-color: var(--ta-color-text-primary);
+}
+.ta-graphic-eq__gain,
+.ta-graphic-eq__freq {
+  font-size: var(--ta-font-size-micro);
+  color: var(--ta-color-text-secondary);
+}
+
+.ta-band-table table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+.ta-band-table th {
+  text-align: start;
+  font-size: var(--ta-font-size-small);
+  font-weight: var(--ta-font-weight-medium);
+  color: var(--ta-color-text-tertiary);
+  padding: var(--ta-space-1) var(--ta-space-2);
+}
+.ta-band-table td {
+  padding: var(--ta-space-1) var(--ta-space-2);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.ta-band-table tr[data-selected] td:first-child {
+  color: var(--ta-color-accent-strong);
+}
+.ta-band-table__number .ta-input {
+  inline-size: 7ch;
+}
+.ta-band-table > .ta-button {
+  margin-block-start: var(--ta-space-3);
+}
+
+.ta-band-sheet__list {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0 0 var(--ta-space-3);
+  padding: 0;
+  list-style: none;
+}
+.ta-band-sheet__row {
+  display: grid;
+  grid-template-columns: 2ch 1fr auto auto;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  min-block-size: var(--ta-layout-touch-target);
+  align-items: center;
+  padding: var(--ta-space-2) var(--ta-space-3);
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-primary);
+  text-align: start;
+}
+.ta-band-sheet__edit {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.ta-stepper {
+  display: grid;
+  grid-template-columns: 1fr auto 9ch auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.ta-stepper__value {
+  text-align: center;
+}
