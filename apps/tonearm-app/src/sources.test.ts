@@ -111,6 +111,85 @@ describe("offline library", () => {
   });
 });
 
+/** A track as the server sends it, with the folder it's in. */
+const placed = (t: Track, rootId: number, rootName: string, path: string): Track => ({
+  ...t,
+  folder: { rootId, rootName, path },
+});
+
+describe("offline folders", () => {
+  const source = offlineSource(() =>
+    Promise.resolve({
+      entries: [
+        entry("folder:3:Live", "Live"),
+        entry("album:4", "Album 4"),
+        entry("folder:3:Old", "Old"),
+      ],
+      tracks: new Map([
+        [
+          "folder:3:Live",
+          [
+            placed(track(11, 2, 2), 3, "music", "Live/2001"),
+            placed(track(10, 2, 1), 3, "music", "Live/2001"),
+            placed(track(12, 3, 1), 3, "music", "Live"),
+          ],
+        ],
+        ["album:4", [placed(track(20, 4, 1), 5, "more", "Singles")]],
+        // Downloaded before the server said where tracks are.
+        ["folder:3:Old", [track(30, 6, 1)]],
+      ]),
+    }),
+  );
+  const music = { rootId: 3, path: "", name: "music" };
+  const live = { rootId: 3, path: "Live", name: "Live" };
+
+  it("lists library folders with downloads, then older downloaded folders", async () => {
+    const top = await source.folders();
+    expect(top.folder).toBeNull();
+    expect(top.folders.map((f) => [f.name, f.path, f.trackCount])).toEqual([
+      ["more", "", 1],
+      ["music", "", 3],
+      ["Old", "", 1],
+    ]);
+    expect(top.folders[0]?.rootId).toBe(5);
+  });
+
+  it("rebuilds the folders inside with breadcrumbs", async () => {
+    const root = await source.folders(music);
+    expect(root.parents).toEqual([]);
+    expect(root.folders.map((f) => [f.name, f.path, f.trackCount])).toEqual([["Live", "Live", 3]]);
+    expect(root.tracks).toEqual([]);
+
+    const inLive = await source.folders(live);
+    expect(inLive.folder).toMatchObject({ rootId: 3, path: "Live", name: "Live", trackCount: 3 });
+    expect(inLive.parents).toEqual([music]);
+    expect(inLive.folders.map((f) => f.path)).toEqual(["Live/2001"]);
+    expect(inLive.tracks.map((t) => t.id)).toEqual([12]);
+
+    const year = await source.folders({ rootId: 3, path: "Live/2001", name: "2001" });
+    expect(year.parents).toEqual([music, live]);
+    expect(year.tracks.map((t) => t.id)).toEqual([10, 11]);
+  });
+
+  it("puts albums and tracks downloaded on their own in their folders", async () => {
+    const singles = await source.folders({ rootId: 5, path: "Singles", name: "Singles" });
+    expect(singles.tracks.map((t) => t.id)).toEqual([20]);
+  });
+
+  it("plays a folder's tracks folder by folder", async () => {
+    expect((await source.folderTracks(live)).map((t) => t.id)).toEqual([12, 10, 11]);
+    await expect(source.folders({ rootId: 3, path: "Studio", name: "Studio" })).rejects.toThrow(
+      "This folder isn't downloaded.",
+    );
+  });
+
+  it("keeps older downloaded folders as they were", async () => {
+    const old = (await source.folders()).folders[2];
+    if (!old) throw new Error("missing");
+    expect((await source.folders(old)).tracks.map((t) => t.id)).toEqual([30]);
+  });
+});
+
 describe("connection", () => {
   it("tells an unreachable server from a refused session", () => {
     expect(classify("Can't reach the server: timed out")).toBe("offline");

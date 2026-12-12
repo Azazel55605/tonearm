@@ -125,7 +125,20 @@ export interface Track {
   };
   fileSize: number;
   fileName: string;
+  /**
+   * The library folder the file is in. Missing from older servers, from
+   * tracks downloaded before servers sent it, and from this device's library.
+   */
+  folder?: TrackFolder;
   artworkId: number | null;
+}
+
+/** Where a server track's file is: its library folder and the path inside it. */
+export interface TrackFolder {
+  rootId: number;
+  rootName: string;
+  /** e.g. `Artist/Album`; empty at the top of the library folder. */
+  path: string;
 }
 
 /** An album with its tracks; the server sends the album's fields at the top level. */

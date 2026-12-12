@@ -81,20 +81,86 @@ export interface OfflineData {
 }
 
 /**
- * Downloaded folders are shown as top-level folders of their own: their parent
- * folders aren't downloaded, so breadcrumbs shouldn't offer them. These root
- * IDs only mean something to the offline source.
+ * Folders downloaded before the server said where each track is are shown as
+ * top-level folders of their own, with every track inside. These root IDs only
+ * mean something to the offline source.
  */
 const OFFLINE_ROOT = 1_000_000_000;
 
-function folderOf(e: DownloadEntry, i: number, tracks: Track[]): Folder | null {
-  if (!e.key.startsWith("folder:")) return null;
+function olderFolder(e: DownloadEntry, i: number, tracks: Track[]): Folder {
   return {
     rootId: OFFLINE_ROOT + i,
     path: "",
     name: e.title,
     trackCount: tracks.length,
     artworkId: e.artworkId,
+  };
+}
+
+/** A downloaded track that knows its folder. */
+type Placed = Track & { folder: NonNullable<Track["folder"]> };
+
+const isPlaced = (t: Track): t is Placed => t.folder !== undefined;
+
+/** The path below `parent` that `path` is in: "" for the folder itself, null outside it. */
+function below(path: string, parent: string): string | null {
+  if (parent === "") return path;
+  if (path === parent) return "";
+  return path.startsWith(`${parent}/`) ? path.slice(parent.length + 1) : null;
+}
+
+/** Folder order as the server sorts it: by folder path with its trailing slash, byte by byte. */
+function byFolder(a: Placed, b: Placed): number {
+  const x = `${a.folder.path}/`;
+  const y = `${b.folder.path}/`;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+const byName = (a: Folder, b: Folder) =>
+  a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase());
+
+/** The library folder tree, rebuilt from where downloaded tracks are. */
+function placedListing(placed: Placed[], at: FolderRef): FolderListing | null {
+  const here = placed.filter(
+    (t) => t.folder.rootId === at.rootId && below(t.folder.path, at.path) !== null,
+  );
+  const first = here[0];
+  if (!first) return null;
+  const rootName = first.folder.rootName;
+  const parts = at.path === "" ? [] : at.path.split("/");
+  const children = new Map<string, Placed[]>();
+  const tracks: Track[] = [];
+  for (const t of here) {
+    const rest = below(t.folder.path, at.path) ?? "";
+    if (rest === "") tracks.push(t);
+    else {
+      const name = rest.split("/")[0] ?? rest;
+      children.set(name, [...(children.get(name) ?? []), t]);
+    }
+  }
+  const folderOf = (path: string, name: string, list: Placed[]): Folder => ({
+    rootId: at.rootId,
+    path,
+    name,
+    trackCount: list.length,
+    artworkId: list.find((t) => t.artworkId !== null)?.artworkId ?? null,
+  });
+  return {
+    folder: folderOf(at.path, parts.at(-1) ?? rootName, here),
+    parents: parts.length
+      ? [
+          { rootId: at.rootId, path: "", name: rootName },
+          ...parts.slice(0, -1).map((name, i) => ({
+            rootId: at.rootId,
+            path: parts.slice(0, i + 1).join("/"),
+            name,
+          })),
+        ]
+      : [],
+    folders: [...children]
+      .map(([name, list]) => folderOf(at.path ? `${at.path}/${name}` : name, name, list))
+      .sort(byName),
+    tracks: tracks.sort(byDiscAndTrack),
   };
 }
 
@@ -108,7 +174,9 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
     albums: Album[];
     albumTracks: Map<number, Track[]>;
     artists: Artist[];
-    folders: { folder: Folder; tracks: Track[] }[];
+    placed: Placed[];
+    roots: Folder[];
+    older: { folder: Folder; tracks: Track[] }[];
   }> | null = null;
   const index = () =>
     (data ??= load().then(({ entries, tracks }) => {
@@ -133,29 +201,34 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
         a.trackCount += album.trackCount;
         artists.set(a.id, a);
       }
-      const folderEntries = entries
+      // Every download with folder details goes where it is in the library.
+      const placed = all.filter(isPlaced);
+      const rootNames = new Map(placed.map((t) => [t.folder.rootId, t.folder.rootName]));
+      const roots = [...rootNames]
+        .map(([rootId, name]) => placedListing(placed, { rootId, path: "", name })?.folder)
+        .filter((f): f is Folder => !!f)
+        .sort(byName);
+      // Older folder downloads stay as they were downloaded.
+      const older = entries
         .filter((e) => e.key.startsWith("folder:"))
-        .sort((a, b) => a.key.localeCompare(b.key));
-      const folders = folderEntries.flatMap((e, i) => {
-        const list = tracks.get(e.key) ?? [];
-        const folder = folderOf(e, i, list);
-        return folder && list.length ? [{ folder, tracks: list }] : [];
-      });
+        .sort((a, b) => a.key.localeCompare(b.key))
+        .flatMap((e, i) => {
+          const list = (tracks.get(e.key) ?? []).filter((t) => !isPlaced(t));
+          return list.length ? [{ folder: olderFolder(e, i, list), tracks: list }] : [];
+        });
       return {
         all,
         albums,
         albumTracks,
         artists: [...artists.values()].sort((a, b) => a.name.localeCompare(b.name)),
-        folders,
+        placed,
+        roots,
+        older,
       };
     }));
-  const find = async (at: FolderRef) => {
-    const hit = (await index()).folders.find(
-      (f) => f.folder.rootId === at.rootId && f.folder.path === at.path,
-    );
-    if (!hit) throw new Error("This folder isn't downloaded.");
-    return hit;
-  };
+  const notDownloaded = () => new Error("This folder isn't downloaded.");
+  const older = async (at: FolderRef) =>
+    (await index()).older.find((f) => f.folder.rootId === at.rootId && at.path === "");
   const sorted = (albums: Album[], sort: string) => {
     const list = [...albums];
     if (sort === "title") list.sort((a, b) => a.title.localeCompare(b.title));
@@ -188,7 +261,19 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
       const d = await index();
       return artistAlbums(d.albums, id).flatMap((a) => d.albumTracks.get(a.id) ?? []);
     },
-    folderTracks: async (at) => (await find(at)).tracks,
+    folderTracks: async (at) => {
+      const hit = await older(at);
+      if (hit) return hit.tracks;
+      const list = (await index()).placed.filter(
+        (t) => t.folder.rootId === at.rootId && below(t.folder.path, at.path) !== null,
+      );
+      if (!list.length) throw notDownloaded();
+      // Folder by folder, then albums and track order inside each.
+      return list.sort(
+        (a, b) =>
+          byFolder(a, b) || a.album.name.localeCompare(b.album.name) || byDiscAndTrack(a, b),
+      );
+    },
     trackFolder: () => Promise.reject(new Error(NEEDS_SERVER)),
     random: async (limit = 300) => shuffle((await index()).all).slice(0, limit),
     lyrics: () => Promise.reject(new Error(NEEDS_SERVER)),
@@ -208,16 +293,20 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
         return {
           folder: null,
           parents: [],
-          folders: d.folders.map((f) => f.folder),
+          folders: [...d.roots, ...d.older.map((f) => f.folder)],
           tracks: [],
         } satisfies FolderListing;
-      const hit = await find(at);
-      return {
-        folder: hit.folder,
-        parents: [],
-        folders: [],
-        tracks: [...hit.tracks].sort(byDiscAndTrack),
-      } satisfies FolderListing;
+      const hit = await older(at);
+      if (hit)
+        return {
+          folder: hit.folder,
+          parents: [],
+          folders: [],
+          tracks: [...hit.tracks].sort(byDiscAndTrack),
+        } satisfies FolderListing;
+      const listing = placedListing(d.placed, at);
+      if (!listing) throw notDownloaded();
+      return listing;
     },
   };
 }
