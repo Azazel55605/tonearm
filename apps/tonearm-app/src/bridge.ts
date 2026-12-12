@@ -409,25 +409,50 @@ export function queueTracks(tracks: Track[], withMetadata: boolean) {
       }));
 }
 
+/** Plays of this device's queue are recorded by the app; it needs each track's text and length. */
+export const history = {
+  get: () => invoke<{ paused: boolean } | null>("history_get"),
+  setPaused: (paused: boolean) => invoke<undefined>("history_set_paused", { paused }),
+  /** Best effort: recording must never get in the way of playback. */
+  remember: (tracks: Track[]) =>
+    Promise.resolve()
+      .then(() =>
+        invoke<undefined>("history_remember", {
+          tracks: tracks.map((t) => ({
+            id: t.id,
+            title: t.title,
+            artist: t.artist.name,
+            album: t.album.name,
+            durationMs: Math.max(0, Math.round(t.durationMs)),
+          })),
+        }),
+      )
+      .catch(() => undefined),
+};
+
 export const player = {
   androidSnapshot: () => invoke<AndroidSnapshot | null>("android_player_snapshot"),
   load: (
     tracks: Track[],
     start: number,
     opts: { play?: boolean; positionMs?: number; withMetadata?: boolean } = {},
-  ) =>
-    invoke<undefined>("player_load", {
+  ) => {
+    void history.remember(tracks);
+    return invoke<undefined>("player_load", {
       queue: queueTracks(tracks, opts.withMetadata ?? false),
       start,
       play: opts.play ?? true,
       positionMs: Math.round(opts.positionMs ?? 0),
-    }),
+    });
+  },
   /** Puts tracks into the queue before position `at`. */
-  insert: (tracks: Track[], at: number, withMetadata = false) =>
-    invoke<undefined>("player_insert", {
+  insert: (tracks: Track[], at: number, withMetadata = false) => {
+    void history.remember(tracks);
+    return invoke<undefined>("player_insert", {
       queue: queueTracks(tracks, withMetadata),
       at,
-    }),
+    });
+  },
   queue: (action: "remove" | "move" | "jump" | "clearUpcoming", index?: number, to?: number) =>
     invoke<undefined>("player_queue", { action, index, to }),
   modes: (modes: { shuffle?: boolean; repeat?: "off" | "all" | "one" }) =>

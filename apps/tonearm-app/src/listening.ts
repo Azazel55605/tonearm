@@ -1,0 +1,282 @@
+/** Favourites, history, stats and mixes: one API for both libraries, and the favourites store. */
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
+import type { FavouriteState, SmartRules } from "@tonearm/design";
+import {
+  deviceSend,
+  errorText,
+  onDevice,
+  server,
+  type Album,
+  type Artist,
+  type Track,
+} from "./bridge";
+import type { PlaylistScope, Send } from "./playlists";
+
+export type FavouriteKind = "track" | "album" | "artist";
+export interface FavouriteIds {
+  tracks: number[];
+  albums: number[];
+  artists: number[];
+}
+export interface Favourite<T> {
+  addedAt: number;
+  item: T;
+}
+export interface Play {
+  id: string;
+  trackId: number | null;
+  startedAt: number;
+  playedMs: number;
+  title: string;
+  artist: string;
+  album: string;
+  track: Track | null;
+}
+export interface PlaysPage {
+  plays: Play[];
+  next: number | null;
+}
+export type Period = "week" | "month" | "year" | "all";
+export interface Stats {
+  period: Period;
+  listenedMs: number;
+  plays: number;
+  artists: { plays: number; artist: Artist }[];
+  albums: { plays: number; album: Album }[];
+  tracks: { plays: number; track: Track }[];
+}
+export interface MixSummary {
+  id: string;
+  kind: "mix" | "smart";
+  name: string;
+  description: string;
+  trackCount: number;
+  durationMs: number;
+  artworkIds: number[];
+}
+export interface Mix {
+  mix: MixSummary;
+  tracks: Track[];
+}
+export interface SmartPlaylist {
+  id: string;
+  name: string;
+  rules: SmartRules;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const plural: Record<FavouriteKind, keyof FavouriteIds> = {
+  track: "tracks",
+  album: "albums",
+  artist: "artists",
+};
+
+export function makeListeningApi(send: Send) {
+  const smartAt = (id: string) => `smart-playlists/${encodeURIComponent(id)}`;
+  return {
+    ids: () => send<FavouriteIds>("GET", "favourites/ids"),
+    favourites: <T>(kind: FavouriteKind) =>
+      send<{ items: Favourite<T>[] }>("GET", `favourites?kind=${kind}`),
+    setFavourite: (kind: FavouriteKind, id: number, on: boolean) =>
+      send<null>(on ? "PUT" : "DELETE", `favourites/${kind}/${id}`, undefined),
+    plays: (before?: number, limit = 100) =>
+      send<PlaysPage>(
+        "GET",
+        `plays?limit=${limit}${before === undefined ? "" : `&before=${before}`}`,
+      ),
+    removePlay: (id: string) => send<null>("DELETE", `plays/${encodeURIComponent(id)}`),
+    clearPlays: () => send<null>("DELETE", "plays"),
+    stats: (period: Period) => send<Stats>("GET", `stats?period=${period}`),
+    mixes: () => send<MixSummary[]>("GET", "mixes"),
+    mix: (id: string) => send<Mix>("GET", `mixes/${encodeURIComponent(id)}`),
+    smart: (id: string) => send<SmartPlaylist>("GET", smartAt(id)),
+    createSmart: (name: string, rules: SmartRules) =>
+      send<SmartPlaylist>("POST", "smart-playlists", { name, rules }),
+    updateSmart: (id: string, name: string, rules: SmartRules) =>
+      send<SmartPlaylist>("PUT", smartAt(id), { name, rules }),
+    deleteSmart: (id: string) => send<null>("DELETE", smartAt(id)),
+    preview: (rules: SmartRules) =>
+      send<{ trackCount: number; durationMs: number }>("POST", "smart-playlists/preview", {
+        rules,
+      }),
+  };
+}
+export type ListeningApi = ReturnType<typeof makeListeningApi>;
+
+const none: FavouriteIds = { tracks: [], albums: [], artists: [] };
+const scopeOf = (id: number): PlaylistScope => (onDevice(id) ? "device" : "server");
+
+/**
+ * Favourite ids of both libraries. Changes show at once and revert if the request fails.
+ * Server ids are also kept on this device, so hearts show offline (and can't be changed).
+ */
+export class FavouriteStore {
+  private sets: Record<PlaylistScope, Record<keyof FavouriteIds, Set<number>>>;
+  private listeners = new Set<() => void>();
+  private version = 0;
+
+  constructor(
+    private apis: { server: ListeningApi | null; device: ListeningApi },
+    private storage: Pick<Storage, "getItem" | "setItem"> | null = null,
+    private storageKey = "tonearm.favourites",
+    private problem: (message: string) => void = () => {},
+  ) {
+    this.sets = { server: this.toSets(this.saved()), device: this.toSets(none) };
+  }
+
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  };
+  /** Changes whenever any favourite changes, for `useSyncExternalStore`. */
+  getVersion = () => this.version;
+
+  private emit() {
+    this.version += 1;
+    for (const l of this.listeners) l();
+  }
+  private toSets(ids: FavouriteIds) {
+    return {
+      tracks: new Set(ids.tracks),
+      albums: new Set(ids.albums),
+      artists: new Set(ids.artists),
+    };
+  }
+  private saved(): FavouriteIds {
+    try {
+      const raw = this.storage?.getItem(this.storageKey);
+      if (raw) return { ...none, ...(JSON.parse(raw) as Partial<FavouriteIds>) };
+    } catch {
+      // A broken copy is treated as none.
+    }
+    return none;
+  }
+  private save() {
+    const s = this.sets.server;
+    try {
+      this.storage?.setItem(
+        this.storageKey,
+        JSON.stringify({ tracks: [...s.tracks], albums: [...s.albums], artists: [...s.artists] }),
+      );
+    } catch {
+      // Full storage: hearts still work online.
+    }
+  }
+
+  ids = (scope: PlaylistScope) => this.sets[scope];
+  isOn = (kind: FavouriteKind, id: number) => this.sets[scopeOf(id)][plural[kind]].has(id);
+  canChange = (id: number) => scopeOf(id) === "device" || this.apis.server !== null;
+  count = (scope: PlaylistScope, kind: FavouriteKind) => this.sets[scope][plural[kind]].size;
+
+  async refresh(scope: PlaylistScope) {
+    const api = scope === "server" ? this.apis.server : this.apis.device;
+    if (!api) return;
+    const ids = await api.ids();
+    this.sets = { ...this.sets, [scope]: this.toSets(ids) };
+    if (scope === "server") this.save();
+    this.emit();
+  }
+
+  private set(kind: FavouriteKind, id: number, on: boolean) {
+    const scope = scopeOf(id);
+    const next = new Set(this.sets[scope][plural[kind]]);
+    if (on) next.add(id);
+    else next.delete(id);
+    this.sets = { ...this.sets, [scope]: { ...this.sets[scope], [plural[kind]]: next } };
+    if (scope === "server") this.save();
+    this.emit();
+  }
+
+  async toggle(kind: FavouriteKind, id: number) {
+    const api = scopeOf(id) === "server" ? this.apis.server : this.apis.device;
+    if (!api) return;
+    const on = !this.isOn(kind, id);
+    this.set(kind, id, on);
+    try {
+      await api.setFavourite(kind, id, on);
+    } catch (e) {
+      this.set(kind, id, !on);
+      this.problem(`Couldn't ${on ? "add to" : "remove from"} favourites: ${errorText(e)}`);
+    }
+  }
+}
+
+const FavouriteContext = createContext<FavouriteStore | null>(null);
+export const FavouriteProvider = FavouriteContext.Provider;
+export const useFavouriteStore = () => useContext(FavouriteContext);
+const noop = () => () => {};
+
+/** The heart for one item, or undefined outside a provider. */
+export function useFavourite(
+  kind: FavouriteKind,
+  id: number | undefined,
+): FavouriteState | undefined {
+  const store = useFavouriteStore();
+  useSyncExternalStore(store?.subscribe ?? noop, () => store?.getVersion() ?? 0);
+  if (!store || id === undefined) return undefined;
+  const can = store.canChange(id);
+  return {
+    on: store.isOn(kind, id),
+    onToggle: () => void store.toggle(kind, id),
+    disabled: !can,
+    hint: can ? undefined : "Needs the server",
+  };
+}
+
+/** The listening API of a library; the server one is null without a connection. */
+export function useListeningApi(scope: PlaylistScope, connected: boolean): ListeningApi | null {
+  return useMemo(
+    () =>
+      scope === "device"
+        ? makeListeningApi(deviceSend as Send)
+        : connected
+          ? makeListeningApi(server.send as Send)
+          : null,
+    [scope, connected],
+  );
+}
+
+const DAY = 86_400_000;
+const startOfDay = (ms: number) => {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+/** "Today", "Yesterday", "Mon 7 Dec", or "Sun 7 Dec 2025" in another year. */
+export function dayLabel(ms: number, now = Date.now()): string {
+  const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const d = new Date(ms);
+  const label = d
+    .toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
+    .replace(",", "");
+  return d.getFullYear() === new Date(now).getFullYear() ? label : `${label} ${d.getFullYear()}`;
+}
+
+export function groupByDay(plays: Play[], now = Date.now()): { label: string; plays: Play[] }[] {
+  const groups: { day: number; label: string; plays: Play[] }[] = [];
+  for (const p of plays) {
+    const day = startOfDay(p.startedAt);
+    const last = groups[groups.length - 1];
+    if (last?.day === day) last.plays.push(p);
+    else groups.push({ day, label: dayLabel(p.startedAt, now), plays: [p] });
+  }
+  return groups.map(({ label, plays: list }) => ({ label, plays: list }));
+}
+
+export const timeOfDay = (ms: number) =>
+  new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+/** "Just now", "5 min ago", "2 h ago", "3 days ago". */
+export function ago(ms: number, now = Date.now()): string {
+  const minutes = Math.floor((now - ms) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}

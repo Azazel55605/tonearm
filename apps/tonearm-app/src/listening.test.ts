@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve(null)),
+  convertFileSrc: (p: string) => p,
+}));
+
+const { FavouriteStore, makeListeningApi, groupByDay, dayLabel, ago } = await import("./listening");
+
+const memory = () => {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+  };
+};
+
+const ids = (tracks: number[]) => ({ tracks, albums: [], artists: [] });
+
+describe("favourites", () => {
+  it("change at once and revert when the request fails", async () => {
+    let fail = false;
+    const send = vi.fn((method: string, path: string) => {
+      if (path === "favourites/ids") return Promise.resolve(ids([1]));
+      return fail ? Promise.reject(new Error("Can't reach the server")) : Promise.resolve(null);
+    });
+    const problems: string[] = [];
+    const store = new FavouriteStore(
+      { server: makeListeningApi(send as never), device: makeListeningApi(vi.fn() as never) },
+      memory(),
+      "k",
+      (m) => problems.push(m),
+    );
+    await store.refresh("server");
+    expect(store.isOn("track", 1)).toBe(true);
+    const done = store.toggle("track", 2);
+    expect(store.isOn("track", 2)).toBe(true);
+    await done;
+    expect(send).toHaveBeenCalledWith("PUT", "favourites/track/2", undefined);
+    fail = true;
+    await store.toggle("track", 1);
+    expect(store.isOn("track", 1)).toBe(true);
+    expect(problems).toEqual(["Couldn't remove from favourites: Can't reach the server"]);
+  });
+
+  it("send device ids to the device and keep a server copy for offline", async () => {
+    const device = vi.fn((_m: string, path: string) =>
+      Promise.resolve(path === "favourites/ids" ? ids([-4]) : null),
+    );
+    const storage = memory();
+    const online = new FavouriteStore(
+      {
+        server: makeListeningApi((() => Promise.resolve(ids([7]))) as never),
+        device: makeListeningApi(device as never),
+      },
+      storage,
+      "k",
+    );
+    await online.refresh("server");
+    await online.refresh("device");
+    await online.toggle("track", -4);
+    expect(device).toHaveBeenCalledWith("DELETE", "favourites/track/-4", undefined);
+
+    const offline = new FavouriteStore(
+      { server: null, device: makeListeningApi(device as never) },
+      storage,
+      "k",
+    );
+    expect(offline.isOn("track", 7)).toBe(true);
+    expect(offline.canChange(7)).toBe(false);
+    expect(offline.canChange(-4)).toBe(true);
+  });
+});
+
+describe("history days", () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  it("name days plainly", () => {
+    expect(dayLabel(new Date(2026, 11, 12, 9).getTime(), now)).toBe("Today");
+    expect(dayLabel(new Date(2026, 11, 11, 23).getTime(), now)).toBe("Yesterday");
+    expect(dayLabel(new Date(2026, 11, 7, 9).getTime(), now)).toBe("Mon 7 Dec");
+    expect(dayLabel(new Date(2025, 11, 7, 9).getTime(), now)).toBe("Sun 7 Dec 2025");
+  });
+
+  it("group plays newest first", () => {
+    const play = (id: string, d: Date) => ({ id, startedAt: d.getTime() }) as never;
+    const groups = groupByDay(
+      [
+        play("a", new Date(2026, 11, 12, 9)),
+        play("b", new Date(2026, 11, 12, 8)),
+        play("c", new Date(2026, 11, 10, 8)),
+      ],
+      now,
+    );
+    expect(groups.map((g) => [g.label, g.plays.length])).toEqual([
+      ["Today", 2],
+      ["Thu 10 Dec", 1],
+    ]);
+  });
+
+  it("say how long ago", () => {
+    expect(ago(now - 30_000, now)).toBe("Just now");
+    expect(ago(now - 5 * 60_000, now)).toBe("5 min ago");
+    expect(ago(now - 2 * 3_600_000, now)).toBe("2 h ago");
+    expect(ago(now - 3 * 86_400_000, now)).toBe("3 days ago");
+  });
+});

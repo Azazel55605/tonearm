@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, library, player as native, type Track } from "./bridge";
+import { errorText, history, library, player as native, type Track } from "./bridge";
 import { cast, type Command, type Snapshot, type Target } from "./castBridge";
 import { type Player } from "./usePlayer";
 
@@ -169,6 +169,7 @@ export function useCastPlayer(local: Player, desktop = false) {
   };
   const remember = (tracks: Track[]) => {
     for (const t of tracks) cache.current.set(t.id, t);
+    void history.remember(tracks);
   };
   const choose = async (t: Target) => {
     if (switching.current) return;
