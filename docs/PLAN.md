@@ -215,7 +215,8 @@ See the [casting setup and hardware checks](testing/manual-checklist.md#phase-4-
 Offline downloads are available on desktop and Android for tracks, albums,
 artists, folders and the entire library. Saved originals play without the server.
 Now Playing includes a spectrum, meters, a scope and an optional cover glow that follows the music.
-Other extras include the OpenSubsonic layer, DSD/DoP, EQ, lyrics, handoff and
+Desktop and Android support per-output EQ and Bauer crossfeed, plus equal-power crossfade between eligible tracks. All three are off by default. See the [sound design](superpowers/specs/2026-12-12-eq-crossfeed-crossfade-design.md) and [listening checks](testing/manual-checklist.md#eq-crossfeed-and-crossfade).
+Other extras include the OpenSubsonic layer, DSD/DoP, lyrics, handoff and
 AirPlay. macOS and iOS clients when test hardware is available.
 
 ## 5. Design language

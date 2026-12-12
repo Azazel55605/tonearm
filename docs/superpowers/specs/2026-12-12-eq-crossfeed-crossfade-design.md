@@ -89,9 +89,9 @@ Off, Light, Medium or Strong, using the Bauer stereophonic-to-binaural (bs2b) fi
 
 | Setting | Cut-off | Feed |
 |---|---|---|
-| Light | 700 Hz | 4.5 dB |
+| Light | 650 Hz | 9.5 dB |
 | Medium | 700 Hz | 6.0 dB |
-| Strong | 650 Hz | 9.5 dB |
+| Strong | 700 Hz | 4.5 dB |
 
 Crossfeed only applies to stereo. With mono or multichannel audio it is skipped, and the Signal
 Path doesn't list it.

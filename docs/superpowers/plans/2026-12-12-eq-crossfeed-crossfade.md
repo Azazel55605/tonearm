@@ -26,7 +26,7 @@ React 19, SVG, Vitest + Testing Library.
 - EQ: up to 10 bands; Peak, Low shelf, High shelf; 20 Hz–20 kHz; gain −24…+24 dB; Q 0.1–10;
   preamp −24…+24 dB. Graphic: 10 Peak bands at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k Hz,
   Q 1.41, sliders ±12 dB in 0.5 dB steps.
-- Crossfeed: Light 700 Hz / 4.5 dB, Medium 700 Hz / 6.0 dB, Strong 650 Hz / 9.5 dB (bs2b).
+- Crossfeed: Light 650 Hz / 9.5 dB, Medium 700 Hz / 6.0 dB, Strong 700 Hz / 4.5 dB (bs2b).
   Stereo only.
 - Crossfade: off by default, 1–15 s, default 6 s, equal-power. Only on automatic track changes;
   never within one album; never across a format change; never with DSD/DoP, Repeat one, or a
@@ -364,9 +364,9 @@ impl Crossfeed {
     pub fn bs2b(self) -> Option<(f64, f64)> {
         match self {
             Self::Off => None,
-            Self::Light => Some((700.0, 4.5)),
+            Self::Light => Some((650.0, 9.5)),
             Self::Medium => Some((700.0, 6.0)),
-            Self::Strong => Some((650.0, 9.5)),
+            Self::Strong => Some((700.0, 4.5)),
         }
     }
 

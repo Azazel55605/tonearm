@@ -557,3 +557,14 @@ Desktop:
 - [ ] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
 - [ ] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
 - [ ] On the phone, with Subtle and Lively glow, the light behind the cover spreads past the cover's sides into the background, like on desktop. Play for a few minutes, swipe between tracks and open the visualizer: no grey or blank blocks appear anywhere in the app.
+
+## EQ, crossfeed and crossfade
+
+- [ ] Play a track through an exclusive USB DAC. Choose Bass boost and listen for the bass change. Signal Path should show Modified, the preset name and dither to the DAC's active integer depth. Choose None and confirm that Bit-perfect returns.
+- [ ] Drag a graphic slider and a parametric dot during playback. Listen for a prompt change without a click. Switch outputs and reopen the editor to check each output's saved settings.
+- [ ] Import a headphone AutoEQ file containing an unsupported filter and check the skipped-filter notice. Export the preset to Downloads on desktop and through the Android share sheet. Import the export and compare the bands and preamp.
+- [ ] On headphones, try Light, Medium and Strong with a hard-panned recording. The opposite channel should become progressively louder. Play a mono file and check that crossfeed disappears from Signal Path.
+- [ ] On Android, listen with system output and direct USB. Reconnect the DAC and check its saved sound settings. Compare ten minutes of battery use on the same track with processing on and off.
+- [ ] Set a six-second crossfade and play a shuffled queue containing different albums. Check the overlap, the new track position and the Crossfade stage. Try a same-album pair, a short track, a format change and Repeat one. Each should play through without a fade. During a fade, try Next, seek and Stop.
+- [ ] Play a loud file with a boosted EQ and Auto headroom off. Check for Clipped in Signal Path. Lower the preamp and check again.
+- [ ] During DSD or DoP playback, confirm that the Sound card shows “Not applied to DSD” and Signal Path shows no sound processing. Cast a track and confirm that the Sound card shows “Not applied while casting”.
