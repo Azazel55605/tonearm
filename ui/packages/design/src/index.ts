@@ -68,3 +68,6 @@ export * from "./components/EqCurve";
 export * from "./components/GraphicEq";
 export * from "./components/BandTable";
 export * from "./components/BandSheet";
+export * from "./components/EqEditor";
+export * from "./components/SoundCard";
+export * from "./components/CrossfadeSetting";

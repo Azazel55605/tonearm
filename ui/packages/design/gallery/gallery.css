@@ -261,3 +261,34 @@
   max-inline-size: 18rem;
   margin-block-end: var(--ta-space-4);
 }
+
+.g-sound {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: var(--ta-space-6);
+  align-items: start;
+}
+.g-sound__side {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.g-sound__playback,
+.g-sound__editor {
+  padding: var(--ta-space-5);
+}
+.g-sound__editor {
+  grid-column: 1 / -1;
+}
+.g-sound__playback {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.g-sound__message {
+  white-space: pre-wrap;
+  font-size: var(--ta-font-size-small);
+}
+.g-sound__phone {
+  grid-column: 1 / -1;
+  padding: var(--ta-space-5);
+  overflow: auto;
+}

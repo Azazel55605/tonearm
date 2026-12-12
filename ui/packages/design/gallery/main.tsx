@@ -56,6 +56,16 @@ import {
   useMaterials,
   SelectField,
   type GlowLevel,
+  CrossfadeSetting,
+  EqEditor,
+  SoundCard,
+  exportApo,
+  flatGraphic,
+  parseApo,
+  skippedNotice,
+  type Crossfade,
+  type EqPreset,
+  type OutputSound,
 } from "../src";
 import { coverFor, demoAlbums, demoModifiedPath, demoSessions, useDemoPlayer } from "../src/demo";
 
@@ -169,6 +179,89 @@ function DesktopFrame() {
       >
         <SignalPathPanel path={p.signalPath} hideLabel />
       </Dialog>
+    </div>
+  );
+}
+
+const exampleCorrection: EqPreset = {
+  id: "user:example",
+  name: "Headphone correction",
+  preampDb: -6.1,
+  autoHeadroom: false,
+  graphic: false,
+  bands: [
+    { kind: "lowShelf", freqHz: 105, gainDb: 6.5, q: 0.7 },
+    { kind: "peak", freqHz: 180, gainDb: -2.4, q: 1.1 },
+    { kind: "peak", freqHz: 1350, gainDb: 1.8, q: 1.9 },
+    { kind: "peak", freqHz: 3200, gainDb: -2.6, q: 3 },
+    { kind: "peak", freqHz: 5600, gainDb: 3.1, q: 2.4 },
+    { kind: "highShelf", freqHz: 10000, gainDb: -1.5, q: 0.7 },
+  ],
+};
+
+/** EQ, crossfeed and crossfade with local state; nothing reaches an engine here. */
+function SoundDemo() {
+  const [presets, setPresets] = useState<EqPreset[]>(() => [
+    exampleCorrection,
+    { ...flatGraphic("My EQ"), id: "user:mine" },
+  ]);
+  const [output, setOutput] = useState<OutputSound>({
+    preset: "user:example",
+    bypass: false,
+    crossfeed: "medium",
+  });
+  const [crossfade, setCrossfade] = useState<Crossfade>({ enabled: true, seconds: 6 });
+  const [message, setMessage] = useState<string | null>(null);
+  const preset = presets.find((p) => p.id === output.preset) ?? presets[0] ?? exampleCorrection;
+  const save = (p: EqPreset) => {
+    setPresets((all) =>
+      all.some((q) => q.id === p.id) ? all.map((q) => (q.id === p.id ? p : q)) : [...all, p],
+    );
+    setOutput((o) => ({ ...o, preset: p.id }));
+  };
+  const editor = (compact: boolean) => (
+    <EqEditor
+      preset={preset}
+      builtin={false}
+      compact={compact}
+      bypass={output.bypass}
+      onBypass={(bypass) => setOutput({ ...output, bypass })}
+      onChange={save}
+      onSaveAs={save}
+      onImport={(file) =>
+        void file.text().then((text) => {
+          try {
+            const { preset: imported, skipped } = parseApo(text, file.name.replace(/\.txt$/i, ""));
+            save(imported);
+            setMessage(skippedNotice(skipped));
+          } catch (e) {
+            setMessage(e instanceof Error ? e.message : String(e));
+          }
+        })
+      }
+      onExport={() => setMessage(exportApo(preset))}
+    />
+  );
+  return (
+    <div className="g-sound">
+      <div className="g-sound__side">
+        <SoundCard
+          outputName="USB DAC"
+          builtins={[]}
+          presets={presets}
+          value={output}
+          onChange={setOutput}
+          onEdit={() => {}}
+          modified={output.crossfeed !== "off" || !output.bypass}
+        />
+        <Glass as="section" className="g-sound__playback">
+          <h2 className="ta-title">Playback</h2>
+          <CrossfadeSetting value={crossfade} onChange={setCrossfade} />
+        </Glass>
+        {message && <pre className="ta-data g-sound__message">{message}</pre>}
+      </div>
+      <Glass className="g-sound__editor">{editor(false)}</Glass>
+      <div className="g-frame g-frame--phone g-sound__phone">{editor(true)}</div>
     </div>
   );
 }
@@ -441,6 +534,16 @@ function Gallery() {
             </p>
             <GlowChoice />
             <MobileFrame />
+          </section>
+          <section className="g-section" aria-labelledby="sound">
+            <h2 id="sound" className="ta-title">
+              Sound
+            </h2>
+            <p className="ta-secondary">
+              EQ and crossfeed for one output, and crossfade. The phone frame shows the compact
+              editor.
+            </p>
+            <SoundDemo />
           </section>
           <section className="g-section" aria-labelledby="signal">
             <h2 id="signal" className="ta-title">

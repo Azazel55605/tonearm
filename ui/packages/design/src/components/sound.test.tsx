@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { flatGraphic } from "../sound/graphic";
 import type { EqPreset } from "../sound/types";
+import { CrossfadeSetting } from "./CrossfadeSetting";
+import { EqEditor } from "./EqEditor";
+import { SoundCard } from "./SoundCard";
 import { BandSheet } from "./BandSheet";
 import { BandTable } from "./BandTable";
 import { EqCurve } from "./EqCurve";
@@ -81,5 +84,154 @@ describe("EQ building blocks", () => {
     // jsdom has no showModal, so the sheet's content counts as hidden.
     fireEvent.click(screen.getByRole("button", { name: "Raise gain", hidden: true }));
     expect(onChange.mock.calls[0]?.[0].bands[1].gainDb).toBe(-2.1);
+  });
+});
+
+describe("EQ editor", () => {
+  const props = {
+    bypass: false,
+    onBypass: vi.fn(),
+    onImport: vi.fn(),
+    onExport: vi.fn(),
+  };
+
+  it("opens graphic presets with sliders and parametric ones with the table", () => {
+    render(
+      <EqEditor
+        {...props}
+        preset={flatGraphic("G")}
+        builtin={false}
+        onChange={vi.fn()}
+        onSaveAs={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("radio", { name: "Graphic" })).toHaveProperty("checked", true);
+    expect(screen.getAllByRole("slider")).toHaveLength(11); // ten bands and the preamp
+    cleanup();
+    render(
+      <EqEditor
+        {...props}
+        preset={parametric}
+        builtin={false}
+        onChange={vi.fn()}
+        onSaveAs={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
+  it("asks before converting a parametric preset to ten bands, and saves a copy", () => {
+    const onSaveAs = vi.fn();
+    render(
+      <EqEditor
+        {...props}
+        preset={parametric}
+        builtin={false}
+        onChange={vi.fn()}
+        onSaveAs={onSaveAs}
+      />,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Graphic" }));
+    expect(
+      screen.getByText("The curve will be approximated. The original preset stays as it is.", {
+        ignore: false,
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Convert", hidden: true }));
+    expect(onSaveAs.mock.calls[0]?.[0].graphic).toBe(true);
+    expect(onSaveAs.mock.calls[0]?.[0].name).toBe("P (10 bands)");
+  });
+
+  it("asks for a name before changing a built-in preset", () => {
+    const onChange = vi.fn();
+    const onSaveAs = vi.fn();
+    render(
+      <EqEditor
+        {...props}
+        preset={flatGraphic("Flat")}
+        builtin
+        onChange={onChange}
+        onSaveAs={onSaveAs}
+      />,
+    );
+    fireEvent.change(screen.getByRole("slider", { name: "1 kHz" }), { target: { value: "3" } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Name", hidden: true }), {
+      target: { value: "Mine" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save", hidden: true }));
+    const saved = onSaveAs.mock.calls[0]?.[0];
+    expect(saved.name).toBe("Mine");
+    expect(saved.bands[5].gainDb).toBe(3);
+    expect(saved.id).toMatch(/^user:/);
+  });
+
+  it("shows the preamp that is applied after auto headroom", () => {
+    const boosted = flatGraphic("B");
+    boosted.bands = boosted.bands.map((b, i) => (i === 0 ? { ...b, gainDb: 6 } : b));
+    render(
+      <EqEditor
+        {...props}
+        preset={boosted}
+        builtin={false}
+        onChange={vi.fn()}
+        onSaveAs={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/^Applied: −\d\.\d dB$/)).toBeTruthy();
+  });
+});
+
+describe("Sound card and crossfade", () => {
+  it("picks a preset and crossfeed for the output", () => {
+    const onChange = vi.fn();
+    render(
+      <SoundCard
+        outputName="USB DAC"
+        builtins={[flatGraphic("Flat")]}
+        presets={[parametric]}
+        value={{ preset: null, bypass: false, crossfeed: "off" }}
+        onChange={onChange}
+        onEdit={vi.fn()}
+        modified={false}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Sound on USB DAC" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("radio", { name: "Medium" }));
+    expect(onChange).toHaveBeenCalledWith({ preset: null, bypass: false, crossfeed: "medium" });
+    expect(screen.queryByText("Modified")).toBeNull();
+  });
+
+  it("says when the settings don't apply", () => {
+    render(
+      <SoundCard
+        outputName="USB DAC"
+        builtins={[]}
+        presets={[]}
+        value={{ preset: null, bypass: false, crossfeed: "light" }}
+        onChange={vi.fn()}
+        onEdit={vi.fn()}
+        modified
+        unavailable="Not applied while casting"
+      />,
+    );
+    expect(screen.getByText("Not applied while casting")).toBeTruthy();
+    expect(screen.getByText("Modified")).toBeTruthy();
+  });
+
+  it("crossfade shows its length only when on", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <CrossfadeSetting value={{ enabled: false, seconds: 6 }} onChange={onChange} />,
+    );
+    expect(screen.queryByRole("slider")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Crossfade between tracks/ }));
+    expect(onChange).toHaveBeenCalledWith({ enabled: true, seconds: 6 });
+    rerender(<CrossfadeSetting value={{ enabled: true, seconds: 6 }} onChange={onChange} />);
+    const slider = screen.getByRole("slider", { name: "Crossfade length" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("6 seconds");
+    expect(slider.getAttribute("min")).toBe("1");
+    expect(slider.getAttribute("max")).toBe("15");
   });
 });

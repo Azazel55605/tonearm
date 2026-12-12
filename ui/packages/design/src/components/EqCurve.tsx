@@ -102,9 +102,11 @@ export function EqCurve({ preset, selected, onSelect, onBandChange, className }:
             y1={y(db)}
             y2={y(db)}
           />
-          <text className="ta-eq-curve__label" x={4} y={y(db) - 3}>
-            {db > 0 ? `+${db}` : db}
-          </text>
+          {Math.abs(db) !== range && (
+            <text className="ta-eq-curve__label" x={4} y={y(db) - 3}>
+              {db > 0 ? `+${db}` : db}
+            </text>
+          )}
         </g>
       ))}
       {GRID_FREQS.map((f) => (
