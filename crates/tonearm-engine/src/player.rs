@@ -10,12 +10,15 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
-use tonearm_core::signal_path::{AudioFormat, SignalPath};
+use tonearm_core::signal_path::{AudioFormat, SignalPath, Stage, StageKind, StageStatus};
+use tonearm_core::sound::SoundSettings;
 
 use crate::decode::{Block, Decoder, StreamOpener};
 use crate::output::{AudioOutput, OutputRequest, OutputSession};
 use crate::process::{Converter, choose_format};
 use crate::report;
+use crate::sound::chain::Chain;
+use crate::sound::fade::{FadeCheck, FadeMix, fade_frames};
 
 /// Where a track's audio comes from.
 #[derive(Clone)]
@@ -56,6 +59,8 @@ pub struct TrackSpec {
     pub start_ms: u64,
     /// Where it ends in the file (exclusive), for CUE sheets.
     pub end_ms: Option<u64>,
+    /// Album identity for gapless album playback.
+    pub album_id: Option<String>,
 }
 
 impl TrackSpec {
@@ -67,6 +72,7 @@ impl TrackSpec {
             source: TrackSource::File(path.into()),
             start_ms: 0,
             end_ms: None,
+            album_id: None,
         }
     }
 }
@@ -81,6 +87,11 @@ pub enum PlaybackState {
 /// Something for the player to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// EQ and crossfeed for the current output. Applies at the next block.
+    SetSound(SoundSettings),
+    /// Fade length in seconds for automatic track changes, or `None` for no crossfade.
+    SetCrossfade(Option<u32>),
+
     /// Replaces the queue and moves to `start`.
     Load {
         queue: Vec<TrackSpec>,
@@ -181,7 +192,7 @@ pub struct Player {
 
 enum PlayerMessage {
     Control(Command),
-    Output(Box<dyn AudioOutput>),
+    Output(Box<dyn AudioOutput>, Option<SoundSettings>),
 }
 
 impl Player {
@@ -225,7 +236,13 @@ impl Player {
     /// Hands the current decoder and queue over to another output on the audio thread.
     pub fn set_output(&self, output: Box<dyn AudioOutput>) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(PlayerMessage::Output(output));
+            let _ = tx.send(PlayerMessage::Output(output, None));
+        }
+    }
+    /// Switches device and its stored sound settings together, before the next write.
+    pub fn set_output_with_sound(&self, output: Box<dyn AudioOutput>, sound: SoundSettings) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(PlayerMessage::Output(output, Some(sound)));
         }
     }
 }
@@ -255,6 +272,26 @@ struct Current {
     reopened: bool,
 }
 
+/// The next decoder opens in the background. A crossfade may inspect it before the gapless join.
+struct Prepared {
+    index: usize,
+    receiver: Receiver<tonearm_core::Result<Current>>,
+    ready: Option<tonearm_core::Result<Current>>,
+}
+
+impl Prepared {
+    fn peek(&mut self) -> Option<&Current> {
+        if self.ready.is_none() {
+            self.ready = self.receiver.try_recv().ok();
+        }
+        self.ready.as_ref()?.as_ref().ok()
+    }
+
+    fn finish(self) -> Option<Current> {
+        self.ready.or_else(|| self.receiver.recv().ok())?.ok()
+    }
+}
+
 /// An open output and, if the device needs it, the conversion in front of it.
 struct Sink {
     /// The decoded format this sink was opened for.
@@ -264,10 +301,35 @@ struct Sink {
     converter: Option<Converter>,
     /// Why conversion is needed, for the Signal Path.
     reason: String,
+    chain: Chain,
+    scratch: Vec<f64>,
 }
 
 impl Sink {
     fn write(&mut self, block: &Block, tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
+        if self.chain.active() {
+            let mut buf = std::mem::take(&mut self.scratch);
+            buf.clear();
+            let mut dry_tail = None;
+            if let Some(c) = &mut self.converter {
+                c.process_f64(block, &mut buf);
+            } else {
+                let (processed, dry) = block
+                    .samples()
+                    .split_at(self.chain.processed_prefix(block.len()));
+                crate::process::to_f64(processed, self.source.bit_depth, &mut buf);
+                if !dry.is_empty() {
+                    dry_tail = Some(dry);
+                }
+            }
+            let result = self.emit(&mut buf, tap);
+            self.scratch = buf;
+            result?;
+            if let Some(dry) = dry_tail {
+                self.write_samples(dry, tap)?;
+            }
+            return Ok(());
+        }
         let converted;
         let samples = if let Some(converter) = &mut self.converter {
             converted = converter.process(block);
@@ -278,13 +340,48 @@ impl Sink {
         } else {
             block.samples()
         };
+        self.write_samples(samples, tap)
+    }
+
+    fn write_samples(
+        &mut self,
+        samples: crate::Samples<'_>,
+        tap: &crate::analysis::Tap,
+    ) -> tonearm_core::Result<()> {
         self.session.write(samples)?;
         tap.push(samples, self.accepted);
         Ok(())
     }
 
+    /// Runs float samples through the chain and writes them.
+    fn emit(&mut self, buf: &mut [f64], tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let out = self.chain.process(buf);
+        self.write_samples(out.samples(), tap)
+    }
+
+    /// A crossfade is still in source-rate float until this output performs its one final quantization.
+    fn write_mix(
+        &mut self,
+        mixed: &mut [f64],
+        tap: &crate::analysis::Tap,
+    ) -> tonearm_core::Result<()> {
+        let Some(converter) = &mut self.converter else {
+            return self.emit(mixed, tap);
+        };
+        let mut buf = std::mem::take(&mut self.scratch);
+        buf.clear();
+        converter.process_mix(mixed, &mut buf);
+        let result = self.emit(&mut buf, tap);
+        self.scratch = buf;
+        result
+    }
+
     /// Drops buffered audio (seek, skip, stop).
     fn flush(&mut self) {
+        self.chain.reset();
         if let Some(c) = self.converter.as_mut() {
             c.reset();
         }
@@ -293,7 +390,16 @@ impl Sink {
 
     /// Plays out everything, including the converter's tail.
     fn drain(&mut self, tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
-        if let Some(c) = self.converter.as_mut() {
+        if self.chain.active() {
+            if let Some(c) = self.converter.as_mut() {
+                let mut buf = std::mem::take(&mut self.scratch);
+                buf.clear();
+                c.flush_f64(&mut buf);
+                let result = self.emit(&mut buf, tap);
+                self.scratch = buf;
+                result?;
+            }
+        } else if let Some(c) = self.converter.as_mut() {
             let tail = c.flush();
             if !tail.is_empty() {
                 self.session.write(tail.samples())?;
@@ -304,7 +410,30 @@ impl Sink {
     }
 }
 
+/// The Processing stage: conversion, the sound chain and a running crossfade, or `None` when
+/// samples pass through untouched.
+fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
+    let parts = k.chain.describe(fading);
+    let converted = k.converter.as_ref().map(|c| c.stage(&k.reason));
+    if parts.is_empty() {
+        return converted;
+    }
+    let extra = parts.join(" · ");
+    if let Some(mut stage) = converted {
+        stage.summary.push_str(" · ");
+        stage.summary.push_str(&extra);
+        return Some(stage);
+    }
+    let mut stage = Stage::new(StageKind::Processing, StageStatus::Modified, extra);
+    stage.input = Some(k.source);
+    stage.output = Some(k.accepted);
+    Some(stage)
+}
+
 struct Engine {
+    sound: SoundSettings,
+    crossfade: Option<u32>,
+    fade: Option<(Current, FadeMix)>,
     tap: Arc<crate::analysis::Tap>,
     output: Box<dyn AudioOutput>,
     events: Sender<Event>,
@@ -316,7 +445,7 @@ struct Engine {
     last_position_ms: Option<u64>,
     /// The next track, being opened in the background so it's ready (with its
     /// stream already buffering) when the current one ends.
-    prepared: Option<(usize, Receiver<tonearm_core::Result<Current>>)>,
+    prepared: Option<Prepared>,
     shuffle: bool,
     repeat: Repeat,
     /// The queue in its order before shuffling, to restore it.
@@ -337,6 +466,9 @@ impl Engine {
     ) -> Self {
         Self {
             tap,
+            sound: SoundSettings::default(),
+            crossfade: None,
+            fade: None,
             output,
             events,
             queue: Vec::new(),
@@ -394,7 +526,12 @@ impl Engine {
             };
             match command {
                 Some(PlayerMessage::Control(c)) => self.handle(c),
-                Some(PlayerMessage::Output(output)) => self.change_output(output),
+                Some(PlayerMessage::Output(output, sound)) => {
+                    self.change_output(output);
+                    if let Some(s) = sound {
+                        self.sound = s;
+                    }
+                }
                 None => self.pump(),
             }
         }
@@ -417,6 +554,13 @@ impl Engine {
 
     fn handle(&mut self, command: Command) {
         match command {
+            Command::SetSound(settings) => self.set_sound(settings),
+            Command::SetCrossfade(seconds) => {
+                self.crossfade = seconds.map(|s| s.clamp(1, 15));
+                if self.crossfade.is_none() && self.fade.take().is_some() {
+                    self.report();
+                }
+            }
             Command::Load { queue, start, play } => {
                 self.queue = queue;
                 self.prepared = None;
@@ -459,9 +603,10 @@ impl Engine {
                 }
             }
             Command::Stop => {
+                self.flush();
+                self.report();
                 self.current = None;
                 self.prepared = None;
-                self.flush();
                 self.set_state(PlaybackState::Stopped);
             }
             Command::Seek(ms) => self.seek(ms),
@@ -477,6 +622,8 @@ impl Engine {
                     self.index = n;
                     self.prepared = None;
                     self.open_current();
+                } else if self.fade.take().is_some() {
+                    self.report();
                 }
             }
             edit @ (Command::Jump(_)
@@ -496,6 +643,17 @@ impl Engine {
                 }
             }
         }
+    }
+
+    fn set_sound(&mut self, settings: SoundSettings) {
+        if self.sound == settings {
+            return;
+        }
+        if let Some(sink) = &mut self.sink {
+            sink.chain.update(&settings);
+        }
+        self.sound = settings;
+        self.report();
     }
 
     /// Queue edits, shuffle and repeat.
@@ -547,6 +705,9 @@ impl Engine {
             }
             Command::SetRepeat(r) => {
                 self.repeat = r;
+                if r == Repeat::One && self.fade.take().is_some() {
+                    self.report();
+                }
                 // The next track to prepare may have changed.
                 self.prepared = None;
                 if self.current.is_some() {
@@ -663,6 +824,7 @@ impl Engine {
     }
 
     fn flush(&mut self) {
+        self.fade = None;
         self.tap.clear();
         if let Some(k) = self.sink.as_mut() {
             k.flush();
@@ -681,6 +843,7 @@ impl Engine {
                 self.flush();
                 self.last_position_ms = None;
                 self.emit(Event::Position { ms });
+                self.report();
                 self.report_buffer();
             }
             Err(e) => self.emit(Event::Error {
@@ -740,6 +903,7 @@ impl Engine {
     }
 
     fn skip_offline(&mut self) {
+        self.fade = None;
         // Keep played history and available upcoming entries, in their current order.
         let mut tail = self.queue.split_off(self.index);
         let before = tail.len();
@@ -765,11 +929,9 @@ impl Engine {
             let opened = match self.prepared.take() {
                 // An early open that failed (say the server was busy) gets a
                 // second chance now.
-                Some((i, rx)) if i == self.index => rx
-                    .recv()
-                    .ok()
-                    .and_then(Result::ok)
-                    .map_or_else(|| open_track(&spec), Ok),
+                Some(next) if next.index == self.index => {
+                    next.finish().map_or_else(|| open_track(&spec), Ok)
+                }
                 _ => open_track(&spec),
             };
             // Streams get one more try: a busy server or a dropped connection
@@ -786,14 +948,7 @@ impl Engine {
             };
             match opened {
                 Ok(cur) => {
-                    self.current = Some(cur);
-                    self.last_position_ms = None;
-                    self.emit(Event::Track {
-                        index: self.index,
-                        id: spec.id,
-                    });
-                    self.report();
-                    self.prepare_next();
+                    self.became_current(cur);
                     return;
                 }
                 Err(tonearm_core::Error::UnavailableOffline) => self.skip_offline(),
@@ -808,6 +963,21 @@ impl Engine {
         }
         self.current = None;
         self.finish_queue();
+    }
+
+    /// Makes `cur` the playing track at `self.index`.
+    fn became_current(&mut self, cur: Current) {
+        if let Some(sink) = &mut self.sink {
+            sink.chain.clear_clip();
+        }
+        self.current = Some(cur);
+        self.last_position_ms = None;
+        self.emit(Event::Track {
+            index: self.index,
+            id: self.queue[self.index].id.clone(),
+        });
+        self.report();
+        self.prepare_next();
     }
 
     /// Starts opening the track after the current one.
@@ -825,7 +995,11 @@ impl Engine {
                 let _ = tx.send(open_track(&spec));
             });
         if started.is_ok() {
-            self.prepared = Some((next, rx));
+            self.prepared = Some(Prepared {
+                index: next,
+                receiver: rx,
+                ready: None,
+            });
         }
     }
 
@@ -845,7 +1019,7 @@ impl Engine {
             && k.source == cur.decoder.info().format
         {
             let spec = &self.queue[self.index];
-            let processing = k.converter.as_ref().map(|c| c.stage(&k.reason));
+            let processing = processing_stage(k, self.fade.is_some());
             self.emit(Event::SignalPath(report::build(
                 &spec.source,
                 cur.decoder.info(),
@@ -891,7 +1065,11 @@ impl Engine {
         let converter = (accepted != format)
             .then(|| Converter::new(format, accepted))
             .transpose()?;
+        let mut chain = Chain::new(accepted);
+        chain.set(&self.sound);
         self.sink = Some(Sink {
+            chain,
+            scratch: Vec::new(),
             source: format,
             accepted,
             session,
@@ -912,6 +1090,99 @@ impl Engine {
         Ok(())
     }
 
+    /// If this block crosses the precise fade boundary, take the already-open next track.
+    /// A slow or failed prefetch leaves the ordinary gapless transition in charge.
+    fn next_fade(&mut self, frames: usize) -> Option<(usize, usize, Current, FadeMix)> {
+        let seconds = self.crossfade?;
+        let cur = self.current.as_ref()?;
+        let next = self.next_index()?;
+        let (from, to) = (&self.queue[self.index], &self.queue[next]);
+        if self.repeat == Repeat::One || from.album_id.is_some() && from.album_id == to.album_id {
+            return None;
+        }
+        let info = cur.decoder.info();
+        let format = info.format;
+        let end = cur.decoder.end().or(info.total_frames)?;
+        let length = end.saturating_sub(cur.start_frame);
+        let total = u64::from(seconds) * u64::from(format.sample_rate);
+        if length < 2 * total {
+            return None;
+        }
+        let boundary = end - total;
+        let after = cur.decoder.position();
+        let before = after.saturating_sub(frames as u64);
+        if !(before..after).contains(&boundary) {
+            return None;
+        }
+        let next_track = self.prepared.as_mut().filter(|p| p.index == next)?.peek()?;
+        let in_info = next_track.decoder.info();
+        let in_length = next_track
+            .decoder
+            .end()
+            .or(in_info.total_frames)
+            .map(|n| n.saturating_sub(next_track.start_frame));
+        let count = fade_frames(&FadeCheck {
+            seconds: Some(seconds),
+            repeat_one: false,
+            albums: (from.album_id.as_deref(), to.album_id.as_deref()),
+            formats: (format, in_info.format),
+            lengths: (Some(length), in_length),
+        })?;
+        let prefix = usize::try_from(boundary - before).ok()? * usize::from(format.channels);
+        Some((
+            prefix,
+            next,
+            self.prepared.take()?.finish()?,
+            FadeMix::new(format, count),
+        ))
+    }
+
+    fn write_track_block(&mut self, mut block: Block) -> tonearm_core::Result<()> {
+        let channels = usize::from(self.sink.as_ref().expect("open output").source.channels);
+        let frames = block.len() / channels;
+        if let Some((outgoing, mix)) = self.fade.as_mut() {
+            let overlap = frames.min(usize::try_from(mix.remaining()).unwrap_or(usize::MAX));
+            let tail = (overlap < frames).then(|| block.split_off(overlap * channels));
+            while mix.wants_outgoing(overlap) {
+                match outgoing.decoder.next_block() {
+                    Ok(Some(b)) => mix.push_outgoing(&b),
+                    Ok(None) | Err(_) => mix.outgoing_ended(),
+                }
+            }
+            let sink = self.sink.as_mut().expect("open output");
+            sink.write_mix(mix.mix(&block), &self.tap)?;
+            if mix.finished() {
+                if sink.chain.take_report_change() {
+                    self.report();
+                }
+                self.fade = None;
+                self.report();
+            }
+            if let Some(tail) = tail {
+                return self.write_track_block(tail);
+            }
+        } else if let Some((prefix, next, incoming, mut mix)) = self.next_fade(frames) {
+            let overlap = block.split_off(prefix);
+            if !block.is_empty() {
+                self.sink
+                    .as_mut()
+                    .expect("open output")
+                    .write(&block, &self.tap)?;
+            }
+            mix.push_outgoing(&overlap);
+            self.fade = self.current.take().map(|old| (old, mix));
+            self.index = next;
+            // The position update at the end of this pump now belongs to the incoming track.
+            self.became_current(incoming);
+        } else {
+            self.sink
+                .as_mut()
+                .expect("open output")
+                .write(&block, &self.tap)?;
+        }
+        Ok(())
+    }
+
     /// Decodes and writes one block, or moves to the next track.
     fn pump(&mut self) {
         let Some(cur) = self.current.as_mut() else {
@@ -923,10 +1194,7 @@ impl Engine {
                 let format = cur.decoder.info().format;
                 let result = self
                     .ensure_session(format)
-                    .and_then(|()| match self.sink.as_mut() {
-                        Some(k) => k.write(&block, &self.tap),
-                        None => Ok(()),
-                    });
+                    .and_then(|()| self.write_track_block(block));
                 if let Err(e) = result {
                     self.emit(Event::Error {
                         index: Some(self.index),
@@ -947,7 +1215,7 @@ impl Engine {
                 if self
                     .sink
                     .as_mut()
-                    .is_some_and(|k| k.session.take_report_change())
+                    .is_some_and(|k| k.session.take_report_change() | k.chain.take_report_change())
                 {
                     self.report();
                 }
@@ -1013,6 +1281,7 @@ impl Engine {
     /// Moves to the next track without touching the output, so the join is
     /// gapless when the format stays the same.
     fn advance(&mut self) {
+        self.fade = None;
         if let Some(next) = self.next_index() {
             self.index = next;
             self.open_current();
@@ -1109,6 +1378,169 @@ mod output_tests {
         }
         assert_eq!(old.log().int, samples[..boundary]);
         assert_eq!(new.log().int, samples[boundary..]);
+    }
+
+    fn preamp(db: f64) -> SoundSettings {
+        SoundSettings {
+            eq: Some(tonearm_core::sound::EqPreset {
+                preamp_db: db,
+                bands: vec![],
+                ..tonearm_core::sound::builtin_presets().remove(0)
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn manual_transport_cancels_the_overlap_and_reports_the_new_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.wav");
+        write_wav(&path, 48_000, 16, 1, &vec![8000; 144_000]);
+        for command in [
+            Command::Next,
+            Command::Seek(500),
+            Command::Stop,
+            Command::Jump(0),
+            Command::SetRepeat(Repeat::One),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            let mut engine = Engine::new(Box::new(MemoryOutput::new()), tx, Arc::default());
+            engine.handle(Command::SetCrossfade(Some(1)));
+            engine.handle(Command::Load {
+                queue: (0..3)
+                    .map(|id| TrackSpec::file(id.to_string(), &path))
+                    .collect(),
+                start: 0,
+                play: true,
+            });
+            // The thread timing of a memory output has no relationship to wall-clock playback.
+            let prepared = engine.prepared.as_mut().unwrap();
+            prepared.ready = Some(prepared.receiver.recv().unwrap());
+            while engine.index == 0 {
+                engine.pump();
+            }
+            engine.pump();
+            assert!(engine.fade.is_some());
+            assert!(
+                rx.try_iter()
+                    .any(|e| matches!(e, Event::Position { ms: 0 }))
+            );
+            engine.handle(command);
+            assert!(engine.fade.is_none());
+            assert!(rx.try_iter().any(|e| matches!(e, Event::SignalPath(path) if path.stages.iter().all(|s| !s.summary.contains("Crossfade")))));
+        }
+    }
+
+    #[test]
+    fn live_gain_and_bypass_ramp_across_short_blocks_then_resume_exact_pcm() {
+        let out = MemoryOutput::new();
+        let (tx, _) = mpsc::channel();
+        let mut engine = Engine::new(Box::new(out.clone()), tx, Arc::default());
+        let format = AudioFormat {
+            sample_rate: 48_000,
+            bit_depth: 16,
+            channels: 1,
+            encoding: tonearm_core::signal_path::SampleEncoding::PcmInt,
+        };
+        engine.ensure_session(format).unwrap();
+        let tap = &engine.tap;
+        let sink = engine.sink.as_mut().unwrap();
+        let short = Block::Int(vec![16000; 30]);
+        sink.chain.update(&preamp(-6.0));
+        for _ in 0..8 {
+            sink.write(&short, tap).unwrap();
+        }
+        sink.chain.update(&SoundSettings::default());
+        for _ in 0..3 {
+            sink.write(&short, tap).unwrap();
+        }
+        sink.write(&Block::Int(vec![16000; 500]), tap).unwrap();
+        let samples = out.log().int;
+        assert!((samples[239] - 8019).abs() <= 2);
+        assert!(samples.windows(2).all(|s| (s[1] - s[0]).abs() < 40));
+        assert!(samples[480..].iter().all(|&s| s == 16000));
+        assert!(!sink.chain.active());
+    }
+
+    #[test]
+    fn mix_keeps_headroom_through_resampling_until_output_eq_and_dither() {
+        let out = MemoryOutput::limited(crate::process::Capabilities {
+            rates: vec![48_000],
+            int_bits: vec![24],
+            float: false,
+        });
+        let (tx, _) = mpsc::channel();
+        let mut engine = Engine::new(Box::new(out.clone()), tx, Arc::default());
+        engine.sound = preamp(-6.0);
+        engine
+            .ensure_session(AudioFormat {
+                sample_rate: 96_000,
+                bit_depth: 16,
+                channels: 2,
+                encoding: tonearm_core::signal_path::SampleEncoding::PcmInt,
+            })
+            .unwrap();
+        let sink = engine.sink.as_mut().unwrap();
+        // Correlated source signals can legitimately exceed 0 dBFS during an equal-power fade.
+        sink.write_mix(&mut vec![1.25; 24_000], &engine.tap)
+            .unwrap();
+        sink.drain(&engine.tap).unwrap();
+        let log = out.log();
+        assert_eq!(log.int.len(), 12_000);
+        let expected = 1.25 * 10f64.powf(-6.0 / 20.0) * 8_388_608.0;
+        assert!((f64::from(log.int[6000]) - expected).abs() < 2.0);
+        let stage = processing_stage(sink, true).unwrap();
+        assert!(stage.summary.contains("Crossfade") && stage.summary.contains("Dither to 24-bit"));
+        assert!(!stage.summary.contains("Clipped"));
+    }
+
+    #[test]
+    fn inactive_filters_preserve_pcm_and_dsd_payloads() {
+        use tonearm_core::signal_path::SampleEncoding::{Dop, Dsd, PcmFloat, PcmInt};
+        for (encoding, bits) in [
+            (PcmInt, 16),
+            (PcmInt, 24),
+            (PcmInt, 32),
+            (PcmFloat, 32),
+            (Dop, 24),
+            (Dsd, 1),
+        ] {
+            let out = MemoryOutput::new();
+            let (tx, _) = mpsc::channel();
+            let mut engine = Engine::new(Box::new(out.clone()), tx, Arc::default());
+            if matches!(encoding, Dsd | Dop) {
+                engine.sound = preamp(-9.0);
+                engine.sound.crossfeed = tonearm_core::sound::Crossfeed::Strong;
+            }
+            engine
+                .ensure_session(AudioFormat {
+                    sample_rate: 96_000,
+                    bit_depth: bits,
+                    channels: 2,
+                    encoding,
+                })
+                .unwrap();
+            let sink = engine.sink.as_mut().unwrap();
+            assert!(processing_stage(sink, false).is_none());
+            if encoding == PcmFloat {
+                let samples = vec![0.124_999_99, -0.500_000_06, 1.01, -0.0];
+                sink.write(&Block::Float(samples.clone()), &engine.tap)
+                    .unwrap();
+                assert_eq!(
+                    out.log()
+                        .float
+                        .iter()
+                        .map(|s| s.to_bits())
+                        .collect::<Vec<_>>(),
+                    samples.iter().map(|s| s.to_bits()).collect::<Vec<_>>()
+                );
+            } else {
+                let samples = signal(2048, 2, bits.max(8), 13);
+                sink.write(&Block::Int(samples.clone()), &engine.tap)
+                    .unwrap();
+                assert_eq!(out.log().int, samples);
+            }
+        }
     }
 
     #[test]

@@ -283,6 +283,7 @@ fn player_plays_cue_ranges_back_to_back() {
         id: id.into(),
         source: TrackSource::File(path.clone()),
         start_ms,
+        album_id: None,
         end_ms,
     };
     let output = MemoryOutput::new();
@@ -430,6 +431,7 @@ fn streams_play_bit_perfect_like_files() {
             id: "s".into(),
             source: TrackSource::Stream(opener),
             start_ms: 0,
+            album_id: None,
             end_ms: None,
         }],
         start: 0,
@@ -462,6 +464,7 @@ fn buffered_stream_time_is_relative_to_the_cue_track() {
             id: "excerpt".into(),
             source: TrackSource::Stream(opener),
             start_ms: 100,
+            album_id: None,
             end_ms: Some(350),
         }],
         start: 0,
@@ -524,6 +527,7 @@ fn next_track_opens_while_the_current_one_plays() {
                 id: "b".into(),
                 source: TrackSource::Stream(slow.clone()),
                 start_ms: 0,
+                album_id: None,
                 end_ms: None,
             },
         ],
@@ -789,6 +793,7 @@ fn a_read_error_mid_track_resumes_where_it_stopped() {
             id: "f".into(),
             source: TrackSource::Stream(opener),
             start_ms: 0,
+            album_id: None,
             end_ms: None,
         }],
         start: 0,
@@ -987,6 +992,7 @@ fn offline_queue_skips_once_and_keeps_available_samples_in_order() {
         id: "2".into(),
         source: TrackSource::Stream(std::sync::Arc::new(Missing)),
         start_ms: 0,
+        album_id: None,
         end_ms: None,
     };
     for (queue, count, plays) in [

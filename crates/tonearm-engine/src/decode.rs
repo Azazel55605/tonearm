@@ -122,6 +122,14 @@ impl Block {
         self.len() == 0
     }
 
+    /// Split at an interleaved sample boundary without changing the PCM representation.
+    pub(crate) fn split_off(&mut self, at: usize) -> Self {
+        match self {
+            Self::Int(s) => Self::Int(s.split_off(at)),
+            Self::Float(s) => Self::Float(s.split_off(at)),
+        }
+    }
+
     /// The samples, ready for an output.
     #[must_use]
     pub fn samples(&self) -> crate::Samples<'_> {

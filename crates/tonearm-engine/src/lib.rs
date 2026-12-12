@@ -14,6 +14,7 @@ pub mod pipewire;
 pub mod player;
 pub mod process;
 pub mod report;
+mod sound;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(windows)]

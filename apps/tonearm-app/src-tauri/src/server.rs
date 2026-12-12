@@ -619,6 +619,7 @@ mod tests {
                 id: id.to_string(),
                 source: tonearm_engine::TrackSource::Stream(opener.clone()),
                 start_ms: 0,
+                album_id: None,
                 end_ms: None,
             }],
             start: 0,

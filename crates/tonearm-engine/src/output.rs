@@ -34,6 +34,19 @@ pub enum Samples<'a> {
 }
 
 impl Samples<'_> {
+    pub(crate) fn split_at(self, at: usize) -> (Self, Self) {
+        match self {
+            Self::Int(s) => {
+                let (a, b) = s.split_at(at);
+                (Self::Int(a), Self::Int(b))
+            }
+            Self::Float(s) => {
+                let (a, b) = s.split_at(at);
+                (Self::Float(a), Self::Float(b))
+            }
+        }
+    }
+
     /// Number of samples (not frames).
     #[must_use]
     pub fn len(&self) -> usize {

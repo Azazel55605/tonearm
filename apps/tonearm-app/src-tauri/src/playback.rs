@@ -164,6 +164,8 @@ fn open_output(id: &str) -> Box<dyn AudioOutput> {
 #[serde(rename_all = "camelCase")]
 pub struct QueueTrack {
     pub id: i64,
+    #[serde(default)]
+    pub album_id: Option<i64>,
     pub file_name: String,
     #[serde(default)]
     pub start_ms: u64,
@@ -343,6 +345,7 @@ fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
             id: t.id.to_string(),
             source: TrackSource::Stream(opener),
             start_ms: t.start_ms,
+            album_id: t.album_id.map(|id| id.to_string()),
             end_ms: t.end_ms,
         })
         .collect()
@@ -363,6 +366,20 @@ fn spawn_forwarder(events: Receiver<Event>, forward: impl Fn(PlayerEvent) + Send
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_tracks_carry_their_album() {
+        let t: QueueTrack = serde_json::from_value(serde_json::json!(
+            {"id": 5, "fileName": "a.flac", "endMs": null, "albumId": 9}
+        ))
+        .unwrap();
+        assert_eq!(t.album_id, Some(9));
+        let old: QueueTrack = serde_json::from_value(
+            serde_json::json!({"id": 5, "fileName": "a.flac", "endMs": null}),
+        )
+        .unwrap();
+        assert_eq!(old.album_id, None);
+    }
 
     struct FileOpener(std::path::PathBuf);
 
@@ -416,6 +433,7 @@ mod tests {
                     id: i64::from(i) + 1,
                     file_name: name.into(),
                     start_ms: 0,
+                    album_id: None,
                     end_ms: None,
                     #[cfg(target_os = "android")]
                     metadata: serde_json::Map::new(),

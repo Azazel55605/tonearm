@@ -96,6 +96,83 @@ pub fn choose_format(source: AudioFormat, caps: &Capabilities) -> Option<AudioFo
 /// Frames per resampler chunk.
 const CHUNK: usize = 1024;
 
+/// Samples as `f64` in -1.0..1.0, appended to `out`.
+pub(crate) fn to_f64(block: crate::Samples<'_>, bit_depth: u8, out: &mut Vec<f64>) {
+    match block {
+        crate::Samples::Int(s) => {
+            let scale = if bit_depth >= 32 {
+                2_147_483_648.0
+            } else {
+                f64::from(1u32 << (bit_depth.clamp(1, 32) - 1).min(31))
+            };
+            out.extend(s.iter().map(|v| f64::from(*v) / scale));
+        }
+        crate::Samples::Float(s) => out.extend(s.iter().map(|v| f64::from(*v))),
+    }
+}
+
+/// Turns `f64` samples into an output format: TPDF dither of ±1 LSB for integers.
+#[derive(Debug, Clone)]
+pub(crate) struct Quantizer {
+    to: AudioFormat,
+    dither: u64,
+    clipped: bool,
+}
+
+impl Quantizer {
+    pub(crate) fn new(to: AudioFormat) -> Self {
+        Self {
+            to,
+            dither: 0x9E37_79B9_7F4A_7C15,
+            clipped: false,
+        }
+    }
+
+    /// True once a sample went past full scale.
+    pub(crate) fn clipped(&self) -> bool {
+        self.clipped
+    }
+
+    pub(crate) fn reset_clipped(&mut self) {
+        self.clipped = false;
+    }
+
+    /// Triangular dither of ±1 LSB.
+    fn tpdf(&mut self) -> f64 {
+        let mut next = || {
+            self.dither ^= self.dither << 13;
+            self.dither ^= self.dither >> 7;
+            self.dither ^= self.dither << 17;
+            // Top 53 bits as a fraction in [0, 1).
+            #[allow(clippy::cast_precision_loss)]
+            let f = (self.dither >> 11) as f64 / (1u64 << 53) as f64;
+            f
+        };
+        next() - next()
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn quantize(&mut self, samples: &[f64]) -> Block {
+        self.clipped |= samples.iter().any(|v| v.abs() > 1.0);
+        if self.to.encoding == SampleEncoding::PcmFloat {
+            return Block::Float(samples.iter().map(|v| *v as f32).collect());
+        }
+        let bits = u32::from(self.to.bit_depth.clamp(8, 32));
+        let scale = if bits >= 32 {
+            2_147_483_648.0
+        } else {
+            f64::from(1u32 << (bits - 1))
+        };
+        let max = scale - 1.0;
+        let mut out = Vec::with_capacity(samples.len());
+        for v in samples {
+            let x = (v * scale + self.tpdf()).round().clamp(-scale, max);
+            out.push(x as i32);
+        }
+        Block::Int(out)
+    }
+}
+
 /// Converts blocks from one format to another. Keep one per output session:
 /// consecutive tracks in the same format pass through the same converter, so
 /// resampled albums stay gapless.
@@ -113,7 +190,7 @@ pub struct Converter {
     skip: usize,
     frames_in: u64,
     frames_out: u64,
-    dither: u64,
+    quantizer: Quantizer,
 }
 
 impl std::fmt::Debug for Converter {
@@ -131,6 +208,17 @@ impl Converter {
     /// # Errors
     /// Fails if the resampler can't be built for these rates.
     pub fn new(from: AudioFormat, to: AudioFormat) -> tonearm_core::Result<Self> {
+        if !matches!(
+            from.encoding,
+            SampleEncoding::PcmInt | SampleEncoding::PcmFloat
+        ) || !matches!(
+            to.encoding,
+            SampleEncoding::PcmInt | SampleEncoding::PcmFloat
+        ) {
+            return Err(tonearm_core::Error::UnsupportedFormat(
+                "DSD and DoP require an unchanged output format".into(),
+            ));
+        }
         if from.channels == 0
             || from.channels != to.channels
             || from.sample_rate == 0
@@ -169,7 +257,7 @@ impl Converter {
             skip,
             frames_in: 0,
             frames_out: 0,
-            dither: 0x9E37_79B9_7F4A_7C15,
+            quantizer: Quantizer::new(to),
         })
     }
 
@@ -194,46 +282,56 @@ impl Converter {
         self.frames_out = 0;
     }
 
-    fn to_f64(&self, block: &Block, out: &mut Vec<f64>) {
-        match block {
-            Block::Int(s) => {
-                let scale = f64::from(1u32 << (self.from.bit_depth.clamp(1, 32) - 1).min(31));
-                let scale = if self.from.bit_depth >= 32 {
-                    2_147_483_648.0
-                } else {
-                    scale
-                };
-                out.extend(s.iter().map(|v| f64::from(*v) / scale));
-            }
-            Block::Float(s) => out.extend(s.iter().map(|v| f64::from(*v))),
-        }
-    }
-
     /// Converts one block. The output may be shorter or longer than the
     /// input while the resampler fills; [`Converter::flush`] returns the rest.
     pub fn process(&mut self, block: &Block) -> Block {
+        let mut out = std::mem::take(&mut self.out);
+        out.clear();
+        self.process_f64(block, &mut out);
+        let block = self.quantizer.quantize(&out);
+        self.out = out;
+        block
+    }
+
+    /// Like [`Converter::process`], but appends unquantized samples to `out`.
+    pub fn process_f64(&mut self, block: &Block, out: &mut Vec<f64>) {
         let mut input = std::mem::take(&mut self.pending);
-        self.to_f64(block, &mut input);
+        to_f64(block.samples(), self.from.bit_depth, &mut input);
         self.frames_in += (block.len() / self.channels) as u64;
-        self.run(input, false)
+        self.run(input, false, out);
+    }
+
+    /// Feeds an equal-power mix into the resampler without quantizing it at the source depth.
+    pub(crate) fn process_mix(&mut self, mixed: &[f64], out: &mut Vec<f64>) {
+        let mut input = std::mem::take(&mut self.pending);
+        input.extend_from_slice(mixed);
+        self.frames_in += (mixed.len() / self.channels) as u64;
+        self.run(input, false, out);
     }
 
     /// Returns what is still buffered at the end of the stream.
     pub fn flush(&mut self) -> Block {
-        let input = std::mem::take(&mut self.pending);
-        self.run(input, true)
-    }
-
-    fn run(&mut self, mut input: Vec<f64>, last: bool) -> Block {
         let mut out = std::mem::take(&mut self.out);
         out.clear();
+        self.flush_f64(&mut out);
+        let block = self.quantizer.quantize(&out);
+        self.out = out;
+        block
+    }
+
+    /// Like [`Converter::flush`], but appends unquantized samples to `out`.
+    pub fn flush_f64(&mut self, out: &mut Vec<f64>) {
+        let input = std::mem::take(&mut self.pending);
+        self.run(input, true, out);
+    }
+
+    fn run(&mut self, mut input: Vec<f64>, last: bool, out: &mut Vec<f64>) {
         let Some(resampler) = self.resampler.as_mut() else {
             self.frames_out += (input.len() / self.channels) as u64;
-            let block = self.quantize(&input);
+            out.extend_from_slice(&input);
             input.clear();
             self.pending = input;
-            self.out = out;
-            return block;
+            return;
         };
         let ch = self.channels;
         let frames = input.len() / ch;
@@ -289,43 +387,6 @@ impl Converter {
         input.copy_within(used.., 0);
         input.truncate(if last { 0 } else { input.len() - used });
         self.pending = input;
-        let block = self.quantize(&out);
-        self.out = out;
-        block
-    }
-
-    /// Triangular dither of ±1 LSB.
-    fn tpdf(&mut self) -> f64 {
-        let mut next = || {
-            self.dither ^= self.dither << 13;
-            self.dither ^= self.dither >> 7;
-            self.dither ^= self.dither << 17;
-            // Top 53 bits as a fraction in [0, 1).
-            #[allow(clippy::cast_precision_loss)]
-            let f = (self.dither >> 11) as f64 / (1u64 << 53) as f64;
-            f
-        };
-        next() - next()
-    }
-
-    #[allow(clippy::cast_possible_truncation)]
-    fn quantize(&mut self, samples: &[f64]) -> Block {
-        if self.to.encoding == SampleEncoding::PcmFloat {
-            return Block::Float(samples.iter().map(|v| *v as f32).collect());
-        }
-        let bits = u32::from(self.to.bit_depth.clamp(8, 32));
-        let scale = if bits >= 32 {
-            2_147_483_648.0
-        } else {
-            f64::from(1u32 << (bits - 1))
-        };
-        let max = scale - 1.0;
-        let mut out = Vec::with_capacity(samples.len());
-        for v in samples {
-            let x = (v * scale + self.tpdf()).round().clamp(-scale, max);
-            out.push(x as i32);
-        }
-        Block::Int(out)
     }
 
     /// The Processing stage for the Signal Path.
@@ -515,5 +576,37 @@ mod tests {
         assert_eq!(out[2], (1 << 23) - 1, "clipped at full scale");
         assert_eq!(out[3], -(1 << 23));
         assert_eq!(c.stage("x").summary, "Converted to 24-bit");
+    }
+    #[test]
+    fn float_output_equals_the_quantized_block() {
+        use tonearm_core::signal_path::SampleEncoding;
+        let from = AudioFormat {
+            sample_rate: 44_100,
+            bit_depth: 24,
+            channels: 2,
+            encoding: SampleEncoding::PcmInt,
+        };
+        let to = AudioFormat {
+            sample_rate: 48_000,
+            bit_depth: 16,
+            ..from
+        };
+        // Leave headroom for ringing when the full-band test noise is resampled.
+        let block = Block::Int(
+            crate::testing::signal(4096, 2, 24, 7)
+                .into_iter()
+                .map(|v| v / 4)
+                .collect(),
+        );
+        let mut a = Converter::new(from, to).unwrap();
+        let mut b = Converter::new(from, to).unwrap();
+        let quantized = a.process(&block);
+        let mut floats = Vec::new();
+        b.process_f64(&block, &mut floats);
+        assert_eq!(floats.len(), quantized.len());
+        let mut q = Quantizer::new(to);
+        assert_eq!(q.quantize(&floats), quantized);
+        assert!(!q.clipped());
+        assert!(q.quantize(&[1.5, 0.0]).len() == 2 && q.clipped());
     }
 }

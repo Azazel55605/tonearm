@@ -139,6 +139,7 @@ fn cue_segments_play_bit_perfect_and_report_local_file() {
             id: id.to_string(),
             source: TrackSource::Stream(lib.track(id, "disc.flac")),
             start_ms: 1000,
+            album_id: None,
             end_ms: None,
         }],
         start: 0,
