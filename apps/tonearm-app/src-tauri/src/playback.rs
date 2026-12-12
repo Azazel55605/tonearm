@@ -264,6 +264,9 @@ impl From<Event> for PlayerEvent {
 pub struct Playback {
     player: Player,
     output: String,
+    sound: tonearm_core::sound::SoundStore,
+    #[cfg(target_os = "android")]
+    sound_keys: Vec<String>,
 }
 
 impl Playback {
@@ -277,24 +280,75 @@ impl Playback {
         Self {
             player,
             output: output.to_owned(),
+            sound: tonearm_core::sound::SoundStore::default(),
+            #[cfg(target_os = "android")]
+            sound_keys: crate::android::sound_keys(output),
         }
     }
 
     #[cfg(any(test, not(any(target_os = "linux", windows))))]
     pub fn set_output(&mut self, id: &str) {
-        self.player.set_output(open_output(id));
         id.clone_into(&mut self.output);
+        #[cfg(target_os = "android")]
+        {
+            self.sound_keys = crate::android::sound_keys(id);
+        }
+        self.player
+            .set_output_with_sound(open_output(id), self.sound.resolve(self.sound_id()));
     }
 
     #[cfg(any(target_os = "linux", windows))]
     pub fn set_desktop_output(&mut self, id: &str, limit: u32) {
         let output = open_output(id);
-        self.player.set_output(if limit == 0 {
+        let output = if limit == 0 {
             output
         } else {
             Box::new(crate::desktop_audio::RateLimit { output, limit })
-        });
+        };
+        self.player
+            .set_output_with_sound(output, self.sound.resolve(id));
         id.clone_into(&mut self.output);
+    }
+
+    /// The key the Sound card edits is the same one used when opening the device.
+    pub fn sound_id(&self) -> &str {
+        #[cfg(target_os = "android")]
+        if let Some(key) = self
+            .sound_keys
+            .iter()
+            .find(|k| self.sound.outputs.contains_key(*k))
+            .or(self.sound_keys.first())
+        {
+            return key;
+        }
+        &self.output
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn refresh_sound_keys(&mut self) {
+        let keys = crate::android::sound_keys(&self.output);
+        if self.sound_keys != keys {
+            self.sound_keys = keys;
+            self.send(Command::SetSound(self.sound.resolve(self.sound_id())));
+        }
+    }
+
+    pub fn sound(&self) -> &tonearm_core::sound::SoundStore {
+        &self.sound
+    }
+
+    pub fn set_sound(&mut self, store: tonearm_core::sound::SoundStore) {
+        let before = self.sound.resolve(self.sound_id());
+        let old_length = self.sound.crossfade.seconds_if_enabled();
+        self.sound = store;
+        let settings = self.sound.resolve(self.sound_id());
+        if before != settings {
+            self.send(Command::SetSound(settings));
+        }
+        let length = self.sound.crossfade.seconds_if_enabled();
+        if old_length != length {
+            self.send(Command::SetCrossfade(length));
+        }
     }
 
     /// Sets shuffle and repeat.

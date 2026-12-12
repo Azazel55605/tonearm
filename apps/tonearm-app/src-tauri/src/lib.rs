@@ -26,6 +26,7 @@ mod downloads;
 mod mpris;
 mod playback;
 mod server;
+mod sound;
 mod visualizer;
 #[cfg(any(test, target_os = "android"))]
 mod widget_signal;
@@ -116,6 +117,7 @@ struct AppState {
     server: server::Server,
     playback: Mutex<playback::Playback>,
     config_dir: std::path::PathBuf,
+    sound_notice: Mutex<Option<String>>,
 }
 
 /// Atomically replaces a JSON file using a private temporary file in the same directory.
@@ -253,6 +255,8 @@ async fn report_playback(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Outputs {
+    #[cfg(target_os = "android")]
+    sound_id: String,
     #[cfg(any(target_os = "linux", windows))]
     #[serde(rename = "maxRate")]
     max_rate: u32,
@@ -264,8 +268,14 @@ struct Outputs {
 fn output_devices(state: tauri::State<'_, AppState>) -> Outputs {
     #[cfg(any(target_os = "linux", windows))]
     let desktop = state.desktop.lock().unwrap_or_else(PoisonError::into_inner);
-    let selected = state.playback().output().to_owned();
+    let player = state.playback();
+    let selected = player.output().to_owned();
+    #[cfg(target_os = "android")]
+    let sound_id = player.sound_id().to_owned();
+    drop(player);
     Outputs {
+        #[cfg(target_os = "android")]
+        sound_id,
         #[cfg(any(target_os = "linux", windows))]
         devices: desktop.list.clone(),
         #[cfg(any(target_os = "linux", windows))]
@@ -665,11 +675,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(target_os = "linux")]
     mpris::start(app.handle());
-    let playback = start_playback(app.handle(), output.trim());
+    let (sound_store, sound_notice) = sound::load(&config_dir);
+    let mut playback = start_playback(app.handle(), output.trim());
+    playback.set_sound(sound_store);
     #[cfg(any(target_os = "linux", windows))]
     let (desktop, playback) = {
         let desktop = desktop_audio::DesktopAudio::load(&config_dir, output.trim());
-        let mut playback = playback;
         if desktop.limit(output.trim()) != 0 {
             playback.set_desktop_output(output.trim(), desktop.limit(output.trim()));
         }
@@ -707,6 +718,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         visualizer: visualizer::State::default(),
         server,
         playback: Mutex::new(playback),
+        sound_notice: Mutex::new(sound_notice),
         config_dir,
     });
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -775,6 +787,9 @@ pub fn run() {
             app_info,
             visualizer::visualizer_subscribe,
             visualizer::visualizer_stop,
+            sound::sound_get,
+            sound::sound_set,
+            sound::sound_export,
             #[cfg(any(target_os = "linux", windows))]
             desktop::desktop_prefs,
             #[cfg(any(target_os = "linux", windows))]

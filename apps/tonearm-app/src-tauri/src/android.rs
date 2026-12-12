@@ -238,6 +238,15 @@ pub fn open_document(uri: &str) -> std::result::Result<std::fs::File, String> {
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
 }
 
+/// Stable profile keys in preference order. Android can renumber a USB or Bluetooth port.
+pub fn sound_keys(id: &str) -> Vec<String> {
+    read_for_output(jni_str!("soundOutputKeys"), id)
+        .ok()
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .filter(|keys| !keys.is_empty())
+        .unwrap_or_else(|| vec![id.to_owned()])
+}
+
 pub fn settings(id: &str) -> std::result::Result<serde_json::Value, String> {
     serde_json::from_str(&read_for_output(jni_str!("settings"), id)?).map_err(|e| e.to_string())
 }
@@ -346,6 +355,21 @@ pub fn authorize_usb(id: &str) -> std::result::Result<(), String> {
     } else {
         Err(message)
     }
+}
+
+pub fn share_text(title: &str, text: &str) -> std::result::Result<(), String> {
+    with_bridge(|env, bridge| {
+        let title = env.new_string(title)?;
+        let text = env.new_string(text)?;
+        env.call_method(
+            bridge,
+            jni_str!("shareText"),
+            jni_sig!((JString, JString) -> void),
+            &[(&title).into(), (&text).into()],
+        )?
+        .v()
+    })
+    .map_err(|e| e.to_string())
 }
 
 pub fn copy_audio_report(report: &str) -> std::result::Result<(), String> {

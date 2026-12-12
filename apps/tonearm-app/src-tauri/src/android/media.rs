@@ -275,6 +275,8 @@ pub fn outputs_changed() {
                 player.send(Command::Pause);
             }
             crate::switch_output(app, &mut player, &id);
+        } else {
+            player.refresh_sound_keys();
         }
         drop(player);
         let _ = app.emit("android-outputs", ());

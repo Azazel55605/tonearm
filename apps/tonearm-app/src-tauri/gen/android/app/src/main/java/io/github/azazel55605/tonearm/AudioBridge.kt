@@ -129,6 +129,14 @@ object AudioBridge {
     @Volatile internal var failedWireless: String? = null
     @Volatile internal var lastError: String? = null
 
+    fun soundOutputKeys(id: String): String {
+        if (id == "android" || id == "silent") return org.json.JSONArray(listOf(id)).toString()
+        val profile = AndroidOutputs.profile(id)
+        // The same DAC can have separate settings for the Android mixer and direct USB.
+        val route = if (id.startsWith("usb-host:")) "exclusive" else "shared"
+        return org.json.JSONArray(listOf(profile.key, profile.fallback).distinct().map { "$route:$it" }).toString()
+    }
+
     fun settings(id: String): String {
         val profile = AndroidOutputs.profile(id)
         return JSONObject().put("mode", mode(profile).key).put("maxRate", maxRate(profile))
@@ -143,6 +151,19 @@ object AudioBridge {
         if (next == mode(profile) && ceiling == maxRate(profile)) return false
         preferences.edit().putString("mode.${profile.key}", next.key).putInt("maxRate.${profile.key}", ceiling).apply()
         return true
+    }
+
+    fun shareText(title: String, text: String) {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TITLE, title)
+            putExtra(android.content.Intent.EXTRA_SUBJECT, title)
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(
+            android.content.Intent.createChooser(send, title)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     fun copyAudioReport(report: String) {
