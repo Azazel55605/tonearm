@@ -82,6 +82,27 @@ function useLoad<T>(load: (() => Promise<T>) | null, key: unknown[]) {
 
 const playsText = (n: number) => (n === 1 ? "1 play" : `${n.toLocaleString("en")} plays`);
 
+/** A page title with the Server / This device switch beside it and actions on the right. */
+function PageHead({
+  title,
+  picker,
+  children,
+}: {
+  title: string;
+  picker?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="app-library-head app-you-head">
+      <div className="app-library-head__title">
+        <Head title={title} />
+        {picker}
+      </div>
+      {children && <div className="app-library-head__tools">{children}</div>}
+    </div>
+  );
+}
+
 // You tab (phones) ------------------------------------------------------------
 
 export function YouScreen({
@@ -193,19 +214,18 @@ export function MixesScreen({
   onNewSmart,
 }: {
   api: ListeningApi | null;
-  picker: ReactNode;
+  picker?: ReactNode;
   onOpen: (m: MixSummary) => void;
   onNewSmart: () => void;
 }) {
   const mixes = useLoad(api && (() => api.mixes()), [api]);
   return (
     <>
-      <Head title="Mixes">
-        {picker}
+      <PageHead title="Mixes" picker={picker}>
         <Button icon={<Plus size={16} />} onClick={onNewSmart} disabled={!api}>
           New smart playlist
         </Button>
-      </Head>
+      </PageHead>
       {!api ? (
         <p className="ta-secondary">Needs the server</p>
       ) : mixes.error ? (
@@ -242,7 +262,7 @@ export function FavouritesScreen({
   onArtist,
 }: {
   api: ListeningApi | null;
-  picker: ReactNode;
+  picker?: ReactNode;
   onPlay: PlayTracks;
   onAlbum: (a: Album) => void;
   onArtist: (a: Artist) => void;
@@ -258,7 +278,7 @@ export function FavouritesScreen({
   const list = (items.data?.items ?? []).map((f) => f.item);
   return (
     <>
-      <Head title="Favourites">{picker}</Head>
+      <PageHead title="Favourites" picker={picker} />
       <Segmented
         label="Favourites"
         options={[
@@ -344,11 +364,14 @@ export function FavouritesScreen({
 
 export function HistoryScreen({
   api,
+  picker,
   paused,
   onResume,
   onPlay,
 }: {
   api: ListeningApi | null;
+  /** Server or This device; left out on phones, where the You tab has it. */
+  picker?: ReactNode;
   paused: boolean;
   onResume: () => void;
   onPlay: PlayTracks;
@@ -391,7 +414,7 @@ export function HistoryScreen({
   };
   return (
     <>
-      <Head title="History">
+      <PageHead title="History" picker={picker}>
         <Button
           variant="ghost"
           icon={<Trash2 size={16} />}
@@ -400,7 +423,7 @@ export function HistoryScreen({
         >
           Clear history…
         </Button>
-      </Head>
+      </PageHead>
       {paused && (
         <p className="app-you__paused">
           History is paused on this device{" "}
@@ -476,11 +499,14 @@ const PERIODS: { value: Period; label: string }[] = [
 
 export function StatsScreen({
   api,
+  picker,
   onPlay,
   onArtist,
   onAlbum,
 }: {
   api: ListeningApi | null;
+  /** Server or This device; left out on phones, where the You tab has it. */
+  picker?: ReactNode;
   onPlay: PlayTracks;
   onArtist: (a: Artist) => void;
   onAlbum: (a: Album) => void;
@@ -490,7 +516,7 @@ export function StatsScreen({
   const s = stats.data;
   return (
     <>
-      <Head title="Stats" />
+      <PageHead title="Stats" picker={picker} />
       <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} />
       {stats.error && <Problem message={stats.error} />}
       {s && (

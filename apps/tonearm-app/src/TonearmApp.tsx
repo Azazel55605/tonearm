@@ -199,6 +199,17 @@ type Screen =
   | { kind: "mixes" }
   | { kind: "mix"; id: string; scope: PlaylistScope };
 
+/** Root pages that show the same page for the other library when the picker changes. */
+type RootKind = "playlists" | "you" | "favourites" | "history" | "stats" | "mixes";
+const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
+  "playlists",
+  "you",
+  "favourites",
+  "history",
+  "stats",
+  "mixes",
+]);
+
 /** Reads a remembered UI choice; storage can be unavailable. */
 function remembered<T>(key: string, fallback: T): T {
   try {
@@ -819,7 +830,11 @@ function Connected({
   const chooseSource = (next: SourceChoice) => {
     setChoice(next);
     setQuery("");
-    setStack((st) => [{ kind: st[0]?.kind === "playlists" ? "playlists" : "library" }]);
+    // Pages that follow the picker stay open with the other library's data.
+    setStack((st) => {
+      const kind = st[0]?.kind;
+      return [{ kind: kind && FOLLOWS_SOURCE.has(kind) ? (kind as RootKind) : "library" }];
+    });
   };
   const device = source.kind === "device";
   const libraryEl = (
@@ -1042,6 +1057,7 @@ function Connected({
         <HistoryScreen
           key={playlistScope}
           api={listening}
+          picker={narrow ? null : picker}
           paused={historyPaused}
           onResume={resumeHistory}
           onPlay={actions.playTracks}
@@ -1053,6 +1069,7 @@ function Connected({
         <StatsScreen
           key={playlistScope}
           api={listening}
+          picker={narrow ? null : picker}
           onPlay={actions.playTracks}
           onArtist={goArtist}
           onAlbum={goAlbum}
@@ -1062,7 +1079,7 @@ function Connected({
       <MixesScreen
         key={playlistScope}
         api={listening}
-        picker={picker}
+        picker={narrow ? null : picker}
         onOpen={(m) => openMix(m.id)}
         onNewSmart={() => setSmartEditing(null)}
       />

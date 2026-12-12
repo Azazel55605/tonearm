@@ -1571,3 +1571,11 @@ body {
 .app-you__day + .ta-button {
   justify-self: start;
 }
+
+/* You pages: room between the header and the page's first control. */
+.app-you-head {
+  margin-block-end: var(--ta-space-5);
+}
+.app-mobile .app-you-head {
+  margin-block-end: var(--ta-space-2);
+}
