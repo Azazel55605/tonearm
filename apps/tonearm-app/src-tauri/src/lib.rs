@@ -750,6 +750,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
     let context = tauri::generate_context!();
     let builder = tauri::Builder::default();
+    // With DMA-BUF explicitly disabled, WebKitGTK can abort the web process
+    // while capturing a sidebar view transition. Use the existing plain
+    // navigation fallback in that configuration.
+    #[cfg(target_os = "linux")]
+    let builder = if std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").as_deref() == Ok("1") {
+        builder.append_invoke_initialization_script(
+            ";Reflect.deleteProperty(Document.prototype, 'startViewTransition');",
+        )
+    } else {
+        builder
+    };
     #[cfg(any(target_os = "linux", windows))]
     let (context, builder) = {
         let mut context = context;
