@@ -3205,3 +3205,174 @@ button.ta-crumbs__item:hover {
   align-items: center;
   gap: var(--ta-space-3);
 }
+
+/* Favourites -------------------------------------------------------------- */
+.ta-favourite[aria-pressed="true"] {
+  color: var(--ta-color-accent-default);
+}
+.ta-track-row__favourite {
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.ta-track-row:hover .ta-track-row__favourite,
+.ta-track-row:focus-within .ta-track-row__favourite,
+.ta-track-row__favourite[aria-pressed="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  /* Phones: the heart shows only when it's on; the item menu adds and removes. */
+  .ta-track-row__favourite:not([aria-pressed="true"]) {
+    display: none;
+  }
+}
+.ta-np-titles__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+
+/* You tab ------------------------------------------------------------------ */
+.ta-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ta-space-3);
+}
+.ta-shortcut {
+  display: grid;
+  gap: var(--ta-space-1);
+  align-content: start;
+  justify-items: start;
+  padding: var(--ta-space-4);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-lg);
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-primary);
+  text-align: start;
+  min-block-size: var(--ta-layout-touch-target);
+  cursor: pointer;
+}
+.ta-shortcut:hover {
+  border-color: var(--ta-color-line-strong);
+}
+.ta-shortcut:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+.ta-shortcut__icon {
+  color: var(--ta-color-text-secondary);
+}
+.ta-shortcut__title {
+  font-weight: var(--ta-font-weight-medium);
+}
+.ta-shortcut__meta {
+  font-size: var(--ta-font-size-small);
+}
+.ta-scroll-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(9rem, 11rem);
+  gap: var(--ta-space-4);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding-block-end: var(--ta-space-2);
+}
+.ta-scroll-row > * {
+  scroll-snap-align: start;
+}
+
+/* Ranked lists -------------------------------------------------------------- */
+.ta-ranked {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ta-ranked__hit {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  padding: var(--ta-space-2) var(--ta-space-3);
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+button.ta-ranked__hit {
+  cursor: pointer;
+}
+button.ta-ranked__hit:hover {
+  background: var(--ta-color-base-well);
+}
+.ta-ranked__rank {
+  color: var(--ta-color-text-tertiary);
+}
+.ta-ranked__rank {
+  flex: none;
+  inline-size: 2ch;
+}
+.ta-ranked__text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+.ta-ranked__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Smart playlist editor ------------------------------------------------------ */
+.ta-smart-editor {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.ta-smart-editor > .ta-button {
+  justify-self: start;
+}
+.ta-smart-editor__match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.ta-smart-editor__rules {
+  display: grid;
+  gap: var(--ta-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ta-smart-rule__row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(7rem, 1fr) minmax(10rem, 2fr) auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.ta-smart-rule__pair {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.ta-smart-editor__options {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ta-space-3);
+}
+.ta-smart-editor__count {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  min-block-size: 1lh;
+}
+@media (max-width: 34rem) {
+  .ta-smart-rule__row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .ta-smart-rule__row > :nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

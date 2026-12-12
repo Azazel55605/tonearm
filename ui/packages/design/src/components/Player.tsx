@@ -14,6 +14,7 @@ import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../ty
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
 import { IconButton } from "./Button";
+import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
 import { SignalTrace } from "./SignalPath";
 import { Slider } from "./Slider";
@@ -210,6 +211,8 @@ export function SignalButton({
 export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   buffered?: number | undefined;
   track: NowPlayingTrack;
+  /** The heart for the current track. */
+  favourite?: FavouriteState | undefined;
   position: number;
   onSeek: (sec: number) => void;
   /** Software volume. Leave out for bit-perfect playback, where the DAC or amplifier sets the level. */
@@ -269,6 +272,7 @@ export function PlayerBar(props: PlayerBarProps) {
         />
       </div>
       <div className="ta-player-bar__end">
+        {props.favourite && <FavouriteButton {...props.favourite} />}
         <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
         {props.onOpenOutput ? (
           <button

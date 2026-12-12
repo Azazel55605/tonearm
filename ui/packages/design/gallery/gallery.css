@@ -292,3 +292,12 @@
   padding: var(--ta-space-5);
   overflow: auto;
 }
+
+.g-you {
+  display: grid;
+  gap: var(--ta-space-6);
+  max-inline-size: 56rem;
+}
+.g-you__editor {
+  padding: var(--ta-space-5);
+}

@@ -19,6 +19,7 @@ import { ImmersiveBackdrop } from "./Ambient";
 import { Artwork, generatedCover } from "./Artwork";
 import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
+import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
 import { LyricsView } from "./Lyrics";
 import { SeekBar, SignalButton, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
@@ -33,6 +34,8 @@ export type NowPlayingTab = "lyrics" | "queue" | "details" | "signal" | "visuali
 
 interface Shared {
   track: NowPlayingTrack;
+  /** The heart for the current track. */
+  favourite?: FavouriteState | undefined;
   palette?: ArtPalette | null | undefined;
   playing: boolean;
   position: number;
@@ -52,10 +55,21 @@ interface Shared {
   visualizer?: VisualizerSource | null | undefined;
 }
 
-function Titles({ track, size }: { track: NowPlayingTrack; size: "lg" | "md" }) {
+function Titles({
+  track,
+  size,
+  favourite,
+}: {
+  track: NowPlayingTrack;
+  size: "lg" | "md";
+  favourite?: FavouriteState | undefined;
+}) {
   return (
     <div className="ta-np-titles" data-size={size}>
-      <h1 className="ta-display">{track.title}</h1>
+      <div className="ta-np-titles__row">
+        <h1 className="ta-display">{track.title}</h1>
+        {favourite && <FavouriteButton {...favourite} />}
+      </div>
       <p className="ta-np-titles__artist">
         {track.artist} · {track.album}
       </p>
@@ -116,7 +130,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
           className="ta-np-view__art ta-tilt"
           transitionName={props.artTransitionName}
         />
-        <Titles track={track} size="lg" />
+        <Titles track={track} size="lg" favourite={props.favourite} />
       </div>
       <Glass level="regular" className="ta-np-view__panel">
         <Tabs
@@ -350,7 +364,11 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             transitionName={s.slot === 0 && showCover ? props.artTransitionName : undefined}
           />
         ) : (
-          <Titles track={s.track} size="md" />
+          <Titles
+            track={s.track}
+            size="md"
+            favourite={s.slot === 0 ? props.favourite : undefined}
+          />
         )}
       </div>
     ));

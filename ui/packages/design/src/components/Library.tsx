@@ -3,6 +3,7 @@ import { CircleArrowDown } from "lucide-react";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
 import { MenuButton, useMenuTrigger, type MenuPoint } from "./ItemMenu";
+import { FavouriteButton, type FavouriteState } from "./Favourite";
 
 /** Marks an item that's downloaded to this device. */
 export function DownloadedMark() {
@@ -122,7 +123,9 @@ export interface TrackRowProps {
   format?: string | undefined;
   /** Marks the row as the one currently playing. */
   current?: boolean;
-  onPlay?: () => void;
+  onPlay?: (() => void) | undefined;
+  /** A heart; on phones it shows only when on. */
+  favourite?: FavouriteState | undefined;
   trailing?: ReactNode;
   /** Opens the item menu on right-click or long-press. */
   onMenu?: ((at: MenuPoint) => void) | undefined;
@@ -139,6 +142,7 @@ export function TrackRow({
   format,
   current = false,
   onPlay,
+  favourite,
   trailing,
   onMenu,
   downloaded = false,
@@ -167,6 +171,9 @@ export function TrackRow({
           <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
         </span>
       </button>
+      {favourite && (
+        <FavouriteButton size="sm" className="ta-track-row__favourite" {...favourite} />
+      )}
       {trailing && <span className="ta-track-row__trailing">{trailing}</span>}
     </li>
   );

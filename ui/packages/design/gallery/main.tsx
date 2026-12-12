@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 import {
   Activity,
   AudioLines,
+  ChartNoAxesColumn,
+  Heart,
+  History as HistoryIcon,
   Disc3,
   FolderOpen,
   HardDrive,
@@ -66,8 +69,100 @@ import {
   type Crossfade,
   type EqPreset,
   type OutputSound,
+  FavouriteButton,
+  RankedList,
+  ScrollRow,
+  ShortcutRow,
+  ShortcutTile,
+  SmartRuleEditor,
+  emptyRules,
+  type SmartRules,
 } from "../src";
 import { coverFor, demoAlbums, demoModifiedPath, demoSessions, useDemoPlayer } from "../src/demo";
+
+/** The You tab's parts with local state. */
+function YouDemo() {
+  const [fav, setFav] = useState(true);
+  const [name, setName] = useState("Late-night jazz");
+  const [rules, setRules] = useState<SmartRules>(() => ({
+    ...emptyRules(),
+    rules: [
+      { field: "genre", op: "contains", value: "jazz" },
+      { field: "lastPlayed", op: "notInTheLast", value: { amount: 3, unit: "months" } },
+    ],
+  }));
+  return (
+    <div className="g-you">
+      <ShortcutRow label="Your music">
+        <ShortcutTile
+          icon={<Heart size={20} />}
+          title="Favourites"
+          meta="128 tracks"
+          onOpen={() => {}}
+        />
+        <ShortcutTile
+          icon={<HistoryIcon size={20} />}
+          title="History"
+          meta="2 h ago"
+          onOpen={() => {}}
+        />
+        <ShortcutTile
+          icon={<ChartNoAxesColumn size={20} />}
+          title="Stats"
+          meta="6 h 12 min this week"
+          onOpen={() => {}}
+        />
+      </ShortcutRow>
+      <ScrollRow label="Mixes">
+        {["On repeat", "Rediscover", "Recently added", "Never played", "Late-night jazz"].map(
+          (t, i) => (
+            <AlbumCard
+              key={t}
+              title={t}
+              artist={`${20 + i * 7} tracks`}
+              badge={i === 4 ? "Smart" : "Mix"}
+              onOpen={() => {}}
+            />
+          ),
+        )}
+      </ScrollRow>
+      <TrackList label="Favourite tracks">
+        <TrackRow
+          title="Blue in green"
+          artist="Miles Davis"
+          durationSec={337}
+          favourite={{ on: fav, onToggle: () => setFav(!fav) }}
+        />
+        <TrackRow
+          title="So what"
+          artist="Miles Davis"
+          durationSec={562}
+          favourite={{ on: false, onToggle: () => {} }}
+        />
+      </TrackList>
+      <RankedList
+        label="Top artists"
+        items={[
+          { key: "1", title: "Miles Davis", count: "42 plays" },
+          { key: "2", title: "Bill Evans", count: "31 plays" },
+          { key: "3", title: "Nina Simone", count: "18 plays" },
+        ]}
+      />
+      <Glass className="g-you__editor">
+        <SmartRuleEditor
+          name={name}
+          onName={setName}
+          rules={rules}
+          onRules={setRules}
+          codecs={["flac", "alac", "mp3"]}
+          sampleRates={[44_100, 48_000, 96_000, 192_000]}
+          count={{ trackCount: 214, durationMs: 54_120_000 }}
+        />
+      </Glass>
+      <FavouriteButton on={false} onToggle={() => {}} disabled hint="Needs the server" />
+    </div>
+  );
+}
 
 function Wordmark() {
   return (
@@ -534,6 +629,15 @@ function Gallery() {
             </p>
             <GlowChoice />
             <MobileFrame />
+          </section>
+          <section className="g-section" aria-labelledby="you">
+            <h2 id="you" className="ta-title">
+              You
+            </h2>
+            <p className="ta-secondary">
+              Favourites, history, stats, mixes and the smart playlist editor.
+            </p>
+            <YouDemo />
           </section>
           <section className="g-section" aria-labelledby="sound">
             <h2 id="sound" className="ta-title">
