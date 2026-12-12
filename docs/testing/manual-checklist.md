@@ -478,6 +478,10 @@ pass.
       returns without leaving the current screen.
 - [ ] Offline, an album's menu shows Download and Show in folder disabled
       with "Needs the server"; Play and Shuffle work for downloaded tracks.
+- [ ] Download a folder with subfolders, plus an album from another folder,
+      then go offline: Folders shows the library folders with the same
+      subfolders and breadcrumbs as online, and the album sits in its own
+      folder. Playing a folder plays it folder by folder.
 - [ ] Revoke the session on the server: the app asks to sign in again and
       doesn't keep retrying.
 - [ ] Connect screen → Use without a server opens the This device library;
