@@ -5708,6 +5708,7 @@ dependencies = [
  "tonearm-cast",
  "tonearm-core",
  "tonearm-library",
+ "tonearm-listening",
  "tonearm-playlists",
  "tower",
  "tower-http 0.7.1",

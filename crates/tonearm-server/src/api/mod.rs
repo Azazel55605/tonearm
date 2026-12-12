@@ -11,6 +11,7 @@ pub mod casting;
 pub mod dto;
 pub mod folders;
 pub mod library;
+pub mod listening;
 pub mod media;
 pub mod playback;
 pub mod playlists;
@@ -40,6 +41,7 @@ use crate::AppState;
         (name = "auth", description = "Setup, login, sessions and API tokens"),
         (name = "users", description = "Accounts (admins)"),
         (name = "library", description = "Browsing, search and library folders"),
+        (name = "listening", description = "Favourites, listening history, stats and mixes"),
         (name = "playlists", description = "The signed-in user's playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
         (name = "media", description = "Streaming and artwork"),
@@ -113,6 +115,33 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(playlists::add))
         .routes(routes!(playlists::remove))
         .routes(routes!(playlists::reorder))
+        .routes(routes!(listening::favourite_ids))
+        .routes(routes!(listening::favourites))
+        .routes(routes!(
+            listening::favourite_add,
+            listening::favourite_remove
+        ))
+        // An offline batch may include 5,000 titles, artists and album names.
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(
+                    listening::plays_list,
+                    listening::plays_record,
+                    listening::plays_clear
+                ))
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .routes(routes!(listening::play_remove))
+        .routes(routes!(listening::stats))
+        .routes(routes!(listening::mixes))
+        .routes(routes!(listening::mix))
+        .routes(routes!(listening::smart_create))
+        .routes(routes!(listening::smart_preview))
+        .routes(routes!(
+            listening::smart_get,
+            listening::smart_update,
+            listening::smart_delete
+        ))
         .routes(routes!(casting::devices, casting::add))
         .routes(routes!(casting::remove))
         .routes(routes!(casting::check))

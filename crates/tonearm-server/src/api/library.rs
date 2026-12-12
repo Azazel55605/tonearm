@@ -27,7 +27,7 @@ use crate::error::{ApiError, ApiResult, ErrorBody};
 // Rows ------------------------------------------------------------------------
 
 #[derive(FromRow)]
-struct ArtistRow {
+pub(crate) struct ArtistRow {
     id: i64,
     name: String,
     album_count: i64,
@@ -48,7 +48,7 @@ impl From<ArtistRow> for Artist {
 }
 
 #[derive(FromRow)]
-struct AlbumRow {
+pub(crate) struct AlbumRow {
     id: i64,
     title: String,
     year: Option<i64>,

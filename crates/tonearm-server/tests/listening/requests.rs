@@ -1,0 +1,433 @@
+use super::*;
+
+async fn login(s: &Server, path: &str, name: &str) -> String {
+    let reply = s
+        .call(
+            "POST",
+            path,
+            None,
+            Some(json!({"username":name,"password":"listening fixture"})),
+            &[],
+        )
+        .await;
+    reply.json()["token"].as_str().unwrap().into()
+}
+
+async fn api(
+    s: &Server,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    status: StatusCode,
+) -> Value {
+    let res = s
+        .call(method, &format!("/api/v1/{path}"), Some(token), body, &[])
+        .await;
+    assert_eq!(
+        res.status,
+        status,
+        "{method} {path}: {}",
+        String::from_utf8_lossy(&res.body)
+    );
+    if status == StatusCode::NO_CONTENT {
+        Value::Null
+    } else {
+        res.json()
+    }
+}
+
+fn now() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn favourites_plays_stats_and_mixes_are_per_account() {
+    let s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "admin").await;
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username":"listener","password":"listening fixture","role":"user"})),
+        &[],
+    )
+    .await;
+    let listener = login(&s, "/api/v1/auth/login", "listener").await;
+    for n in 1..=3_u32 {
+        testing::write_wav(
+            &s.music.join(format!("{n}.wav")),
+            &tags(&format!("Song {n}"), "Artist", "Album", n),
+            44_100,
+            16,
+            44_100 * n,
+            None,
+        );
+    }
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path": s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let songs = s.get("/api/v1/tracks/random?limit=3", &admin).await.json();
+    let id = |n: u32| -> i64 {
+        songs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["title"] == format!("Song {n}"))
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+
+    assert_eq!(
+        s.call("GET", "/api/v1/favourites/ids", None, None, &[])
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    api(
+        &s,
+        &admin,
+        "PUT",
+        &format!("favourites/track/{}", id(1)),
+        None,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    api(
+        &s,
+        &admin,
+        "PUT",
+        "favourites/track/999999",
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    api(
+        &s,
+        &admin,
+        "PUT",
+        "favourites/song/1",
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(
+        api(&s, &admin, "GET", "favourites/ids", None, StatusCode::OK).await["tracks"],
+        json!([id(1)])
+    );
+    assert_eq!(
+        api(&s, &listener, "GET", "favourites/ids", None, StatusCode::OK).await["tracks"],
+        json!([])
+    );
+    let favs = api(
+        &s,
+        &admin,
+        "GET",
+        "favourites?kind=track",
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(favs["items"][0]["item"]["title"], "Song 1");
+
+    let t = now();
+    let batch = json!({"plays":[
+        {"id":"play-1","trackId":id(2),"startedAt":t - 60_000,"playedMs":100_000,"counted":true},
+        {"id":"play-2","trackId":-5,"startedAt":t - 50_000,"playedMs":100_000,"counted":true,
+         "title":"Phone song","artist":"Someone","album":"Elsewhere"}
+    ]});
+    assert_eq!(
+        api(
+            &s,
+            &admin,
+            "POST",
+            "plays",
+            Some(batch.clone()),
+            StatusCode::OK
+        )
+        .await["recorded"],
+        2
+    );
+    assert_eq!(
+        api(&s, &admin, "POST", "plays", Some(batch), StatusCode::OK).await["recorded"],
+        0
+    );
+    let page = api(&s, &admin, "GET", "plays?limit=10", None, StatusCode::OK).await;
+    assert_eq!(page["plays"][0]["title"], "Phone song");
+    assert_eq!(page["plays"][0]["trackId"], Value::Null);
+    assert_eq!(page["plays"][1]["track"]["title"], "Song 2");
+    let later = json!({"plays":[{"id":"later","trackId":id(2),"startedAt":t + 3_600_000,"playedMs":1,"counted":true}]});
+    api(
+        &s,
+        &admin,
+        "POST",
+        "plays",
+        Some(later),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let stats = api(&s, &admin, "GET", "stats?period=week", None, StatusCode::OK).await;
+    assert_eq!(stats["plays"], 2);
+    assert_eq!(stats["tracks"][0]["track"]["title"], "Song 2");
+    api(
+        &s,
+        &admin,
+        "GET",
+        "stats?period=decade",
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+
+    let rules = json!({"match":"all","rules":[{"field":"favourite","op":"is","value":true}],"sort":"title","limit":null});
+    let empty = api(
+        &s,
+        &admin,
+        "POST",
+        "smart-playlists",
+        Some(json!({"name":" ","rules":rules})),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(
+        empty["error"]["message"],
+        "Enter a name for this smart playlist."
+    );
+    let smart = api(
+        &s,
+        &admin,
+        "POST",
+        "smart-playlists",
+        Some(json!({"name":"Hearts","rules":rules})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let sid = smart["id"].as_str().unwrap().to_owned();
+    let preview = api(
+        &s,
+        &admin,
+        "POST",
+        "smart-playlists/preview",
+        Some(json!({"rules":rules})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(preview["trackCount"], 1);
+    api(
+        &s,
+        &listener,
+        "GET",
+        &format!("smart-playlists/{sid}"),
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let mixes = api(&s, &admin, "GET", "mixes", None, StatusCode::OK).await;
+    let mix_ids: Vec<String> = mixes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(mix_ids.contains(&"favourites".to_owned()));
+    assert!(mix_ids.contains(&format!("smart-{sid}")));
+    let mix = api(
+        &s,
+        &admin,
+        "GET",
+        &format!("mixes/smart-{sid}"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(mix["tracks"][0]["title"], "Song 1");
+    assert_eq!(mix["mix"]["kind"], "smart");
+
+    // A read-only token can browse but can't change anything or send plays.
+    let token = api(
+        &s,
+        &admin,
+        "POST",
+        "auth/tokens",
+        Some(json!({"name":"Browse","scopes":["read"]})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let secret = token["secret"].as_str().unwrap();
+    api(&s, secret, "GET", "favourites/ids", None, StatusCode::OK).await;
+    api(
+        &s,
+        secret,
+        "PUT",
+        &format!("favourites/track/{}", id(2)),
+        None,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    api(
+        &s,
+        secret,
+        "POST",
+        "plays",
+        Some(json!({"plays":[]})),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+
+    api(
+        &s,
+        &admin,
+        "DELETE",
+        "plays/play-1",
+        None,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    api(&s, &admin, "DELETE", "plays", None, StatusCode::NO_CONTENT).await;
+    assert_eq!(
+        api(&s, &admin, "GET", "plays", None, StatusCode::OK).await["plays"],
+        json!([])
+    );
+    api(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("smart-playlists/{sid}"),
+        None,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn cue_plays_and_hearts_relink_to_the_right_cut() {
+    let s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "admin").await;
+    let audio = s.music.join("Disc.wav");
+    let cue = s.music.join("Disc.cue");
+    let write = || {
+        testing::write_wav(
+            &audio,
+            &tags("Disc", "Artist", "Album", 1),
+            44_100,
+            16,
+            44_100 * 4,
+            None,
+        );
+        std::fs::write(
+            &cue,
+            r#"PERFORMER "Artist"
+TITLE "Disc"
+FILE "Disc.wav" WAVE
+  TRACK 01 AUDIO
+    TITLE "First"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "Second"
+    INDEX 01 00:02:00
+"#,
+        )
+        .unwrap();
+    };
+    write();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let track = s.get("/api/v1/search?q=Second", &admin).await.json()["tracks"][0].clone();
+    for (kind, id) in [
+        ("track", &track["id"]),
+        ("artist", &track["artist"]["id"]),
+        ("album", &track["album"]["id"]),
+    ] {
+        api(
+            &s,
+            &admin,
+            "PUT",
+            &format!("favourites/{kind}/{id}"),
+            None,
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    }
+    let body = json!({"plays":[{"id":"second","trackId":track["id"],"startedAt":1,"playedMs":1000,"counted":true}]});
+    api(&s, &admin, "POST", "plays", Some(body), StatusCode::OK).await;
+    std::fs::remove_file(&audio).unwrap();
+    std::fs::remove_file(&cue).unwrap();
+    s.scan(&admin).await;
+    let page = s.get("/api/v1/plays", &admin).await.json();
+    assert_eq!(page["plays"][0]["title"], "Second");
+    assert!(page["plays"][0]["track"].is_null());
+    assert!(page["plays"][0]["trackId"].is_null());
+    assert_eq!(
+        s.get("/api/v1/favourites/ids", &admin).await.json()["tracks"],
+        json!([])
+    );
+    write();
+    s.scan(&admin).await;
+    let page = s.get("/api/v1/plays", &admin).await.json();
+    let track = &page["plays"][0]["track"];
+    assert_eq!(track["title"], "Second");
+    assert_eq!(track["startMs"], 2000);
+    let ids = s.get("/api/v1/favourites/ids", &admin).await.json();
+    assert_eq!(ids["tracks"], json!([track["id"]]));
+    assert_eq!(ids["artists"], json!([track["artist"]["id"]]));
+    assert_eq!(ids["albums"], json!([track["album"]["id"]]));
+}
+
+#[tokio::test]
+async fn offline_batches_accept_five_thousand_plays_and_reject_an_extra_one_atomically() {
+    let s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "admin").await;
+    let title = "A".repeat(350);
+    let mut batch: Vec<_> = (0..=5000)
+        .map(|i| {
+            json!({
+                "id":format!("offline-{i}"), "trackId":1, "startedAt":1, "playedMs":1000,
+                "counted":true, "title":title
+            })
+        })
+        .collect();
+    api(
+        &s,
+        &admin,
+        "POST",
+        "plays",
+        Some(json!({"plays":batch})),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    batch.pop();
+    let reply = api(
+        &s,
+        &admin,
+        "POST",
+        "plays",
+        Some(json!({"plays":batch})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reply["recorded"], 5000);
+    assert_eq!(
+        s.get("/api/v1/stats?period=all", &admin).await.json()["plays"],
+        5000
+    );
+}

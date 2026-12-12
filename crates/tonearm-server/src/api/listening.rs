@@ -1,0 +1,316 @@
+//! Favourites, listening history, stats and mixes of the authenticated account.
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Path, RawQuery, State, rejection::JsonRejection};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::Value;
+use sqlx::SqliteConnection;
+use tonearm_listening::{Catalog, Error, Scope as ListeningScope, execute, now_ms, request};
+
+use super::dto::{Album, Artist, Track};
+use super::library::{AlbumRow, ArtistRow, TrackRow, track_dto};
+use crate::AppState;
+use crate::auth::{Principal, Role, Scope};
+use crate::error::{ApiError, ApiResult, ErrorBody};
+
+/// Library objects as the library endpoints return them.
+struct ServerItems(Role);
+
+impl Catalog for ServerItems {
+    type Track = Track;
+    type Album = Album;
+    type Artist = Artist;
+    async fn tracks(
+        &self,
+        db: &mut SqliteConnection,
+        ids: &[i64],
+    ) -> sqlx::Result<HashMap<i64, Track>> {
+        let rows: Vec<TrackRow> = sqlx::query_as(
+            "SELECT * FROM track_details WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(sqlx::types::Json(ids))
+        .fetch_all(db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|t| (t.id, track_dto(t, self.0 == Role::Admin)))
+            .collect())
+    }
+    async fn albums(
+        &self,
+        db: &mut SqliteConnection,
+        ids: &[i64],
+    ) -> sqlx::Result<HashMap<i64, Album>> {
+        let rows: Vec<AlbumRow> = sqlx::query_as(
+            "SELECT * FROM album_summaries WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(sqlx::types::Json(ids))
+        .fetch_all(db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(Album::from)
+            .map(|a| (a.id, a))
+            .collect())
+    }
+    async fn artists(
+        &self,
+        db: &mut SqliteConnection,
+        ids: &[i64],
+    ) -> sqlx::Result<HashMap<i64, Artist>> {
+        let rows: Vec<ArtistRow> = sqlx::query_as(
+            "SELECT * FROM artist_summaries WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(sqlx::types::Json(ids))
+        .fetch_all(db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(Artist::from)
+            .map(|a| (a.id, a))
+            .collect())
+    }
+}
+
+impl From<Error> for ApiError {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::NotFound(what) => Self::NotFound(what),
+            Error::Invalid(message) => Self::Unprocessable(message),
+            Error::Route | Error::Body(_) => Self::BadRequest(e.to_string()),
+            Error::Database(e) => e.into(),
+        }
+    }
+}
+
+type Input = Result<Json<Value>, JsonRejection>;
+
+fn body(b: Input) -> ApiResult<Option<Value>> {
+    b.map(|Json(v)| Some(v))
+        .map_err(|e| ApiError::BadRequest(e.body_text()))
+}
+
+/// Parses with the shared router (the device bridge uses the same one), checks scopes, runs.
+async fn call(
+    s: &AppState,
+    p: &Principal,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> ApiResult<Response> {
+    p.require(Scope::Read)?;
+    let req = request(method, path, body)?;
+    if req.writes() {
+        // Changing personal data or reporting plays needs a playback-capable token, as for playlists.
+        p.require(Scope::Stream)?;
+    }
+    let reply = execute(
+        &s.db,
+        ListeningScope::Server(p.user_id),
+        &ServerItems(p.role),
+        req,
+        now_ms(),
+    )
+    .await?;
+    Ok(match reply {
+        Some(v) => Json(v).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
+}
+
+/// Every favourite id, per kind.
+#[utoipa::path(get, path="/favourites/ids", tag="listening",
+    responses((status=200, description="`{tracks, albums, artists}` id lists, newest first")),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn favourite_ids(State(s): State<AppState>, p: Principal) -> ApiResult<Response> {
+    call(&s, &p, "GET", "favourites/ids", None).await
+}
+
+/// Favourites of one kind (`track`, `album` or `artist`), newest first.
+#[utoipa::path(get, path="/favourites", tag="listening", params(("kind"=String, Query)),
+    responses((status=200, description="`{items: [{addedAt, item}]}`"), (status=400, body=ErrorBody)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn favourites(
+    State(s): State<AppState>,
+    p: Principal,
+    RawQuery(q): RawQuery,
+) -> ApiResult<Response> {
+    call(
+        &s,
+        &p,
+        "GET",
+        &format!("favourites?{}", q.unwrap_or_default()),
+        None,
+    )
+    .await
+}
+
+/// Adds a favourite.
+#[utoipa::path(put, path="/favourites/{kind}/{id}", tag="listening", params(("kind"=String, Path), ("id"=i64, Path)),
+    responses((status=204), (status=404, body=ErrorBody)), security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn favourite_add(
+    State(s): State<AppState>,
+    p: Principal,
+    Path((kind, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    call(&s, &p, "PUT", &format!("favourites/{kind}/{id}"), None).await
+}
+
+/// Removes a favourite.
+#[utoipa::path(delete, path="/favourites/{kind}/{id}", tag="listening", params(("kind"=String, Path), ("id"=i64, Path)),
+    responses((status=204)), security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn favourite_remove(
+    State(s): State<AppState>,
+    p: Principal,
+    Path((kind, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    call(&s, &p, "DELETE", &format!("favourites/{kind}/{id}"), None).await
+}
+
+/// Records plays: a batch of at most 5,000, each once by its id.
+#[utoipa::path(post, path="/plays", tag="listening",
+    responses((status=200, description="`{recorded}`"), (status=422, body=ErrorBody)),
+    security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn plays_record(
+    State(s): State<AppState>,
+    p: Principal,
+    b: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "POST", "plays", body(b)?).await
+}
+
+/// Counted plays, newest first, in pages.
+#[utoipa::path(get, path="/plays", tag="listening", params(("before"=Option<i64>, Query), ("limit"=Option<i64>, Query)),
+    responses((status=200, description="`{plays, next}`")), security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn plays_list(
+    State(s): State<AppState>,
+    p: Principal,
+    RawQuery(q): RawQuery,
+) -> ApiResult<Response> {
+    call(
+        &s,
+        &p,
+        "GET",
+        &format!("plays?{}", q.unwrap_or_default()),
+        None,
+    )
+    .await
+}
+
+/// Clears the whole history.
+#[utoipa::path(delete, path="/plays", tag="listening", responses((status=204)), security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn plays_clear(State(s): State<AppState>, p: Principal) -> ApiResult<Response> {
+    call(&s, &p, "DELETE", "plays", None).await
+}
+
+/// Removes one play.
+#[utoipa::path(delete, path="/plays/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=204), (status=404, body=ErrorBody)), security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn play_remove(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "DELETE", &format!("plays/{id}"), None).await
+}
+
+/// Totals and top 10 artists, albums and tracks for a period.
+#[utoipa::path(get, path="/stats", tag="listening", params(("period"=String, Query)),
+    responses((status=200, description="`{period, listenedMs, plays, artists, albums, tracks}`")),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn stats(
+    State(s): State<AppState>,
+    p: Principal,
+    RawQuery(q): RawQuery,
+) -> ApiResult<Response> {
+    call(
+        &s,
+        &p,
+        "GET",
+        &format!("stats?{}", q.unwrap_or_default()),
+        None,
+    )
+    .await
+}
+
+/// Ready-made mixes that have tracks, then smart playlists.
+#[utoipa::path(get, path="/mixes", tag="listening", responses((status=200, description="Mix summaries")),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn mixes(State(s): State<AppState>, p: Principal) -> ApiResult<Response> {
+    call(&s, &p, "GET", "mixes", None).await
+}
+
+/// One mix or smart playlist with its tracks.
+#[utoipa::path(get, path="/mixes/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=200, description="`{mix, tracks}`"), (status=404, body=ErrorBody)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn mix(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "GET", &format!("mixes/{id}"), None).await
+}
+
+/// Creates a smart playlist.
+#[utoipa::path(post, path="/smart-playlists", tag="listening",
+    responses((status=201, description="The smart playlist"), (status=422, body=ErrorBody)),
+    security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn smart_create(
+    State(s): State<AppState>,
+    p: Principal,
+    b: Input,
+) -> ApiResult<Response> {
+    let reply = call(&s, &p, "POST", "smart-playlists", body(b)?).await?;
+    Ok((StatusCode::CREATED, reply).into_response())
+}
+
+/// Counts what a set of rules matches, for the editor.
+#[utoipa::path(post, path="/smart-playlists/preview", tag="listening",
+    responses((status=200, description="`{trackCount, durationMs}`"), (status=422, body=ErrorBody)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn smart_preview(
+    State(s): State<AppState>,
+    p: Principal,
+    b: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "POST", "smart-playlists/preview", body(b)?).await
+}
+
+/// One smart playlist's name and rules.
+#[utoipa::path(get, path="/smart-playlists/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=200, description="The smart playlist"), (status=404, body=ErrorBody)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn smart_get(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "GET", &format!("smart-playlists/{id}"), None).await
+}
+
+/// Replaces a smart playlist's name and rules.
+#[utoipa::path(put, path="/smart-playlists/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=200, description="The smart playlist"), (status=404, body=ErrorBody), (status=422, body=ErrorBody)),
+    security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn smart_update(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    b: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "PUT", &format!("smart-playlists/{id}"), body(b)?).await
+}
+
+/// Deletes a smart playlist.
+#[utoipa::path(delete, path="/smart-playlists/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=204), (status=404, body=ErrorBody)), security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn smart_delete(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "DELETE", &format!("smart-playlists/{id}"), None).await
+}
