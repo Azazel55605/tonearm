@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
@@ -75,6 +76,11 @@ import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Rece
 import {
   Activity,
   ArrowLeft,
+  ChartNoAxesColumn,
+  Heart,
+  History as HistoryIcon,
+  Sparkles,
+  UserRound,
   Cast,
   Disc3,
   Library,
@@ -126,6 +132,7 @@ import {
   onDevice,
   outputs,
   server,
+  history,
   type Album,
   type Artist,
   type SendMethod,
@@ -133,6 +140,25 @@ import {
   type Track,
 } from "./bridge";
 import { Diagnostics } from "./Diagnostics";
+import {
+  FavouriteProvider,
+  FavouriteStore,
+  makeListeningApi,
+  favouriteOf,
+  useFavourite,
+  useFavourites,
+  useListeningApi,
+  type SmartPlaylist,
+} from "./listening";
+import {
+  FavouritesScreen,
+  HistoryScreen,
+  MixScreen,
+  MixesScreen,
+  SmartEditor,
+  StatsScreen,
+  YouScreen,
+} from "./You";
 import { isDsd, processingFormat } from "./sound";
 import { CrossfadeSection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
@@ -165,7 +191,13 @@ type Screen =
   | { kind: "diagnostics" }
   | { kind: "settings" }
   | { kind: "playlists" }
-  | { kind: "playlist"; scope: PlaylistScope; playlist: PlaylistSummary };
+  | { kind: "playlist"; scope: PlaylistScope; playlist: PlaylistSummary }
+  | { kind: "you" }
+  | { kind: "favourites" }
+  | { kind: "history" }
+  | { kind: "stats" }
+  | { kind: "mixes" }
+  | { kind: "mix"; id: string; scope: PlaylistScope };
 
 /** Reads a remembered UI choice; storage can be unavailable. */
 function remembered<T>(key: string, fallback: T): T {
@@ -200,6 +232,9 @@ function useRemembered<T>(key: string, fallback: T) {
 
 const browseViews = ["albums", "artists", "folders"] as const;
 const narrowQuery = "(max-width: 760px)";
+/** Choices for the smart playlist editor's codec and sample rate rules. */
+const CODECS = ["flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "dsd"];
+const SAMPLE_RATES = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000];
 function useNarrow() {
   return useSyncExternalStore(
     (cb) => {
@@ -660,6 +695,48 @@ function Connected({
     [folders.at, setFolders, browseCache, narrow, source],
   );
   const currentId = p.current?.id ?? null;
+  const currentHeart = useFavourite("track", p.current?.id);
+  const favouriteStore = useFavourites();
+  const listening = useListeningApi(playlistScope, !!info && status !== "offline");
+  const [historyPaused, setHistoryPaused] = useState(false);
+  useEffect(() => {
+    history.get().then(
+      (h) => setHistoryPaused(h?.paused ?? false),
+      () => undefined,
+    );
+  }, [stack]);
+  const resumeHistory = () =>
+    void history.setPaused(false).then(
+      () => setHistoryPaused(false),
+      () => undefined,
+    );
+  // Undefined: closed; null: a new smart playlist.
+  const [smartEditing, setSmartEditing] = useState<SmartPlaylist | null | undefined>(undefined);
+  const [smartDeleting, setSmartDeleting] = useState<{ id: string; name: string } | null>(null);
+  const saveMix = (name: string, tracks: Track[]) => {
+    const date = new Date().toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    playlistActions?.create(playlistScope, tracks, `${name} ${date}`);
+  };
+  const openMix = (id: string) => push({ kind: "mix", id, scope: playlistScope });
+  // Albums and artists from the other library switch the picker first.
+  const goAlbum = (album: Album) => {
+    if (trackSource(album.id) === source) openAlbum(album);
+    else {
+      setChoice(onDevice(album.id) ? "device" : "server");
+      push({ kind: "album", album });
+    }
+  };
+  const goArtist = (artist: Artist) => {
+    if (trackSource(artist.id) === source) openArtist(artist);
+    else {
+      setChoice(onDevice(artist.id) ? "device" : "server");
+      push({ kind: "artist", artist });
+    }
+  };
 
   const positionSec = (p.seekTargetMs ?? p.positionMs) / 1000;
   // Albums and artists opened from the library still count as the library.
@@ -821,6 +898,71 @@ function Connected({
   };
   const dsd = isDsd(p.signalPath);
   const soundFormat = processingFormat(local.signalPath);
+  const picker = info ? (
+    <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} />
+  ) : null;
+  // Pages opened from another page get a Back button; tab and sidebar roots don't.
+  const withBack = (entry: Screen, node: ReactNode) =>
+    entry === stack[0] ? (
+      node
+    ) : (
+      <>
+        <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={back} className="app-back">
+          Back
+        </Button>
+        {node}
+      </>
+    );
+  const smartDialogs = (
+    <>
+      {smartEditing !== undefined && listening && (
+        <SmartEditor
+          api={listening}
+          editing={smartEditing}
+          codecs={CODECS}
+          sampleRates={SAMPLE_RATES}
+          onClose={() => setSmartEditing(undefined)}
+          onSaved={(saved) => {
+            const wasNew = smartEditing === null;
+            setSmartEditing(undefined);
+            if (wasNew) openMix(`smart-${saved.id}`);
+            else
+              setStack((st) => [
+                ...st.slice(0, -1),
+                { kind: "mix", id: `smart-${saved.id}`, scope: playlistScope },
+              ]);
+          }}
+        />
+      )}
+      <Dialog
+        open={smartDeleting !== null}
+        onClose={() => setSmartDeleting(null)}
+        title={smartDeleting ? `Delete ${smartDeleting.name}?` : "Delete smart playlist?"}
+        actions={
+          <>
+            <Button onClick={() => setSmartDeleting(null)}>Keep smart playlist</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                const d = smartDeleting;
+                setSmartDeleting(null);
+                if (d && listening)
+                  listening
+                    .deleteSmart(d.id)
+                    .then(back, (e: unknown) =>
+                      notices?.show({ id: "smart", message: errorText(e), tone: "problem" }),
+                    );
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p>The music stays in the library.</p>
+      </Dialog>
+    </>
+  );
   const renderScreen = (screen: Screen) =>
     screen.kind === "album" ? (
       <AlbumScreen
@@ -857,6 +999,92 @@ function Connected({
       />
     ) : screen.kind === "receiver" ? (
       receiverEntry(screen.key)
+    ) : screen.kind === "you" ? (
+      <YouScreen
+        title={
+          info && playlistScope === "server"
+            ? `${info.username} · ${new URL(info.url).host}`
+            : "This device"
+        }
+        picker={picker}
+        api={listening}
+        favouriteCount={favouriteStore?.count(playlistScope, "track") ?? 0}
+        onFavourites={() => push({ kind: "favourites" })}
+        onHistory={() => push({ kind: "history" })}
+        onStats={() => push({ kind: "stats" })}
+        onMix={(m) => openMix(m.id)}
+        onNewSmart={() => setSmartEditing(null)}
+        playlists={
+          <PlaylistsScreen
+            key={playlistScope}
+            scope={playlistScope}
+            editable={playlistsEditable}
+            mobile
+            onOpen={(playlist) => push({ kind: "playlist", scope: playlistScope, playlist })}
+          />
+        }
+      />
+    ) : screen.kind === "favourites" ? (
+      withBack(
+        screen,
+        <FavouritesScreen
+          key={playlistScope}
+          api={listening}
+          picker={narrow ? null : picker}
+          onPlay={actions.playTracks}
+          onAlbum={goAlbum}
+          onArtist={goArtist}
+        />,
+      )
+    ) : screen.kind === "history" ? (
+      withBack(
+        screen,
+        <HistoryScreen
+          key={playlistScope}
+          api={listening}
+          paused={historyPaused}
+          onResume={resumeHistory}
+          onPlay={actions.playTracks}
+        />,
+      )
+    ) : screen.kind === "stats" ? (
+      withBack(
+        screen,
+        <StatsScreen
+          key={playlistScope}
+          api={listening}
+          onPlay={actions.playTracks}
+          onArtist={goArtist}
+          onAlbum={goAlbum}
+        />,
+      )
+    ) : screen.kind === "mixes" ? (
+      <MixesScreen
+        key={playlistScope}
+        api={listening}
+        picker={picker}
+        onOpen={(m) => openMix(m.id)}
+        onNewSmart={() => setSmartEditing(null)}
+      />
+    ) : screen.kind === "mix" ? (
+      withBack(
+        screen,
+        <MixScreen
+          key={`${screen.scope}:${screen.id}`}
+          api={listening}
+          id={screen.id}
+          onPlay={actions.playTracks}
+          onSave={saveMix}
+          onEdit={(id) =>
+            void listening
+              ?.smart(id)
+              .then(setSmartEditing, (e: unknown) =>
+                notices?.show({ id: "smart", message: errorText(e), tone: "problem" }),
+              )
+          }
+          onDelete={(id, name) => setSmartDeleting({ id, name })}
+        />,
+      )
     ) : screen.kind === "playlists" ? (
       <PlaylistsScreen
         key={playlistScope}
@@ -985,20 +1213,9 @@ function Connected({
       editPlaylist: playlistActions.edit,
       deletePlaylist: playlistActions.remove,
     }),
-    openAlbum: (album) => {
-      if (trackSource(album.id) === source) openAlbum(album);
-      else {
-        setChoice(onDevice(album.id) ? "device" : "server");
-        push({ kind: "album", album });
-      }
-    },
-    openArtist: (artist) => {
-      if (trackSource(artist.id) === source) openArtist(artist);
-      else {
-        setChoice(onDevice(artist.id) ? "device" : "server");
-        push({ kind: "artist", artist });
-      }
-    },
+    openAlbum: goAlbum,
+    openArtist: goArtist,
+    favourite: (kind, id) => favouriteOf(favouriteStore, kind, id),
     showFolder: (at) => {
       root({ kind: "library" });
       changeView("folders");
@@ -1013,7 +1230,12 @@ function Connected({
     },
   };
 
-  const toasts = <Notices />;
+  const toasts = (
+    <>
+      <Notices />
+      {smartDialogs}
+    </>
+  );
 
   if (narrow) {
     const previous = p.queue[p.index - 1];
@@ -1037,6 +1259,7 @@ function Connected({
                 seeking={p.seekTargetMs !== null}
                 buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                 track={track}
+                favourite={p.current ? currentHeart : undefined}
                 palette={palette}
                 playing={p.playing}
                 position={positionSec}
@@ -1086,10 +1309,10 @@ function Connected({
                     onSelect={() => root({ kind: "library" })}
                   />
                   <TabItem
-                    icon={<ListMusic size={20} />}
-                    label="Playlists"
-                    active={stack[0]?.kind === "playlists"}
-                    onSelect={() => root({ kind: "playlists" })}
+                    icon={<UserRound size={20} />}
+                    label="You"
+                    active={stack[0]?.kind === "you" || stack[0]?.kind === "playlists"}
+                    onSelect={() => root({ kind: "you" })}
                   />
                   <TabItem
                     icon={<Speaker size={20} />}
@@ -1138,12 +1361,38 @@ function Connected({
                   active={nowOpen}
                   onSelect={() => toggleNow(!nowOpen)}
                 />
-                <NavItem
-                  icon={<ListMusic size={18} />}
-                  label="Playlists"
-                  active={!nowOpen && screen.kind === "playlists"}
-                  onSelect={() => root({ kind: "playlists" })}
-                />
+                <NavSection title="You">
+                  <NavItem
+                    icon={<Heart size={18} />}
+                    label="Favourites"
+                    active={!nowOpen && screen.kind === "favourites"}
+                    onSelect={() => root({ kind: "favourites" })}
+                  />
+                  <NavItem
+                    icon={<HistoryIcon size={18} />}
+                    label="History"
+                    active={!nowOpen && screen.kind === "history"}
+                    onSelect={() => root({ kind: "history" })}
+                  />
+                  <NavItem
+                    icon={<ChartNoAxesColumn size={18} />}
+                    label="Stats"
+                    active={!nowOpen && screen.kind === "stats"}
+                    onSelect={() => root({ kind: "stats" })}
+                  />
+                  <NavItem
+                    icon={<Sparkles size={18} />}
+                    label="Mixes"
+                    active={!nowOpen && (screen.kind === "mixes" || screen.kind === "mix")}
+                    onSelect={() => root({ kind: "mixes" })}
+                  />
+                  <NavItem
+                    icon={<ListMusic size={18} />}
+                    label="Playlists"
+                    active={!nowOpen && screen.kind === "playlists"}
+                    onSelect={() => root({ kind: "playlists" })}
+                  />
+                </NavSection>
                 {recentPlaylists.map((pl) => (
                   <NavItem
                     key={pl.id}
@@ -1194,6 +1443,7 @@ function Connected({
               <PlayerBar
                 buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                 track={track}
+                favourite={p.current ? currentHeart : undefined}
                 playing={p.playing}
                 shuffle={p.shuffle}
                 onShuffle={p.toggleShuffle}
@@ -1218,6 +1468,7 @@ function Connected({
               <NowPlayingView
                 visualizer={visualizer}
                 track={track}
+                favourite={p.current ? currentHeart : undefined}
                 palette={palette}
                 playing={p.playing}
                 position={positionSec}
@@ -1361,18 +1612,40 @@ function Stores({
   const [monitor] = useState(() => (info ? new ConnectionMonitor() : null));
   const [device] = useState(() => new DeviceStore());
   const [notices] = useState(() => new NoticeStore());
-  const [playlists] = useState(() => {
-    const viaServer: Send = <T,>(method: SendMethod, path: string, body?: unknown) =>
-      server.send<T>(method, path, body).catch((e: unknown) => {
-        monitor?.report(e);
-        throw e;
-      });
-    return new PlaylistStore(
-      { server: info ? makePlaylistApi(viaServer) : null, device: makePlaylistApi(deviceSend) },
-      typeof localStorage === "undefined" ? null : localStorage,
-      `tonearm.playlists.${info ? JSON.stringify([info.url, info.username]) : "device"}`,
-    );
-  });
+  const [viaServer] = useState<Send>(
+    () =>
+      <T,>(method: SendMethod, path: string, body?: unknown) =>
+        server.send<T>(method, path, body).catch((e: unknown) => {
+          monitor?.report(e);
+          throw e;
+        }),
+  );
+  const account = info ? JSON.stringify([info.url, info.username]) : "device";
+  const storage = typeof localStorage === "undefined" ? null : localStorage;
+  const [playlists] = useState(
+    () =>
+      new PlaylistStore(
+        { server: info ? makePlaylistApi(viaServer) : null, device: makePlaylistApi(deviceSend) },
+        storage,
+        `tonearm.playlists.${account}`,
+      ),
+  );
+  const [favourites] = useState(
+    () =>
+      new FavouriteStore(
+        {
+          server: info ? makeListeningApi(viaServer) : null,
+          device: makeListeningApi(deviceSend),
+        },
+        storage,
+        `tonearm.favourites.${account}`,
+        (message) => notices.show({ id: "favourite", message, tone: "problem" }),
+      ),
+  );
+  useEffect(() => {
+    void favourites.refresh("device").catch(() => undefined);
+    if (info) void favourites.refresh("server").catch(() => undefined);
+  }, [favourites, info]);
   const sheet = useNarrow() || android;
   useEffect(() => (info ? store.start() : undefined), [store, info]);
   useEffect(() => monitor?.start(), [monitor]);
@@ -1384,15 +1657,17 @@ function Stores({
           <ConnectionProvider value={monitor}>
             <DeviceStoreProvider value={device}>
               <PlaylistProvider value={playlists}>
-                <PlaylistActionsHost sheet={sheet}>
-                  <Connected
-                    info={info}
-                    android={android}
-                    os={os}
-                    onDisconnect={disconnect}
-                    onConnect={connect}
-                  />
-                </PlaylistActionsHost>
+                <FavouriteProvider value={favourites}>
+                  <PlaylistActionsHost sheet={sheet}>
+                    <Connected
+                      info={info}
+                      android={android}
+                      os={os}
+                      onDisconnect={disconnect}
+                      onConnect={connect}
+                    />
+                  </PlaylistActionsHost>
+                </FavouriteProvider>
               </PlaylistProvider>
             </DeviceStoreProvider>
           </ConnectionProvider>

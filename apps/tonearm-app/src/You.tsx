@@ -1,0 +1,739 @@
+/** The You tab and its pages: favourites, history, stats, mixes and smart playlists. */
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  ChartNoAxesColumn,
+  Heart,
+  History as HistoryIcon,
+  Pencil,
+  Play,
+  Plus,
+  Shuffle,
+  Trash2,
+} from "lucide-react";
+import {
+  AlbumCard,
+  AlbumGrid,
+  Button,
+  Dialog,
+  EmptyState,
+  IconButton,
+  RankedList,
+  ScrollRow,
+  Segmented,
+  ShortcutRow,
+  ShortcutTile,
+  SmartRuleEditor,
+  TrackList,
+  TrackRow,
+  emptyRules,
+  listeningLength,
+  ruleError,
+  rulesError,
+  trackCount,
+  type MatchCount,
+  type SmartRules,
+} from "@tonearm/design";
+import { artUrl, errorText, formatBadge, type Album, type Artist, type Track } from "./bridge";
+import {
+  ago,
+  favouriteOf,
+  groupByDay,
+  timeOfDay,
+  useFavourites,
+  type FavouriteKind,
+  type ListeningApi,
+  type Mix,
+  type MixSummary,
+  type Period,
+  type Play as PlayRecord,
+  type SmartPlaylist,
+  type Stats,
+} from "./listening";
+import { Head, Problem } from "./screens";
+import { shuffled, useItemMenu } from "./ItemMenu";
+
+type PlayTracks = (tracks: Track[], start: number) => void;
+
+/** Loads once per key; `reload` runs it again. */
+function useLoad<T>(load: (() => Promise<T>) | null, key: unknown[]) {
+  const [state, setState] = useState<{ data: T | null; error: string | null }>({
+    data: null,
+    error: null,
+  });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    load().then(
+      (data) => live && setState({ data, error: null }),
+      (e: unknown) => live && setState((s) => ({ data: s.data, error: errorText(e) })),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...key, tick]);
+  return {
+    ...state,
+    set: (data: T) => setState({ data, error: null }),
+    reload: () => setTick((t) => t + 1),
+  };
+}
+
+const playsText = (n: number) => (n === 1 ? "1 play" : `${n.toLocaleString("en")} plays`);
+
+// You tab (phones) ------------------------------------------------------------
+
+export function YouScreen({
+  title,
+  picker,
+  api,
+  favouriteCount,
+  onFavourites,
+  onHistory,
+  onStats,
+  onMix,
+  onNewSmart,
+  playlists,
+}: {
+  /** The user's name and server, or "This device". */
+  title: string;
+  picker: ReactNode;
+  /** Null offline for server music: mixes are shown dimmed. */
+  api: ListeningApi | null;
+  favouriteCount: number;
+  onFavourites: () => void;
+  onHistory: () => void;
+  onStats: () => void;
+  onMix: (m: MixSummary) => void;
+  onNewSmart: () => void;
+  /** The playlist grid with New playlist. */
+  playlists: ReactNode;
+}) {
+  const last = useLoad(api && (() => api.plays(undefined, 1)), [api]);
+  const week = useLoad(api && (() => api.stats("week")), [api]);
+  const lastPlay = last.data?.plays[0];
+  return (
+    <div className="app-you">
+      <Head title={title}>{picker}</Head>
+      <ShortcutRow label="Your music">
+        <ShortcutTile
+          icon={<Heart size={20} />}
+          title="Favourites"
+          meta={trackCount(favouriteCount)}
+          onOpen={onFavourites}
+        />
+        <ShortcutTile
+          icon={<HistoryIcon size={20} />}
+          title="History"
+          meta={lastPlay ? ago(lastPlay.startedAt) : undefined}
+          onOpen={onHistory}
+        />
+        <ShortcutTile
+          icon={<ChartNoAxesColumn size={20} />}
+          title="Stats"
+          meta={week.data ? `${listeningLength(week.data.listenedMs)} this week` : undefined}
+          onOpen={onStats}
+        />
+      </ShortcutRow>
+      <section aria-labelledby="you-mixes" className="app-you__section">
+        <h2 id="you-mixes" className="ta-title">
+          Mixes
+        </h2>
+        <MixRow api={api} onOpen={onMix} onNew={onNewSmart} />
+      </section>
+      <section aria-label="Playlists" className="app-you__section">
+        {playlists}
+      </section>
+    </div>
+  );
+}
+
+function MixCard({ mix, onOpen }: { mix: MixSummary; onOpen: () => void }) {
+  return (
+    <AlbumCard
+      title={mix.name}
+      artist={trackCount(mix.trackCount)}
+      artUrl={artUrl(mix.artworkIds[0], 384)}
+      badge={mix.kind === "smart" ? "Smart" : "Mix"}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function MixRow({
+  api,
+  onOpen,
+  onNew,
+}: {
+  api: ListeningApi | null;
+  onOpen: (m: MixSummary) => void;
+  onNew: () => void;
+}) {
+  const mixes = useLoad(api && (() => api.mixes()), [api]);
+  if (!api) return <p className="ta-secondary">Needs the server</p>;
+  if (mixes.error) return <Problem message={mixes.error} />;
+  return (
+    <ScrollRow label="Mixes">
+      {(mixes.data ?? []).map((m) => (
+        <MixCard key={m.id} mix={m} onOpen={() => onOpen(m)} />
+      ))}
+      <Button variant="ghost" icon={<Plus size={16} />} onClick={onNew}>
+        New smart playlist
+      </Button>
+    </ScrollRow>
+  );
+}
+
+/** Desktop: every mix and smart playlist. */
+export function MixesScreen({
+  api,
+  picker,
+  onOpen,
+  onNewSmart,
+}: {
+  api: ListeningApi | null;
+  picker: ReactNode;
+  onOpen: (m: MixSummary) => void;
+  onNewSmart: () => void;
+}) {
+  const mixes = useLoad(api && (() => api.mixes()), [api]);
+  return (
+    <>
+      <Head title="Mixes">
+        {picker}
+        <Button icon={<Plus size={16} />} onClick={onNewSmart} disabled={!api}>
+          New smart playlist
+        </Button>
+      </Head>
+      {!api ? (
+        <p className="ta-secondary">Needs the server</p>
+      ) : mixes.error ? (
+        <Problem message={mixes.error} />
+      ) : mixes.data?.length === 0 ? (
+        <EmptyState
+          title="No mixes yet"
+          body="Play some music, add favourites or make a smart playlist."
+        />
+      ) : (
+        <AlbumGrid label="Mixes">
+          {(mixes.data ?? []).map((m) => (
+            <MixCard key={m.id} mix={m} onOpen={() => onOpen(m)} />
+          ))}
+        </AlbumGrid>
+      )}
+    </>
+  );
+}
+
+// Favourites ------------------------------------------------------------------
+
+const EMPTY: Record<FavouriteKind, string> = {
+  track: "No favourite tracks yet. Select the heart on a track to add it.",
+  album: "No favourite albums yet. Select the heart on an album to add it.",
+  artist: "No favourite artists yet. Select the heart on an artist to add it.",
+};
+
+export function FavouritesScreen({
+  api,
+  picker,
+  onPlay,
+  onAlbum,
+  onArtist,
+}: {
+  api: ListeningApi | null;
+  picker: ReactNode;
+  onPlay: PlayTracks;
+  onAlbum: (a: Album) => void;
+  onArtist: (a: Artist) => void;
+}) {
+  const [kind, setKind] = useState<FavouriteKind>("track");
+  const store = useFavourites();
+  const menu = useItemMenu();
+  const items = useLoad(api && (() => api.favourites<Track | Album | Artist>(kind)), [
+    api,
+    kind,
+    store?.getVersion(),
+  ]);
+  const list = (items.data?.items ?? []).map((f) => f.item);
+  return (
+    <>
+      <Head title="Favourites">{picker}</Head>
+      <Segmented
+        label="Favourites"
+        options={[
+          { value: "track", label: "Tracks" },
+          { value: "album", label: "Albums" },
+          { value: "artist", label: "Artists" },
+        ]}
+        value={kind}
+        onChange={setKind}
+      />
+      {items.error && <Problem message={items.error} />}
+      {items.data && list.length === 0 ? (
+        <p className="ta-secondary">{EMPTY[kind]}</p>
+      ) : kind === "track" ? (
+        <>
+          <div className="app-actions">
+            <Button
+              variant="primary"
+              icon={<Play size={16} />}
+              onClick={() => onPlay(list as Track[], 0)}
+            >
+              Play
+            </Button>
+            <Button
+              icon={<Shuffle size={16} />}
+              onClick={() => onPlay(shuffled(list as Track[]), 0)}
+            >
+              Shuffle
+            </Button>
+          </div>
+          <TrackList label="Favourite tracks">
+            {(list as Track[]).map((t, i, all) => (
+              <TrackRow
+                key={t.id}
+                title={t.title}
+                artist={t.artist.name}
+                durationSec={t.durationMs / 1000}
+                format={formatBadge(t.format)}
+                favourite={favouriteOf(store, "track", t.id)}
+                onPlay={() => onPlay(all as Track[], i)}
+                onMenu={
+                  menu
+                    ? (at) =>
+                        menu.open({ kind: "track", track: t, list: all as Track[], index: i }, at)
+                    : undefined
+                }
+              />
+            ))}
+          </TrackList>
+        </>
+      ) : kind === "album" ? (
+        <AlbumGrid label="Favourite albums">
+          {(list as Album[]).map((a) => (
+            <AlbumCard
+              key={a.id}
+              title={a.title}
+              artist={a.artist.name}
+              artUrl={artUrl(a.artwork?.id, 384)}
+              onOpen={() => onAlbum(a)}
+              onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+            />
+          ))}
+        </AlbumGrid>
+      ) : (
+        <AlbumGrid label="Favourite artists">
+          {(list as Artist[]).map((a) => (
+            <AlbumCard
+              key={a.id}
+              title={a.name}
+              artist=""
+              artUrl={artUrl(a.artworkId, 384)}
+              onOpen={() => onArtist(a)}
+              onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+            />
+          ))}
+        </AlbumGrid>
+      )}
+    </>
+  );
+}
+
+// History ---------------------------------------------------------------------
+
+export function HistoryScreen({
+  api,
+  paused,
+  onResume,
+  onPlay,
+}: {
+  api: ListeningApi | null;
+  paused: boolean;
+  onResume: () => void;
+  onPlay: PlayTracks;
+}) {
+  const [plays, setPlays] = useState<PlayRecord[]>([]);
+  const [next, setNext] = useState<number | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const loading = useRef(false);
+  const more = (before?: number) => {
+    if (!api || loading.current) return;
+    loading.current = true;
+    api.plays(before).then(
+      (page) => {
+        setPlays((p) => (before === undefined ? page.plays : [...p, ...page.plays]));
+        setNext(page.next);
+        loading.current = false;
+      },
+      (e: unknown) => {
+        setError(errorText(e));
+        loading.current = false;
+      },
+    );
+  };
+  useEffect(() => more(), [api]); // eslint-disable-line react-hooks/exhaustive-deps
+  const remove = (p: PlayRecord) =>
+    api?.removePlay(p.id).then(
+      () => setPlays((all) => all.filter((x) => x.id !== p.id)),
+      (e: unknown) => setError(errorText(e)),
+    );
+  const clear = () => {
+    setConfirm(false);
+    api?.clearPlays().then(
+      () => {
+        setPlays([]);
+        setNext(null);
+      },
+      (e: unknown) => setError(errorText(e)),
+    );
+  };
+  return (
+    <>
+      <Head title="History">
+        <Button
+          variant="ghost"
+          icon={<Trash2 size={16} />}
+          disabled={!api || plays.length === 0}
+          onClick={() => setConfirm(true)}
+        >
+          Clear history…
+        </Button>
+      </Head>
+      {paused && (
+        <p className="app-you__paused">
+          History is paused on this device{" "}
+          <Button variant="ghost" onClick={onResume}>
+            Resume
+          </Button>
+        </p>
+      )}
+      {error && <Problem message={error} />}
+      {next !== undefined && plays.length === 0 && (
+        <p className="ta-secondary">No plays yet. What you play shows up here.</p>
+      )}
+      {groupByDay(plays).map((g) => (
+        <section key={g.label} className="app-you__day" aria-label={g.label}>
+          <h2 className="ta-title">{g.label}</h2>
+          <TrackList label={`Played ${g.label}`}>
+            {g.plays.map((p) => (
+              <TrackRow
+                key={p.id}
+                title={p.track?.title ?? p.title}
+                artist={
+                  p.track
+                    ? `${p.track.artist.name} · ${timeOfDay(p.startedAt)}`
+                    : `Not in the library · ${timeOfDay(p.startedAt)}`
+                }
+                durationSec={(p.track?.durationMs ?? 0) / 1000}
+                onPlay={p.track ? () => onPlay([p.track as Track], 0) : undefined}
+                trailing={
+                  <IconButton
+                    size="sm"
+                    label={`Remove ${p.track?.title ?? p.title} from history`}
+                    icon={<Trash2 size={16} />}
+                    onClick={() => void remove(p)}
+                  />
+                }
+              />
+            ))}
+          </TrackList>
+        </section>
+      ))}
+      {next != null && (
+        <Button variant="ghost" onClick={() => more(next)}>
+          Show older plays
+        </Button>
+      )}
+      <Dialog
+        open={confirm}
+        onClose={() => setConfirm(false)}
+        title="Clear history?"
+        actions={
+          <>
+            <Button onClick={() => setConfirm(false)}>Keep history</Button>
+            <Button variant="primary" onClick={clear}>
+              Clear history
+            </Button>
+          </>
+        }
+      >
+        <p>Clear all listening history? Play counts, stats and mixes start again.</p>
+      </Dialog>
+    </>
+  );
+}
+
+// Stats -----------------------------------------------------------------------
+
+const PERIODS: { value: Period; label: string }[] = [
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "year", label: "Year" },
+  { value: "all", label: "All time" },
+];
+
+export function StatsScreen({
+  api,
+  onPlay,
+  onArtist,
+  onAlbum,
+}: {
+  api: ListeningApi | null;
+  onPlay: PlayTracks;
+  onArtist: (a: Artist) => void;
+  onAlbum: (a: Album) => void;
+}) {
+  const [period, setPeriod] = useState<Period>("week");
+  const stats = useLoad<Stats>(api && (() => api.stats(period)), [api, period]);
+  const s = stats.data;
+  return (
+    <>
+      <Head title="Stats" />
+      <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} />
+      {stats.error && <Problem message={stats.error} />}
+      {s && (
+        <>
+          <dl className="app-you__totals">
+            <div>
+              <dt className="ta-label">Listening time</dt>
+              <dd className="ta-headline">{listeningLength(s.listenedMs)}</dd>
+            </div>
+            <div>
+              <dt className="ta-label">Plays</dt>
+              <dd className="ta-headline">{s.plays.toLocaleString("en")}</dd>
+            </div>
+          </dl>
+          <div className="app-you__tops">
+            <section aria-labelledby="top-artists">
+              <h2 id="top-artists" className="ta-title">
+                Top artists
+              </h2>
+              <RankedList
+                label="Top artists"
+                items={s.artists.map((r) => ({
+                  key: `${r.artist.id}`,
+                  title: r.artist.name,
+                  count: playsText(r.plays),
+                  onOpen: () => onArtist(r.artist),
+                }))}
+              />
+            </section>
+            <section aria-labelledby="top-albums">
+              <h2 id="top-albums" className="ta-title">
+                Top albums
+              </h2>
+              <RankedList
+                label="Top albums"
+                items={s.albums.map((r) => ({
+                  key: `${r.album.id}`,
+                  title: r.album.title,
+                  subtitle: r.album.artist.name,
+                  count: playsText(r.plays),
+                  onOpen: () => onAlbum(r.album),
+                }))}
+              />
+            </section>
+            <section aria-labelledby="top-tracks">
+              <h2 id="top-tracks" className="ta-title">
+                Top tracks
+              </h2>
+              <RankedList
+                label="Top tracks"
+                items={s.tracks.map((r) => ({
+                  key: `${r.track.id}`,
+                  title: r.track.title,
+                  subtitle: r.track.artist.name,
+                  count: playsText(r.plays),
+                  onOpen: () => onPlay([r.track], 0),
+                }))}
+              />
+            </section>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+// Mix page --------------------------------------------------------------------
+
+export function MixScreen({
+  api,
+  id,
+  onPlay,
+  onSave,
+  onEdit,
+  onDelete,
+}: {
+  api: ListeningApi | null;
+  id: string;
+  onPlay: PlayTracks;
+  /** Opens the name dialog with this suggestion (the page adds today's date). */
+  onSave: (name: string, tracks: Track[]) => Promise<void> | void;
+  onEdit: (smartId: string) => void;
+  onDelete: (smartId: string, name: string) => void;
+}) {
+  const mix = useLoad<Mix>(api && (() => api.mix(id)), [api, id]);
+  const store = useFavourites();
+  const menu = useItemMenu();
+  if (!api) return <p className="ta-secondary">Needs the server</p>;
+  if (mix.error) return <Problem message={mix.error} />;
+  if (!mix.data) return null;
+  const { mix: m, tracks } = mix.data;
+  const smartId = m.kind === "smart" ? m.id.replace(/^smart-/, "") : null;
+  return (
+    <>
+      <Head label={m.kind === "smart" ? "Smart playlist" : "Mix"} title={m.name}>
+        <p className="ta-secondary">
+          {m.description} · {trackCount(m.trackCount)} · {listeningLength(m.durationMs)}
+        </p>
+      </Head>
+      <div className="app-actions">
+        <Button
+          variant="primary"
+          icon={<Play size={16} />}
+          disabled={!tracks.length}
+          onClick={() => onPlay(tracks, 0)}
+        >
+          Play
+        </Button>
+        <Button
+          icon={<Shuffle size={16} />}
+          disabled={!tracks.length}
+          onClick={() => onPlay(shuffled(tracks), 0)}
+        >
+          Shuffle
+        </Button>
+        <Button disabled={!tracks.length} onClick={() => void onSave(m.name, tracks)}>
+          Save as playlist
+        </Button>
+        {smartId && (
+          <>
+            <Button variant="ghost" icon={<Pencil size={16} />} onClick={() => onEdit(smartId)}>
+              Edit rules…
+            </Button>
+            <Button
+              variant="ghost"
+              icon={<Trash2 size={16} />}
+              onClick={() => onDelete(smartId, m.name)}
+            >
+              Delete smart playlist…
+            </Button>
+          </>
+        )}
+      </div>
+      <TrackList label={m.name}>
+        {tracks.map((t, i) => (
+          <TrackRow
+            key={`${t.id}-${i}`}
+            title={t.title}
+            artist={t.artist.name}
+            durationSec={t.durationMs / 1000}
+            format={formatBadge(t.format)}
+            favourite={favouriteOf(store, "track", t.id)}
+            onPlay={() => onPlay(tracks, i)}
+            onMenu={
+              menu
+                ? (at) => menu.open({ kind: "track", track: t, list: tracks, index: i }, at)
+                : undefined
+            }
+          />
+        ))}
+      </TrackList>
+    </>
+  );
+}
+
+// Smart playlist editor -------------------------------------------------------
+
+export function SmartEditor({
+  api,
+  editing,
+  codecs,
+  sampleRates,
+  onClose,
+  onSaved,
+}: {
+  api: ListeningApi;
+  /** Null for a new one. */
+  editing: SmartPlaylist | null;
+  codecs: string[];
+  sampleRates: number[];
+  onClose: () => void;
+  onSaved: (s: SmartPlaylist) => void;
+}) {
+  const [name, setName] = useState(editing?.name ?? "");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [rules, setRules] = useState<SmartRules>(editing?.rules ?? emptyRules());
+  // The count belongs to the rules it was made for; older counts aren't shown.
+  const [counted, setCounted] = useState<{ rules: SmartRules; count: MatchCount } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const invalid = rulesError(rules) !== null || rules.rules.some((r) => ruleError(r) !== null);
+  useEffect(() => {
+    if (invalid) return;
+    let live = true;
+    const t = setTimeout(() => {
+      api.preview(rules).then(
+        (count) => live && setCounted({ rules, count }),
+        () => {},
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [api, rules, invalid]);
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return setNameError("Enter a name for this smart playlist.");
+    setSaving(true);
+    (editing ? api.updateSmart(editing.id, trimmed, rules) : api.createSmart(trimmed, rules)).then(
+      onSaved,
+      (err: unknown) => {
+        setSaving(false);
+        setError(errorText(err));
+      },
+    );
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={editing ? "Edit smart playlist" : "New smart playlist"}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form="app-smart-form"
+            disabled={saving || invalid}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form id="app-smart-form" onSubmit={submit}>
+        <SmartRuleEditor
+          name={name}
+          onName={(n) => {
+            setName(n);
+            setNameError(null);
+          }}
+          nameError={nameError}
+          rules={rules}
+          onRules={setRules}
+          codecs={codecs}
+          sampleRates={sampleRates}
+          count={counted?.rules === rules ? counted.count : null}
+        />
+        {error && <Problem message={error} />}
+      </form>
+    </Dialog>
+  );
+}

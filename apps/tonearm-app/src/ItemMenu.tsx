@@ -4,6 +4,7 @@ import {
   Disc3,
   Download,
   Folder as FolderIcon,
+  Heart,
   Info,
   ListMusic,
   ListPlus,
@@ -22,6 +23,7 @@ import {
   type MenuAction,
   type MenuPoint,
   type TrackDetailsData,
+  type FavouriteState,
 } from "@tonearm/design";
 import {
   artUrl,
@@ -40,6 +42,7 @@ import {
   type PlaylistScope,
   type PlaylistSummary,
 } from "./playlists";
+import type { FavouriteKind } from "./listening";
 import {
   downloadKey,
   entryDone,
@@ -86,6 +89,8 @@ export interface MenuHandlers {
   playlistTracks?: (scope: PlaylistScope, id: string) => Promise<Track[]>;
   editPlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
   deletePlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  /** The heart of a track, album or artist; leave out to hide the favourite item. */
+  favourite?: (kind: FavouriteKind, id: number) => FavouriteState | undefined;
 }
 
 /** The item's download, if any, for the menu's Download action. */
@@ -342,10 +347,34 @@ export function menuActions(
           },
         ]
       : [];
+  const favouriteTarget: [FavouriteKind, number] | null =
+    item.kind === "track"
+      ? ["track", item.track.id]
+      : item.kind === "album"
+        ? ["album", item.album.id]
+        : item.kind === "artist"
+          ? ["artist", item.artist.id]
+          : null;
+  const heart = favouriteTarget && h.favourite?.(favouriteTarget[0], favouriteTarget[1]);
+  const favourite: MenuAction[] = heart
+    ? [
+        {
+          label: heart.on ? "Remove from favourites" : "Add to favourites",
+          icon: <Heart size={16} />,
+          ...(heart.disabled ? { disabled: true, hint: heart.hint ?? NEEDS_SERVER } : {}),
+          onSelect: heart.onToggle,
+        },
+      ]
+    : [];
   return [
     play,
     go,
-    [...addTo, ...downloads, { label: "Info", icon: <Info size={16} />, onSelect: showInfo }],
+    [
+      ...favourite,
+      ...addTo,
+      ...downloads,
+      { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
+    ],
   ];
 }
 

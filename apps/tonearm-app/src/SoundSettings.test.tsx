@@ -22,6 +22,14 @@ vi.mock("./bridge", async (original) => ({
     },
     export: () => Promise.resolve("/downloads/Flat.txt"),
   },
+  history: {
+    get: () => Promise.resolve({ paused: false }),
+    setPaused: (paused: boolean) => {
+      calls.push(["history", { paused }]);
+      return Promise.resolve(undefined);
+    },
+    remember: () => Promise.resolve(undefined),
+  },
 }));
 
 const { CrossfadeSection, SoundSection, SoundProvider } = await import("./SoundSettings");
@@ -112,5 +120,11 @@ describe("sound settings in the app", () => {
     await waitFor(() =>
       expect(calls.at(-1)?.[1]).toMatchObject({ save: true, s: { crossfade: { enabled: true } } }),
     );
+  });
+
+  it("pauses history on this device", async () => {
+    render(<CrossfadeSection />, { wrapper: SoundProvider });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Pause history/ }));
+    expect(calls.at(-1)).toEqual(["history", { paused: true }]);
   });
 });

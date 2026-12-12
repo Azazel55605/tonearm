@@ -207,14 +207,13 @@ export const FavouriteProvider = FavouriteContext.Provider;
 export const useFavouriteStore = () => useContext(FavouriteContext);
 const noop = () => () => {};
 
-/** The heart for one item, or undefined outside a provider. */
-export function useFavourite(
+/** The heart of one item, for code that renders many rows (call `useFavourites()` once above). */
+export function favouriteOf(
+  store: FavouriteStore | null,
   kind: FavouriteKind,
-  id: number | undefined,
+  id: number,
 ): FavouriteState | undefined {
-  const store = useFavouriteStore();
-  useSyncExternalStore(store?.subscribe ?? noop, () => store?.getVersion() ?? 0);
-  if (!store || id === undefined) return undefined;
+  if (!store) return undefined;
   const can = store.canChange(id);
   return {
     on: store.isOn(kind, id),
@@ -222,6 +221,22 @@ export function useFavourite(
     disabled: !can,
     hint: can ? undefined : "Needs the server",
   };
+}
+
+/** The store, re-rendering when any favourite changes. */
+export function useFavourites(): FavouriteStore | null {
+  const store = useFavouriteStore();
+  useSyncExternalStore(store?.subscribe ?? noop, () => store?.getVersion() ?? 0);
+  return store;
+}
+
+/** The heart for one item, or undefined outside a provider. */
+export function useFavourite(
+  kind: FavouriteKind,
+  id: number | undefined,
+): FavouriteState | undefined {
+  const store = useFavourites();
+  return id === undefined ? undefined : favouriteOf(store, kind, id);
 }
 
 /** The listening API of a library; the server one is null without a connection. */

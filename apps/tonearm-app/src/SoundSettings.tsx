@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   ApoError,
+  Checkbox,
   CrossfadeSetting,
   Dialog,
   EqEditor,
@@ -16,7 +17,7 @@ import {
   type OutputSound,
   type SoundStore,
 } from "@tonearm/design";
-import { errorText, sound } from "./bridge";
+import { errorText, history, sound } from "./bridge";
 import { soundModified, useSound } from "./sound";
 
 const SoundContext = createContext<ReturnType<typeof useSound> | null>(null);
@@ -149,6 +150,32 @@ export function CrossfadeSection() {
         value={store.crossfade}
         onChange={(crossfade) => settings.update((s) => ({ ...s, crossfade }), true)}
       />
+      <PauseHistory />
     </Glass>
+  );
+}
+
+/** Stops recording plays on this device only; what's recorded stays. */
+function PauseHistory() {
+  const [paused, setPaused] = useState<boolean | null>(null);
+  useEffect(() => {
+    // Hidden when the app can't say, e.g. an older build without history.
+    history.get().then(
+      (h) => setPaused(h?.paused ?? false),
+      () => undefined,
+    );
+  }, []);
+  if (paused === null) return null;
+  return (
+    <Checkbox
+      label="Pause history"
+      hint="Stops recording plays on this device. History, stats and mixes keep what they have."
+      checked={paused}
+      onChange={(e) => {
+        const next = e.target.checked;
+        setPaused(next);
+        history.setPaused(next).catch(() => setPaused(!next));
+      }}
+    />
   );
 }

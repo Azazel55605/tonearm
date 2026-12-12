@@ -67,7 +67,7 @@ export interface PlaylistActions {
   /** Opens the picker for tracks from a menu, the queue or Now playing. */
   addTracks: (tracks: Track[]) => void;
   /** Asks for a name, then makes a playlist, with these tracks if any. */
-  create: (scope: PlaylistScope, tracks?: Track[]) => void;
+  create: (scope: PlaylistScope, tracks?: Track[], suggestedName?: string) => void;
   edit: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
   remove: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
   /** Every playable track of a playlist, for Play, Shuffle and the queue. */
@@ -82,7 +82,7 @@ export const usePlaylistActions = () => useContext(ActionsContext);
 type Step =
   | { kind: "idle" }
   | { kind: "pick"; scope: PlaylistScope; tracks: Track[]; left: number }
-  | { kind: "name"; scope: PlaylistScope; tracks: Track[]; left: number }
+  | { kind: "name"; scope: PlaylistScope; tracks: Track[]; left: number; suggested?: string }
   | { kind: "edit"; scope: PlaylistScope; playlist: PlaylistSummary }
   | { kind: "delete"; scope: PlaylistScope; playlist: PlaylistSummary };
 
@@ -187,7 +187,8 @@ export function PlaylistActionsHost({
         void store?.refresh(scope);
         setStep({ kind: "pick", scope, tracks, left });
       },
-      create: (scope, tracks = []) => setStep({ kind: "name", scope, tracks, left: 0 }),
+      create: (scope, tracks = [], suggested) =>
+        setStep({ kind: "name", scope, tracks, left: 0, ...(suggested ? { suggested } : {}) }),
       edit: (scope, playlist) => setStep({ kind: "edit", scope, playlist }),
       remove: (scope, playlist) => setStep({ kind: "delete", scope, playlist }),
       tracks: async (scope, id) => {
@@ -218,6 +219,7 @@ export function PlaylistActionsHost({
         <NameDialog
           editing={step.kind === "edit" ? step.playlist : null}
           count={step.kind === "name" ? step.tracks.length : 0}
+          suggested={step.kind === "name" ? step.suggested : undefined}
           onClose={close}
           onSave={async (name, description) => {
             if (!store) return;
@@ -331,15 +333,18 @@ function PickDialog({
 function NameDialog({
   editing,
   count,
+  suggested,
   onClose,
   onSave,
 }: {
   editing: PlaylistSummary | null;
   count: number;
+  /** A name to start with, e.g. a mix's name and today's date. */
+  suggested?: string | undefined;
   onClose: () => void;
   onSave: (name: string, description: string) => Promise<void>;
 }) {
-  const [name, setName] = useState(editing?.name ?? "");
+  const [name, setName] = useState(editing?.name ?? suggested ?? "");
   const [description, setDescription] = useState(editing?.description ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

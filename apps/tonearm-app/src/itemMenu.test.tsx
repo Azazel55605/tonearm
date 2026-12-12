@@ -114,6 +114,30 @@ describe("item menu actions", () => {
     expect(setup({ kind: "folder", folder }).labels[1]).toEqual([]);
   });
 
+  it("adds and removes favourites, and explains when it can't", () => {
+    const onToggle = vi.fn();
+    const favourite = vi.fn((_kind: string, id: number) =>
+      id === 1
+        ? { on: false, onToggle }
+        : { on: true, onToggle, disabled: true, hint: "Needs the server" },
+    );
+    const h = { ...setup({ kind: "album", album }).h, favourite };
+    const add = menuActions({ kind: "track", track: track(1) }, h, vi.fn(), vi.fn())[2]?.[0];
+    expect(add?.label).toBe("Add to favourites");
+    add?.onSelect();
+    expect(onToggle).toHaveBeenCalled();
+    expect(favourite).toHaveBeenCalledWith("track", 1);
+    const locked = menuActions({ kind: "track", track: track(2) }, h, vi.fn(), vi.fn())[2]?.[0];
+    expect(locked).toMatchObject({
+      label: "Remove from favourites",
+      disabled: true,
+      hint: "Needs the server",
+    });
+    expect(menuActions({ kind: "folder", folder }, h, vi.fn(), vi.fn())[2]?.[0]?.label).not.toMatch(
+      /favourites/,
+    );
+  });
+
   it("adds to playlists, and edits playlists only when it can", async () => {
     serve({ "albums/7": { ...album, tracks: [track(1), track(2)] } });
     const addToPlaylist = vi.fn();

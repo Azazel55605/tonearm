@@ -39,6 +39,7 @@ import {
 import {
   type AudioFormat,
   AlbumCard,
+  FavouriteButton,
   DownloadedMark,
   MenuButton,
   useMenuTrigger,
@@ -76,6 +77,7 @@ import {
   type ServerInfo,
   type Track,
 } from "./bridge";
+import { favouriteOf, useFavourites, type FavouriteStore } from "./listening";
 
 import {
   BrowseCache,
@@ -128,6 +130,7 @@ function trackRows(
   tiles = false,
   menu: MenuApi | null = null,
   marks: DownloadMarks | null = null,
+  favourites: FavouriteStore | null = null,
 ) {
   return tracks.map((t, i) => (
     <TrackRow
@@ -149,6 +152,7 @@ function trackRows(
       format={formatBadge(t.format)}
       current={t.id === currentId}
       onPlay={() => onPlay(i)}
+      favourite={favouriteOf(favourites, "track", t.id)}
       downloaded={marks?.tracks.has(t.id) ?? false}
       onMenu={
         menu
@@ -905,6 +909,8 @@ export const ArtistScreen = memo(function ArtistScreen({
   const library = useLibrarySource();
   const { data, error } = useLibraryData(`artist/${artist.id}`, () => library.artist(artist.id));
   const summary = data ?? artist;
+  const favourites = useFavourites();
+  const artistHeart = favouriteOf(favourites, "artist", summary.id);
   return (
     <>
       <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
@@ -914,6 +920,7 @@ export const ArtistScreen = memo(function ArtistScreen({
         <p className="ta-secondary">
           {plural(summary.albumCount, "album", "albums")} ·{" "}
           {plural(summary.trackCount, "track", "tracks")}
+          {artistHeart && <FavouriteButton {...artistHeart} />}
           {menu && (
             <MenuButton
               label={`More for ${summary.name}`}
@@ -1123,6 +1130,7 @@ function FoldersView({
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const favourites = useFavourites();
   const library = useLibrarySource();
   const { data, error } = useLibraryData(folderKey(place.at), () =>
     library.folders(place.at ?? undefined),
@@ -1266,6 +1274,7 @@ function FoldersView({
                     trackTiles,
                     menu,
                     marks,
+                    favourites,
                   )}
                 </TrackList>
               </section>
@@ -1287,10 +1296,12 @@ export const AlbumScreen = memo(function AlbumScreen({
 }: PlayProps & { album: Album; mobile: boolean; onBack: () => void }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const favourites = useFavourites();
   const library = useLibrarySource();
   const { data, error } = useLibraryData(`album/${album.id}`, () => library.album(album.id));
   const a = data ?? album;
   const tracks = data?.tracks ?? [];
+  const albumHeart = favouriteOf(favourites, "album", a.id);
   const minutes = Math.round(a.durationMs / 60000);
   const length = minutes < 1 ? "under a minute" : `${minutes} min`;
   return (
@@ -1331,6 +1342,7 @@ export const AlbumScreen = memo(function AlbumScreen({
                 Add to queue
               </Button>
             )}
+            {albumHeart && <FavouriteButton {...albumHeart} />}
             {menu && (
               <MenuButton
                 label={`More for ${a.title}`}
@@ -1356,6 +1368,7 @@ export const AlbumScreen = memo(function AlbumScreen({
           false,
           menu,
           marks,
+          favourites,
         )}
       </TrackList>
     </>
@@ -1379,6 +1392,7 @@ export function SearchResults({
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const favourites = useFavourites();
   const library = useLibrarySource();
   const [results, setResults] = useState<SearchResults | null>(null);
   const revision = useBrowseRevision();
@@ -1469,6 +1483,7 @@ export function SearchResults({
               false,
               menu,
               marks,
+              favourites,
             )}
           </TrackList>
         </section>
