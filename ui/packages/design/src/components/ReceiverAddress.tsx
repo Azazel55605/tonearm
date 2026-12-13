@@ -13,10 +13,23 @@ export interface Receiver {
 }
 export interface CastDisplay {
   mode: "audioOnly" | "listeningRoom" | "visualizer";
-  quality: "720p30" | "1080p30" | "1080p60";
+  quality: "720p30" | "1080p30" | "1080p60" | "2160p60";
   encoder: "auto" | "software";
 }
+export interface CastVideoOutput {
+  width: number;
+  height: number;
+  fps: number;
+  encoder: "nvenc" | "vaapi" | "software";
+}
+
+export function castVideoLabel(output: CastVideoOutput) {
+  const encoder = { nvenc: "NVIDIA NVENC", vaapi: "VA-API", software: "Software" }[output.encoder];
+  return `${output.width} × ${output.height} · ${output.fps} fps · ${encoder}`;
+}
+
 export interface SavedReceiver {
+  activeVideo?: CastVideoOutput;
   display?: CastDisplay;
   id: number;
   device: Receiver;

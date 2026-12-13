@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { castVideoLabel } from "@tonearm/design";
 import { errorText, history, library, player as native, type Track } from "./bridge";
 import { cast, type Command, type Snapshot, type Target } from "./castBridge";
 import { safePath, type Player } from "./usePlayer";
@@ -318,7 +319,16 @@ export function useCastPlayer(local: Player, desktop = false) {
                     : transport,
                 input: null,
                 output: null,
-                properties: [],
+                properties:
+                  video && s?.videoOutput
+                    ? [
+                        {
+                          key: "Server video",
+                          configured: null,
+                          reported: castVideoLabel(s.videoOutput),
+                        },
+                      ]
+                    : [],
                 notes: video
                   ? ["The server converts the audio to lossy AAC at 256 kbps for video playback."]
                   : localFile

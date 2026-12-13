@@ -84,18 +84,50 @@ together as seekable HLS for the default Cast receiver. It prepares short
 batches on demand. Stopping or replacing the track revokes its temporary
 media URLs. You can close the controller and join from a second app.
 
-Start with **720p · 30 fps**. Try **1080p · 30 fps** or **1080p · 60 fps**
-if the server and TV can keep up. **Auto** tries NVIDIA NVENC or Linux VA-API
-when a GPU is visible, then software encoding. **Software** uses libx264.
-Hardware encoding needs compatible FFmpeg support, drivers and access to
-the GPU inside the server environment. A standard Compose installation
-uses software until you configure device access.
+Choose **720p · 30 fps**, **1080p · 30 fps**, **1080p · 60 fps** or
+**4K · 60 fps** per TV. 4K uses 3840 × 2160 H.264 High Profile level 5.2
+at a target of 16 Mbps. The [Google TV Streamer supports this format](https://developers.google.com/cast/docs/media).
+Use 1080p or lower for receivers that only decode 4K60 in another codec.
 
-Use the full Docker image for video. On a native server, install FFmpeg with
-HLS, libx264, AAC, libass and showfreqs, and a font such as DejaVu Sans.
-If encoding fails to start or the TV rejects the video, Tonearm tries the
-regular audio stream. App-hosted casting, UPnP and known audio-only Cast
-receivers continue to use audio only.
+**Auto** tries NVIDIA NVENC and Linux VA-API before software. If neither
+hardware encoder can start at 4K60, Auto uses 1080p60 software encoding for
+that track and keeps your saved choice. **Software** uses libx264 at the
+selected resolution, including 4K60, which can require a fast CPU.
+The server admin and Signal Path show the encoder and resolution in use.
+
+Use the full Docker image for software encoding or the NVIDIA override
+below. On a native server, install FFmpeg with HLS, libx264, AAC, libass
+and showfreqs, and a font such as DejaVu Sans. If video fails to start or
+the TV rejects the stream, Tonearm tries the regular audio stream.
+App-hosted casting, UPnP and known audio-only Cast receivers use audio only.
+
+### NVIDIA acceleration in Docker
+
+On the Linux server, install the NVIDIA driver and configure the
+[NVIDIA Container Toolkit for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html#configuring-docker).
+Check that `nvidia-smi` shows the GPU. Keep your existing `docker-compose.yml`
+in the Tonearm checkout, including your music and config mounts.
+The [NVIDIA override](docker-compose.nvidia.yml) builds a local image with
+NVENC-enabled FFmpeg and [requests one GPU](https://docs.docker.com/compose/how-tos/gpu-support/).
+Use both Compose files for updates.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build tonearm
+docker compose -f docker-compose.yml -f docker-compose.nvidia.yml exec tonearm nvidia-smi
+```
+
+In **Server admin → Cast receivers**, choose **Listening Room** or
+**Visualizer**, **4K · 60 fps** and **Auto**. Start a new track on the
+saved server receiver. Look for **3840 × 2160 · 60 fps · NVIDIA NVENC**
+under that TV. This reports the stream the server sends. The TV can apply
+its own display settings. The CPU still draws graphics and processes audio.
+
+If Docker cannot reserve a GPU, check the host toolkit setup or run
+`docker compose -f docker-compose.yml up -d tonearm` without the override.
+If the container starts but the stream shows Software, check
+`docker compose -f docker-compose.yml -f docker-compose.nvidia.yml logs tonearm`
+for encoder warnings. The [hardware test](docs/development.md#docker-image)
+checks NVENC independently of the TV.
 
 ## Tonearm Connect
 

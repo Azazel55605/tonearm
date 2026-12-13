@@ -132,6 +132,14 @@ fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {
 struct Room;
 
 impl crate::Video for Room {
+    fn output(&self) -> crate::VideoOutput {
+        crate::VideoOutput {
+            width: 3840,
+            height: 2160,
+            fps: 60,
+            encoder: crate::VideoEncoder::Nvenc,
+        }
+    }
     fn mode(&self) -> crate::VideoMode {
         crate::VideoMode::ListeningRoom
     }

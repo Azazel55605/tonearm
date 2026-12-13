@@ -8,7 +8,7 @@ use tokio::process::Command;
 use tonearm_cast::{Result, VideoMode};
 use tonearm_core::tokens::{COLOR_ACCENT_DEFAULT, Rgba};
 
-use super::{BATCH_SIZE, SEGMENT_MS, Stream};
+use super::{BATCH_SIZE, Quality, SEGMENT_MS, Stream};
 
 #[derive(Debug)]
 pub(super) enum Backend {
@@ -20,7 +20,8 @@ pub(super) enum Backend {
 impl Backend {
     pub(super) fn hardware() -> Vec<Self> {
         let mut options = Vec::new();
-        if Path::new("/dev/nvidia0").exists() {
+        // A GPU selected by Docker need not be numbered zero on the host.
+        if Path::new("/dev/nvidiactl").exists() || Path::new("/dev/nvidia0").exists() {
             options.push(Self::Nvenc);
         }
         if let Ok(nodes) = std::fs::read_dir("/dev/dri") {
@@ -34,15 +35,16 @@ impl Backend {
         options
     }
 
-    fn configure(&self, cmd: &mut Command) {
+    fn configure(&self, cmd: &mut Command, quality: Quality) {
+        let uhd = quality == Quality::UltraHd60;
         match self {
             Self::Software => cmd.args([
                 "-c:v",
                 "libx264",
                 "-preset",
-                "veryfast",
+                if uhd { "superfast" } else { "veryfast" },
                 "-threads:v",
-                "3",
+                if uhd { "6" } else { "3" },
                 "-sc_threshold",
                 "0",
             ]),
@@ -58,6 +60,11 @@ impl Backend {
             ]),
             Self::Vaapi(_) => cmd.args(["-c:v", "h264_vaapi"]),
         };
+        if uhd {
+            // Google TV Streamer supports AVC High Profile level 5.2 at 4K60.
+            // HEVC is not supported in the Cast MPEG-TS transport.
+            cmd.args(["-profile:v", "high", "-level:v", "5.2"]);
+        }
     }
 }
 
@@ -75,24 +82,28 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
     let frames = (length * u64::from(fps)).div_ceil(1000);
     let samples = (preroll + length) * 48;
     let lead = preroll * 48;
+    // Scale the still once, before looping it. This also handles a CPU
+    // fallback after a 4K scene has already been painted for the GPU.
     let mut graph = format!(
-        "[1:v]format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[base];\
+        "[1:v]scale={w}:{h},format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[base];\
         [0:a:0]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.1,atrim=end_sample={samples},asetpts=N/SR/TB-{lead}"
     );
     if stream.settings.mode == VideoMode::Visualizer {
-        let bar = w / 160;
+        // Paint the gaps and reflection at four pixels per band. Only
+        // widen the 72 bars once their alpha is ready, keeping the full
+        // vertical resolution without processing 4K-wide RGBA surfaces.
+        let width = w / 160 * 72;
+        let height = h * 2 / 5;
+        let reflection = height / 4;
         let _ = write!(
             graph,
             ",asplit=2[audio][fft];[fft]atrim=start_sample={lead},asetpts=N/SR/TB,pan=mono|c0=0.5*c0+0.5*c1,volume=0.12,\
-            showfreqs=s=72x{}:rate={fps}:mode=bar:fscale=log:ascale=log:win_size=2048:overlap=0.8:averaging=3:colors={},\
-            scale={}:{}:flags=neighbor,format=rgba,drawgrid=w={bar}:h=ih:t={}:color=black@0:replace=1,format=yuva420p,split[bars][reflection];\
-            [reflection]vflip,scale=iw:ih/4,format=rgba,colorchannelmixer=aa=0.24[mirror];\
+            showfreqs=s=72x{height}:rate={fps}:mode=bar:fscale=log:ascale=log:win_size=2048:overlap=0.8:averaging=3:colors={},\
+            scale=288:{height}:flags=neighbor,format=rgba,drawgrid=w=4:h=ih:t=1:color=black@0:replace=1,split[columns][reflection];\
+            [columns]scale={width}:{height}:flags=neighbor,format=yuva420p[bars];\
+            [reflection]vflip,scale=288:{reflection},format=rgba,colorchannelmixer=aa=0.24,scale={width}:{reflection}:flags=neighbor,format=yuva420p[mirror];\
             [base][bars]overlay={}:{}:eof_action=repeat[top];[top][mirror]overlay={}:{}:eof_action=repeat",
-            h * 2 / 5,
             color(COLOR_ACCENT_DEFAULT),
-            bar * 72,
-            h * 2 / 5,
-            bar / 4,
             w * 6 / 13,
             h / 6,
             w * 6 / 13,
@@ -101,9 +112,11 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
     } else {
         graph.push_str("[audio];[base]null");
     }
+    // showfreqs can finish a window one frame past the main input. Trim
+    // the composite too so a segment cannot overlap the next batch.
     let _ = write!(
         graph,
-        ",setpts=PTS+{start}/1000/TB,ass=filename=room.ass,setpts=PTS-STARTPTS"
+        ",trim=end_frame={frames},setpts=PTS+{start}/1000/TB,ass=filename=room.ass,setpts=PTS-STARTPTS"
     );
     if matches!(backend, Backend::Vaapi(_)) {
         graph.push_str(",format=nv12,hwupload");
@@ -140,7 +153,8 @@ impl Batch {
 
     pub(super) fn start(stream: &Stream, backend: &Backend, first: u64) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
-        let (w, _, fps) = stream.settings.quality.dimensions();
+        let quality = stream.settings.quality;
+        let (_, _, fps) = quality.dimensions();
         let start = first * SEGMENT_MS;
         let length = (stream.duration_ms - start).min(SEGMENT_MS * BATCH_SIZE);
         // Give the resampler and AAC encoder 15 packets of real preceding
@@ -158,7 +172,11 @@ impl Batch {
                 "-loglevel",
                 "error",
                 "-filter_complex_threads",
-                "2",
+                if quality == Quality::UltraHd60 {
+                    "4"
+                } else {
+                    "2"
+                },
             ]);
         if let Backend::Vaapi(node) = backend {
             cmd.arg("-vaapi_device").arg(node);
@@ -172,23 +190,19 @@ impl Batch {
             .args(["-i", "room.ppm", "-filter_complex"])
             .arg(filters(stream, start, length, preroll, backend))
             .args(["-map", "[video]", "-map", "[audio]"]);
-        backend.configure(&mut cmd);
-        let rate = if w == 1280 {
-            2500
-        } else if fps == 60 {
-            6500
-        } else {
-            4200
-        };
-        cmd.arg("-g")
-            .arg((fps * 32 / 10).to_string())
-            .args([
-                "-bf",
-                "0",
-                "-force_key_frames",
-                "expr:gte(t,n_forced*3.2)",
-                "-b:v",
-            ])
+        backend.configure(&mut cmd, quality);
+        let rate = quality.bitrate_kbps();
+        // FFmpeg 7's loop filter can leave the frame rate unspecified, so
+        // HLS otherwise defaults to 25 fps even with a 60 Hz input clock.
+        // Count frames to keep IDRs aligned without rounding timestamps.
+        let gop = u64::from(fps) * SEGMENT_MS / 1000;
+        cmd.arg("-r:v")
+            .arg(fps.to_string())
+            .arg("-g")
+            .arg(gop.to_string())
+            .args(["-bf", "0", "-force_key_frames"])
+            .arg(format!("expr:gte(n,n_forced*{gop})"))
+            .arg("-b:v")
             .arg(format!("{rate}k"))
             .arg("-maxrate")
             .arg(format!("{rate}k"))

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tempfile::{NamedTempFile, TempDir};
 use tokio::sync::{Mutex, mpsc};
-use tonearm_cast::{Result, Video, VideoMode};
+use tonearm_cast::{Result, Video, VideoEncoder, VideoMode, VideoOutput};
 use utoipa::ToSchema;
 
 use super::{cast_media, library};
@@ -41,6 +41,8 @@ pub enum Quality {
     FullHd,
     #[serde(rename = "1080p60")]
     FullHd60,
+    #[serde(rename = "2160p60")]
+    UltraHd60,
 }
 
 impl Quality {
@@ -49,6 +51,16 @@ impl Quality {
             Self::Hd => (1280, 720, 30),
             Self::FullHd => (1920, 1080, 30),
             Self::FullHd60 => (1920, 1080, 60),
+            Self::UltraHd60 => (3840, 2160, 60),
+        }
+    }
+
+    fn bitrate_kbps(self) -> u32 {
+        match self {
+            Self::Hd => 2500,
+            Self::FullHd => 4200,
+            Self::FullHd60 => 6500,
+            Self::UltraHd60 => 16000,
         }
     }
 }
@@ -111,7 +123,8 @@ pub(super) async fn prepare(
     };
     match Stream::start(settings, track, scene).await {
         Ok(stream) => {
-            tracing::info!(receiver, mode=?settings.mode, quality=?settings.quality, encoder=?stream.backend,"Cast video ready");
+            let output = stream.output();
+            tracing::info!(receiver, mode=?settings.mode, width=output.width, height=output.height, fps=output.fps, encoder=?output.encoder, "Cast video ready");
             Some(Arc::new(stream))
         }
         Err(error) => {
@@ -139,7 +152,24 @@ impl Stream {
         track: &cast_media::Prepared,
         scene: scene::Scene,
     ) -> Result<Self> {
+        let hardware = match settings.encoder {
+            Encoder::Auto => encoder::Backend::hardware(),
+            Encoder::Software => Vec::new(),
+        };
+        Self::start_with(settings, track, scene, hardware).await
+    }
+
+    async fn start_with(
+        mut settings: Display,
+        track: &cast_media::Prepared,
+        scene: scene::Scene,
+        hardware: Vec<encoder::Backend>,
+    ) -> Result<Self> {
         let duration_ms = track.description.duration_ms;
+        let auto_uhd = settings.quality == Quality::UltraHd60 && settings.encoder == Encoder::Auto;
+        if auto_uhd && hardware.is_empty() {
+            settings.quality = Quality::FullHd60;
+        }
         let assets = tokio::task::spawn_blocking(move || scene.render(settings, duration_ms))
             .await
             .map_err(|e| e.to_string())?
@@ -157,16 +187,18 @@ impl Stream {
         };
         // Prove the actual encoder, filters and source work before issuing LOAD.
         // An advertised GPU may be missing drivers or inaccessible in Docker.
-        if settings.encoder == Encoder::Auto {
-            for hw in encoder::Backend::hardware() {
-                stream.backend = hw;
-                match stream.fetch(0).await {
-                    Ok(_) => return Ok(stream),
-                    Err(error) => {
-                        tracing::warn!(%error, encoder=?stream.backend, "Cast hardware encoding unavailable");
-                    }
+        for hw in hardware {
+            stream.backend = hw;
+            match stream.fetch(0).await {
+                Ok(_) => return Ok(stream),
+                Err(error) => {
+                    tracing::warn!(%error, encoder=?stream.backend, "Cast hardware encoding unavailable");
                 }
             }
+        }
+        if auto_uhd {
+            tracing::warn!("4K60 hardware encoding unavailable, using 1080p60 software encoding");
+            stream.settings.quality = Quality::FullHd60;
         }
         stream.backend = encoder::Backend::Software;
         stream.fetch(0).await?;
@@ -201,6 +233,21 @@ impl Stream {
 }
 
 impl Video for Stream {
+    fn output(&self) -> VideoOutput {
+        let (width, height, fps) = self.settings.quality.dimensions();
+        let encoder = match self.backend {
+            encoder::Backend::Nvenc => VideoEncoder::Nvenc,
+            encoder::Backend::Vaapi(_) => VideoEncoder::Vaapi,
+            encoder::Backend::Software => VideoEncoder::Software,
+        };
+        VideoOutput {
+            width,
+            height,
+            fps,
+            encoder,
+        }
+    }
+
     fn mode(&self) -> VideoMode {
         self.settings.mode
     }

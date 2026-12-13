@@ -27,6 +27,14 @@ read-only music mount and a health check.
 - **Shutdown:** the server handles SIGTERM and exits cleanly.
 - **Targets:** `full` (default, with ffmpeg) and `slim` (see ADR 0005).
 
+## NVIDIA runtime (2026-12-13)
+
+The optional `nvidia` build target uses Debian with its NVENC-enabled
+[FFmpeg package](https://packages.debian.org/trixie/ffmpeg) and `gosu`
+for the same PUID/PGID behaviour. The NVIDIA Container Toolkit injects
+the host GPU driver libraries. The [Compose override](../../docker-compose.nvidia.yml)
+builds this target locally. The published full and slim images stay on Alpine.
+
 ## Consequences
 
 - No QEMU-emulated Rust compilation, so multi-arch builds stay fast.

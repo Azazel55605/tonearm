@@ -1,4 +1,7 @@
 # Linux Docker Engine example. Copy to docker-compose.yml and adjust paths and ids.
+# For NVIDIA NVENC, use the optional override in this checkout after installing
+# the NVIDIA Container Toolkit. It builds the NVIDIA image and requests one GPU.
+# docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build tonearm
 services:
   tonearm:
     image: ghcr.io/azazel55605/tonearm:latest

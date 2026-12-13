@@ -67,16 +67,22 @@ fn now_ms() -> i64 {
 }
 
 impl Casting {
-    fn active(&self, id: i64) -> bool {
+    fn snapshot(&self, id: i64) -> Option<Snapshot> {
         self.hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&id)
-            .is_some_and(|(_, h)| h.snapshot().state != tonearm_cast::State::Stopped)
+            .map(|(_, h)| h.snapshot())
+            .filter(|s| s.state != tonearm_cast::State::Stopped)
+    }
+
+    fn active(&self, id: i64) -> bool {
+        self.snapshot(id).is_some()
     }
 
     fn entry(&self, id: i64, device: Device, display: Display) -> Saved {
-        let active = self.active(id);
+        let snapshot = self.snapshot(id);
+        let active = snapshot.is_some();
         let checked = self
             .checks
             .lock()
@@ -98,6 +104,7 @@ impl Casting {
             id,
             device,
             display,
+            active_video: snapshot.and_then(|s| s.video_output),
             active,
             status,
             checked_at: checked.at_ms,
@@ -159,6 +166,9 @@ pub struct Saved {
     pub id: i64,
     pub device: Device,
     pub display: Display,
+    /// The actual stream, which can differ from the saved next-track preference.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_video: Option<tonearm_cast::VideoOutput>,
     pub active: bool,
     pub status: ReceiverStatus,
     /// When the receiver was last checked (Unix ms); null until the first check finishes.

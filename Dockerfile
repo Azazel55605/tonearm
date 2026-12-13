@@ -4,10 +4,11 @@
 #
 #   docker build -t tonearm .                 # default: includes ffmpeg for transcoding
 #   docker build -t tonearm:slim --target slim .
+#   docker build -t tonearm:nvidia --target nvidia .
 #
 # The admin UI is built first and embedded in the binary. The Rust binary is
 # cross-compiled on the build machine's native platform (no QEMU) using
-# tonistiigi/xx, then copied into a small Alpine runtime.
+# tonistiigi/xx, then copied into the selected runtime.
 
 ARG ALPINE_VERSION=3.25
 
@@ -64,6 +65,31 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["tonearm-server"]
 LABEL org.opencontainers.image.title="Tonearm server" \
       org.opencontainers.image.description="Self-hosted, bit-perfect music server" \
+      org.opencontainers.image.source="https://github.com/Azazel55605/tonearm" \
+      org.opencontainers.image.licenses="MIT"
+
+# NVENC needs a glibc runtime for the host's NVIDIA libraries. Debian's FFmpeg
+# includes h264_nvenc. Docker supplies the driver at runtime via the toolkit.
+FROM debian:trixie-slim AS nvidia
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates ffmpeg fonts-dejavu-core gosu wget \
+ && ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw h264_nvenc \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /tonearm-server /usr/local/bin/tonearm-server
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+ENV TONEARM_PORT=8350 \
+    TONEARM_CONFIG_DIR=/config \
+    TONEARM_MUSIC_DIR=/music \
+    PUID=1000 \
+    PGID=1000
+VOLUME ["/config"]
+EXPOSE 8350
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${TONEARM_PORT}/healthz" >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["tonearm-server"]
+LABEL org.opencontainers.image.title="Tonearm server (NVIDIA)" \
       org.opencontainers.image.source="https://github.com/Azazel55605/tonearm" \
       org.opencontainers.image.licenses="MIT"
 

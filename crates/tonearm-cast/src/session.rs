@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub connect: Option<Box<crate::connect::Details>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_mode: Option<crate::VideoMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_output: Option<crate::VideoOutput>,
     pub error: Option<String>,
 }
 
@@ -270,6 +272,7 @@ impl Session {
         }?;
         self.load = self.load.wrapping_add(1);
         self.state.video_mode = media.grant.video_mode();
+        self.state.video_output = media.grant.video().as_ref().map(|video| video.output());
         self.media = Some(media);
         self.waiting_for_play = true;
         self.last_playing = Instant::now();
@@ -291,6 +294,7 @@ impl Session {
 
     fn stop(&mut self) {
         self.state.video_mode = None;
+        self.state.video_output = None;
         self.media = None;
         self.transport = None;
         self.state.state = State::Stopped;
@@ -574,6 +578,7 @@ impl Session {
                     && r.retry_audio(item)
                 {
                     self.state.video_mode = None;
+                    self.state.video_output = None;
                     self.state.revision = self.state.revision.wrapping_add(1);
                     self.last_playing = Instant::now();
                 } else {

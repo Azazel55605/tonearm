@@ -306,6 +306,7 @@ TONEARM_SERVER=http://nas.local:8350 pnpm --filter @tonearm/admin dev   # use an
 ```sh
 docker build -t tonearm .                    # with ffmpeg
 docker build -t tonearm:slim --target slim . # without ffmpeg
+docker build -t tonearm:nvidia --target nvidia . # Debian with NVENC-enabled ffmpeg
 docker run --rm --network host -e PUID=$(id -u) -e PGID=$(id -g) \
   -v "$PWD/config:/config" -v /path/to/music:/music:ro tonearm
 ```
@@ -319,6 +320,22 @@ admin UI itself and compiles SQL from `.sqlx/`, so it needs neither Node nor a
 database on the build machine. The Linux example uses host networking for
 SSDP and mDNS. See [Casting](../README.md#casting) for bridge networking,
 receiver registration from a phone or desktop, and the media return address.
+
+For [NVIDIA Compose setup](../README.md#nvidia-acceleration-in-docker), use
+the override from this checkout. To verify the driver and hardware encoder
+without a TV, run this check after building the NVIDIA image. It uses
+the same unprivileged user as the server and encodes 192 frames of 4K60.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.nvidia.yml run --rm --no-deps tonearm \
+  ffmpeg -hide_banner -nostdin -f lavfi -i testsrc2=size=3840x2160:rate=60 \
+  -frames:v 192 -c:v h264_nvenc -preset p3 -profile:v high -level:v 5.2 \
+  -b:v 16000k -g 192 -bf 0 -f null -
+```
+
+On an NVIDIA development host with NVENC-enabled FFmpeg and ffprobe,
+`cargo test -p tonearm-server --lib nvenc_encodes_4k60_on_the_host -- --ignored`
+checks both TV scenes and a seek. It fails if the encoder falls back.
 
 ## Checks (same as CI)
 

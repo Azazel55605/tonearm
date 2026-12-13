@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { server, type Track } from "./bridge";
 
-import type { Receiver, Protocol, SavedReceiver } from "@tonearm/design";
+import type { Receiver, Protocol, SavedReceiver, CastVideoOutput } from "@tonearm/design";
 import type { ConnectDetails, ConnectTarget } from "./connectBridge";
 export type Target =
   | ConnectTarget
@@ -11,6 +11,7 @@ export type Target =
 export interface Snapshot {
   connect?: ConnectDetails;
   videoMode?: "listeningRoom" | "visualizer";
+  videoOutput?: CastVideoOutput;
   sessionId: string;
   queue: number[];
   index: number;

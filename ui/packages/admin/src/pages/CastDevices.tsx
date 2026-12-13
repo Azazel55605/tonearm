@@ -6,6 +6,7 @@ import {
   ReceiverStatusBadge,
   SelectField,
   type CastDisplay,
+  castVideoLabel,
   protocolName,
   type Receiver,
   type SavedReceiver,
@@ -21,6 +22,35 @@ export function CastDevices() {
   useEffect(() => {
     void load().catch((e: Error) => setError(e.message));
   }, [load]);
+  // Refresh only while this page is visible and a TV is configured. Ignore
+  // an older response if an admin edit has started in the meantime.
+  const followVideo = saved?.some(
+    (s) => s.activeVideo || (s.display && s.display.mode !== "audioOnly"),
+  );
+  useEffect(() => {
+    if (busy || !followVideo) return;
+    let cancelled = false;
+    let pending = false;
+    const timer = window.setInterval(() => {
+      if (document.hidden || pending) return;
+      pending = true;
+      void api
+        .castDevices()
+        .then((rows) => {
+          if (!cancelled) setSaved(rows);
+        })
+        .catch(() => {
+          // Keep the last known state during a transient outage.
+        })
+        .finally(() => {
+          pending = false;
+        });
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [busy, followVideo]);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -56,6 +86,9 @@ export function CastDevices() {
                   {protocolName(s.device.protocol)} · {s.device.address}
                 </p>
                 <ReceiverStatusBadge status={s.status} checked={s.checkedAt !== null} />
+                {s.activeVideo && (
+                  <p className="ta-secondary">Streaming · {castVideoLabel(s.activeVideo)}</p>
+                )}
               </div>
               <Button
                 aria-label={`Remove ${s.device.name}`}
@@ -186,6 +219,7 @@ function DisplaySettings({
                 { value: "720p30", label: "720p · 30 fps" },
                 { value: "1080p30", label: "1080p · 30 fps" },
                 { value: "1080p60", label: "1080p · 60 fps" },
+                { value: "2160p60", label: "4K · 60 fps" },
               ]}
               onChange={(e) =>
                 save({ ...settings, quality: e.target.value as CastDisplay["quality"] })
@@ -208,6 +242,11 @@ function DisplaySettings({
       </div>
       <p className="ta-secondary">
         Changes apply to the next track.{" "}
+        {video &&
+          settings.quality === "2160p60" &&
+          (settings.encoder === "auto"
+            ? "4K needs a compatible TV. If hardware encoding is unavailable, Auto uses 1080p at 60 fps. "
+            : "4K at 60 fps needs a compatible TV and a fast CPU. ")}
         {video
           ? "The server renders the video with lossy AAC stereo audio at 48 kHz. If video can’t start, playback switches to audio only."
           : "Choose a video mode to show artwork and synced lyrics or a live spectrum on your TV."}

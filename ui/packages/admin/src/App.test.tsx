@@ -119,7 +119,12 @@ describe("App", () => {
       "GET /api/v1/cast/devices": () => [
         200,
         [
-          { ...row, display },
+          {
+            ...row,
+            active: true,
+            display,
+            activeVideo: { width: 3840, height: 2160, fps: 60, encoder: "nvenc" },
+          },
           { ...row, id: 2, device: { ...device, name: "Speaker", audioOnly: true }, display },
         ],
       ],
@@ -131,6 +136,7 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByText("Cast receivers"));
     const mode = await screen.findByLabelText("TV display");
+    expect(screen.getByText(/3840 × 2160 · 60 fps · NVIDIA NVENC/)).toBeTruthy();
     expect(screen.queryByLabelText("Video quality")).toBeNull();
     fireEvent.click(mode);
     fireEvent.click(screen.getByRole("option", { name: "Listening Room" }));
@@ -141,6 +147,10 @@ describe("App", () => {
     await waitFor(() =>
       expect(display).toEqual({ mode: "listeningRoom", quality: "1080p60", encoder: "auto" }),
     );
+    fireEvent.click(quality);
+    fireEvent.click(screen.getByRole("option", { name: "4K · 60 fps" }));
+    await screen.findByText(/Auto uses 1080p at 60 fps/);
+    expect(display).toEqual({ mode: "listeningRoom", quality: "2160p60", encoder: "auto" });
   });
 
   it("shows a previously added Chromecast in the server scan under its advertised name", async () => {

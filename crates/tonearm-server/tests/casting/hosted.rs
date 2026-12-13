@@ -441,7 +441,13 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
         .await
         .json();
     assert_eq!(playing["videoMode"], "listeningRoom", "{playing}");
-    assert_eq!(s.get(devices, token).await.json()[0]["display"], settings);
+    let saved = s.get(devices, token).await.json();
+    assert_eq!(saved[0]["display"], settings);
+    assert_eq!(
+        playing["videoOutput"],
+        json!({"width":1280,"height":720,"fps":30,"encoder":"software"})
+    );
+    assert_eq!(saved[0]["activeVideo"], playing["videoOutput"]);
     let media = loads.try_recv().unwrap();
     assert_eq!(media["contentType"], "application/x-mpegURL");
     let path = |url: &Value| {
@@ -536,6 +542,12 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
         .json();
     assert_eq!(next["state"], "playing", "{next}");
     assert!(next.get("videoMode").is_none());
+    assert!(next.get("videoOutput").is_none());
+    assert!(
+        s.get(devices, token).await.json()[0]
+            .get("activeVideo")
+            .is_none()
+    );
     let audio = loads.try_recv().unwrap();
     assert!(audio["contentType"].as_str().unwrap().starts_with("audio/"));
     for path in [cover, playlist, first] {

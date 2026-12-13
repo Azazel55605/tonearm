@@ -438,6 +438,13 @@ Record the model, firmware, network setup, FFmpeg build, GPU and quality.
 - [ ] Choose Visualizer during playback. Verify the current track continues
       and the next gets the live spectrum. Try both 1080p rates and both
       encoder settings. Check server load, startup time and GPU activity.
+- [ ] Start the [NVIDIA Compose override](../../README.md#nvidia-acceleration-in-docker).
+      On a Google TV Streamer, select 4K at 60 fps with Auto. Check both scenes
+      for smooth movement and synced audio across a seek and the next track.
+      Confirm 3840 × 2160, 60 fps and NVIDIA NVENC in admin and Signal Path.
+      Check GPU encoder use on the host while the server generates segments.
+- [ ] With GPU access disabled, repeat 4K60 Auto and confirm the stream shows
+      1080p60 Software. Ensure the saved preference remains 4K60.
 - [ ] Rescan and restart the server. Confirm settings survive per receiver.
       Verify fallback with missing FFmpeg or a TV rejecting video, then
       check normal audio on Cast speakers, UPnP and direct app casts.

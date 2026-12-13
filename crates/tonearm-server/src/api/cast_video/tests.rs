@@ -49,9 +49,7 @@ fn probe(data: &[u8]) -> serde_json::Value {
     serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["streams"].clone()
 }
 
-#[tokio::test]
-async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
-    let dir = tempfile::tempdir().unwrap();
+fn source(dir: &TempDir) -> cast_media::Prepared {
     let path = dir.path().join("music.wav");
     let status = Command::new("ffmpeg")
         .args([
@@ -66,7 +64,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         .status()
         .unwrap();
     assert!(status.success());
-    let mut track = cast_media::Prepared {
+    cast_media::Prepared {
         description: cast_media::Description {
             title: "Test".into(),
             mime: "audio/wav".into(),
@@ -75,7 +73,13 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         },
         path,
         keep: None,
-    };
+    }
+}
+
+#[tokio::test]
+async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = source(&dir);
     for (mode, quality) in [
         (VideoMode::ListeningRoom, Quality::Hd),
         (VideoMode::Visualizer, Quality::Hd),
@@ -105,6 +109,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         let (width, height, fps) = quality.dimensions();
         assert_eq!(streams[0]["width"], width);
         assert_eq!(streams[0]["height"], height);
+        assert_eq!(streams[0]["r_frame_rate"], format!("{fps}/1"));
         assert_eq!(streams[0]["nb_read_packets"], (fps * 32 / 10).to_string());
         assert_eq!(streams[1]["codec_name"], "aac");
         assert_eq!(streams[1]["sample_rate"], "48000");
@@ -160,4 +165,71 @@ fn subtitles_cannot_inject_commands_or_dialogue() {
     assert!(!text.contains("Music\n"));
     assert!(!text.contains(r"Dialogue: {\p1}"));
     assert!(text.contains("0:00:00.75,0:00:02.50"));
+}
+
+#[tokio::test]
+async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = source(&dir);
+    track.description.duration_ms = 400;
+    let mut display: Display =
+        serde_json::from_str(r#"{"mode":"visualizer","quality":"2160p60","encoder":"software"}"#)
+            .unwrap();
+    for mode in [VideoMode::ListeningRoom, VideoMode::Visualizer] {
+        display.mode = mode;
+        let uhd = Stream::start(display, &track, scene()).await.unwrap();
+        let actual = probe(&uhd.segment(0).await.unwrap());
+        assert_eq!(actual[0]["width"], 3840);
+        assert_eq!(actual[0]["height"], 2160);
+        assert_eq!(actual[0]["r_frame_rate"], "60/1");
+        assert_eq!(actual[0]["level"], 52);
+        assert_eq!(actual[0]["profile"], "High");
+        assert_eq!(actual[0]["pix_fmt"], "yuv420p");
+        assert_eq!(actual[0]["nb_read_packets"], "24");
+        assert_eq!(actual[0]["start_pts"], actual[1]["start_pts"]);
+        assert_eq!(uhd.output().encoder, VideoEncoder::Software);
+    }
+
+    // Simulate a visible but unusable render node. The already-rendered
+    // background must also be reduced to the resolution reported to clients.
+    display.encoder = Encoder::Auto;
+    let hw = vec![encoder::Backend::Vaapi(
+        dir.path().join("missing-render-node"),
+    )];
+    let fallback = Stream::start_with(display, &track, scene(), hw)
+        .await
+        .unwrap();
+    let output = fallback.output();
+    let actual = probe(&fallback.segment(0).await.unwrap());
+    assert_eq!((output.width, output.height, output.fps), (1920, 1080, 60));
+    assert_eq!(output.encoder, VideoEncoder::Software);
+    assert_eq!(actual[0]["width"], output.width);
+    assert_eq!(actual[0]["height"], output.height);
+    assert_eq!(actual[0]["r_frame_rate"], "60/1");
+    assert_eq!(display.quality, Quality::UltraHd60);
+}
+
+#[tokio::test]
+#[ignore = "requires an NVENC-capable NVIDIA GPU, driver and FFmpeg build"]
+async fn nvenc_encodes_4k60_on_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let track = source(&dir);
+    for mode in [VideoMode::ListeningRoom, VideoMode::Visualizer] {
+        let display = Display {
+            mode,
+            quality: Quality::UltraHd60,
+            encoder: Encoder::Auto,
+        };
+        let stream = Stream::start(display, &track, scene()).await.unwrap();
+        assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
+        for index in [0, 1, 8] {
+            let actual = probe(&stream.segment(index).await.unwrap());
+            assert_eq!(actual[0]["width"], 3840);
+            assert_eq!(actual[0]["height"], 2160);
+            assert_eq!(actual[0]["level"], 52);
+            assert_eq!(actual[0]["nb_read_packets"], "192");
+            assert_eq!(actual[1]["nb_read_packets"], "150");
+            assert_eq!(actual[0]["start_pts"], actual[1]["start_pts"]);
+        }
+    }
 }

@@ -175,7 +175,25 @@ pub enum VideoMode {
     Visualizer,
 }
 
+/// The encoder and resolution that actually produced the current video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoEncoder {
+    Nvenc,
+    Vaapi,
+    Software,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct VideoOutput {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub encoder: VideoEncoder,
+}
+
 pub trait Video: std::fmt::Debug + Send + Sync {
+    fn output(&self) -> VideoOutput;
     fn mode(&self) -> VideoMode;
     fn segments(&self) -> u64;
     fn playlist(&self) -> String;
