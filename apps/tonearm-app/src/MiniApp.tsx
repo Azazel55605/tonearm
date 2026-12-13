@@ -4,8 +4,17 @@ import {
   generatedCover,
   useArtPalette,
   useDocumentArtPalette,
+  useMaterials,
+  useReactiveGlow,
 } from "@tonearm/design";
-import { idleMiniState, listenMiniState, sendMiniAction, windows } from "./miniBridge";
+import { engineVisualizer } from "./bridge";
+import {
+  idleMiniState,
+  listenMiniState,
+  sendMiniAction,
+  useMiniVisible,
+  windows,
+} from "./miniBridge";
 
 const PINNED = "tonearm.mini.pinned";
 
@@ -58,6 +67,13 @@ export function MiniApp({ placement }: { placement: Placement }) {
     return () => observer.disconnect();
   }, []);
 
+  // The cover glow follows "Glow behind the cover" unless it's turned off here, and only
+  // takes visualizer frames while the window is on screen.
+  const { glow, miniGlow } = useMaterials();
+  const lit = glow !== "off" && miniGlow;
+  const visible = useMiniVisible();
+  useReactiveGlow(box, lit && visible ? engineVisualizer : undefined, 30);
+
   const pin = (on: boolean) => {
     setPinned(on);
     try {
@@ -70,6 +86,7 @@ export function MiniApp({ placement }: { placement: Placement }) {
     <div ref={box} className="mini">
       <PlayerFlyout
         track={t}
+        glow={lit}
         playing={s.playing}
         position={s.positionMs / 1000}
         onSeek={(sec) => sendMiniAction({ type: "seek", sec })}

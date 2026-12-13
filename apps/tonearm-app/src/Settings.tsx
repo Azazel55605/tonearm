@@ -9,6 +9,7 @@ export function Settings({
   desktop,
   playback,
   more,
+  miniPlayer = false,
 }: {
   artUrl?: string | undefined;
   /** The Downloads section. */
@@ -23,6 +24,8 @@ export function Settings({
   playback?: ReactNode;
   /** Phones: Diagnostics and the server account, which have no tab of their own. */
   more?: ReactNode;
+  /** Desktop: offer to turn the cover glow off in the mini player. */
+  miniPlayer?: boolean;
 }) {
   return (
     <div className="app-settings">
@@ -38,7 +41,7 @@ export function Settings({
         <div className="app-stack">
           {playback}
           {desktop}
-          <MaterialSettings artUrl={artUrl} />
+          <MaterialSettings artUrl={artUrl} miniPlayer={miniPlayer} />
           {more}
         </div>
       </div>

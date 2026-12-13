@@ -20,7 +20,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 const { DesktopSettingsSection } = await import("./DesktopSettings");
 const { resetDesktopPrefs } = await import("./desktop");
-const { miniKey, useMiniHost, MINI_ACTION, MINI_READY, MINI_STATE } = await import("./miniBridge");
+const { miniKey, useMiniHost, useMiniVisible, MINI_ACTION, MINI_READY, MINI_STATE } =
+  await import("./miniBridge");
 const { readPlacement } = await import("./MiniApp");
 
 const state = (over: Partial<MiniState> = {}): MiniState => ({
@@ -49,6 +50,18 @@ afterEach(() => {
 });
 
 describe("mini player bridge", () => {
+  it("knows when the mini player is on screen, so the glow only streams then", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "mini_visible" ? true : null),
+    );
+    const { result } = renderHook(() => useMiniVisible());
+    expect(result.current).toBe(false);
+    await vi.waitFor(() => expect(result.current).toBe(true));
+    handlers.get("mini-visible")?.({ payload: false });
+    await vi.waitFor(() => expect(result.current).toBe(false));
+    vi.mocked(invoke).mockImplementation(() => Promise.resolve(null));
+  });
+
   it("sends position at most once a second", () => {
     expect(miniKey(state({ positionMs: 1200 }))).toBe(miniKey(state({ positionMs: 1900 })));
     expect(miniKey(state({ positionMs: 1900 }))).not.toBe(miniKey(state({ positionMs: 2000 })));

@@ -123,6 +123,13 @@ fn backdrop(mini: &WebviewWindow, blur: bool) {
     ));
 }
 
+/// Tells the mini player page whether it is on screen, so the cover glow only
+/// streams visualizer frames while someone can see it.
+fn shown(app: &tauri::AppHandle, visible: bool) {
+    use tauri::Emitter;
+    let _ = app.emit_to(MINI, "mini-visible", visible);
+}
+
 pub(super) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     let Some(desktop) = window.try_state::<Desktop>() else {
         return;
@@ -140,9 +147,11 @@ pub(super) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         (MINI, WindowEvent::CloseRequested { api, .. }) => {
             api.prevent_close();
             let _ = window.hide();
+            shown(window.app_handle(), false);
         }
         (MINI, WindowEvent::Focused(false)) if !desktop.pinned.load(Ordering::Relaxed) => {
             let _ = window.hide();
+            shown(window.app_handle(), false);
         }
         _ => {}
     }
@@ -194,13 +203,16 @@ fn show_mini(app: &tauri::AppHandle) -> tauri::Result<()> {
         hyprland::refresh_backdrop(&mini);
     }
     mini.show()?;
+    shown(app, true);
     mini.set_focus()
 }
 
 fn toggle(app: &tauri::AppHandle) -> tauri::Result<()> {
     let window = mini(app)?;
     if window.is_visible()? {
-        window.hide()
+        window.hide()?;
+        shown(app, false);
+        Ok(())
     } else {
         show_mini(app)
     }
@@ -220,7 +232,14 @@ pub(super) fn mini_toggle(app: tauri::AppHandle) -> Result<(), String> {
 }
 #[tauri::command]
 pub(super) fn mini_hide(app: tauri::AppHandle) -> Result<(), String> {
-    mini(&app).and_then(|w| w.hide()).map_err(err)
+    mini(&app).and_then(|w| w.hide()).map_err(err)?;
+    shown(&app, false);
+    Ok(())
+}
+/// Whether the mini player is on screen; `mini-visible` reports changes.
+#[tauri::command]
+pub(super) fn mini_visible(app: tauri::AppHandle) -> bool {
+    mini(&app).and_then(|w| w.is_visible()).unwrap_or(false)
 }
 #[tauri::command]
 pub(super) fn mini_pin(app: tauri::AppHandle, pinned: bool) {

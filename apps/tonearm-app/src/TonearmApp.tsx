@@ -1175,6 +1175,7 @@ function Connected({
           </>
         }
         artUrl={track.artUrl}
+        miniPlayer={desktop}
         server={info ? null : <ConnectServerSection onConnect={onConnect} />}
         device={<DeviceFoldersSection />}
         desktop={

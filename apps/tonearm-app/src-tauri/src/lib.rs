@@ -863,6 +863,8 @@ pub fn run() {
             #[cfg(any(target_os = "linux", windows))]
             desktop::mini_hide,
             #[cfg(any(target_os = "linux", windows))]
+            desktop::mini_visible,
+            #[cfg(any(target_os = "linux", windows))]
             desktop::mini_toggle,
             #[cfg(any(target_os = "linux", windows))]
             desktop::mini_pin,

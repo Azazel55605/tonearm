@@ -5,7 +5,7 @@
  * ("mini-action"). The tray menu sends the same actions. See
  * docs/superpowers/specs/2026-12-11-widgets-and-background-design.md.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { NowPlayingTrack, RepeatMode, SignalPath } from "@tonearm/design";
@@ -41,6 +41,7 @@ export type MiniAction =
 export const MINI_STATE = "mini-state";
 export const MINI_ACTION = "mini-action";
 export const MINI_READY = "mini-ready";
+export const MINI_VISIBLE = "mini-visible";
 
 /** Window commands handled by the Rust side. Outside Tauri they do nothing. */
 const call = (cmd: string, args?: Record<string, unknown>) =>
@@ -54,6 +55,27 @@ export const windows = {
   /** Content height in CSS pixels; the window follows it. */
   sizeMini: (height: number) => call("mini_resize", { height: Math.ceil(height) }),
 };
+
+/** Whether the mini player window is on screen. False outside Tauri. */
+export function useMiniVisible(): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!inTauri()) return;
+    let live = true;
+    invoke<boolean>("mini_visible").then(
+      (v) => {
+        if (live) setVisible(v);
+      },
+      () => undefined,
+    );
+    const stop = listen<boolean>(MINI_VISIBLE, (e) => setVisible(e.payload));
+    return () => {
+      live = false;
+      void stop.then((unlisten) => unlisten());
+    };
+  }, []);
+  return visible;
+}
 
 /**
  * What a state update must carry. Position is rounded to whole seconds, so
