@@ -86,6 +86,16 @@ The player must stay signed in and running with the selected output available. A
 
 Under **Settings → Playback**, choose what happens at the end of the queue. With repeat off, the player can stop, replay the queue or shuffle the server library. A sleep timer takes priority.
 
+## Track analysis and immersive playback
+
+Update the server and apps together. The server analyses existing and newly scanned tracks one at a time, including individual CUE ranges. The first pass can take a while on a large library. Playback and seeking work immediately. Opening a track gives it priority in the queue. The server caches results in its database and leaves the music files untouched. Both server images support analysis.
+
+- Open **⋯ → Info** on a server track or **Now playing → Details**. Audio analysis shows estimated tempo and key, integrated loudness in LUFS, true peak in dBTP, peak-to-loudness ratio (PLR) and loudness range in LU. Tempo and key use up to the first five minutes. A dash means no useful reading. The waveform replaces the seek line when ready. Device files, offline playback and unsupported formats keep the standard seek bar.
+- Use the expand button in **Now playing** to enter the listening room. Switch between the cover and the visualizer. Escape, Android Back or the collapse button returns to the player. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback.
+- On desktop, the window button beside expand opens a separate visualizer with independent fullscreen and play/pause controls. **Settings → Keyboard shortcuts** lets you change, clear or reset shortcuts for the main window. The defaults are Space for play/pause, left/right for ten seconds back/forward, Shift with left/right for previous/next, S for shuffle, R for repeat, F for the listening room, V for the visualizer window and M for the mini player.
+- Under **Settings → Appearance**, choose Dark, Light or Follow system. **Match theme to album artwork** is off by default. When enabled it switches between the two themes according to the current cover and keeps your choice as the fallback.
+- With **Server** selected, open **You → Stats → Annual recap**. Choose a year and select a month to see its listening time. Each recap comes from that account’s counted plays, grouped by calendar year in UTC. Paused history adds no plays. Clearing history removes the source data. The server stores no separate recap.
+
 ## Offline playback
 
 Choose **Download** in the menu of a track, album, artist or folder on desktop
@@ -121,7 +131,7 @@ docker build -t tonearm . && docker run --network host -v "$PWD/config:/config" 
 ## Repository layout
 
 ```
-crates/   Rust workspace: core, library, engine, client, cast, server
+crates/   Rust workspace: core, library, decode, engine, client, cast, server
 apps/     desktop + mobile player (Tauri 2, native audio, shared React UI)
 ui/       design tokens, shared components, admin UI
 docker/   container build

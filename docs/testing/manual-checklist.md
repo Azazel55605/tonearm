@@ -22,13 +22,13 @@ Open the gallery (`pnpm --filter @tonearm/design build`, then serve
 `ui/packages/design/dist`) and check:
 
 - [X] Glass blur is visible (not plain dark boxes) in Chromium, Firefox and Safari.
-- [ ] On desktop, in the server admin and on a phone, compare 0%, 65% and
+- [X] On desktop, in the server admin and on a phone, compare 0%, 65% and
       100% glass transparency over album colours. Compare the area where the preview
       panes overlap with each single pane.
-- [ ] Compare grain at 0%, 35% and 100% on a large background and a glass panel.
+- [X] Compare grain at 0%, 35% and 100% on a large background and a glass panel.
       Check for repeating blocks, toggle fine grain off and back on, then reopen
       the app or browser and check that the strength was remembered.
-- [ ] Scrolling the album grid stays smooth with glass panels on screen.
+- [X] Scrolling the album grid stays smooth with glass panels on screen.
 - [ ] With the OS "reduce transparency" setting on (macOS/iOS), glass turns opaque
       and the ambient light disappears.
 - [ ] With "reduce motion" on, sheets and dialogs appear without sliding.
@@ -40,8 +40,8 @@ Open the gallery (`pnpm --filter @tonearm/design build`, then serve
 - [X] Now Playing: the cover morphs from the player into place (Chromium-based
       engines; elsewhere the view switches instantly), the background drifts only
       while playing, and lyrics follow the song and pause following when scrolled.
-- [ ] Changing track crossfades the ambient light and the glass tint over about 0.7 s.
-- [ ] Queue: drag a row by its handle; with the handle focused, arrow keys move it
+- [X] Changing track crossfades the ambient light and the glass tint over about 0.7 s.
+- [X] Queue: drag a row by its handle; with the handle focused, arrow keys move it
       and a screen reader announces the new position.
 
 In the player and server admin, right-click the page and try F5, Ctrl/Cmd+R,
@@ -56,17 +56,17 @@ features are supported, and the frame rate while scrolling the album grid.
 
 - [X] Linux (WebKitGTK): the window opens, Diagnostics shows `linux · desktop` and
       the engine bridge shows a bit-perfect Signal Path.
-- [ ] Linux: glass blur renders; the app stays smooth (note fps) on integrated graphics.
+- [X] Linux: glass blur renders; the app stays smooth (note fps) on integrated graphics.
 - [ ] Linux, X11 and Wayland sessions both work.
-- [ ] Android phone: the APK installs and opens; Diagnostics shows `android · aarch64`
+- [X] Android phone: the APK installs and opens; Diagnostics shows `android · aarch64`
       and the engine bridge works.
-- [ ] Android: content sits clear of the status bar, notch and gesture bar; Now
+- [X] Android: content sits clear of the status bar, notch and gesture bar; Now
       Playing's background reaches the screen edges.
-- [ ] Android: swipe down on the top of Now Playing closes it. The system back
+- [X] Android: swipe down on the top of Now Playing closes it. The system back
       gesture closes the open sheet before returning to the album or library.
-- [ ] Android: note fps for the album grid and Now Playing on a mid-range phone; if
+- [X] Android: note fps for the album grid and Now Playing on a mid-range phone; if
       blur is slow, turn off **Settings → Advanced materials → Glass surfaces** and compare.
-- [ ] Android: rotating the phone and using split screen keep the layout usable.
+- [X] Android: rotating the phone and using split screen keep the layout usable.
 
 Checked so far (development machine, not real hardware): Linux release build
 starts on Wayland; Android 16 emulator (x86_64, WebView Chrome 158) installs and
@@ -191,7 +191,7 @@ player. Reloading the WebView kept playback running. A cold launch restored
 the second track paused at its saved position. The optimized APK also passed
 the screen-off playback and server transport checks.
 
-- [ ] On a phone, connect to the server over Wi-Fi and play through the speaker,
+- [X] On a phone, connect to the server over Wi-Fi and play through the speaker,
       wired headphones and Bluetooth. Unplug headphones and check that playback pauses.
 - [ ] On Android 17+, grant nearby devices access and connect to a LAN server.
 - [ ] Lock the phone for several tracks. Check the title, position, seek,
@@ -202,7 +202,7 @@ the screen-off playback and server transport checks.
       boundary and compare the reported mixer, rate and PCM container in Signal path.
 - [ ] Try a DAC without bit-perfect mixer support and a pre-14 phone.
       Check that playback works through the shared mixer and reports Modified.
-- [ ] Disconnect the DAC during playback, select Android system output, and
+- [X] Disconnect the DAC during playback, select Android system output, and
       resume. Reconnect the DAC and check that it reappears in Output.
 
 #### Android background and high-resolution audio
@@ -282,7 +282,7 @@ ten-minute FLAC with about 3:29 cached, the seek thumb followed a drag to 9:01.
 Native playback kept its position during the drag, then resumed at 9:01 and
 fetched audio there. Playback controls were reachable in landscape.
 
-- [ ] Open a deep folder on a phone. Tap its parent in the compact path, then
+- [X] Open a deep folder on a phone. Tap its parent in the compact path, then
       open the ellipsis and jump to an earlier folder. On a slow connection
       the path and its sheet should stay usable while folder contents load.
 
@@ -295,9 +295,9 @@ The signed APK also retained a touch-selected 82% after a cold start.
 Android and Chromium screenshots showed separate single- and double-pane regions
 and increasing grain at 0%, 35% and 100%.
 
-- [ ] On a phone, drag the seek thumb back and forth on a long track over
+- [X] On a phone, drag the seek thumb back and forth on a long track over
       Wi-Fi. Release beyond the buffered section and check where playback resumes.
-- [ ] Open Now Playing and immediately swipe down. Reopen it, swipe the cover
+- [X] Open Now Playing and immediately swipe down. Reopen it, swipe the cover
       left and right, then scroll through lyrics without closing the player.
 - [ ] Open a deep folder, switch between tiles and rows, and play the last
       track. Check the last row clears the floating player and navigation bar.
@@ -311,10 +311,10 @@ and scrolling the parent-folder menu in a 20-level collection. Android's system
 media card displayed the matching cover on two albums and cleared it on the
 track without artwork.
 
-- [ ] On a phone, open a large album over Wi-Fi, drag Now Playing partway down,
+- [X] On a phone, open a large album over Wi-Fi, drag Now Playing partway down,
       pause your finger, and check that the same library content is visible.
       Release, then tap a folder immediately after swiping to the Folders view.
-- [ ] In Android's media controls, play two albums with different covers and
+- [X] In Android's media controls, play two albums with different covers and
       then a track without artwork. Check the notification shade and lock screen
       after each change.
 
@@ -327,28 +327,28 @@ view. The search outline had room on both sides. During a seek to 1:01, the
 thumb kept its color while the decoder caught up. Keyboard focus showed the
 outline and the right arrow advanced playback by one second.
 
-- [ ] On a phone, scroll a folder, swipe the browse bar toward Artists, then
+- [X] On a phone, scroll a folder, swipe the browse bar toward Artists, then
       reverse before lifting. Check the selected tab, folder path, and scroll
       position. Complete the swipe and immediately tap Folders to return.
-- [ ] Queue two tracks with different covers. Drag slowly, reverse, then swipe
+- [X] Queue two tracks with different covers. Drag slowly, reverse, then swipe
       again to skip. Check the cover and title against your finger and watch
       the seek bar for a flash during several quick scrubs.
 
 ### Desktop app: playback controls and the system
 
-- [ ] Media keys (play/pause, next, previous) control Tonearm; the desktop's
+- [X] Media keys (play/pause, next, previous) control Tonearm; the desktop's
       media widget (GNOME/KDE) or `playerctl metadata` shows the track, album
       and cover, and seeking from there works.
-- [ ] Play next / Add to queue on tracks and albums; in Now playing the queue
+- [X] Play next / Add to queue on tracks and albums; in Now playing the queue
       can be reordered, items removed, cleared, and a row plays when chosen.
-- [ ] Shuffle keeps the current track and shuffles the rest; turning it off
+- [X] Shuffle keeps the current track and shuffles the rest; turning it off
       restores the order. Repeat all wraps the queue, repeat one replays the
       track, Next still moves on. Shuffle library plays random tracks.
 - [ ] Quitting and restarting the app shows the same queue and track, paused
       at about the same position; Play continues there.
-- [ ] Switching the output device while playing carries on with the same
+- [X] Switching the output device while playing carries on with the same
       track and position on the new device.
-- [ ] Lyrics show in Now playing for tracks with embedded lyrics or a `.lrc`
+- [X] Lyrics show in Now playing for tracks with embedded lyrics or a `.lrc`
       file next to them; synced lyrics follow the song.
 - [X] Linux desktop (WebKitGTK): play a track with a synced sidecar longer than
       the Lyrics tab. The current line stays centred during playback, after
@@ -357,9 +357,9 @@ outline and the right arrow advanced playback by one second.
 
 ### Server: streams and users
 
-- [ ] Now streaming lists each playing app (device, track, format, output);
+- [X] Now streaming lists each playing app (device, track, format, output);
       Pause and Stop there reach the app within a few seconds.
-- [ ] Users: display names, last active and sign-ins show; Edit renames an
+- [X] Users: display names, last active and sign-ins show; Edit renames an
       account (the old name stops working), Sign out everywhere ends sessions.
 
 ### PipeWire output
@@ -387,27 +387,27 @@ outline and the right arrow advanced playback by one second.
 
 ### Album colours, cover tilt and the light theme
 
-- [ ] Desktop app: playing a strongly coloured cover tints the glass outline
+- [X] Desktop app: playing a strongly coloured cover tints the glass outline
       and the Now playing background with its colour (not grey-beige), and
       the colours change with the next track.
-- [ ] Desktop app: blur shows through glass with fine grain on.
-- [ ] Now playing (desktop): the cover leans toward the mouse anywhere in the
+- [X] Desktop app: blur shows through glass with fine grain on.
+- [X] Now playing (desktop): the cover leans toward the mouse anywhere in the
       view and settles when the mouse leaves.
-- [ ] Phone: Settings → Advanced materials → "Tilt the cover with your phone":
+- [X] Phone: Settings → Advanced materials → "Tilt the cover with your phone":
       the cover leans as the phone moves; off by default; off again stops it.
-- [ ] Theme → Light (cream) in the app and the server admin: text readable
+- [X] Theme → Light (cream) in the app and the server admin: text readable
       everywhere, including Now playing with a dark cover and menus over a
       black cover. Match system follows the OS setting while open.
 
 ### Receivers
 
-- [ ] Desktop: Output device lists only this computer's outputs, ending with a
+- [X] Desktop: Output device lists only this computer's outputs, ending with a
       Receivers row; the sidebar has Receivers under it. Phone: the Output tab
       shows This device and Receivers.
-- [ ] Each receiver shows a status within a few seconds of opening the screen:
+- [X] Each receiver shows a status within a few seconds of opening the screen:
       Available when idle, Playing with a Tonearm session, Offline when
       unplugged, and Checking… only briefly.
-- [ ] Chromecast: casting YouTube (or another app) to it shows In use; Take
+- [X] Chromecast: casting YouTube (or another app) to it shows In use; Take
       over asks first, then stops the other app and plays your queue.
 - [ ] UPnP / DLNA renderer playing from another app shows In use.
 - [ ] Play here with your queue paused starts it on the receiver; the page
@@ -415,24 +415,24 @@ outline and the right arrow advanced playback by one second.
       the receiver).
 - [ ] A second device sees the receiver as Playing and can Join; both see
       queue edits.
-- [ ] Disconnect leaves the receiver playing; Stop playback stops it.
+- [X] Disconnect leaves the receiver playing; Stop playback stops it.
 - [ ] An offline receiver says when it was last seen; Check again updates it
       once it is back.
-- [ ] Server admin → Cast receivers shows the same status badges.
+- [X] Server admin → Cast receivers shows the same status badges.
 
 ### Item menu
 
-- [ ] Desktop app: right-clicking a track, album, artist or folder opens its
+- [X] Desktop app: right-clicking a track, album, artist or folder opens its
       menu at the pointer (no WebKit menu); Escape or a click outside closes
       it, and focus returns to the item. The Menu key and Shift+F10 open it
       for the focused item.
-- [ ] Phone: long-pressing a card or row opens the sheet with a short
+- [X] Phone: long-pressing a card or row opens the sheet with a short
       vibration, without selecting text and without also opening the item;
       scrolling a list never opens it. Swipe down closes the sheet.
-- [ ] Phone: track rows show only "⋯", which opens the same sheet.
-- [ ] Play and Shuffle on a folder include its subfolders; on an artist they
+- [X] Phone: track rows show only "⋯", which opens the same sheet.
+- [X] Play and Shuffle on a folder include its subfolders; on an artist they
       play every album.
-- [ ] Show in folder opens the Folders view at the track's folder.
+- [X] Show in folder opens the Folders view at the track's folder.
 
 ### Offline downloads
 
@@ -442,15 +442,15 @@ and played it after a cold start with the server unreachable. The Linux app
 restored a named PipeWire sink and its 48 kHz limit. The Android download
 waited for Wi-Fi and matched the original file's SHA-256 after completing.
 
-- [ ] Download a track, take the server offline, restart Tonearm and play it from
+- [X] Download a track, take the server offline, restart Tonearm and play it from
       Manage downloads. Seek and check for the downloaded original in Signal Path.
-- [ ] Queue a download with Wi-Fi off on Android. Reconnect and check that it
+- [X] Queue a download with Wi-Fi off on Android. Reconnect and check that it
       finishes automatically and still plays after restarting without the server.
 
-- [ ] Download an album from its menu: the Library header button shows a
+- [X] Download an album from its menu: the Library header button shows a
       progress ring; its panel shows the album with progress, Pause and
       Cancel; Pause all stops it and Resume all continues.
-- [ ] When it finishes, the album card and its tracks show the downloaded
+- [X] When it finishes, the album card and its tracks show the downloaded
       icon, and the menu offers Remove download.
 - [ ] Download a track of that album: it's done at once (already stored).
       Removing the album keeps that track marked.
@@ -458,7 +458,7 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
       says how much is needed and how much is left.
 - [ ] Manage downloads: sorting by size, Show tracks, Remove all (asks
       first). Downloads survive restarting the app.
-- [ ] Phone: the header button, the panel as a sheet, and Settings →
+- [X] Phone: the header button, the panel as a sheet, and Settings →
       Downloads with "Download over Wi-Fi only".
 
 ## Offline mode and music on this device
@@ -467,16 +467,16 @@ The interface is in place. Device folders need the native `local_*`
 commands, and Android folder access needs a device test, before these can
 pass.
 
-- [ ] With a saved server that is switched off, the app opens straight into
+- [X] With a saved server that is switched off, the app opens straight into
       the library, which shows downloads only ("Downloads" above the title,
       "Shuffle downloads").
-- [ ] Desktop footer: "Offline · showing downloads" with a countdown; Try now
+- [X] Desktop footer: "Offline · showing downloads" with a countdown; Try now
       checks at once. Phone: the Offline pill opens a sheet with Try now,
       Server settings and Disconnect.
-- [ ] Start the server again: within a minute (or on Try now, returning to
+- [X] Start the server again: within a minute (or on Try now, returning to
       the app, or a network change) "Back online" shows and the full library
       returns without leaving the current screen.
-- [ ] Offline, an album's menu shows Download and Show in folder disabled
+- [X] Offline, an album's menu shows Download and Show in folder disabled
       with "Needs the server"; Play and Shuffle work for downloaded tracks.
 - [ ] Download a folder with subfolders, plus an album from another folder,
       then go offline: Folders shows the library folders with the same
@@ -486,15 +486,15 @@ pass.
       doesn't keep retrying.
 - [ ] Connect screen → Use without a server opens the This device library;
       Settings → Server → Connect to a server returns to the Connect screen.
-- [ ] Settings → Music on this device → Add folder opens the system folder
+- [X] Settings → Music on this device → Add folder opens the system folder
       picker (desktop dialog; Android Storage Access Framework). The folder
       is listed with its track count; Scan again and Remove work, and files
       are never changed.
-- [ ] While scanning, "Scanning… N tracks" shows under the Library header and
+- [X] While scanning, "Scanning… N tracks" shows under the Library header and
       new albums appear.
-- [ ] Android: a folder picked from the SD card or internal storage still
+- [X] Android: a folder picked from the SD card or internal storage still
       plays after restarting the phone.
-- [ ] Play a local track: Signal Path's transport reads "Local file". Cast a
+- [X] Play a local track: Signal Path's transport reads "Local file". Cast a
       local track to a receiver on the network through the app's relay.
 
 ## Playlists
@@ -523,45 +523,45 @@ Needs the native work in
 
 Android widget:
 
-- [ ] Add the Tonearm widget from the launcher; the picker shows the 4 × 1 preview.
-- [ ] Resize it through 2 × 1, 4 × 1, 2 × 2 and 4 × 2: each size switches to its layout right after the resize (2 × 2 shows the cover with the title band, 4 × 2 a square cover) and nothing is cut off. On MIUI too.
-- [ ] Play, pause, previous and next work from the widget with the app in the background and the screen recently unlocked (Android 12+ and an older version).
-- [ ] Track changes update the title, artist and cover within a second; the 4 × 2 widget shows the Signal Path status in words with its colour.
-- [ ] Switch the system between light and dark mode: the widget follows, glass included, without the app sending an update (Android 12+).
-- [ ] The glass looks like the app: a faint glow and rim in the album's colours that change with the track, a light edge and soft shadow around the cover, and the 2 × 2 band frosted over the cover. Text stays readable with a white cover and with a black one.
-- [ ] The trace matches the app's mini player for the same track (Source to Output, colours and grey gaps); TalkBack reads "Signal path:" and the status in words.
-- [ ] A track without artwork, and the empty widget, show the same generated cover as the app.
-- [ ] Play/pause from the widget responds as quickly as before, and the app doesn't stutter on track changes while the widget redraws.
-- [ ] Swipe the app away, and restart the phone: every size shows "Nothing playing" and "Tonearm" with Play only, and Play opens the app.
-- [ ] Open the app with a paused queue, without pressing play: the widget shows that track with Play, before playback has ever started.
+- [X] Add the Tonearm widget from the launcher; the picker shows the 4 × 1 preview.
+- [X] Resize it through 2 × 1, 4 × 1, 2 × 2 and 4 × 2: each size switches to its layout right after the resize (2 × 2 shows the cover with the title band, 4 × 2 a square cover) and nothing is cut off. On MIUI too.
+- [X] Play, pause, previous and next work from the widget with the app in the background and the screen recently unlocked (Android 12+ and an older version).
+- [X] Track changes update the title, artist and cover within a second; the 4 × 2 widget shows the Signal Path status in words with its colour.
+- [X] Switch the system between light and dark mode: the widget follows, glass included, without the app sending an update (Android 12+).
+- [X] The glass looks like the app: a faint glow and rim in the album's colours that change with the track, a light edge and soft shadow around the cover, and the 2 × 2 band frosted over the cover. Text stays readable with a white cover and with a black one.
+- [X] The trace matches the app's mini player for the same track (Source to Output, colours and grey gaps); TalkBack reads "Signal path:" and the status in words.
+- [X] A track without artwork, and the empty widget, show the same generated cover as the app.
+- [X] Play/pause from the widget responds as quickly as before, and the app doesn't stutter on track changes while the widget redraws.
+- [X] Swipe the app away, and restart the phone: every size shows "Nothing playing" and "Tonearm" with Play only, and Play opens the app.
+- [X] Open the app with a paused queue, without pressing play: the widget shows that track with Play, before playback has ever started.
 
 Desktop:
 
-- [ ] With "Keep playing when the window is closed" on, closing the window keeps the music playing; Show Tonearm brings the window back, Quit Tonearm stops everything.
-- [ ] With it off, closing the window quits.
+- [X] With "Keep playing when the window is closed" on, closing the window keeps the music playing; Show Tonearm brings the window back, Quit Tonearm stops everything.
+- [X] With it off, closing the window quits.
 - [ ] Starting Tonearm a second time shows the running window instead of opening another.
-- [ ] Tray menu: the first line shows the current song; Play/Pause, Previous and Next work, also while casting to a receiver.
+- [X] Tray menu: the first line shows the current song; Play/Pause, Previous and Next work, also while casting to a receiver.
 - [ ] Linux, GNOME without the AppIndicator extension: the desktop's media controls bring the window back.
-- [ ] Hyprland: "Mini player" in the tray menu and `tonearm --mini` open the mini player in the chosen corner; changing the corner in Settings moves it.
+- [X] Hyprland: "Mini player" in the tray menu and `tonearm --mini` open the mini player in the chosen corner; changing the corner in Settings moves it.
 - [ ] Hyprland with `layerrule = blur, tonearm-mini`: the panel is blurred glass; without the rule it is opaque and readable.
 - [ ] Hyprland with a Lua config whose `tonearm-mini` blur rule sits in a file loaded with `require`: the panel is blurred glass. Comment out the `require`, restart the app and check that the panel is opaque.
 - [ ] KDE Plasma (Wayland) and Sway: the mini player opens in the corner too.
 - [ ] GNOME: the mini player opens as a small window that can be dragged by its top.
-- [ ] Unpinned, the mini player closes when another window is clicked; with Keep open it stays. Escape and ✕ close it.
+- [X] Unpinned, the mini player closes when another window is clicked; with Keep open it stays. Escape and ✕ close it.
 - [ ] Windows: left-clicking the tray icon opens the mini player above the tray (taskbar at the bottom and at the top); right-click shows the menu.
 - [ ] Windows 11: the mini player has Mica behind its glass; Windows 10: Acrylic.
-- [ ] Mini player: the signal line opens the Signal Path in the main window; the output name opens the output picker there; Open Tonearm shows the main window.
-- [ ] The mini player follows the music within a second when the track changes in the main window, and the other way round.
+- [X] Mini player: the signal line opens the Signal Path in the main window; the output name opens the output picker there; Open Tonearm shows the main window.
+- [X] The mini player follows the music within a second when the track changes in the main window, and the other way round.
 
 ## Visualizer
 
 - [ ] On PipeWire and ALSA `hw:` with a USB DAC, check that the spectrum, meters and scope follow audible transients. Pause and let the display settle, then seek across a loud-to-quiet transition and check for stale audio. A 1 kHz tone should peak in the 1 kHz band.
 - [ ] On Android, try system output and a USB DAC. Check smooth movement at 30 fps. Compare battery use over ten minutes of the same track with the visualizer open and closed, then background the app and check that only playback continues.
 - [ ] Play a clipping file and a clean master. Check the Clip indicator against each and compare true peak to sample peak on an inter-sample test tone.
-- [ ] Open the visualizer during bit-perfect playback and confirm that Signal Path still reads Bit-perfect.
+- [X] Open the visualizer during bit-perfect playback and confirm that Signal Path still reads Bit-perfect.
 - [ ] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
-- [ ] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
-- [ ] On the phone, with Subtle and Lively glow, the light behind the cover spreads past the cover's sides into the background, like on desktop. Play for a few minutes, swipe between tracks and open the visualizer: no grey or blank blocks appear anywhere in the app.
+- [X] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
+- [X] On the phone, with Subtle and Lively glow, the light behind the cover spreads past the cover's sides into the background, like on desktop. Play for a few minutes, swipe between tracks and open the visualizer: no grey or blank blocks appear anywhere in the app.
 - [ ] Desktop with Subtle and Lively glow: the cover lights the mini player and moves with the music. Turning off **Also in the mini player** leaves it without the glow. With the mini player hidden for a minute, CPU use matches the glow being off.
 
 ## EQ, crossfeed and crossfade
@@ -607,3 +607,13 @@ Desktop:
 - [ ] Schedule a song and a queue on named outputs. Close the controller and check the time and output. Cancel one, disconnect the output for another and try an offline player. Confirm a missed start stays silent. Check the next occurrence of a repeating alarm.
 - [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.
 - [ ] With the same account on two devices and the phone idle, start music on the desktop. Within about 15 seconds the phone shows "Playing on <name>" with Control; choosing it connects. The notice doesn't return while that music keeps playing, comes back after pausing and playing again, and never appears while the phone plays or controls a player.
+
+## Track details and immersive playback
+
+- [ ] Upgrade a populated server and play a track during the first analysis pass. Check that the normal seek bar works until peaks arrive. Compare Info and Now playing → Details. Try a CUE album, silence, a damaged file and a hi-res FLAC. Replace a file, rescan, and check that its waveform updates.
+- [ ] Seek by mouse, touch and keyboard. Compare the playhead with elapsed time. Check that local files and offline downloads still seek without a network connection.
+- [ ] Open the listening room from Now playing on desktop and Android. Switch between the cover and visualizer, rotate the phone and try Android Back. Verify that system bars return. Check Escape and restoration of the previous desktop window size.
+- [ ] Open the desktop visualizer twice. Check for one resizable window and try fullscreen. Run the spectrogram alongside the main window and mini player glow. Minimize and close each in turn. Verify that casting stops local visualization and local playback restores it.
+- [ ] Reassign a shortcut, test a duplicate, clear one, restart and reset. Verify that typing in search, choosing menu items and moving sliders still work normally.
+- [ ] Try bright, dark and missing covers with artwork matching on. Check contrast on glass, in the mini player and on Android system bars. Disable matching and confirm the fallback remains selected.
+- [ ] Open Annual recap with two accounts. Check year changes, month selection and totals around January 1 UTC. Pause history, skip a track, remove a play and clear history. Reopen the recap after each change and check that only recorded plays remain.

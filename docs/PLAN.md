@@ -245,6 +245,54 @@ and [device checks](testing/manual-checklist.md#tonearm-connect).
 - Each player can stop, start the queue again or shuffle server music after
   the final track. A sleep timer takes priority.
 
+### Phase 7 — Track details and immersive playback
+
+Implemented on the server, desktop and Android. See the [listening guide](../README.md#track-analysis-and-immersive-playback)
+and [device checks](testing/manual-checklist.md#track-details-and-immersive-playback).
+
+- Analyse audio in the background on the server. Add a seekable waveform and
+  show tempo, key, loudness, true peak and dynamic range in track details.
+  Keep playback available while analysis is pending.
+- Add a fullscreen listening room view, a detached desktop visualizer and
+  a spectrogram. Support configurable desktop keyboard shortcuts.
+- Offer an optional automatic light/dark theme based on album artwork. Build
+  on the [existing cover palette](adr/0009-album-colours-and-motion.md) and
+  preserve text contrast and the listener's chosen fallback theme.
+- Generate a private **annual listening recap** entirely on the user's server
+  from that account's recorded plays. Respect paused and cleared history.
+
+**Proposed roadmap for Phases 8–11.** The five integrations in Phase 9 can
+progress independently as their foundations are ready.
+
+### Phase 8 — Streaming and offline playback
+
+Add a size-limited streaming cache, queue prefetching, quality choices by
+connection type and optional download transcoding. Let listeners keep favourites
+and mixes available offline. Protect explicit downloads from cache eviction and
+show any conversion in Signal Path.
+
+### Phase 9 — Selected integrations
+
+| Integration | First useful outcome |
+|---|---|
+| MusicBrainz | Enrich sparse metadata using existing IDs when available. Preview uncertain matches and keep original files untouched. |
+| LRCLIB | Retrieve synchronized lyrics when local tags and adjacent `.lrc` files lack them. Preserve local lyrics and cache the selected match. |
+| Android Auto | Browse and resume music in the car using the phone's queue and media controls. |
+| Native Sonos | Select rooms and control groups alongside existing UPnP playback. Avoid listing the same speaker twice. |
+| Android TV | Browse and play music with a remote and open the fullscreen listening room view. |
+
+### Phase 10 — Shared listening
+
+Build on shared queues for collaborative playlists, guest requests and voting.
+Treat synchronized listening and multi-room playback as separate timing and
+hardware tests.
+
+### Phase 11 — Advanced audio
+
+Evaluate ReplayGain, advanced resampling, convolution, channel controls, DAC
+capability tests and blind ABX comparisons. Keep processing optional. Verify
+sample-exact bypass in automated tests and check each output on real hardware.
+
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),
 soft glow derived from album art, generous spacing, restrained accents. Status
