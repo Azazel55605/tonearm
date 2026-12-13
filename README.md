@@ -43,8 +43,9 @@ hosted session playing.
 For a receiver on the phone or computer's network, choose **Receivers → Scan
 this network**. Playing directly from the app relays audio from the signed-in
 server or serves a compatible downloaded original over the LAN. CUE cuts and
-Chromecast compatibility conversions still need the server. The receiver only gets a URL for
-the active track. Stopping or replacing the track revokes that URL.
+compatibility conversions of downloads still need the server. Tonearm grants
+the receiver access to the current track and, when preloading, one upcoming
+track. Stopping or replacing playback revokes these temporary URLs.
 
 The Compose example uses host networking on Linux so the server can exchange
 discovery packets on the same LAN as the receivers.
@@ -60,9 +61,69 @@ a port mapping or reverse proxy, set `TONEARM_CAST_BASE_URL` to a URL the speake
 or console can reach, such as `http://192.168.1.10:8350` with your server's LAN
 address. This setting controls the media URLs. Discovery uses multicast.
 
-The full server image includes ffmpeg for standalone CUE tracks and Chromecast
+The full server image includes FFmpeg for standalone CUE tracks and receiver
 compatibility conversion. Saved receivers survive
 server restarts. Active queues belong to the running server or app.
+
+### UPnP receivers
+
+In **Server admin → Cast receivers**, expand **Compatibility and diagnostics**
+under a saved receiver. **Check receiver** refreshes its model, advertised
+audio and video formats and supported controls. Volume and mute also appear
+on the receiver page in the desktop and phone apps when available.
+
+- **Auto** keeps a compatible original. If the receiver reports an incompatible
+  format or the file exceeds your limits, Tonearm prefers FLAC, then PCM WAV,
+  then MP3 among the supported formats. When the receiver omits format information,
+  try a manual choice. **Original file** bypasses the limits. CUE cuts still
+  need a separate file. No conversion edits your music.
+- Set a **Maximum sample rate** and **Maximum bit depth** for each saved
+  receiver. The app's Signal Path and the admin streaming line show the file
+  sent to the receiver. Its decoder and physical output remain under its control.
+- **Preload the next track** appears when the receiver advertises
+  `SetNextAVTransportURI`. It's off by default for saved outputs. A compatible
+  receiver can make the transition gapless. Direct app casts use automatic
+  format selection and preload on receivers that support it.
+- **Test playback** searches your library and plays the selected track on an
+  idle receiver at its current volume. It replaces the stopped queue and
+  turns repeat off. The test stays out of listening history.
+
+### Sonos and IKEA SYMFONISK
+
+Use the usual UPnP scan and save each room you want to control. Existing
+receivers pick up the Sonos controls on their next check. Tonearm reads the
+room topology directly from the speakers over the LAN.
+
+From a free room, choose **Group with** and **Join group**. Open a member
+to **Leave group**. The coordinator shows separate room and group volume
+and mute controls on supported systems. The speakers handle synchronization.
+Selecting a grouped member uses the coordinator's queue. Save the coordinator
+too, or discover it on the same network for a direct cast.
+
+Tonearm defaults to stereo at up to 48 kHz and 24 bits on Sonos. For older
+systems try 16-bit FLAC. Room settings apply on the coordinator during a group
+session. Group changes also affect other Sonos controllers.
+
+### Listening Room on UPnP
+
+Choose **TV display** on a saved video receiver for the same Listening Room
+and Visualizer scenes as Chromecast. Start with **720p · 30 fps** and **Auto**.
+The server sends H.264 with 48 kHz stereo AAC over a single MPEG-TS or
+fragmented MP4 URL. Video audio is lossy. **Audio only** remains the default.
+
+If the TV or console omits video support, set **UPnP video format** manually
+to reveal **TV display**. Try MPEG-TS first, then MP4. HEVC is experimental.
+With a compatible receiver, select **4K · 60 fps** and **Auto** to try
+[NVIDIA hardware encoding](#nvidia-acceleration-in-docker). Check the active
+resolution, format and encoder in admin or Signal Path after starting a track.
+
+The receiver must accept progressive HTTP streaming without a fixed file
+length. Time seeks start on 3.2-second keyframes. Arbitrary byte seeks
+aren't available for generated video. If video preparation fails or the
+receiver rejects startup, Tonearm tries audio. A TV can also report playback
+while showing a blank screen. In that case select another format or
+**Audio only** and restart the track. These features control renderers and
+do not publish a browsable media library.
 
 ### Listening Room on Chromecast
 
@@ -99,7 +160,7 @@ Use the full Docker image for software encoding or the NVIDIA override
 below. On a native server, install FFmpeg with HLS, libx264, AAC, libass
 and showfreqs, and a font such as DejaVu Sans. If video fails to start or
 the TV rejects the stream, Tonearm tries the regular audio stream.
-App-hosted casting, UPnP and known audio-only Cast receivers use audio only.
+App-hosted casting and known audio-only Cast receivers use audio only.
 
 ### NVIDIA acceleration in Docker
 

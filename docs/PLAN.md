@@ -65,7 +65,7 @@ OS/device says). The UI renders it live.
 Both the apps and the server can act as controller. UPnP/DLNA first (SSDP
 discovery, AVTransport / RenderingControl), then Chromecast (CASTv2). The
 server can host a cast session so playback continues when a phone sleeps.
-Later: device handoff, AirPlay, Sonos.
+Local Sonos control uses the existing UPnP receivers. AirPlay is planned.
 
 ### Docker
 Multi-stage, multi-arch (amd64 + arm64), small final image, non-root with
@@ -207,9 +207,13 @@ Server-hosted and app-hosted casting support server-library tracks on UPnP/DLNA
 and Chromecast receivers. Server receivers are registered in the admin UI. Each
 has one shared queue that keeps playing when its controllers disconnect. Direct
 casting uses the desktop or Android app's own LAN and HTTP relay, including
-device music and compatible downloads. Saved Chromecast TVs can play [server-rendered Listening Room or Visualizer video](../README.md#listening-room-on-chromecast)
-through the default Cast receiver. See the [receiver checks](testing/manual-checklist.md#receivers)
-and [Chromecast TV checks](testing/manual-checklist.md#listening-room-on-chromecast).
+device music and compatible downloads. [UPnP receivers](../README.md#upnp-receivers)
+report supported formats and volume, with automatic conversion, optional
+next-track preloading and local Sonos room controls. Saved
+[Chromecast](../README.md#listening-room-on-chromecast) and
+[UPnP TVs](../README.md#listening-room-on-upnp) can play server-rendered
+Listening Room or Visualizer video. See the [receiver checks](testing/manual-checklist.md#receivers)
+and [UPnP and Sonos checks](testing/manual-checklist.md#upnp-and-sonos).
 
 ### Phase 5 — Extras
 Offline downloads are available on desktop and Android for tracks, albums,
@@ -279,7 +283,7 @@ show any conversion in Signal Path.
 | MusicBrainz | Enrich sparse metadata using existing IDs when available. Preview uncertain matches and keep original files untouched. |
 | LRCLIB | Retrieve synchronized lyrics when local tags and adjacent `.lrc` files lack them. Preserve local lyrics and cache the selected match. |
 | Android Auto | Browse and resume music in the car using the phone's queue and media controls. |
-| Native Sonos | Select rooms and control groups alongside existing UPnP playback. Avoid listing the same speaker twice. |
+| Native Sonos | Implemented through [local room and group controls](../README.md#sonos-and-ikea-symfonisk) on existing UPnP receivers. Hardware checks remain open. |
 | Android TV | Browse and play music with a remote and open the fullscreen listening room view. |
 
 ### Phase 10 — Shared listening

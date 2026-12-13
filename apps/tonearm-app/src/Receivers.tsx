@@ -5,6 +5,9 @@ import {
   Button,
   Dialog,
   ReceiverAddress,
+  ReceiverControls,
+  type RoomAction,
+  type UpnpInfo,
   ReceiverStatusBadge,
   Slider,
   protocolName,
@@ -19,6 +22,7 @@ import { Head, Problem } from "./screens";
 import { type CastRoute } from "./useCastPlayer";
 
 export interface ReceiverEntry {
+  info?: UpnpInfo | undefined;
   target: Exclude<Target, { kind: "connect" }>;
   status: ReceiverStatus;
   /** False until the first check finished, so "unknown" reads as "Checking…". */
@@ -35,7 +39,7 @@ const SAVED_EVERY_MS = 6_000;
 /** Receivers this app found are checked this often while a receiver screen is open. */
 const CHECK_EVERY_MS = 15_000;
 
-type Checked = { status: ReceiverStatus; lastSeen: number | null };
+type Checked = { info?: UpnpInfo | undefined; status: ReceiverStatus; lastSeen: number | null };
 
 const sameTarget = (a: Target | null, b: Target) =>
   !!a &&
@@ -78,11 +82,11 @@ export function useReceivers(
   const checkFound = useCallback(async (devices: Receiver[]) => {
     await Promise.all(
       devices.map(async (device) => {
-        const found = await cast.check(device).catch(() => "offline" as const);
+        const [found, info] = await cast.check(device).catch(() => ["offline", null] as const);
         setChecks((m) => {
           const next = new Map(m);
           const lastSeen = found === "offline" ? (m.get(device.id)?.lastSeen ?? null) : Date.now();
-          next.set(device.id, { status: found, lastSeen });
+          next.set(device.id, { status: found, lastSeen, info: info ?? undefined });
           return next;
         });
       }),
@@ -164,6 +168,7 @@ export function useReceivers(
       const t: Target = { kind: "shared", id: s.id, device: s.device };
       return {
         target: t,
+        info: s.info,
         status: s.status,
         checked: s.checkedAt !== null || s.status !== "unknown",
         lastSeen: s.lastSeen,
@@ -179,6 +184,7 @@ export function useReceivers(
         const c = checks.get(device.id);
         return {
           target: t,
+          info: c?.info,
           status: connected ? "playing" : (c?.status ?? "unknown"),
           checked: connected || !!c,
           lastSeen: c?.lastSeen ?? null,
@@ -199,7 +205,26 @@ export function useReceivers(
     });
   }
 
+  const room = async (entry: ReceiverEntry, action: RoomAction) => {
+    const t = entry.target;
+    if (t.kind === "shared") {
+      const fresh = await cast.room(t.id, action);
+      savedRevision.current++;
+      setSaved((list) => list?.map((s) => (s.id === fresh.id ? fresh : s)) ?? list);
+      if (action.type === "join" || action.type === "leave") {
+        setSaved(await cast.saved());
+      }
+    } else {
+      const info = await cast.directRoom(t.device, action);
+      setChecks((m) =>
+        new Map(m).set(t.device.id, { info, status: entry.status, lastSeen: Date.now() }),
+      );
+      if (action.type === "join" || action.type === "leave") void checkFound(foundRef.current);
+    }
+  };
+
   return {
+    room,
     entries: sortReceivers(entries),
     loaded: !serverAvailable || saved !== null,
     error,
@@ -215,7 +240,15 @@ export function useReceivers(
 export type Receivers = ReturnType<typeof useReceivers>;
 
 const sourceText = (e: ReceiverEntry) =>
-  `${protocolName(e.target.device.protocol)} · ${e.source === "server" ? "Via server" : "From this app"}`;
+  [
+    e.info?.sonos ? "Sonos" : protocolName(e.target.device.protocol),
+    e.source === "server" ? "Via server" : "From this app",
+    e.info?.sonos?.members.length && e.info.sonos.members.length > 1
+      ? e.info.sonos.members.join(" + ")
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 export const receiverKey = (t: Target) =>
   t.kind === "shared" ? `shared:${t.id}` : `direct:${t.device.id}`;
@@ -394,9 +427,18 @@ export function ReceiverPage({
       setWorking(false);
     }
   };
+  const room = entry.info?.sonos;
+  const peers = entry.info
+    ? receivers.entries.filter((e) => e.source === entry.source && e.info?.sonos)
+    : [];
+  const member = room && room.id !== room.coordinator;
+  const coordinator = member
+    ? peers.find((e) => e.info?.sonos?.id === room.coordinator)
+    : undefined;
+  const output = coordinator ?? entry;
   const connect = () =>
     run(async () => {
-      await route.choose(entry.target);
+      await route.choose(output.target);
       onChosen?.();
     });
   const disabled = working || route.busy;
@@ -413,24 +455,31 @@ export function ReceiverPage({
         </Button>
       </>
     );
-  } else if (entry.target.kind === "shared" && route.hasDeviceQueue && entry.status !== "playing") {
+  } else if (entry.status === "offline" || output.status === "offline") {
+    const offline = entry.status === "offline" ? entry : output;
+    action = (
+      <Button disabled={disabled} onClick={() => void run(() => receivers.check(offline))}>
+        {working ? "Checking…" : "Check again"}
+      </Button>
+    );
+  } else if (member && !coordinator) {
+    action = <Button disabled>Choose the Sonos group coordinator</Button>;
+  } else if (
+    entry.target.kind === "shared" &&
+    route.hasDeviceQueue &&
+    output.status !== "playing"
+  ) {
     action = <Button disabled>Choose a receiver on this network</Button>;
-  } else if (entry.status === "playing") {
+  } else if (output.status === "playing") {
     action = (
       <Button variant="primary" disabled={disabled} onClick={() => void connect()}>
         Join
       </Button>
     );
-  } else if (entry.status === "busy") {
+  } else if (output.status === "busy") {
     action = (
       <Button variant="primary" disabled={disabled} onClick={() => setConfirm(true)}>
         Take over
-      </Button>
-    );
-  } else if (entry.status === "offline") {
-    action = (
-      <Button disabled={disabled} onClick={() => void run(() => receivers.check(entry))}>
-        {working ? "Checking…" : "Check again"}
       </Button>
     );
   } else {
@@ -459,6 +508,26 @@ export function ReceiverPage({
       )}
       {error && <Problem message={error} />}
       <div className="app-receiver-actions">{action}</div>
+      {entry.info && (
+        <ReceiverControls
+          key={entry.target.device.id}
+          info={
+            entry.connected
+              ? {
+                  ...entry.info,
+                  volume: route.volume ?? entry.info.volume,
+                  muted: route.muted ?? entry.info.muted,
+                }
+              : entry.info
+          }
+          canJoin={!entry.connected && entry.status === "available"}
+          rooms={peers.flatMap((e) =>
+            e.status !== "offline" && e.info?.sonos ? [e.info.sonos] : [],
+          )}
+          disabled={disabled || entry.status === "offline"}
+          onAction={(a) => void run(() => receivers.room(entry, a))}
+        />
+      )}
       {entry.connected && (
         <section className="app-receiver-remote" aria-label={`Playing on ${name}`}>
           {nowPlaying && (
@@ -468,7 +537,7 @@ export function ReceiverPage({
               {nowPlaying}
             </p>
           )}
-          <VolumeControl route={route} />
+          {entry.info?.volume == null && <VolumeControl route={route} />}
           <h2 className="ta-title">Queue</h2>
           {queue}
         </section>

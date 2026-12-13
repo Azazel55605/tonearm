@@ -4,6 +4,7 @@ import type {
   Receiver,
   SavedReceiver,
   CastDisplay,
+  RoomAction,
 } from "@tonearm/design";
 /** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
  * session cookie set at login, so no token handling is needed here. */
@@ -11,6 +12,14 @@ import type {
 export type Role = "admin" | "user";
 export type Scope = "read" | "stream" | "scan" | "admin";
 
+interface CastSession {
+  loadId?: number;
+  repeat: "off" | "all" | "one";
+  sessionId: string;
+  revision: number;
+  state: string;
+  queue: number[];
+}
 export interface User {
   id: number;
   username: string;
@@ -246,6 +255,30 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
   }
 
   return {
+    updateRoom: (id: number, action: RoomAction) =>
+      request<SavedReceiver>("POST", `/cast/devices/${id}/room`, action),
+    checkCast: (id: number) => request<SavedReceiver>("POST", `/cast/devices/${id}/check`, {}),
+    castSearch: (q: string) =>
+      request<{ tracks: { id: number; title: string; artist: { name: string } }[] }>(
+        "GET",
+        `/search?q=${encodeURIComponent(q)}`,
+      ),
+    castSession: (id: number) => request<CastSession>("GET", `/cast/devices/${id}/session`),
+    castTest: async (id: number, session: CastSession, track?: number) => {
+      if (track !== undefined && session.repeat !== "off") {
+        session = await request<CastSession>("POST", `/cast/devices/${id}/session`, {
+          sessionId: session.sessionId,
+          revision: session.revision,
+          command: { type: "repeat", mode: "off" },
+        });
+      }
+      return request<CastSession>("POST", `/cast/devices/${id}/session`, {
+        sessionId: session.sessionId,
+        revision: session.revision,
+        pauseHistory: true,
+        command: track === undefined ? { type: "stop" } : { type: "load", ids: [track], index: 0 },
+      });
+    },
     castDevices: () => request<SavedReceiver[]>("GET", "/cast/devices"),
     scanCast: () => request<Receiver[]>("POST", "/cast/discover", {}),
     addCastDevice: (protocol: Protocol, address: string, name?: string) =>

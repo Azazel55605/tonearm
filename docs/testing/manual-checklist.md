@@ -420,6 +420,39 @@ outline and the right arrow advanced playback by one second.
       once it is back.
 - [X] Server admin → Cast receivers shows the same status badges.
 
+### UPnP and Sonos
+
+Follow the [receiver setup](../../README.md#upnp-receivers). Record the model,
+firmware, reported formats, active stream and any manual overrides.
+
+- [ ] Scan from the server and each app. Confirm the Xbox and SYMFONISK show
+      once per route. Check an existing saved room without adding it again.
+      Compare volume and mute with the physical controls and the Sonos app.
+- [ ] On an idle receiver, search for a test track and start and stop it.
+      Check artist, album and artwork. Verify history stays unchanged.
+      Start the same track from another controller and check that Stop test
+      leaves the new session playing.
+- [ ] Try an original file, 24/192 converted to 16/48 FLAC, PCM WAV, MP3
+      and a CUE cut. Compare Signal Path and admin, seek in both directions
+      and check settings after a restart. Repeat with direct app casting,
+      a local track and an offline download.
+- [ ] Enable preloading on a compatible renderer. Play a continuous album,
+      listen across boundaries and check the queue and history advance once.
+      Repeat with shuffle, repeat one, a queue edit, a skip and a manual stop.
+- [ ] Check an existing Sonos group, then join a standalone room from a
+      second controller. Confirm synchronized playback, separate room and
+      group volume and mute, one shared queue and one history entry per play.
+      Leave a group and verify the other rooms continue. Regroup in the Sonos
+      app and verify Tonearm refreshes. Try the phone as a direct sender too.
+- [ ] On the Xbox or a UPnP TV try both video scenes, first H.264 MPEG-TS,
+      then fragmented MP4. Check timed lyrics, pause, resume, time seeks,
+      25.6-second encoder boundaries, track changes and automatic audio
+      fallback on rejection. Record formats that require a manual override.
+- [ ] On a compatible 4K screen try experimental HEVC with 4K60 Auto.
+      Confirm 3840 × 2160 at 60 fps and NVENC in admin and Signal Path,
+      verify GPU activity and watch for dropped frames and audio drift.
+      Disable GPU access and check the 1080p60 software fallback.
+
 ### Listening Room on Chromecast
 
 Follow the [TV setup](../../README.md#listening-room-on-chromecast).

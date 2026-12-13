@@ -2,7 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { server, type Track } from "./bridge";
 
-import type { Receiver, Protocol, SavedReceiver, CastVideoOutput } from "@tonearm/design";
+import type {
+  Receiver,
+  Protocol,
+  SavedReceiver,
+  CastVideoOutput,
+  CastAudioOutput,
+  UpnpInfo,
+  RoomAction,
+} from "@tonearm/design";
 import type { ConnectDetails, ConnectTarget } from "./connectBridge";
 export type Target =
   | ConnectTarget
@@ -12,6 +20,8 @@ export interface Snapshot {
   connect?: ConnectDetails;
   videoMode?: "listeningRoom" | "visualizer";
   videoOutput?: CastVideoOutput;
+  audioOutput?: CastAudioOutput;
+  muted?: boolean;
   sessionId: string;
   queue: number[];
   index: number;
@@ -35,13 +45,17 @@ export type Command =
   | { type: "clearUpcoming" | "play" | "pause" | "stop" | "next" | "previous" };
 
 export const cast = {
+  room: (id: number, action: RoomAction) => invoke<SavedReceiver>("cast_room", { id, action }),
+  directRoom: (device: Receiver, action: RoomAction) =>
+    invoke<UpnpInfo>("cast_direct_room", { device, action }),
   saved: () => server.get<SavedReceiver[]>("cast/devices"),
   save: ({ protocol, address }: Receiver) =>
     invoke<SavedReceiver>("cast_save_receiver", { protocol, address }),
   /** Checks a server receiver now. */
   checkSaved: (id: number) => invoke<SavedReceiver>("cast_check_saved", { id }),
   /** Checks a receiver this app found itself. */
-  check: (device: Receiver) => invoke<"available" | "busy" | "offline">("cast_check", { device }),
+  check: (device: Receiver) =>
+    invoke<["available" | "busy" | "offline", UpnpInfo | null]>("cast_check", { device }),
   discover: () => invoke<Receiver[]>("cast_discover"),
   probe: (protocol: Protocol, address: string) =>
     invoke<Receiver>("cast_probe", { protocol, address }),

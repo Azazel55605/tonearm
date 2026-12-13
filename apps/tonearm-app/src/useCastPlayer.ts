@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { castVideoLabel } from "@tonearm/design";
+import { castVideoLabel, castAudioLabel } from "@tonearm/design";
 import { errorText, history, library, player as native, type Track } from "./bridge";
 import { cast, type Command, type Snapshot, type Target } from "./castBridge";
 import { safePath, type Player } from "./usePlayer";
@@ -270,6 +270,7 @@ export function useCastPlayer(local: Player, desktop = false) {
     choose,
     leave,
     busy,
+    muted: snapshot?.muted,
     volume: snapshot?.volume ?? null,
     setVolume: (level: number) => send({ type: "volume", level }),
     stop: () => send({ type: "stop" }),
@@ -311,7 +312,7 @@ export function useCastPlayer(local: Player, desktop = false) {
             stages: [
               {
                 kind: "transport",
-                status: video ? "modified" : "unknown",
+                status: video || s?.audioOutput?.converted ? "modified" : "unknown",
                 summary: video
                   ? `${video} · AAC stereo · 48 kHz`
                   : localFile
@@ -328,7 +329,15 @@ export function useCastPlayer(local: Player, desktop = false) {
                           reported: castVideoLabel(s.videoOutput),
                         },
                       ]
-                    : [],
+                    : s?.audioOutput
+                      ? [
+                          {
+                            key: "Receiver stream",
+                            configured: null,
+                            reported: castAudioLabel(s.audioOutput),
+                          },
+                        ]
+                      : [],
                 notes: video
                   ? ["The server converts the audio to lossy AAC at 256 kbps for video playback."]
                   : localFile

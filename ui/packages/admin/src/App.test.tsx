@@ -246,3 +246,90 @@ describe("App", () => {
     expect(await screen.findByText("This page is for admins")).toBeTruthy();
   });
 });
+
+it("saves UPnP compatibility settings and limits test playback to the selected idle receiver", async () => {
+  const device = {
+    name: "Console",
+    id: "upnp:console",
+    address: "http://example.test/desc",
+    protocol: "upnp",
+  };
+  const info = {
+    model: "Console",
+    audio: ["audio/flac"],
+    video: ["video/mp4"],
+    nextUri: true,
+    muted: false,
+    volume: 22,
+    sonos: null,
+    hevc: true,
+  };
+  const row = {
+    device,
+    id: 1,
+    status: "available",
+    checkedAt: 1,
+    lastSeen: 1,
+    active: false,
+    info,
+    display: { mode: "audioOnly", quality: "720p30", encoder: "auto" },
+  };
+  const session = {
+    state: "stopped",
+    sessionId: "example",
+    revision: 5,
+    loadId: 1,
+    repeat: "off",
+    queue: [] as number[],
+  };
+  const commands: unknown[] = [];
+  fakeServer({
+    "GET /api/v1/setup": () => [200, { needed: false }],
+    "GET /api/v1/auth/me": () => [200, admin],
+    "GET /api/v1/cast/devices": () => [200, [row]],
+    "PUT /api/v1/cast/devices/1/display": (init) => {
+      row.display = JSON.parse(String(init?.body)) as typeof row.display;
+      return [200, row];
+    },
+    "GET /api/v1/search": () => [
+      200,
+      { tracks: [{ id: 7, title: "Night Ferry", artist: { name: "Artist" } }] },
+    ],
+    "POST /api/v1/cast/devices/1/check": () => [200, row],
+    "GET /api/v1/cast/devices/1/session": () => [200, session],
+    "POST /api/v1/cast/devices/1/session": (init) => {
+      commands.push(JSON.parse(String(init?.body)));
+      row.active = true;
+      Object.assign(session, { state: "playing", revision: 6, loadId: 2, queue: [7] });
+      return [200, session];
+    },
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByText("Cast receivers"));
+  fireEvent.click(await screen.findByText("Compatibility and diagnostics"));
+  expect(screen.getByText(/HEVC advertised/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Maximum sample rate"));
+  fireEvent.click(screen.getByRole("option", { name: "48 kHz" }));
+  await waitFor(() => expect(row.display).toMatchObject({ upnp: { audio: { maxRate: 48000 } } }));
+  fireEvent.click(screen.getByLabelText(/Preload the next track/));
+  await waitFor(() =>
+    expect(row.display).toMatchObject({ upnp: { audio: { maxRate: 48000 }, preload: true } }),
+  );
+  fireEvent.change(screen.getByLabelText("Find a track"), { target: { value: "Night" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Play test track" }));
+  const stop = await screen.findByRole("button", { name: "Stop test" });
+  expect(commands).toEqual([
+    {
+      sessionId: "example",
+      revision: 5,
+      pauseHistory: true,
+      command: { type: "load", ids: [7], index: 0 },
+    },
+  ]);
+  // Another controller starts the exact same track before the admin clicks Stop.
+  session.loadId++;
+  fireEvent.click(stop);
+  await screen.findByText(/Playback has changed/);
+  expect(commands).toHaveLength(1);
+});

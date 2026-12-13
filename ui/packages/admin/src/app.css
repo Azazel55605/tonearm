@@ -49,6 +49,7 @@ body {
 
 .admin-cast-saved {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-3);
   padding-block-start: var(--ta-space-4);
   border-block-start: 1px solid var(--ta-color-line-hairline);
@@ -391,5 +392,26 @@ body {
   display: grid;
   gap: var(--ta-space-1);
   min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-receiver-options {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.admin-receiver-options > summary {
+  cursor: pointer;
+  padding-block: var(--ta-space-2);
+}
+.admin-receiver-options[open] > summary {
+  margin-block-end: var(--ta-space-2);
+}
+
+.admin-cast-row > div {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.admin-cast-row p,
+.admin-receiver-options p {
   overflow-wrap: anywhere;
 }

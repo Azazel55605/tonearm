@@ -7,6 +7,11 @@ import {
   SelectField,
   type CastDisplay,
   castVideoLabel,
+  castAudioLabel,
+  ReceiverControls,
+  Checkbox,
+  TextField,
+  type UpnpOptions,
   protocolName,
   type Receiver,
   type SavedReceiver,
@@ -22,13 +27,16 @@ export function CastDevices() {
   useEffect(() => {
     void load().catch((e: Error) => setError(e.message));
   }, [load]);
-  // Refresh only while this page is visible and a TV is configured. Ignore
+  // Refresh only while this page is visible and a network renderer is configured. Ignore
   // an older response if an admin edit has started in the meantime.
-  const followVideo = saved?.some(
-    (s) => s.activeVideo || (s.display && s.display.mode !== "audioOnly"),
+  const followReceivers = saved?.some(
+    (s) =>
+      s.device.protocol === "upnp" ||
+      s.activeVideo ||
+      (s.display && s.display.mode !== "audioOnly"),
   );
   useEffect(() => {
-    if (busy || !followVideo) return;
+    if (busy || !followReceivers) return;
     let cancelled = false;
     let pending = false;
     const timer = window.setInterval(() => {
@@ -50,7 +58,7 @@ export function CastDevices() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [busy, followVideo]);
+  }, [busy, followReceivers]);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -86,6 +94,9 @@ export function CastDevices() {
                   {protocolName(s.device.protocol)} · {s.device.address}
                 </p>
                 <ReceiverStatusBadge status={s.status} checked={s.checkedAt !== null} />
+                {s.activeAudio && (
+                  <p className="ta-secondary">Streaming · {castAudioLabel(s.activeAudio)}</p>
+                )}
                 {s.activeVideo && (
                   <p className="ta-secondary">Streaming · {castVideoLabel(s.activeVideo)}</p>
                 )}
@@ -102,6 +113,9 @@ export function CastDevices() {
                 Remove
               </Button>
             </div>
+            {s.device.protocol === "upnp" && s.display && (
+              <UpnpSettings receiver={s} settings={s.display} saved={saved} busy={busy} run={run} />
+            )}
             {s.device.protocol === "chromecast" && !s.device.audioOnly && s.display && (
               <DisplaySettings
                 name={s.device.name}
@@ -251,6 +265,283 @@ function DisplaySettings({
           ? "The server renders the video with lossy AAC stereo audio at 48 kHz. If video can’t start, playback switches to audio only."
           : "Choose a video mode to show artwork and synced lyrics or a live spectrum on your TV."}
       </p>
+    </div>
+  );
+}
+
+type Run = (job: () => Promise<void>) => Promise<void>;
+const initialOptions: UpnpOptions = {
+  audio: { format: "auto", maxRate: null, maxDepth: null },
+  delivery: null,
+  preload: false,
+};
+function UpnpSettings({
+  receiver,
+  settings,
+  saved,
+  busy,
+  run,
+}: {
+  receiver: SavedReceiver;
+  settings: CastDisplay;
+  saved: SavedReceiver[];
+  busy: boolean;
+  run: Run;
+}) {
+  const { id, info } = receiver;
+  const options = settings.upnp ?? initialOptions;
+  const audio = options.audio;
+  const save = (display: CastDisplay) =>
+    void run(async () => {
+      await api.setCastDisplay(id, display);
+    });
+  const update = (patch: Partial<UpnpOptions>) =>
+    save({ ...settings, upnp: { ...options, ...patch } });
+  const limits = (patch: Partial<UpnpOptions["audio"]>) =>
+    update({ audio: { ...audio, ...patch } });
+  const hasVideo = info?.video.some((v) =>
+    ["video/mpeg", "video/mp2t", "video/mp4", "video/*"].includes(v),
+  );
+  const rooms = saved.flatMap((s) =>
+    s.status !== "offline" && s.info?.sonos ? [s.info.sonos] : [],
+  );
+  const member = info?.sonos && info.sonos.coordinator !== info.sonos.id;
+  return (
+    <>
+      {info && (
+        <ReceiverControls
+          info={info}
+          rooms={rooms}
+          canJoin={receiver.status === "available"}
+          disabled={busy || receiver.status === "offline"}
+          onAction={(a) =>
+            void run(async () => {
+              await api.updateRoom(id, a);
+            })
+          }
+        />
+      )}
+      {!info?.sonos && (hasVideo || options.delivery || settings.mode !== "audioOnly") && (
+        <DisplaySettings
+          name={receiver.device.name}
+          settings={settings}
+          disabled={busy}
+          save={save}
+        />
+      )}
+      <details className="admin-receiver-options">
+        <summary>Compatibility and diagnostics</summary>
+        <div className="ta-room-controls">
+          <div className="admin-cast-row">
+            <strong>{info?.model ?? "UPnP / DLNA"}</strong>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await api.checkCast(id);
+                })
+              }
+            >
+              Check receiver
+            </Button>
+          </div>
+          {info && (
+            <div className="ta-secondary">
+              {info.sonos && info.sonos.members.length > 1 && (
+                <p>Rooms · {info.sonos.members.join(" + ")}</p>
+              )}
+              <p>Audio · {info.audio.join(", ") || "Formats not reported"}</p>
+              <p>
+                Video · {info.video.join(", ") || "Formats not reported"}
+                {info.hevc ? " · HEVC advertised" : ""}
+              </p>
+            </div>
+          )}
+          {member ? (
+            <p className="ta-secondary">Change playback settings on the group coordinator.</p>
+          ) : (
+            <>
+              <div className="admin-cast-display">
+                <SelectField
+                  label="Audio format"
+                  disabled={busy}
+                  value={audio.format}
+                  options={[
+                    { value: "auto", label: "Auto" },
+                    { value: "original", label: "Original file" },
+                    { value: "flac", label: "FLAC" },
+                    { value: "wav", label: "PCM WAV" },
+                    { value: "mp3", label: "MP3 · 320 kbps" },
+                  ]}
+                  onChange={(e) => limits({ format: e.target.value as typeof audio.format })}
+                />
+                <SelectField
+                  label="Maximum sample rate"
+                  disabled={busy || audio.format === "original"}
+                  value={String(audio.maxRate ?? 0)}
+                  options={[
+                    { value: "0", label: info?.sonos ? "Auto · 48 kHz" : "Auto" },
+                    ...[44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000].map((rate) => ({
+                      value: String(rate),
+                      label: `${rate / 1000} kHz`,
+                    })),
+                  ]}
+                  onChange={(e) => limits({ maxRate: Number(e.target.value) || null })}
+                />
+                <SelectField
+                  label="Maximum bit depth"
+                  disabled={busy || audio.format === "original" || audio.format === "mp3"}
+                  value={String(audio.maxDepth ?? 0)}
+                  options={[
+                    { value: "0", label: info?.sonos ? "Auto · 24-bit" : "Auto" },
+                    { value: "16", label: "16-bit" },
+                    { value: "24", label: "24-bit" },
+                  ]}
+                  onChange={(e) => limits({ maxDepth: Number(e.target.value) || null })}
+                />
+              </div>
+              <p className="ta-secondary">
+                Auto keeps compatible files unchanged. Original file ignores the limits. Changes
+                apply when the next track loads.
+              </p>
+              {info?.nextUri && (
+                <Checkbox
+                  label="Preload the next track"
+                  hint="For gapless audio on compatible receivers."
+                  disabled={busy}
+                  checked={options.preload}
+                  onChange={(e) => update({ preload: e.target.checked })}
+                />
+              )}
+              {!info?.sonos && (
+                <SelectField
+                  label="UPnP video format"
+                  hint="Choose a format manually if your TV omits video support. HEVC and 4K require a compatible decoder. Seeking depends on the receiver."
+                  disabled={busy}
+                  value={options.delivery ?? "auto"}
+                  options={[
+                    { value: "auto", label: "Auto" },
+                    { value: "ts", label: "H.264 / MPEG-TS" },
+                    { value: "mp2t", label: "H.264 / MPEG-TS (video/mp2t)" },
+                    { value: "mp4", label: "H.264 / MP4" },
+                    { value: "hevcTs", label: "HEVC / MPEG-TS (experimental)" },
+                    { value: "hevcMp4", label: "HEVC / MP4 (experimental)" },
+                  ]}
+                  onChange={(e) => {
+                    const delivery =
+                      e.target.value === "auto"
+                        ? null
+                        : (e.target.value as UpnpOptions["delivery"]);
+                    save({
+                      ...settings,
+                      mode: !delivery && !hasVideo ? "audioOnly" : settings.mode,
+                      upnp: { ...options, delivery },
+                    });
+                  }}
+                />
+              )}
+              <TestPlayback receiver={receiver} busy={busy} run={run} />
+            </>
+          )}
+        </div>
+      </details>
+    </>
+  );
+}
+
+function TestPlayback({
+  receiver,
+  busy,
+  run,
+}: {
+  receiver: SavedReceiver;
+  busy: boolean;
+  run: Run;
+}) {
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<
+    Awaited<ReturnType<typeof api.castSearch>>["tracks"] | null
+  >(null);
+  const [selected, setSelected] = useState("");
+  const [test, setTest] = useState<Awaited<ReturnType<typeof api.castTest>> | null>(null);
+  const id = receiver.id;
+  const track = matches?.find((t) => String(t.id) === selected) ?? matches?.[0];
+  return (
+    <div className="ta-room-controls">
+      <strong>Test playback</strong>
+      <p className="ta-secondary">
+        Play one library track at the current volume without adding it to history. This replaces the
+        stopped queue and turns repeat off.
+      </p>
+      <form
+        className="ta-room-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (query.trim())
+            void run(async () => {
+              setMatches((await api.castSearch(query.trim())).tracks);
+              setSelected("");
+            });
+        }}
+      >
+        <TextField label="Find a track" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <Button type="submit" disabled={busy || !query.trim()}>
+          Search
+        </Button>
+      </form>
+      {matches?.length === 0 && <p>No tracks found.</p>}
+      {track && matches && (
+        <SelectField
+          label="Test track"
+          value={String(track.id)}
+          options={matches.map((t) => ({
+            value: String(t.id),
+            label: `${t.title} · ${t.artist.name}`,
+          }))}
+          onChange={(e) => setSelected(e.target.value)}
+        />
+      )}
+      <div className="ta-room-row">
+        {track && (
+          <Button
+            disabled={busy || receiver.active}
+            onClick={() =>
+              void run(async () => {
+                const check = await api.checkCast(id);
+                const session = await api.castSession(id);
+                if (check.status !== "available" || session.state !== "stopped")
+                  throw new Error("Choose an idle receiver for the test.");
+                setTest(await api.castTest(id, session, track.id));
+              })
+            }
+          >
+            Play test track
+          </Button>
+        )}
+        {test && receiver.active && (
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const current = await api.castSession(id);
+                if (
+                  current.sessionId !== test.sessionId ||
+                  current.loadId !== test.loadId ||
+                  current.queue.length !== 1 ||
+                  current.queue[0] !== test.queue[0]
+                ) {
+                  setTest(null);
+                  throw new Error("Playback has changed. The new session is still playing.");
+                }
+                await api.castTest(id, current);
+                setTest(null);
+              })
+            }
+          >
+            Stop test
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

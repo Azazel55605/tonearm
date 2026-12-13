@@ -36,6 +36,7 @@ export * from "./components/Status";
 export * from "./components/Tabs";
 export * from "./types/player";
 export * from "./components/ReceiverAddress";
+export * from "./components/ReceiverControls";
 export * from "./components/ReceiverStatus";
 export * from "./types/signalPath";
 export { useReducedMotion, withViewTransition } from "./motion";

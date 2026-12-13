@@ -79,7 +79,7 @@ describe("receivers list", () => {
           }),
       );
     vi.spyOn(cast, "discover").mockResolvedValue([device]);
-    vi.spyOn(cast, "check").mockResolvedValue("available");
+    vi.spyOn(cast, "check").mockResolvedValue(["available", null]);
     const register = vi
       .spyOn(cast, "save")
       .mockRejectedValueOnce("The server could not reach the console.")
@@ -174,4 +174,52 @@ describe("output chooser", () => {
     fireEvent.click(screen.getByRole("button", { name: /Receivers/ }));
     expect(onReceivers).toHaveBeenCalled();
   });
+});
+
+it("joins the Sonos coordinator from a member and controls the member separately", async () => {
+  const makeRoom = (id: string, name: string, status: ReceiverStatus) =>
+    entry(name, status, {
+      info: {
+        model: "SYMFONISK",
+        volume: 33,
+        muted: false,
+        video: [],
+        audio: ["audio/flac"],
+        nextUri: false,
+        hevc: false,
+        sonos: {
+          id,
+          name,
+          members: ["Kitchen", "Study"],
+          coordinator: "a",
+          groupVolume: null,
+          groupMuted: null,
+        },
+      },
+    });
+  const kitchen = makeRoom("a", "Kitchen", "playing");
+  const study = makeRoom("b", "Study", "busy");
+  const player = route();
+  const room = vi.fn().mockResolvedValue(undefined);
+  render(
+    <ReceiverPage
+      entry={study}
+      route={player}
+      receivers={{ ...receivers, entries: [kitchen, study], room }}
+      queue={null}
+      nowPlaying={null}
+    />,
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+  });
+  expect(player.choose).toHaveBeenCalledWith(kitchen.target);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Mute room" }));
+  });
+  expect(room).toHaveBeenCalledWith(study, { type: "mute", muted: true });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Leave group" }));
+  });
+  expect(room).toHaveBeenCalledWith(study, { type: "leave" });
 });

@@ -3515,3 +3515,31 @@ button.ta-ranked__hit:hover {
 .ta-sleep-timer {
   font-variant-numeric: tabular-nums;
 }
+
+.ta-room-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.ta-room-controls:empty {
+  display: none;
+}
+.ta-room-row {
+  display: flex;
+  min-inline-size: 0;
+  gap: var(--ta-space-3);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ta-room-row .ta-slider {
+  flex: 1 1 calc(2 * var(--ta-layout-touch-target));
+  min-inline-size: var(--ta-layout-touch-target);
+  max-inline-size: 100%;
+}
+.ta-room-controls .ta-field {
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 50%;
+  min-inline-size: 0;
+}
