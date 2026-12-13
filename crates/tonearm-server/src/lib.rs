@@ -39,6 +39,7 @@ pub struct AppState {
     pub streams: Arc<api::playback::Streams>,
     pub connect: Arc<api::connect::Hub>,
     pub casting: Arc<api::casting::Casting>,
+    pub(crate) providers: Arc<api::providers::Providers>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +77,7 @@ impl AppState {
             dummy_hash,
             streams: Arc::default(),
             casting: Arc::default(),
+            providers: Arc::new(api::providers::Providers::new()?),
             connect: Arc::default(),
         };
         state.seed().await?;

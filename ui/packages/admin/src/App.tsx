@@ -3,6 +3,7 @@ import {
   Activity,
   Cast,
   AudioLines,
+  AudioWaveform,
   FolderOpen,
   LogOut,
   Radio,
@@ -24,6 +25,7 @@ import {
 import { ApiError, api, type Me } from "./api";
 import { Library } from "./pages/Library";
 import { Overview } from "./pages/Overview";
+import { Providers } from "./pages/Providers";
 import { LibraryFolders } from "./pages/LibraryFolders";
 import { Scans } from "./pages/Scans";
 import { SignIn } from "./pages/SignIn";
@@ -31,7 +33,8 @@ import { Users } from "./pages/Users";
 
 import { CastDevices } from "./pages/CastDevices";
 
-type Page = "receivers" | "overview" | "library" | "scans" | "users" | "streaming" | "settings";
+type Page =
+  "receivers" | "overview" | "library" | "providers" | "scans" | "users" | "streaming" | "settings";
 
 interface PageInfo {
   id: Page;
@@ -43,6 +46,7 @@ const PAGES: PageInfo[] = [
   { id: "overview", label: "Overview", icon: <Activity size={18} /> },
   { id: "library", label: "Library", icon: <FolderOpen size={18} /> },
   { id: "scans", label: "Folders & scans", icon: <AudioLines size={18} /> },
+  { id: "providers", label: "Providers", icon: <AudioWaveform size={18} /> },
   { id: "users", label: "Users", icon: <UsersIcon size={18} /> },
   { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
   { id: "receivers", label: "Cast receivers", icon: <Cast size={18} /> },
@@ -228,6 +232,7 @@ export function App() {
         <div key={page} className="ta-enter admin-page">
           {page === "overview" && <Overview onGo={setPage} />}
           {page === "library" && <Library onScan={() => setPage("scans")} />}
+          {page === "providers" && <Providers />}
           {page === "scans" && (
             <div className="admin-stack">
               <LibraryFolders />

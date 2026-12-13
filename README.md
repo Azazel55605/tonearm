@@ -26,6 +26,17 @@ files, stream from the server, and send audio to network renderers.
 - **Casting** to UPnP/DLNA and Chromecast, with AirPlay planned.
 - **One design system** shared by the desktop app, mobile app and admin UI.
 
+## Music providers
+
+Open **Providers** in the server admin to enable TuneIn Radio or configure
+TIDAL. Search, browse and test playback there. Both sources start off.
+Each Tonearm account has its own profile and credentials.
+
+TuneIn works without a login. TIDAL catalogue search uses server credentials.
+Device login and full tracks require additional access from TIDAL.
+See [provider setup and API](docs/providers.md) for TrueNAS settings,
+supported formats and current limits.
+
 ## Casting
 
 In the server admin, choose **Cast receivers → Scan server network**, then **Add**

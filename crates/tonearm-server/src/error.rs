@@ -26,6 +26,8 @@ pub enum ApiError {
     TooManyRequests,
     #[error("That part of the file doesn't exist.")]
     RangeNotSatisfiable,
+    #[error("{0}")]
+    Provider(&'static str),
     #[error("Something went wrong on the server. Check the server log.")]
     Internal(String),
 }
@@ -55,6 +57,7 @@ impl ApiError {
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
+            Self::Provider(_) => (StatusCode::BAD_GATEWAY, "provider_error"),
             Self::RangeNotSatisfiable => {
                 (StatusCode::RANGE_NOT_SATISFIABLE, "range_not_satisfiable")
             }

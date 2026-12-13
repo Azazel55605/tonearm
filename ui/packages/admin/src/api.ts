@@ -12,6 +12,41 @@ import type {
 export type Role = "admin" | "user";
 export type Scope = "read" | "stream" | "scan" | "admin";
 
+export type Provider = "tunein" | "tidal";
+export type TidalQuality = "high" | "lossless" | "max";
+export interface ProviderStatus {
+  provider: Provider;
+  enabled: boolean;
+  configured: boolean;
+  access: "off" | "login" | "catalog" | "playback";
+  linked: boolean;
+  username: string | null;
+  quality: TidalQuality | null;
+  collections: string[];
+}
+export interface DeviceLogin {
+  userCode: string;
+  verificationUri: string;
+  expiresAt: number;
+  interval: number;
+}
+export interface ProviderItem {
+  provider: Provider;
+  kind: "station" | "category" | "track" | "artist" | "album" | "playlist";
+  id: string;
+  title: string;
+  subtitle: string | null;
+  durationMs: number | null;
+  artwork: string | null;
+  live: boolean;
+  stream: string | null;
+}
+export type ProviderQuery = { q: string } | { kind: string; id?: string; cursor?: string };
+export interface ProviderPage {
+  items: ProviderItem[];
+  next: string | null;
+}
+
 interface CastSession {
   loadId?: number;
   repeat: "off" | "all" | "one";
@@ -255,6 +290,20 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
   }
 
   return {
+    providers: () => request<ProviderStatus[]>("GET", "/providers"),
+    enableProvider: (id: Provider, enabled: boolean) =>
+      request<undefined>("PUT", `/providers/${id}`, { enabled }),
+    providerAccount: (id: Provider, data: { username: string } | { quality: TidalQuality }) =>
+      request<undefined>("PUT", `/providers/${id}/account`, data),
+    disconnectProvider: (id: Provider) => request<undefined>("DELETE", `/providers/${id}/account`),
+    startTidal: () => request<DeviceLogin>("POST", "/providers/tidal/login"),
+    pollTidal: () =>
+      request<{ linked: boolean; retryAfter: number }>("POST", "/providers/tidal/login/poll"),
+    providerItems: (id: Provider, query: ProviderQuery) =>
+      request<ProviderPage>(
+        "GET",
+        `/providers/${id}/${"q" in query ? "search" : "browse"}?${new URLSearchParams(query)}`,
+      ),
     updateRoom: (id: number, action: RoomAction) =>
       request<SavedReceiver>("POST", `/cast/devices/${id}/room`, action),
     checkCast: (id: number) => request<SavedReceiver>("POST", `/cast/devices/${id}/check`, {}),

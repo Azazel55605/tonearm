@@ -280,6 +280,7 @@ show any conversion in Signal Path.
 
 | Integration | First useful outcome |
 |---|---|
+| [Music providers](providers.md) | Server API and admin browser for TuneIn and TIDAL. Live TuneIn verified. TIDAL device access and playback need verification with an approved client. Native app queues and casting remain separate work. |
 | MusicBrainz | Enrich sparse metadata using existing IDs when available. Preview uncertain matches and keep original files untouched. |
 | LRCLIB | Retrieve synchronized lyrics when local tags and adjacent `.lrc` files lack them. Preserve local lyrics and cache the selected match. |
 | Android Auto | Browse and resume music in the car using the phone's queue and media controls. |

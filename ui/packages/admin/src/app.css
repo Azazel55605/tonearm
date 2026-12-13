@@ -415,3 +415,83 @@ body {
 .admin-receiver-options p {
   overflow-wrap: anywhere;
 }
+
+.admin-provider-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+
+.admin-provider-help,
+.admin-provider-browser {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-provider-browser audio {
+  max-inline-size: 100%;
+}
+
+.admin-provider-items {
+  margin: 0;
+  padding: 0;
+  max-block-size: 50vh;
+  overflow-y: auto;
+}
+
+.admin-provider-items li {
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+  padding-block: var(--ta-space-3);
+  padding-inline-end: var(--ta-space-2);
+}
+
+/* Keep the server controls reachable without squeezing the browser below them. */
+@media (max-width: 720px) {
+  .ta-shell .ta-sidebar {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: var(--ta-space-1);
+    padding: var(--ta-space-2);
+  }
+
+  .ta-sidebar > nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    overflow-x: auto;
+  }
+
+  .ta-sidebar > nav .ta-nav-list {
+    display: flex;
+    inline-size: max-content;
+  }
+
+  .ta-sidebar__footer {
+    grid-column: 2;
+    grid-row: 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-block-start: 0;
+    border: 0;
+  }
+
+  .admin-account {
+    text-align: end;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .admin-head {
+    margin-block-end: var(--ta-space-4);
+  }
+
+  .admin-provider-browser .admin-inline-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .admin-provider-browser .admin-inline-form > .ta-button {
+    margin-block-start: calc(var(--ta-font-size-small) * 1.5 + var(--ta-space-1));
+  }
+}

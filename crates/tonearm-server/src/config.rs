@@ -12,6 +12,8 @@
 //! | `TONEARM_MDNS`, `TONEARM_MDNS_NAME` | `mdns.enabled`, `mdns.name` |
 //! | `TONEARM_SESSION_DAYS` | `auth.session_days` |
 //! | `TONEARM_ADMIN_USER`, `TONEARM_ADMIN_PASSWORD` | first admin account, if none exists |
+//! | `TONEARM_TIDAL_CLIENT_ID`, `TONEARM_TIDAL_CLIENT_SECRET` | optional server credentials read directly by the provider |
+//! | `TONEARM_TIDAL_COUNTRY` | optional two-letter country for catalogue access before login |
 //!
 //! `TONEARM_LOG` sets the log filter (e.g. `info`, `tonearm_server=debug`).
 

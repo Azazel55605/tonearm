@@ -688,3 +688,21 @@ Desktop:
 - [ ] Reassign a shortcut, test a duplicate, clear one, restart and reset. Verify that typing in search, choosing menu items and moving sliders still work normally.
 - [ ] Try bright, dark and missing covers with artwork matching on. Check contrast on glass, in the mini player and on Android system bars. Disable matching and confirm the fallback remains selected.
 - [ ] Open Annual recap with two accounts. Check year changes, month selection and totals around January 1 UTC. Pause history, skip a track, remove a play and clear history. Reopen the recap after each change and check that only recorded plays remain.
+
+## Server music providers
+
+- [ ] Start with both providers off. Enable TuneIn in Providers, search for a
+      local station and play it. Check AAC and MP3, including a station with
+      redirects. Stop and close the panel and check that traffic stops.
+- [ ] Save a public TuneIn username. Check Presets and verify a second user
+      cannot see the first user's profile. Disable TuneIn and try a new stream.
+- [ ] On TrueNAS, set TIDAL credentials and a catalogue country on the running
+      container. Check search before linking and verify that playback stays unavailable.
+- [ ] With an approved TIDAL device client, try an expired code and then approve
+      a fresh code. Check saved tracks, albums, artists, playlists and pagination.
+      Restart the container and verify that the account survives and refreshes.
+- [ ] Try High, Lossless and Max. Verify actual stream headers, direct file seeks,
+      sequential DASH playback and a clear error for a protected or unavailable track.
+- [ ] Unlink TIDAL. Verify a new private collection request and playback both fail.
+      Check that no client secret, device code, bearer token or signed CDN URL
+      appears in normal server logs or the browser's provider responses.

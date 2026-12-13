@@ -21,6 +21,10 @@ services:
       # TONEARM_PORT: "8350"  # HTTP listening port in host mode
       # With a port mapping or reverse proxy, use the address receivers can reach.
       # TONEARM_CAST_BASE_URL: http://nas.local:8350
+      # Optional TIDAL client. Supply secrets at runtime. See docs/providers.md.
+      # TONEARM_TIDAL_CLIENT_ID: ${TONEARM_TIDAL_CLIENT_ID}
+      # TONEARM_TIDAL_CLIENT_SECRET: ${TONEARM_TIDAL_CLIENT_SECRET}
+      # TONEARM_TIDAL_COUNTRY: DE
       # Optional: create the first admin on start instead of in the browser.
       # TONEARM_ADMIN_USER: admin
       # TONEARM_ADMIN_PASSWORD: change-me-please

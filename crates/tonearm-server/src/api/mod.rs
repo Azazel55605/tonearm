@@ -17,6 +17,7 @@ pub mod listening;
 pub mod media;
 pub mod playback;
 pub mod playlists;
+pub(crate) mod providers;
 pub mod recap;
 pub mod scans;
 pub mod users;
@@ -49,6 +50,7 @@ use crate::AppState;
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
         (name = "connect",description = "Native players, resume and playback schedules"),
         (name = "media", description = "Streaming and artwork"),
+        (name = "providers", description = "External music and live radio"),
         (name = "scans", description = "Library scans"),
         (name = "system", description = "Health"),
     )
@@ -154,18 +156,10 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
             listening::smart_update,
             listening::smart_delete
         ))
-        .routes(routes!(casting::devices, casting::add))
-        .routes(routes!(casting::remove))
-        .routes(routes!(casting::check))
-        .routes(routes!(casting::display))
-        .routes(routes!(casting::room))
-        .routes(routes!(casting::discover))
-        .routes(routes!(casting::tracks))
-        .routes(routes!(casting::session, casting::control))
-        .routes(routes!(cast_media::description))
-        .routes(routes!(cast_media::direct))
+        .merge(casting_routes())
         .routes(routes!(media::stream))
         .routes(routes!(media::artwork))
+        .merge(providers::routes())
         .routes(routes!(playback::report))
         .routes(routes!(playback::list))
         .routes(routes!(playback::command))
@@ -186,4 +180,18 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         }),
     );
     (router, api)
+}
+
+fn casting_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(casting::devices, casting::add))
+        .routes(routes!(casting::remove))
+        .routes(routes!(casting::check))
+        .routes(routes!(casting::display))
+        .routes(routes!(casting::room))
+        .routes(routes!(casting::discover))
+        .routes(routes!(casting::tracks))
+        .routes(routes!(casting::session, casting::control))
+        .routes(routes!(cast_media::description))
+        .routes(routes!(cast_media::direct))
 }

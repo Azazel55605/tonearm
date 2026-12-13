@@ -11,6 +11,10 @@ publish.workspace = true
 [dependencies]
 tonearm-cast.workspace = true
 url.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+ring.workspace = true
+roxmltree.workspace = true
 tempfile.workspace = true
 tonearm-core.workspace = true
 tonearm-decode.workspace = true
@@ -43,6 +47,7 @@ futures-util.workspace = true
 tower.workspace = true
 
 [dev-dependencies]
+rcgen.workspace = true
 tonearm-cast = { workspace = true, features = ["testing"] }
 ureq.workspace = true
 tonearm-library = { workspace = true, features = ["testing"] }

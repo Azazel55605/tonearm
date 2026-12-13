@@ -1,0 +1,452 @@
+//! External catalogues stay separate from the file scanner. An item is addressed
+//! by (provider, kind, id). Playback URLs are resolved only when playing it.
+mod http;
+mod tidal;
+mod tunein;
+
+#[cfg(test)]
+mod tests;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use crate::auth::{Principal, Scope};
+use crate::error::{ApiError, ApiResult};
+use crate::{AppState, StartError};
+
+pub(crate) fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(enable))
+        .routes(routes!(configure, disconnect))
+        .routes(routes!(tidal::auth::start))
+        .routes(routes!(tidal::auth::poll))
+        .routes(routes!(search))
+        .routes(routes!(browse))
+        .routes(routes!(stream))
+        // Catalogue pages can contain personal collections, even when
+        // accessed through the same URL on a shared reverse proxy.
+        .layer(axum::middleware::map_response(
+            |mut res: Response| async move {
+                res.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, no-store"),
+                );
+                res
+            },
+        ))
+}
+
+pub(crate) struct Providers {
+    http: http::Http,
+    tunein: String,
+    tidal: Option<tidal::Client>,
+    // Serialize link, unlink and token rotation without holding a database
+    // transaction over a network call. Keep the lock table bounded.
+    accounts: [Mutex<()>; 64],
+}
+
+impl Providers {
+    pub(crate) fn new() -> Result<Self, StartError> {
+        Ok(Self {
+            http: http::Http::new()?,
+            tunein: "https://opml.radiotime.com".into(),
+            tidal: tidal::Client::from_env(),
+            accounts: std::array::from_fn(|_| Mutex::new(())),
+        })
+    }
+
+    fn account(&self, user: i64) -> &Mutex<()> {
+        &self.accounts[usize::from(user.to_le_bytes()[0]) % self.accounts.len()]
+    }
+
+    fn tidal(&self) -> ApiResult<&tidal::Client> {
+        self.tidal.as_ref().ok_or_else(|| {
+            ApiError::Conflict(
+                "Set TONEARM_TIDAL_CLIENT_ID and TONEARM_TIDAL_CLIENT_SECRET on the server first."
+                    .into(),
+            )
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Provider {
+    Tunein,
+    Tidal,
+}
+
+impl Provider {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Tunein => "tunein",
+            Self::Tidal => "tidal",
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum ProviderAccess {
+    Off,
+    Login,
+    Catalog,
+    Playback,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct ProviderStatus {
+    provider: Provider,
+    enabled: bool,
+    configured: bool,
+    access: ProviderAccess,
+    linked: bool,
+    username: Option<String>,
+    quality: Option<tidal::TidalQuality>,
+    /// Entry points for the browse endpoint.
+    collections: Vec<&'static str>,
+}
+
+async fn enabled(s: &AppState, provider: Provider) -> ApiResult<()> {
+    let on: bool = sqlx::query_scalar("SELECT enabled FROM providers WHERE provider=?")
+        .bind(provider.key())
+        .fetch_one(&s.db)
+        .await?;
+    if !on {
+        return Err(ApiError::Conflict(
+            "This provider is disabled on this server.".into(),
+        ));
+    }
+    if provider == Provider::Tidal {
+        s.providers.tidal()?;
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct Account {
+    enabled: bool,
+    username: Option<String>,
+    quality: Option<String>,
+    linked: bool,
+}
+
+async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<ProviderStatus> {
+    let account: Account = sqlx::query_as(
+        "SELECT enabled, username, quality, credentials IS NOT NULL AS linked
+         FROM providers p LEFT JOIN provider_accounts a ON p.provider=a.provider AND a.user_id=?
+         WHERE p.provider=?",
+    )
+    .bind(user)
+    .bind(provider.key())
+    .fetch_one(&s.db)
+    .await?;
+    let (configured, linked, collections, quality) = match provider {
+        Provider::Tunein => {
+            let mut rows = vec!["trending", "music", "local", "talk", "sports"];
+            if account.username.is_some() {
+                rows.push("presets");
+            }
+            (true, account.username.is_some(), rows, None)
+        }
+        Provider::Tidal => (
+            s.providers.tidal.is_some(),
+            account.linked,
+            if account.linked {
+                vec!["tracks", "albums", "artists", "playlists"]
+            } else {
+                vec![]
+            },
+            Some(tidal::TidalQuality::stored(account.quality.as_deref())),
+        ),
+    };
+    Ok(ProviderStatus {
+        provider,
+        enabled: account.enabled,
+        configured,
+        linked,
+        access: if !account.enabled || !configured {
+            ProviderAccess::Off
+        } else if provider == Provider::Tunein || linked {
+            ProviderAccess::Playback
+        } else if s
+            .providers
+            .tidal
+            .as_ref()
+            .is_some_and(tidal::Client::public_catalog)
+        {
+            ProviderAccess::Catalog
+        } else {
+            ProviderAccess::Login
+        },
+        username: account.username,
+        quality,
+        collections,
+    })
+}
+
+/// Shows server availability and this account's settings. Never makes an outbound request.
+#[utoipa::path(get,path="/providers",tag="providers",responses((status=200,body=Vec<ProviderStatus>)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Vec<ProviderStatus>>> {
+    p.require(Scope::Read)?;
+    let mut items = vec![];
+    for provider in [Provider::Tunein, Provider::Tidal] {
+        items.push(status(&s, p.user_id, provider).await?);
+    }
+    Ok(Json(items))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct Toggle {
+    enabled: bool,
+}
+
+/// Allow or disable this source for the whole server. Saved accounts are retained.
+#[utoipa::path(put,path="/providers/{provider}",tag="providers",request_body=Toggle,
+    params(("provider"=Provider,Path)), responses((status=204)),security(("bearer"=["admin"]),("cookie"=[])))]
+async fn enable(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(provider): Path<Provider>,
+    Json(input): Json<Toggle>,
+) -> ApiResult<StatusCode> {
+    p.require(Scope::Admin)?;
+    if input.enabled && provider == Provider::Tidal {
+        s.providers.tidal()?;
+    }
+    sqlx::query("UPDATE providers SET enabled=? WHERE provider=?")
+        .bind(input.enabled)
+        .bind(provider.key())
+        .execute(&s.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct Preferences {
+    /// Public `TuneIn` username for saved stations.
+    username: Option<String>,
+    quality: Option<tidal::TidalQuality>,
+}
+
+fn manage(p: &Principal) -> ApiResult<()> {
+    p.require(Scope::Read)?;
+    p.require(Scope::Stream)
+}
+
+/// Set this user's public radio profile or preferred TIDAL quality.
+#[utoipa::path(put,path="/providers/{provider}/account",tag="providers",request_body=Preferences,
+    params(("provider"=Provider,Path)), responses((status=204)),security(("bearer"=["read","stream"]),("cookie"=[])))]
+async fn configure(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(provider): Path<Provider>,
+    Json(input): Json<Preferences>,
+) -> ApiResult<StatusCode> {
+    manage(&p)?;
+    enabled(&s, provider).await?;
+    let _lock = s.providers.account(p.user_id).lock().await;
+    let username = input.username.as_deref().map(str::trim);
+    match (provider, username, input.quality) {
+        (Provider::Tunein, Some(name), None)
+            if !name.is_empty()
+                && name.len() <= 100
+                && !name.contains(['@', '/', '?', '#'])
+                && !name.chars().any(char::is_control) => {}
+        (Provider::Tidal, None, Some(_)) => (),
+        _ => {
+            return Err(ApiError::Unprocessable(
+                "Enter a public TuneIn username without an email address, or a TIDAL quality."
+                    .into(),
+            ));
+        }
+    }
+    sqlx::query(
+        "INSERT INTO provider_accounts(user_id,provider,username,quality) VALUES(?,?,?,?)
+         ON CONFLICT(user_id,provider) DO UPDATE SET username=excluded.username,quality=excluded.quality"
+    )
+    .bind(p.user_id)
+    .bind(provider.key())
+    .bind(username)
+    .bind(input.quality.map(tidal::TidalQuality::key))
+    .execute(&s.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Forget this account, including pending authorisation, even when the provider is disabled.
+#[utoipa::path(delete,path="/providers/{provider}/account",tag="providers",
+    params(("provider"=Provider,Path)), responses((status=204)),security(("bearer"=["read","stream"]),("cookie"=[])))]
+async fn disconnect(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(provider): Path<Provider>,
+) -> ApiResult<StatusCode> {
+    manage(&p)?;
+    let _lock = s.providers.account(p.user_id).lock().await;
+    sqlx::query("DELETE FROM provider_accounts WHERE user_id=? AND provider=?")
+        .bind(p.user_id)
+        .bind(provider.key())
+        .execute(&s.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, ToSchema, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum ItemKind {
+    Station,
+    Category,
+    Artist,
+    Album,
+    Track,
+    Playlist,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct ProviderItem {
+    provider: Provider,
+    kind: ItemKind,
+    id: String,
+    title: String,
+    subtitle: Option<String>,
+    artwork: Option<String>,
+    duration_ms: Option<u64>,
+    live: bool,
+    /// Relative, authenticated Tonearm URL. Absent for folders and unplayable items.
+    stream: Option<String>,
+}
+
+impl ProviderItem {
+    fn new(provider: Provider, kind: ItemKind, id: String, title: String) -> Self {
+        Self {
+            provider,
+            kind,
+            live: kind == ItemKind::Station,
+            stream: matches!(kind, ItemKind::Station | ItemKind::Track)
+                .then(|| format!("/api/v1/providers/{}/stream/{id}", provider.key())),
+            id,
+            title,
+            subtitle: None,
+            artwork: None,
+            duration_ms: None,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema, Default)]
+struct ProviderPage {
+    items: Vec<ProviderItem>,
+    next: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+struct Search {
+    q: String,
+}
+
+/// Search one source. Only sends the query to the selected provider.
+#[utoipa::path(get,path="/providers/{provider}/search",tag="providers",params(("provider"=Provider,Path),Search),
+    responses((status=200,body=ProviderPage)),security(("bearer"=["read"]),("cookie"=[])))]
+async fn search(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(provider): Path<Provider>,
+    Query(query): Query<Search>,
+) -> ApiResult<Json<ProviderPage>> {
+    p.require(Scope::Read)?;
+    let q = query.q.trim();
+    if q.is_empty() || q.len() > 256 {
+        return Err(ApiError::BadRequest(
+            "Enter a search term up to 256 bytes.".into(),
+        ));
+    }
+    enabled(&s, provider).await?;
+    Ok(Json(match provider {
+        Provider::Tunein => tunein::search(&s.providers, q).await?,
+        Provider::Tidal => tidal::search(&s, p.user_id, q).await?,
+    }))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct Browse {
+    /// A collection from the provider status, or category, artist, album or playlist with an id.
+    kind: String,
+    id: Option<String>,
+    cursor: Option<String>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn invalid() -> ApiError {
+    ApiError::BadRequest("Invalid provider item or collection.".into())
+}
+
+/// Read a collection or open a container returned by search or browse.
+#[utoipa::path(get,path="/providers/{provider}/browse",tag="providers",params(("provider"=Provider,Path),Browse),
+    responses((status=200,body=ProviderPage)),security(("bearer"=["read"]),("cookie"=[])))]
+async fn browse(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(provider): Path<Provider>,
+    Query(query): Query<Browse>,
+) -> ApiResult<Json<ProviderPage>> {
+    p.require(Scope::Read)?;
+    if query.id.as_deref().is_some_and(|id| !valid_id(id))
+        || query.cursor.as_ref().is_some_and(|c| c.len() > 2048)
+    {
+        return Err(invalid());
+    }
+    enabled(&s, provider).await?;
+    Ok(Json(match provider {
+        Provider::Tunein => tunein::browse(&s, p.user_id, &query).await?,
+        Provider::Tidal => tidal::browse(&s, p.user_id, &query).await?,
+    }))
+}
+
+#[derive(Deserialize, IntoParams)]
+struct StreamOptions {
+    /// Ask for MP3 first on players without AAC support.
+    prefer: Option<String>,
+}
+
+/// Relay live audio or an authorised track, without exposing upstream credentials.
+#[utoipa::path(get,path="/providers/{provider}/stream/{id}",tag="providers",params(("provider"=Provider,Path),("id"=String,Path),StreamOptions),
+    responses((status=200,description="Audio"),(status=206,description="Partial track"),(status=502,description="Provider unavailable")),security(("bearer"=["stream"]),("cookie"=[])))]
+async fn stream(
+    State(s): State<AppState>,
+    p: Principal,
+    Path((provider, id)): Path<(Provider, String)>,
+    Query(options): Query<StreamOptions>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    p.require(Scope::Stream)?;
+    if !valid_id(&id) {
+        return Err(invalid());
+    }
+    enabled(&s, provider).await?;
+    match provider {
+        Provider::Tunein => {
+            tunein::stream(&s.providers, &id, options.prefer.as_deref() == Some("mp3")).await
+        }
+        Provider::Tidal => tidal::stream(&s, p.user_id, &id, &headers).await,
+    }
+}
