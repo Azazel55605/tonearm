@@ -35,6 +35,10 @@ pub struct Snapshot {
     pub state: State,
     pub position_ms: u64,
     pub revision: u64,
+    /// Natural ends only. A repeated track or final stop can otherwise look like a seek
+    /// or a manual stop. Older servers omit this counter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_ends: Option<u64>,
     pub shuffle: bool,
     pub repeat: Repeat,
     pub volume: Option<u8>,
@@ -119,6 +123,7 @@ impl Host {
         let (tx, rx) = mpsc::sync_channel::<(Control, Option<i64>, Reply)>(32);
         let initial = Snapshot {
             session_id: format!("{:016x}", getrandom::u64().map_err(|e| e.to_string())?),
+            track_ends: Some(0),
             ..Snapshot::default()
         };
         let state = Arc::new(RwLock::new(Published {
@@ -571,6 +576,7 @@ impl Session {
     }
 
     fn finish(&mut self) -> Result<()> {
+        self.state.track_ends = Some(self.state.track_ends.unwrap_or_default().wrapping_add(1));
         if let Err(e) = self.advance(true) {
             self.stop();
             return Err(e);

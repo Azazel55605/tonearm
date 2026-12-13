@@ -27,6 +27,7 @@ mod history;
 mod mpris;
 mod playback;
 mod server;
+mod sleep;
 mod sound;
 mod visualizer;
 #[cfg(any(test, target_os = "android"))]
@@ -116,6 +117,7 @@ struct AppState {
     cast_system: casting_system::System,
     visualizer: visualizer::State,
     history: history::History,
+    sleep: Arc<sleep::Sleep>,
     server: server::Server,
     playback: Mutex<playback::Playback>,
     config_dir: std::path::PathBuf,
@@ -192,6 +194,7 @@ async fn server_connect(
 #[tauri::command]
 async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
     app.state::<AppState>().cast_system.clear();
+    sleep::sync_stop_point(&app.state::<AppState>());
     app.state::<AppState>().direct.clear().await;
     blocking(app, |s| {
         #[cfg(target_os = "android")]
@@ -467,6 +470,7 @@ fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
     playback::Playback::start(output, move |e| {
         if let Some(s) = handle.try_state::<AppState>() {
             history::engine_event(&s, &e);
+            sleep::engine_event(&handle, &s, &e);
         }
         #[cfg(target_os = "android")]
         android::event(&e);
@@ -722,6 +726,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     history.connected(&server);
     app.manage(AppState {
         history,
+        sleep: Arc::default(),
         device: device.clone(),
         #[cfg(any(target_os = "linux", windows))]
         desktop,
@@ -815,6 +820,8 @@ pub fn run() {
             history::history_get,
             history::history_set_paused,
             history::history_remember,
+            sleep::sleep_get,
+            sleep::sleep_set,
             sound::sound_get,
             sound::sound_set,
             sound::sound_export,

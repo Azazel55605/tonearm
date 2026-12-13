@@ -864,7 +864,7 @@ impl Engine {
             Some(StopPoint::Track) => true,
             Some(StopPoint::Album) => {
                 let album = |i: usize| self.queue.get(i).and_then(|t| t.album_id.as_deref());
-                next == self.index
+                next <= self.index
                     || album(self.index).is_none()
                     || album(self.index) != album(next)
             }
@@ -1334,6 +1334,8 @@ impl Engine {
                         // Play the buffered ramp before pausing. The converter is
                         // mid-track, so keep its pending input for resume.
                         let _ = k.session.drain();
+                        // Some backends need re-arming after a drain.
+                        let _ = k.session.flush();
                         k.chain.stop_sleep_fade();
                     }
                     self.report();
@@ -1417,6 +1419,9 @@ impl Engine {
                 self.stop_after = None;
                 if let Some(k) = self.sink.as_mut() {
                     let _ = k.drain(&self.tap);
+                    // The resampler just emitted its tail. Start the next track
+                    // with fresh filter history even when its format is identical.
+                    k.flush();
                 }
                 self.set_state(PlaybackState::Paused);
                 self.index = next;
@@ -1853,6 +1858,32 @@ mod stop_tests {
         assert_eq!(engine.state, PlaybackState::Paused);
         assert_eq!(engine.index, 1);
         assert!(out.log().int.iter().all(|&s| s == 1000));
+    }
+
+    #[test]
+    fn album_ends_before_repeat_wraps_to_its_first_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, _rx) = engine(&out);
+        engine.handle(Command::SetRepeat(Repeat::All));
+        engine.handle(Command::Load {
+            queue: vec![
+                track(dir.path(), "a", "x", 1000, 4800),
+                track(dir.path(), "b", "x", 2000, 4800),
+            ],
+            start: 1,
+            play: true,
+        });
+        engine.handle(Command::StopAfter(Some(StopPoint::Album)));
+        for _ in 0..15 {
+            if engine.state != PlaybackState::Playing {
+                break;
+            }
+            engine.pump();
+        }
+        assert_eq!(engine.index, 0);
+        assert_eq!(engine.state, PlaybackState::Paused);
+        assert_eq!(out.log().int, vec![2000; 4800]);
     }
 
     #[test]
