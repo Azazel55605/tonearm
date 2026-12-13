@@ -448,6 +448,9 @@ firmware, reported formats, active stream and any manual overrides.
       then fragmented MP4. Check timed lyrics, pause, resume, time seeks,
       25.6-second encoder boundaries, track changes and automatic audio
       fallback on rejection. Record formats that require a manual override.
+- [ ] On Xbox compare Standard and High with the same dark artwork at
+      1080p30 and 1080p60. Check for rings in the background, crawling noise
+      and stalls. Confirm the new bitrate applies on the next track.
 - [ ] On a compatible 4K screen try experimental HEVC with 4K60 Auto.
       Confirm 3840 × 2160 at 60 fps and NVENC in admin and Signal Path,
       verify GPU activity and watch for dropped frames and audio drift.
@@ -471,6 +474,10 @@ Record the model, firmware, network setup, FFmpeg build, GPU and quality.
 - [ ] Choose Visualizer during playback. Verify the current track continues
       and the next gets the live spectrum. Try both 1080p rates and both
       encoder settings. Check server load, startup time and GPU activity.
+- [ ] On Chromecast and UPnP try Subtle, Lively and Off for Cover glow.
+      Check bass hits and silence with centred artwork, lyrics and spectrum.
+      Look for flashes after seeks or at 25.6-second boundaries. Verify the
+      artwork stays still and each receiver remembers its own choices.
 - [ ] Start the [NVIDIA Compose override](../../README.md#nvidia-acceleration-in-docker).
       On a Google TV Streamer, select 4K at 60 fps with Auto. Check both scenes
       for smooth movement and synced audio across a seek and the next track.

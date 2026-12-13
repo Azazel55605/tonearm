@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::NamedTempFile;
 use tokio::sync::{Mutex, mpsc};
 use tonearm_cast::{Result, Video, VideoEncoder, VideoMode, VideoOutput};
 use utoipa::ToSchema;
@@ -32,6 +32,8 @@ pub struct Display {
     pub mode: VideoMode,
     pub quality: Quality,
     pub encoder: Encoder,
+    pub bitrate: Bitrate,
+    pub glow: Glow,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upnp: Option<Options>,
 }
@@ -67,14 +69,35 @@ impl Quality {
         }
     }
 
-    fn bitrate_kbps(self) -> u32 {
-        match self {
-            Self::Hd => 2500,
-            Self::FullHd => 4200,
-            Self::FullHd60 => 6500,
-            Self::UltraHd60 => 16000,
+    fn bitrate_kbps(self, bitrate: Bitrate) -> u32 {
+        let (standard, high) = match self {
+            Self::Hd => (2500, 4000),
+            Self::FullHd => (4200, 8000),
+            Self::FullHd60 => (6500, 12000),
+            Self::UltraHd60 => (16000, 24000),
+        };
+        match bitrate {
+            Bitrate::Standard => standard,
+            Bitrate::High => high,
         }
     }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Bitrate {
+    Standard,
+    #[default]
+    High,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Glow {
+    Off,
+    #[default]
+    Subtle,
+    Lively,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -129,7 +152,12 @@ pub(super) async fn prepare(
     match Stream::start(settings, track, scene).await {
         Ok(stream) => {
             let output = stream.output();
-            tracing::info!(receiver, mode=?settings.mode, width=output.width, height=output.height, fps=output.fps, encoder=?output.encoder, "Cast video ready");
+            tracing::info!(
+                receiver, mode=?settings.mode, width=output.width, height=output.height,
+                fps=output.fps, encoder=?output.encoder, glow=?settings.glow,
+                video_kbps=stream.settings.quality.bitrate_kbps(settings.bitrate),
+                "Cast video ready"
+            );
             Some(Arc::new(stream))
         }
         Err(error) => {
@@ -148,7 +176,7 @@ struct Stream {
     _keep: Option<Arc<NamedTempFile>>,
     backend: encoder::Backend,
     current: Mutex<Option<encoder::Batch>>,
-    assets: TempDir,
+    assets: scene::Assets,
 }
 
 impl Stream {

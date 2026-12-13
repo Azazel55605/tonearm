@@ -14,7 +14,26 @@ use tonearm_core::tokens::{
     COLOR_ACCENT_DEFAULT, COLOR_BASE_PLINTH_DEEP, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, Rgba,
 };
 
-use super::{super::dto::LyricLine, Display};
+use super::{super::dto::LyricLine, Display, Glow};
+
+#[derive(Debug)]
+pub(super) struct Assets {
+    dir: TempDir,
+    split: bool,
+}
+
+impl Assets {
+    pub(super) fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    // Chroma-aligned at all supported sizes. Recompute for the actual output
+    // in case hardware fallback downscales an already rendered 4K scene.
+    pub(super) fn glow_area(&self, width: u32) -> (u32, u32) {
+        let left = if self.split { 28 } else { 336 };
+        (left * width / 1280, 608 * width / 1280)
+    }
+}
 
 pub(super) struct Scene {
     pub title: String,
@@ -26,8 +45,7 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    pub(super) fn render(mut self, display: Display, duration: u64) -> io::Result<TempDir> {
-        let dir = tempfile::tempdir()?;
+    pub(super) fn render(mut self, display: Display, duration: u64) -> io::Result<Assets> {
         self.lines
             .retain(|l| l.time_ms.is_some_and(|t| t < duration) && !l.text.trim().is_empty());
         self.lines.sort_by_key(|l| l.time_ms);
@@ -38,24 +56,21 @@ impl Scene {
             .as_deref()
             .and_then(|bytes| image::load_from_memory(bytes).ok())
             .map(image::DynamicImage::into_rgb8);
-        let (width, height, _) = display.quality.dimensions();
-        background(
-            &dir.path().join("room.ppm"),
-            art.as_ref(),
-            width,
-            height,
-            visualizer || !self.lines.is_empty(),
-        )?;
+        let assets = Assets {
+            dir: tempfile::tempdir()?,
+            split: visualizer || !self.lines.is_empty(),
+        };
+        background(&assets, art.as_ref(), display)?;
         std::fs::write(
-            dir.path().join("room.ass"),
+            assets.path().join("room.ass"),
             self.subtitles(duration, visualizer),
         )?;
-        Ok(dir)
+        Ok(assets)
     }
 
     fn subtitles(&self, duration: u64, visualizer: bool) -> String {
         let mut ass = String::from(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\
             [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
             Style: Default,DejaVu Sans,24,&H00FFFFFF,&H00FFFFFF,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\
             [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
@@ -283,45 +298,127 @@ fn rounded(x: u32, y: u32, width: u32, height: u32, radius: u32) -> bool {
             <= radius * radius
 }
 
-fn background(path: &Path, art: Option<&RgbImage>, w: u32, h: u32, split: bool) -> io::Result<()> {
+// Keep fractional colour until the final rounding. A stationary, non-tiling
+// luma dither breaks up dark contours without making the encoder chase noise
+// on every frame. Include a little energy at 2x2 so it survives 4:2:0 coding.
+fn grain(x: u32, y: u32) -> f32 {
+    fn hash(x: u32, y: u32) -> f32 {
+        let v = (x | (y << 16)).wrapping_mul(0x9e37_79b9);
+        let v = (v ^ (v >> 16)).wrapping_mul(0x85eb_ca6b);
+        f32::from(v.to_le_bytes()[3]) / 255.0 - 0.5
+    }
+    hash(x, y) * 3.4 + hash(x / 2 + 4096, y / 2) * 2.4
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn ambient(x: u32, y: u32, distance2: u32, radius2: u32, tint: Rgb<u8>) -> Rgb<u8> {
+    // All coordinates are at most 3840. The final u8 cast saturates.
+    let amount = 0.075 + 0.24 * (1.0 - distance2 as f32 / radius2 as f32).max(0.0).powi(2);
+    let noise = grain(x, y) + 0.5;
+    let deep = rgb(COLOR_BASE_PLINTH_DEEP);
+    Rgb(std::array::from_fn(|i| {
+        let base = f32::from(deep[i]);
+        (base + (f32::from(tint[i]) - base) * amount + noise) as u8
+    }))
+}
+
+// The area outside the sleeve picks up the nearby colours of the artwork.
+// Paint the resting and expanded glow once, keeping the cover, typography
+// and spectrum out of the animation.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn halo(
+    pixel: Rgb<u8>,
+    tint: Rgb<u8>,
+    dx: u32,
+    dy: u32,
+    size: u32,
+    glow: Glow,
+) -> (Rgb<u8>, Rgb<u8>) {
+    let edge = |d: u32| (d as f32 * 410.0 / size as f32 - 150.0).max(0.0);
+    let distance = ((edge(dx).powi(2) + edge(dy).powi(2)).sqrt() - 55.0).max(0.0);
+    if distance >= 94.0 {
+        return (pixel, pixel);
+    }
+    let mean = (f32::from(tint[0]) + f32::from(tint[1]) + f32::from(tint[2])) / 3.0;
+    let light = |radius: f32, opacity: f32| {
+        let amount = opacity * (1.0 - distance / radius).max(0.0).powi(2);
+        Rgb(std::array::from_fn(|i| {
+            let colour = (mean + (f32::from(tint[i]) - mean) * 1.6).clamp(0.0, 255.0);
+            let base = f32::from(pixel[i]);
+            (base + (1.0 - base / 255.0) * colour * amount + 0.5) as u8
+        }))
+    };
+    (
+        light(70.0, 0.19),
+        if glow == Glow::Lively {
+            light(94.0, 0.5)
+        } else {
+            light(84.0, 0.34)
+        },
+    )
+}
+
+fn ppm(path: &Path, image: &RgbImage) -> io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    writeln!(file, "P6\n{} {}\n255", image.width(), image.height())?;
+    file.write_all(image.as_raw())
+}
+
+fn square_cover(img: &RgbImage, size: u32) -> RgbImage {
+    let crop_size = img.width().min(img.height());
+    let square = imageops::crop_imm(
+        img,
+        (img.width() - crop_size) / 2,
+        (img.height() - crop_size) / 2,
+        crop_size,
+        crop_size,
+    );
+    imageops::resize(&*square, size, size, FilterType::Triangle)
+}
+
+fn background(assets: &Assets, art: Option<&RgbImage>, display: Display) -> io::Result<()> {
+    let (w, h, _) = display.quality.dimensions();
     let scale = |v: u32| v * w / 1280;
     let size = scale(410);
-    let left = scale(if split { 128 } else { 435 });
+    let left = scale(if assets.split { 128 } else { 435 });
     let top = scale(96);
     let accent = rgb(COLOR_ACCENT_DEFAULT);
     let deep = rgb(COLOR_BASE_PLINTH_DEEP);
     let text = rgb(COLOR_TEXT_PRIMARY);
-    let cover = art.map(|img| {
-        let crop_size = img.width().min(img.height());
-        let square = imageops::crop_imm(
-            img,
-            (img.width() - crop_size) / 2,
-            (img.height() - crop_size) / 2,
-            crop_size,
-            crop_size,
-        );
-        imageops::resize(&*square, size, size, FilterType::Triangle)
-    });
-    let glow = art.map(|img| imageops::blur(&imageops::thumbnail(img, 40, 23), 4.0));
-    let mut bg = glow.map_or_else(
+    let cover = art.map(|img| square_cover(img, size));
+    let palette = art.map(|img| imageops::blur(&imageops::thumbnail(img, 40, 23), 4.0));
+    let mut bg = palette.map_or_else(
         || RgbImage::from_pixel(w, h, accent),
         |img| imageops::resize(&img, w, h, FilterType::Triangle),
     );
-    let radius = scale(100).pow(2);
+    let (x0, patch) = assets.glow_area(w);
+    let mut peak = (display.glow != Glow::Off).then(|| RgbImage::new(patch, patch));
+    let colours = cover.as_ref().filter(|_| peak.is_some()).map(|img| {
+        let small = imageops::blur(&imageops::thumbnail(img, 40, 40), 4.5);
+        imageops::resize(&small, patch, patch, FilterType::Triangle)
+    });
+    let radius2 = scale(665).pow(2);
     for (x, y, pixel) in bg.enumerate_pixels_mut() {
         let dx = x.abs_diff(left + size / 2);
         let dy = y.abs_diff(top + size / 2);
-        // A soft falloff around the cover. Dither the last step to avoid
-        // visible rings in low-contrast areas of the encoded background.
-        let noise = ((x * 193 + y * 73) ^ (x * 29 + y * 101)) % radius;
-        let distance = ((dx * dx + dy * dy) * 2 + noise) / radius;
-        let tint = 20 + 55u32.saturating_sub(distance);
-        *pixel = mix(deep, *pixel, u16::try_from(tint).unwrap_or_default());
+        let distance2 = dx * dx + dy * dy;
+        *pixel = ambient(x, y, distance2, radius2, *pixel);
+        let mut lit = *pixel;
+        let gx = x.wrapping_sub(x0);
+        let in_patch = peak.is_some() && gx < patch && y < patch;
         let (cx, cy) = (x.wrapping_sub(left), y.wrapping_sub(top));
         if rounded(cx, cy, size, size, scale(24)) {
             *pixel = cover.as_ref().map_or_else(
                 || {
-                    let d = (dx * dx + dy * dy).isqrt();
+                    let d = distance2.isqrt();
                     if d < scale(4) {
                         deep
                     } else if d < scale(40) {
@@ -336,10 +433,14 @@ fn background(path: &Path, art: Option<&RgbImage>, w: u32, h: u32, split: bool) 
                 },
                 |img| *img.get_pixel(cx, cy),
             );
+            lit = *pixel;
+        } else if in_patch {
+            let tint = colours.as_ref().map_or(accent, |img| *img.get_pixel(gx, y));
+            let dy = y.abs_diff(top + size / 2 + scale(8));
+            (*pixel, lit) = halo(*pixel, tint, dx, dy, size, display.glow);
         }
         let (px, py) = (x.wrapping_sub(scale(218)), y.wrapping_sub(scale(536)));
         if rounded(px, py, scale(844), scale(148), scale(32)) {
-            let mut glass = mix(*pixel, deep, 160);
             let edge = !rounded(
                 px.wrapping_sub(1),
                 py.wrapping_sub(1),
@@ -352,8 +453,15 @@ fn background(path: &Path, art: Option<&RgbImage>, w: u32, h: u32, split: bool) 
             } else {
                 15u32.saturating_sub(py / scale(2))
             };
-            glass = mix(glass, text, u16::try_from(highlight).unwrap_or_default());
-            *pixel = glass;
+            let glass = |c| {
+                mix(
+                    mix(c, deep, 160),
+                    text,
+                    u16::try_from(highlight).unwrap_or_default(),
+                )
+            };
+            *pixel = glass(*pixel);
+            lit = glass(lit);
         }
         let d = (x.abs_diff(scale(79)).pow(2) + y.abs_diff(scale(51)).pow(2)).isqrt();
         if (scale(12)..scale(14)).contains(&d)
@@ -361,9 +469,14 @@ fn background(path: &Path, art: Option<&RgbImage>, w: u32, h: u32, split: bool) 
             || ((scale(7)..scale(9)).contains(&d) && (x < scale(79)) == (y < scale(51)))
         {
             *pixel = text;
+            lit = text;
+        }
+        if in_patch && let Some(image) = &mut peak {
+            image.put_pixel(gx, y, lit);
         }
     }
-    let mut file = std::fs::File::create(path)?;
-    write!(file, "P6\n{w} {h}\n255\n")?;
-    file.write_all(bg.as_raw())
+    if let Some(image) = peak {
+        ppm(&assets.path().join("glow.ppm"), &image)?;
+    }
+    ppm(&assets.path().join("room.ppm"), &bg)
 }

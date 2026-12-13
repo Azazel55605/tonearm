@@ -197,6 +197,13 @@ export function CastDevices() {
   );
 }
 
+const videoBitrates = {
+  "720p30": [2.5, 4],
+  "1080p30": [4.2, 8],
+  "1080p60": [6.5, 12],
+  "2160p60": [16, 24],
+} as const;
+
 function DisplaySettings({
   name,
   settings,
@@ -209,6 +216,7 @@ function DisplaySettings({
   save: (next: CastDisplay) => void;
 }) {
   const video = settings.mode !== "audioOnly";
+  const [standard, high] = videoBitrates[settings.quality];
   return (
     <div role="group" aria-label={`Display for ${name}`}>
       <div className="admin-cast-display">
@@ -249,6 +257,34 @@ function DisplaySettings({
               ]}
               onChange={(e) =>
                 save({ ...settings, encoder: e.target.value as CastDisplay["encoder"] })
+              }
+            />
+            <SelectField
+              label="Video bitrate"
+              value={settings.bitrate ?? "high"}
+              disabled={disabled}
+              options={[
+                { value: "standard", label: `Standard · ${standard} Mbps` },
+                { value: "high", label: `High · ${high} Mbps` },
+              ]}
+              onChange={(e) =>
+                save({
+                  ...settings,
+                  bitrate: e.target.value as NonNullable<CastDisplay["bitrate"]>,
+                })
+              }
+            />
+            <SelectField
+              label="Cover glow"
+              value={settings.glow ?? "subtle"}
+              disabled={disabled}
+              options={[
+                { value: "off", label: "Off" },
+                { value: "subtle", label: "Subtle" },
+                { value: "lively", label: "Lively" },
+              ]}
+              onChange={(e) =>
+                save({ ...settings, glow: e.target.value as NonNullable<CastDisplay["glow"]> })
               }
             />
           </>

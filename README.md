@@ -145,9 +145,26 @@ together as seekable HLS for the default Cast receiver. It prepares short
 batches on demand. Stopping or replacing the track revokes its temporary
 media URLs. You can close the controller and join from a second app.
 
-Choose **720p · 30 fps**, **1080p · 30 fps**, **1080p · 60 fps** or
-**4K · 60 fps** per TV. 4K uses 3840 × 2160 H.264 High Profile level 5.2
-at a target of 16 Mbps. The [Google TV Streamer supports this format](https://developers.google.com/cast/docs/media).
+### Video settings for Chromecast and UPnP
+
+In **Server admin → Cast receivers**, choose **Video bitrate** for each TV.
+**High** is the default, including for previously saved TVs. **Standard**
+keeps the original targets for slower connections.
+
+| Video quality | High | Standard |
+| --- | ---: | ---: |
+| 720p · 30 fps | 4 Mbps | 2.5 Mbps |
+| 1080p · 30 fps | 8 Mbps | 4.2 Mbps |
+| 1080p · 60 fps | 12 Mbps | 6.5 Mbps |
+| 4K · 60 fps | 24 Mbps | 16 Mbps |
+
+These are video targets. Static scenes can use less bandwidth. **Cover glow**
+adds light in the colours of the artwork that responds to bass and volume in
+both scenes. Choose **Subtle** (default), **Lively** or **Off**. Changes
+apply on the next track and are independent of glow settings on the controller.
+
+Chromecast 4K uses 3840 × 2160 H.264 High Profile level 5.2.
+The [Google TV Streamer supports this format](https://developers.google.com/cast/docs/media).
 Use 1080p or lower for receivers that only decode 4K60 in another codec.
 
 **Auto** tries NVIDIA NVENC and Linux VA-API before software. If neither
@@ -157,9 +174,9 @@ selected resolution, including 4K60, which can require a fast CPU.
 The server admin and Signal Path show the encoder and resolution in use.
 
 Use the full Docker image for software encoding or the NVIDIA override
-below. On a native server, install FFmpeg with HLS, libx264, AAC, libass
-and showfreqs, and a font such as DejaVu Sans. If video fails to start or
-the TV rejects the stream, Tonearm tries the regular audio stream.
+below. On a native server, install FFmpeg with HLS, libx264, AAC, libass,
+showvolume and showfreqs, plus a font such as DejaVu Sans. If video fails
+to start or the TV rejects the stream, Tonearm tries the regular audio stream.
 App-hosted casting and known audio-only Cast receivers use audio only.
 
 ### NVIDIA acceleration in Docker

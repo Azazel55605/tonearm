@@ -1,6 +1,7 @@
 use super::super::dto::LyricLine;
 use super::*;
 use std::process::Command;
+use tempfile::TempDir;
 
 fn scene() -> scene::Scene {
     scene::Scene {
@@ -50,16 +51,13 @@ fn probe(data: &[u8]) -> serde_json::Value {
 }
 
 fn source(dir: &TempDir) -> cast_media::Prepared {
+    generated_source(dir, "anoisesrc=color=pink:sample_rate=44100:duration=30")
+}
+
+fn generated_source(dir: &TempDir, audio: &str) -> cast_media::Prepared {
     let path = dir.path().join("music.wav");
     let status = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "anoisesrc=color=pink:sample_rate=44100:duration=30",
-        ])
+        .args(["-v", "error", "-f", "lavfi", "-i", audio])
         .arg(&path)
         .status()
         .unwrap();
@@ -98,6 +96,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
             quality,
             upnp: None,
             encoder: Encoder::Software,
+            ..Display::default()
         };
         let mut scene = scene();
         if mode == VideoMode::Visualizer {
@@ -114,6 +113,10 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         let first = stream.segment(0).await.unwrap();
         let streams = probe(&first);
         assert_eq!(streams[0]["codec_name"], "h264");
+        assert_eq!(streams[0]["color_space"], "bt709");
+        assert_eq!(streams[0]["color_range"], "tv");
+        assert_eq!(streams[0]["color_primaries"], "bt709");
+        assert_eq!(streams[0]["color_transfer"], "bt709");
         let (width, height, fps) = quality.dimensions();
         assert_eq!(streams[0]["width"], width);
         assert_eq!(streams[0]["height"], height);
@@ -248,6 +251,7 @@ async fn nvenc_encodes_4k60_on_the_host() {
                 ..Options::default()
             }),
             encoder: Encoder::Auto,
+            ..Display::default()
         };
         let stream = Stream::start(display, &track, scene()).await.unwrap();
         assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
@@ -280,6 +284,7 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
             ..Options::default()
         }),
         encoder: Encoder::Software,
+        ..Display::default()
     };
     let stream: Arc<dyn Video> = Arc::new(Stream::start(settings, &track, scene()).await.unwrap());
     let req = axum::extract::Request::new(axum::body::Body::empty());
@@ -306,4 +311,119 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
     let streams = probe(&body);
     assert_eq!(streams[0]["nb_read_packets"], "900");
     assert_eq!(streams[1]["nb_read_packets"], "1407");
+}
+
+#[test]
+fn older_tv_preferences_use_high_bitrate_and_subtle_glow() {
+    let display: Display =
+        serde_json::from_str(r#"{"mode":"listeningRoom","quality":"1080p30","encoder":"auto"}"#)
+            .unwrap();
+    assert_eq!(display.glow, Glow::Subtle);
+    assert_eq!(display.bitrate, Bitrate::High);
+    for (quality, high, standard) in [
+        (Quality::Hd, 4000, 2500),
+        (Quality::FullHd, 8000, 4200),
+        (Quality::FullHd60, 12000, 6500),
+        (Quality::UltraHd60, 24000, 16000),
+    ] {
+        assert_eq!(quality.bitrate_kbps(display.bitrate), high);
+        assert_eq!(quality.bitrate_kbps(Bitrate::Standard), standard);
+    }
+}
+
+fn extract(path: &std::path::Path, args: &[&str]) -> Vec<u8> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(args)
+        .arg("-")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+#[tokio::test]
+async fn glow_follows_bass_without_changing_the_cover_or_aac() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = generated_source(
+        &dir,
+        r"aevalsrc=0.46*sin(2*PI*70*t)*between(t\,0.8\,1.35):s=44100:d=3.2",
+    );
+    track.description.duration_ms = SEGMENT_MS;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(120, 120, image::Rgb([182, 72, 48]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut reference = Vec::new();
+    let mut last_rise = 0;
+    for glow in [Glow::Off, Glow::Subtle, Glow::Lively] {
+        let mut scene = scene();
+        scene.cover = Some(png.get_ref().clone());
+        scene.lines.clear();
+        let display = Display {
+            quality: Quality::FullHd,
+            mode: VideoMode::ListeningRoom,
+            glow,
+            encoder: Encoder::Software,
+            ..Display::default()
+        };
+        let stream = Stream::start(display, &track, scene).await.unwrap();
+        assert_eq!(
+            stream.assets.path().join("glow.ppm").exists(),
+            glow != Glow::Off
+        );
+        let file = dir.path().join("segment.ts");
+        std::fs::write(&file, stream.segment(0).await.unwrap()).unwrap();
+        let audio = extract(&file, &["-map", "0:a", "-c", "copy", "-f", "adts"]);
+        if glow == Glow::Off {
+            assert_ne!(audio.len(), 0);
+            reference = audio;
+        } else {
+            assert!(reference == audio, "the envelope changed the audio stream");
+        }
+
+        // Take a strip through the background, halo and sleeve before,
+        // during and after the pulse, from the actual decoded H.264 frames.
+        let pixels = extract(
+            &file,
+            &[
+                "-vf",
+                r"select='eq(n,10)+eq(n,33)+eq(n,63)',crop=iw:16:0:400,extractplanes=y",
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "rawvideo",
+            ],
+        );
+        assert_eq!(pixels.len(), 3 * 1920 * 16);
+        // The left margin is outside the glow. Even after compression it
+        // should retain fine dither between the few dark gradient levels.
+        let changes = pixels[..464].windows(2).filter(|p| p[0] != p[1]).count();
+        assert!(
+            changes > 32,
+            "dark background has only {changes} transitions"
+        );
+        let mean = |frame: usize, x: usize| {
+            let start = frame * 1920 * 16 + x;
+            (0..16)
+                .flat_map(|row| &pixels[start + row * 1920..][..40])
+                .map(|&v| i32::from(v))
+                .sum::<i32>()
+                / (16 * 40)
+        };
+        let rise = mean(1, 600) - mean(0, 600);
+        if glow == Glow::Off {
+            assert!(rise.abs() <= 1);
+        } else {
+            assert!(rise > last_rise + 2, "{glow:?} rose by {rise}");
+            last_rise = rise;
+        }
+        assert!(mean(2, 600).abs_diff(mean(0, 600)) <= 1);
+        assert!(mean(1, 760).abs_diff(mean(0, 760)) <= 1);
+    }
 }

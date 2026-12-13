@@ -8,7 +8,7 @@ use tokio::process::Command;
 use tonearm_cast::{Result, VideoMode};
 use tonearm_core::tokens::{COLOR_ACCENT_DEFAULT, Rgba};
 
-use super::{BATCH_SIZE, Quality, SEGMENT_MS, Stream};
+use super::{BATCH_SIZE, Glow, Quality, SEGMENT_MS, Stream};
 
 #[derive(Debug)]
 pub(super) enum Backend {
@@ -44,7 +44,7 @@ impl Backend {
                 "-preset",
                 "ultrafast",
                 "-x265-params",
-                "pools=4:frame-threads=2:scenecut=0:open-gop=0:repeat-headers=1",
+                "pools=4:frame-threads=2:scenecut=0:open-gop=0:repeat-headers=1:aq-mode=3",
             ]),
             Self::Software => cmd.args([
                 "-c:v",
@@ -59,12 +59,16 @@ impl Backend {
                 if uhd && !hevc { "6" } else { "3" },
                 "-sc_threshold",
                 "0",
+                "-aq-mode",
+                "3",
             ]),
             Self::Nvenc => cmd.args([
                 "-c:v",
                 if hevc { "hevc_nvenc" } else { "h264_nvenc" },
                 "-preset",
                 "p3",
+                "-spatial-aq",
+                "1",
                 "-no-scenecut",
                 "1",
                 "-forced-idr",
@@ -84,6 +88,36 @@ fn color(c: Rgba) -> String {
     format!("0x{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
+// Two stills contain the resting and fully lit sleeve. Use the area of a
+// white RMS meter as a one-pixel opacity signal. Only the small halo region
+// needs compositing, with no live blur or per-frame artwork scaling.
+fn glow_filter(stream: &Stream, frames: u64, lead: u64) -> String {
+    let (width, _, fps) = stream.settings.quality.dimensions();
+    let (x, side) = stream.assets.glow_area(width);
+    let (decay, smooth) = match (stream.settings.glow, fps) {
+        (Glow::Lively, 60) => (0.82, 2),
+        (Glow::Lively, _) => (0.67, 1),
+        (_, 60) => (0.88, 6),
+        (_, _) => (0.77, 3),
+    };
+    // Warm up the envelope from preceding samples on seeks and batch
+    // boundaries. Keep only complete video frames before the cut.
+    let samples = 48_000 / u64::from(fps);
+    let skip = lead % samples;
+    let warmup = lead / samples;
+    format!(
+        ",asplit[program][level];\
+        [level]atrim=start_sample={skip},asetpts=N/SR/TB,apad=pad_len={samples},\
+        pan=mono|c0=0.5*c0+0.5*c1,lowpass=f=150:p=2:mix=0.8,volume=3.5,\
+        showvolume=r={fps}:w=256:h=4:b=0:f={decay}:t=0:v=0:m=r:p=1:c=0xffffffff,\
+        scale=1:1:flags=area,format=gray,tmix=frames={smooth},trim=start_frame={warmup},\
+        setpts=PTS-STARTPTS,scale={side}:{side}:flags=neighbor,setsar=1[mask];\
+        [2:v]scale={side}:{side}:out_color_matrix=bt709:out_range=tv,format=yuva420p,\
+        loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[bright];\
+        [bright][mask]alphamerge[halo];[room][halo]overlay={x}:0[base];[program]anull"
+    )
+}
+
 // The only interpolated filter values are server constants and numbers.
 // Tags and lyrics are rendered from a separate, escaped subtitle file.
 fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Backend) -> String {
@@ -96,10 +130,15 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
     let lead = preroll * 48;
     // Scale the still once, before looping it. This also handles a CPU
     // fallback after a 4K scene has already been painted for the GPU.
+    let glow = stream.settings.glow != Glow::Off;
+    let base = if glow { "room" } else { "base" };
     let mut graph = format!(
-        "[1:v]scale={w}:{h},format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[base];\
+        "[1:v]scale={w}:{h}:out_color_matrix=bt709:out_range=tv,format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[{base}];\
         [0:a:0]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.1,atrim=end_sample={samples},asetpts=N/SR/TB-{lead}"
     );
+    if glow {
+        graph.push_str(&glow_filter(stream, frames, lead));
+    }
     if stream.settings.mode == VideoMode::Visualizer {
         // Paint the gaps and reflection at four pixels per band. Only
         // widen the 72 bars once their alpha is ready, keeping the full
@@ -128,7 +167,8 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
     // the composite too so a segment cannot overlap the next batch.
     let _ = write!(
         graph,
-        ",trim=end_frame={frames},setpts=PTS+{start}/1000/TB,ass=filename=room.ass,setpts=PTS-STARTPTS"
+        ",trim=end_frame={frames},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,\
+        setpts=PTS+{start}/1000/TB,ass=filename=room.ass,setpts=PTS-STARTPTS"
     );
     if matches!(backend, Backend::Vaapi(_)) {
         graph.push_str(",format=nv12,hwupload");
@@ -196,10 +236,13 @@ impl Batch {
         cmd.arg("-ss")
             .arg(format!("{}ms", start - preroll))
             .arg("-i")
-            .arg(&stream.input)
-            .arg("-framerate")
-            .arg(fps.to_string())
-            .args(["-i", "room.ppm", "-filter_complex"])
+            .arg(&stream.input);
+        let framerate = fps.to_string();
+        cmd.args(["-framerate", &framerate, "-i", "room.ppm"]);
+        if stream.settings.glow != Glow::Off {
+            cmd.args(["-framerate", &framerate, "-i", "glow.ppm"]);
+        }
+        cmd.arg("-filter_complex")
             .arg(filters(stream, start, length, preroll, backend))
             .args(["-map", "[video]", "-map", "[audio]"]);
         backend.configure(
@@ -211,13 +254,13 @@ impl Batch {
                 .and_then(|o| o.delivery)
                 .is_some_and(tonearm_cast::upnp::Delivery::hevc),
         );
-        let rate = quality.bitrate_kbps();
+        let rate = quality.bitrate_kbps(stream.settings.bitrate);
         // FFmpeg 7's loop filter can leave the frame rate unspecified, so
         // HLS otherwise defaults to 25 fps even with a 60 Hz input clock.
         // Count frames to keep IDRs aligned without rounding timestamps.
         let gop = u64::from(fps) * SEGMENT_MS / 1000;
         cmd.arg("-r:v")
-            .arg(fps.to_string())
+            .arg(framerate)
             .arg("-g")
             .arg(gop.to_string())
             .args(["-bf", "0", "-force_key_frames"])

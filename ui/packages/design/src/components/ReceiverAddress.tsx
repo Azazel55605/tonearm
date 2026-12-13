@@ -17,6 +17,8 @@ export interface CastDisplay {
   mode: "audioOnly" | "listeningRoom" | "visualizer";
   quality: "720p30" | "1080p30" | "1080p60" | "2160p60";
   encoder: "auto" | "software";
+  bitrate?: "standard" | "high";
+  glow?: "off" | "subtle" | "lively";
 }
 export interface CastVideoOutput {
   delivery?: UpnpDelivery;

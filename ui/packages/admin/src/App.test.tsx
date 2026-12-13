@@ -138,9 +138,13 @@ describe("App", () => {
     const mode = await screen.findByLabelText("TV display");
     expect(screen.getByText(/3840 × 2160 · 60 fps · NVIDIA NVENC/)).toBeTruthy();
     expect(screen.queryByLabelText("Video quality")).toBeNull();
+    expect(screen.queryByLabelText("Video bitrate")).toBeNull();
+    expect(screen.queryByLabelText("Cover glow")).toBeNull();
     fireEvent.click(mode);
     fireEvent.click(screen.getByRole("option", { name: "Listening Room" }));
     const quality = await screen.findByLabelText("Video quality");
+    expect(screen.getByLabelText("Video bitrate").textContent).toContain("High · 4 Mbps");
+    expect(screen.getByLabelText("Cover glow").textContent).toContain("Subtle");
     expect(screen.getByText(/lossy AAC/)).toBeTruthy();
     fireEvent.click(quality);
     fireEvent.click(screen.getByRole("option", { name: "1080p · 60 fps" }));
@@ -151,6 +155,16 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("option", { name: "4K · 60 fps" }));
     await screen.findByText(/Auto uses 1080p at 60 fps/);
     expect(display).toEqual({ mode: "listeningRoom", quality: "2160p60", encoder: "auto" });
+    const bitrate = screen.getByLabelText("Video bitrate");
+    expect(bitrate.textContent).toContain("High · 24 Mbps");
+    fireEvent.click(bitrate);
+    fireEvent.click(screen.getByRole("option", { name: "Standard · 16 Mbps" }));
+    await waitFor(() => expect(bitrate.textContent).toContain("Standard · 16 Mbps"));
+    fireEvent.click(screen.getByLabelText("Cover glow"));
+    fireEvent.click(screen.getByRole("option", { name: "Lively" }));
+    await waitFor(() =>
+      expect(display).toMatchObject({ quality: "2160p60", bitrate: "standard", glow: "lively" }),
+    );
   });
 
   it("shows a previously added Chromecast in the server scan under its advertised name", async () => {
@@ -306,6 +320,16 @@ it("saves UPnP compatibility settings and limits test playback to the selected i
   });
   render(<App />);
   fireEvent.click(await screen.findByText("Cast receivers"));
+  fireEvent.click(await screen.findByLabelText("TV display"));
+  fireEvent.click(screen.getByRole("option", { name: "Visualizer" }));
+  fireEvent.click(await screen.findByLabelText("Video quality"));
+  fireEvent.click(screen.getByRole("option", { name: "1080p · 30 fps" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("Video bitrate").textContent).toContain("High · 8 Mbps"),
+  );
+  fireEvent.click(screen.getByLabelText("Cover glow"));
+  fireEvent.click(screen.getByRole("option", { name: "Off" }));
+  await waitFor(() => expect(row.display).toMatchObject({ glow: "off" }));
   fireEvent.click(await screen.findByText("Compatibility and diagnostics"));
   expect(screen.getByText(/HEVC advertised/)).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Maximum sample rate"));
@@ -313,7 +337,12 @@ it("saves UPnP compatibility settings and limits test playback to the selected i
   await waitFor(() => expect(row.display).toMatchObject({ upnp: { audio: { maxRate: 48000 } } }));
   fireEvent.click(screen.getByLabelText(/Preload the next track/));
   await waitFor(() =>
-    expect(row.display).toMatchObject({ upnp: { audio: { maxRate: 48000 }, preload: true } }),
+    expect(row.display).toMatchObject({
+      mode: "visualizer",
+      quality: "1080p30",
+      glow: "off",
+      upnp: { audio: { maxRate: 48000 }, preload: true },
+    }),
   );
   fireEvent.change(screen.getByLabelText("Find a track"), { target: { value: "Night" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
