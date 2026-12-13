@@ -791,3 +791,27 @@ mod tests {
         assert_eq!(fts_query("—").as_deref(), None);
     }
 }
+
+/// Returns pending, unavailable, or ready with 512 linear waveform peaks
+/// (0–255), estimated bpm/key, integrated LUFS, dBTP, PLR and loudness range.
+#[utoipa::path(get, path = "/tracks/{id}/analysis", tag = "library", params(("id" = i64, Path)),
+    responses((status = 200, description = "Track analysis and status"), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn analysis(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    p.require(Scope::Read)?;
+    let result: Option<sqlx::types::Json<serde_json::Value>> =
+        sqlx::query_scalar("SELECT result FROM track_analysis WHERE track_id=?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(ApiError::NotFound("track"))?;
+    if let Some(result) = result {
+        return Ok(Json(result.0));
+    }
+    let _ = state.analysis.try_send(id);
+    Ok(Json(serde_json::json!({"status":"pending"})))
+}

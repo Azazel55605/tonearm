@@ -431,3 +431,112 @@ async fn offline_batches_accept_five_thousand_plays_and_reject_an_extra_one_atom
         5000
     );
 }
+
+#[tokio::test]
+async fn private_annual_recap_follows_counted_history_and_utc_boundaries() {
+    let s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "admin").await;
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username":"other","password":"listening fixture","role":"user"})),
+        &[],
+    )
+    .await;
+    let other = login(&s, "/api/v1/auth/login", "other").await;
+    let batch = json!({"plays":[
+        {"id":"old","trackId":-2,"startedAt":1_704_067_199_999_i64,"playedMs":40000,"counted":true,"title":"December"},
+        {"id":"one","trackId":-2,"startedAt":1_704_067_200_000_i64,"playedMs":50000,"counted":true,"title":"January","artist":"Duo"},
+        {"id":"two","trackId":-3,"startedAt":1_704_153_600_000_i64,"playedMs":70000,"counted":true,"title":"Another","artist":"Duo"},
+        {"id":"skip","trackId":-2,"startedAt":1_704_153_601_111_i64,"playedMs":1000,"counted":false,"title":"Skipped"}
+    ]});
+    api(&s, &admin, "POST", "plays", Some(batch), StatusCode::OK).await;
+    let data = api(&s, &admin, "GET", "recap", None, StatusCode::OK).await;
+    assert_eq!(data["years"], json!([2024, 2023]));
+    assert_eq!(data["plays"], 2);
+    assert_eq!(data["months"][0], 120_000);
+    assert_eq!(data["days"], 2);
+    assert_eq!(data["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(data["artists"][0]["plays"], 2);
+    assert_eq!(
+        api(&s, &admin, "GET", "recap?year=2023", None, StatusCode::OK).await["tracks"][0]["name"],
+        "December"
+    );
+    assert_eq!(
+        api(&s, &other, "GET", "recap", None, StatusCode::OK).await["years"],
+        json!([])
+    );
+    api(&s, &admin, "DELETE", "plays", None, StatusCode::NO_CONTENT).await;
+    assert_eq!(
+        api(&s, &admin, "GET", "recap", None, StatusCode::OK).await["year"],
+        Value::Null
+    );
+}
+
+#[tokio::test]
+async fn analysis_is_async_and_streaming_stays_available() {
+    let s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "admin").await;
+    let file = s.music.join("song.wav");
+    let tags = tags("Song", "Artist", "Album", 1);
+    testing::write_wav(&file, &tags, 44_100, 16, 44_100, None);
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let songs = s.get("/api/v1/tracks/random", &admin).await.json();
+    let id = &songs[0]["id"];
+    let path = format!("/api/v1/tracks/{id}/analysis");
+    assert_eq!(
+        s.call("GET", &path, None, None, &[]).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    for changed in [false, true] {
+        if changed {
+            testing::write_wav(&file, &tags, 44_100, 16, 88_200, None);
+            let mut wav = std::fs::read(&file).unwrap();
+            // The data chunk may be preceded by metadata.
+            let offset = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+            for (i, sample) in wav[offset..offset + 88_200 * 4]
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let v = if (i / 2) % 100 < 50 {
+                    16384_i16
+                } else {
+                    -16384
+                };
+                sample.copy_from_slice(&v.to_le_bytes());
+            }
+            std::fs::write(&file, wav).unwrap();
+            s.scan(&admin).await;
+        }
+        let mut result = s.get(&path, &admin).await.json();
+        assert_eq!(
+            s.get(&format!("/api/v1/tracks/{id}/stream"), &admin)
+                .await
+                .status,
+            StatusCode::OK
+        );
+        for _ in 0..100 {
+            if result["status"] != "pending" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            result = s.get(&path, &admin).await.json();
+        }
+        assert_eq!(result["status"], "ready");
+        assert_eq!(result["waveform"].as_array().unwrap().len(), 512);
+        assert_eq!(result["waveform"][0], if changed { 128 } else { 0 });
+        assert_eq!(result["loudnessLufs"].is_number(), changed);
+        assert_eq!(result["truePeakDb"].is_number(), changed);
+    }
+}

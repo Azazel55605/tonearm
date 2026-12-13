@@ -16,6 +16,7 @@ pub mod listening;
 pub mod media;
 pub mod playback;
 pub mod playlists;
+pub mod recap;
 pub mod scans;
 pub mod users;
 
@@ -101,6 +102,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(connect::schedules::schedule))
         .routes(routes!(connect::schedules::cancel))
         .routes(routes!(library::stats))
+        .routes(routes!(library::analysis))
+        .routes(routes!(recap::annual))
         .routes(routes!(library::list_roots, library::add_root))
         .routes(routes!(library::delete_root))
         .routes(routes!(folders::add_exclude))

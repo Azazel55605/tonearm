@@ -1,5 +1,6 @@
 //! Tonearm media server: library index, REST API, streaming and admin UI.
 
+mod analysis;
 pub mod api;
 pub mod artwork_store;
 pub mod auth;
@@ -27,6 +28,7 @@ use crate::scanner::Scanner;
 #[allow(missing_debug_implementations)] // holds a pool and channels
 pub struct AppState {
     pub db: SqlitePool,
+    pub(crate) analysis: tokio::sync::mpsc::Sender<i64>,
     pub settings: Arc<Settings>,
     pub scanner: Arc<Scanner>,
     pub artwork: ArtworkStore,
@@ -65,6 +67,7 @@ impl AppState {
             .map_err(|e| StartError::Setup(e.to_string()))?
             .map_err(|e| StartError::Setup(e.to_string()))?;
         let state = Self {
+            analysis: analysis::start(db.clone()),
             db,
             settings: Arc::new(settings),
             scanner,
