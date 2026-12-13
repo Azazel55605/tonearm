@@ -69,6 +69,9 @@ class PlaybackService : Service() {
             val now = widgetState()
             if (widgetShown && now == lastWidget) return
             widgetShown = true
+            if (now?.title != lastWidget?.title || now?.playing != lastWidget?.playing) {
+                TonearmTile.refresh(context.applicationContext)
+            }
             lastWidget = now
             TonearmWidget.update(context.applicationContext, now)
         }

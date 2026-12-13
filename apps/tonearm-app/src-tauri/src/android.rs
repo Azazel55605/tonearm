@@ -358,6 +358,25 @@ pub fn authorize_usb(id: &str) -> std::result::Result<(), String> {
     }
 }
 
+pub fn tile_state() -> std::result::Result<serde_json::Value, String> {
+    let text = with_bridge(|env, bridge| {
+        let value = env
+            .call_method(bridge, jni_str!("tileState"), jni_sig!(() -> JString), &[])?
+            .l()?;
+        string(env, value)
+    })
+    .map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+pub fn add_tile() -> std::result::Result<(), String> {
+    with_bridge(|env, bridge| {
+        env.call_method(bridge, jni_str!("addTile"), jni_sig!(() -> void), &[])?
+            .v()
+    })
+    .map_err(|e| e.to_string())
+}
+
 pub fn share_text(title: &str, text: &str) -> std::result::Result<(), String> {
     with_bridge(|env, bridge| {
         let title = env.new_string(title)?;

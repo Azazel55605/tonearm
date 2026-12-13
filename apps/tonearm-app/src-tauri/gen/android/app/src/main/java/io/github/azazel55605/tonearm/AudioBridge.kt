@@ -318,6 +318,33 @@ object AudioBridge {
 
     private fun IntArray.ifEmptyRates(source: Int) = if (isEmpty()) intArrayOf(source) else this
 
+    /** Whether Android can add the tile from the app (13+) and whether it's in Quick Settings. */
+    fun tileState(): String = JSONObject()
+        .put("available", Build.VERSION.SDK_INT >= 33 && context.getSystemService(android.app.StatusBarManager::class.java) != null)
+        .put("added", TonearmTile.added(context)).toString()
+
+    fun addTile() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val manager = context.getSystemService(android.app.StatusBarManager::class.java) ?: return
+        // Rust calls this on its blocking pool. Resolve the Settings command after
+        // Android answers, even if the user leaves the confirmation open for a while.
+        val answered = java.util.concurrent.CountDownLatch(1)
+        manager.requestAddTileService(
+            android.content.ComponentName(context, TonearmTile::class.java),
+            context.getString(R.string.app_name),
+            android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_widget_play),
+            context.mainExecutor,
+        ) { result ->
+            if (result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+                TonearmTile.setAdded(context, true)
+                TonearmTile.refresh(context)
+            }
+            answered.countDown()
+        }
+        answered.await(60, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
     fun prepare() = PlaybackService.prepare(context)
     fun mediaEvent(json: String) = PlaybackService.update(context, JSONObject(json))
 

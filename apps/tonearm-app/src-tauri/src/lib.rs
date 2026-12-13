@@ -585,6 +585,18 @@ async fn android_audio_diagnostics(app: tauri::AppHandle) -> Result<serde_json::
 
 #[cfg(target_os = "android")]
 #[tauri::command]
+async fn android_tile(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    blocking(app, |_| android::tile_state()).await
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn android_add_tile(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(app, |_| android::add_tile()).await
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
 fn android_copy_audio_report(report: String) -> Result<(), String> {
     android::copy_audio_report(&report)
 }
@@ -789,17 +801,7 @@ fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
             .on_window_event(desktop::on_window_event);
         (context, builder)
     };
-    (context, builder)
-}
-
-/// Entry point shared by the desktop binary and the mobile libraries.
-///
-/// # Panics
-/// Panics if the Tauri runtime fails to start, which is unrecoverable.
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let (context, builder) = runtime();
-    builder
+    let builder = builder
         .setup(setup)
         .on_page_load(|webview, payload| {
             if webview.label() == "main"
@@ -815,7 +817,18 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 responder.respond(art_response(&app, &request));
             });
-        })
+        });
+    (context, builder)
+}
+
+/// Entry point shared by the desktop binary and the mobile libraries.
+///
+/// # Panics
+/// Panics if the Tauri runtime fails to start, which is unrecoverable.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let (context, builder) = runtime();
+    builder
         .invoke_handler(tauri::generate_handler![
             app_info,
             visualizer::visualizer_subscribe,
@@ -858,6 +871,10 @@ pub fn run() {
             android_bluetooth_configure,
             #[cfg(target_os = "android")]
             android_copy_audio_report,
+            #[cfg(target_os = "android")]
+            android_tile,
+            #[cfg(target_os = "android")]
+            android_add_tile,
             device::local_state,
             device::local_action,
             device::local_get,

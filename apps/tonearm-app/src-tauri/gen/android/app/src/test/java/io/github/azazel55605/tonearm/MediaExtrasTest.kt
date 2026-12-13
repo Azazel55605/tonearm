@@ -25,4 +25,12 @@ class MediaExtrasTest {
         assertEquals(Heart(on = false, enabled = true), Heart.read { it == "enabled" })
         assertNull(Heart.read(null))
     }
+
+    @Test
+    fun theTileFollowsThePlayer() {
+        val track = WidgetPlayback("Song", "Artist", "Album", null, true, WidgetSignal.read(null))
+        assertEquals(TileView(true, "Song", R.drawable.ic_widget_pause, "Pause"), TileView.of(track))
+        assertEquals(TileView(false, "Song", R.drawable.ic_widget_play, "Play"), TileView.of(track.copy(playing = false)))
+        assertEquals(TileView(false, null, R.drawable.ic_widget_play, "Open Tonearm"), TileView.of(null))
+    }
 }

@@ -21,3 +21,15 @@ internal fun extraActions(heart: Heart?, shuffle: Boolean, casting: Boolean): Li
             else ExtraAction("shuffle", "Turn shuffle on", R.drawable.ic_media_shuffle_off))
     }
 }
+
+
+/** What the Quick Settings tile shows. With nothing loaded a tap opens the app. */
+internal data class TileView(val active: Boolean, val subtitle: String?, val icon: Int, val description: String) {
+    companion object {
+        fun of(playback: WidgetPlayback?): TileView = when {
+            playback == null -> TileView(false, null, R.drawable.ic_widget_play, "Open Tonearm")
+            playback.playing -> TileView(true, playback.title, R.drawable.ic_widget_pause, "Pause")
+            else -> TileView(false, playback.title, R.drawable.ic_widget_play, "Play")
+        }
+    }
+}
