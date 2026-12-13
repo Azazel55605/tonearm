@@ -91,6 +91,25 @@ impl Filters {
     }
 }
 
+/// A sleep timer's fade: equal-power from full level to silence over `total` frames.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SleepFade {
+    total: u64,
+    done: u64,
+}
+
+impl SleepFade {
+    fn gain(self) -> f64 {
+        if self.done >= self.total {
+            0.0
+        } else {
+            #[allow(clippy::cast_precision_loss)]
+            let x = self.done as f64 / self.total as f64;
+            (std::f64::consts::FRAC_PI_2 * x).cos()
+        }
+    }
+}
+
 /// The output-format EQ and stereo crossfeed, followed by a single quantizer.
 #[derive(Debug)]
 pub struct Chain {
@@ -101,11 +120,59 @@ pub struct Chain {
     ramp_frame: u32,
     pending: Option<SoundSettings>,
     quantizer: Quantizer,
+    sleep: Option<SleepFade>,
     report_changed: bool,
     reported_clip: bool,
 }
 
 impl Chain {
+    /// Starts fading to silence over `frames`. False for DSD, which can't be scaled.
+    pub fn start_sleep_fade(&mut self, frames: u64) -> bool {
+        if !matches!(
+            self.format.encoding,
+            SampleEncoding::PcmInt | SampleEncoding::PcmFloat
+        ) {
+            return false;
+        }
+        self.sleep = Some(SleepFade {
+            total: frames.max(1),
+            done: 0,
+        });
+        self.report_changed = true;
+        true
+    }
+
+    #[must_use]
+    pub fn sleeping(&self) -> bool {
+        self.sleep.is_some()
+    }
+
+    /// Keep the gain and elapsed fraction when the output rate changes.
+    pub fn sleep_fade(&self) -> Option<SleepFade> {
+        self.sleep
+    }
+
+    pub fn resume_sleep_fade(&mut self, fade: SleepFade, frames: u64) {
+        if self.start_sleep_fade(frames)
+            && let Some(sleep) = &mut self.sleep
+        {
+            sleep.done = fade.done * frames / fade.total;
+        }
+    }
+
+    /// The fade reached silence.
+    #[must_use]
+    pub fn sleep_faded(&self) -> bool {
+        self.sleep.is_some_and(|f| f.done >= f.total)
+    }
+
+    /// Back to full level.
+    pub fn stop_sleep_fade(&mut self) {
+        if self.sleep.take().is_some() {
+            self.report_changed = true;
+        }
+    }
+
     #[must_use]
     pub fn new(format: AudioFormat) -> Self {
         Self {
@@ -116,6 +183,7 @@ impl Chain {
             ramp_frame: 0,
             pending: None,
             quantizer: Quantizer::new(format),
+            sleep: None,
             report_changed: false,
             reported_clip: false,
         }
@@ -146,6 +214,7 @@ impl Chain {
     }
 
     pub fn reset(&mut self) {
+        self.sleep = None;
         self.previous = None;
         self.ramp_frame = 0;
         if let Some(settings) = self.pending.take() {
@@ -164,7 +233,7 @@ impl Chain {
 
     #[must_use]
     pub fn active(&self) -> bool {
-        self.filters.active() || self.previous.is_some()
+        self.filters.active() || self.previous.is_some() || self.sleep.is_some()
     }
 
     fn ramp_samples(&self) -> usize {
@@ -174,7 +243,7 @@ impl Chain {
 
     /// After a bypass edit only this prefix needs DSP. The remainder can use the original PCM.
     pub fn processed_prefix(&self, len: usize) -> usize {
-        if self.filters.active() {
+        if self.filters.active() || self.sleeping() {
             len
         } else {
             len.min(self.ramp_samples())
@@ -213,6 +282,15 @@ impl Chain {
         } else {
             self.filters.process(buf);
         }
+        if let Some(fade) = &mut self.sleep {
+            for frame in buf.chunks_exact_mut(usize::from(self.format.channels)) {
+                let gain = fade.gain();
+                for v in frame {
+                    *v *= gain;
+                }
+                fade.done = (fade.done + 1).min(fade.total);
+            }
+        }
         self.quantizer.quantize(buf)
     }
 
@@ -228,6 +306,9 @@ impl Chain {
         };
         if fading {
             parts.insert(0, "Crossfade".into());
+        }
+        if self.sleep.is_some() {
+            parts.insert(0, "Sleep fade".into());
         }
         if parts.is_empty() {
             return parts;
@@ -246,5 +327,55 @@ impl Chain {
         let changed = std::mem::take(&mut self.report_changed) || self.reported_clip != clipped;
         self.reported_clip = clipped;
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pcm(rate: u32) -> AudioFormat {
+        AudioFormat {
+            sample_rate: rate,
+            bit_depth: 24,
+            channels: 1,
+            encoding: SampleEncoding::PcmFloat,
+        }
+    }
+
+    #[test]
+    fn a_sleep_fade_follows_an_equal_power_curve_to_silence() {
+        let mut chain = Chain::new(pcm(1000));
+        assert!(chain.start_sleep_fade(1000));
+        assert!(chain.active());
+        let mut buf = vec![1.0; 1200];
+        chain.process(&mut buf);
+        assert!((buf[0] - 1.0).abs() < 1e-9);
+        assert!((buf[500] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3);
+        assert!(buf[1000..].iter().all(|&v| v == 0.0));
+        assert!(chain.sleep_faded());
+        assert_eq!(chain.describe(false)[0], "Sleep fade");
+        chain.stop_sleep_fade();
+        assert!(!chain.active() && !chain.sleeping());
+    }
+
+    #[test]
+    fn dsd_cannot_fade() {
+        let mut chain = Chain::new(AudioFormat {
+            sample_rate: 2_822_400,
+            bit_depth: 1,
+            channels: 2,
+            encoding: SampleEncoding::Dsd,
+        });
+        assert!(!chain.start_sleep_fade(1000));
+        assert!(!chain.sleeping());
+    }
+
+    #[test]
+    fn a_reset_cancels_the_fade() {
+        let mut chain = Chain::new(pcm(1000));
+        chain.start_sleep_fade(1000);
+        chain.reset();
+        assert!(!chain.sleeping());
     }
 }

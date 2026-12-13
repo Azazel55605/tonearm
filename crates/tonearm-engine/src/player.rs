@@ -129,6 +129,24 @@ pub enum Command {
     /// Stop at the next track or album boundary, or `None` to play on. Kept until it is reached
     /// or the queue ends.
     StopAfter(Option<StopPoint>),
+    /// Fades out over 10 s, then pauses. Pause, Stop, Seek, Next, Previous, Jump or Load cancel
+    /// the fade. Native DSD and DoP pause at once.
+    SleepFade,
+}
+
+impl Command {
+    fn cancels_sleep_fade(&self) -> bool {
+        matches!(
+            self,
+            Self::Pause
+                | Self::Stop
+                | Self::Seek(_)
+                | Self::Next
+                | Self::Previous
+                | Self::Jump(_)
+                | Self::Load { .. }
+        )
+    }
 }
 
 /// What happens at the end of a track or of the queue.
@@ -283,6 +301,8 @@ impl Drop for Player {
 const POSITION_EVERY_MS: u64 = 250;
 /// Previous restarts the track when it has played longer than this.
 const RESTART_AFTER_MS: u64 = 3000;
+/// How long a sleep timer's fade-out lasts.
+const SLEEP_FADE_SECONDS: u64 = 10;
 
 struct Current {
     decoder: Decoder,
@@ -457,6 +477,8 @@ struct Engine {
     crossfade: Option<u32>,
     /// A sleep timer's stop point.
     stop_after: Option<StopPoint>,
+    /// Holds the ramp between closing one output and opening its replacement.
+    pending_sleep: Option<crate::sound::chain::SleepFade>,
     fade: Option<(Current, FadeMix)>,
     tap: Arc<crate::analysis::Tap>,
     output: Box<dyn AudioOutput>,
@@ -493,6 +515,7 @@ impl Engine {
             sound: SoundSettings::default(),
             crossfade: None,
             stop_after: None,
+            pending_sleep: None,
             fade: None,
             output,
             events,
@@ -571,6 +594,7 @@ impl Engine {
             && self.state == PlaybackState::Playing
         {
             let _ = old.drain(&self.tap);
+            self.pending_sleep = old.chain.sleep_fade();
         }
         self.tap.clear();
         self.last_position_ms = None;
@@ -578,8 +602,12 @@ impl Engine {
     }
 
     fn handle(&mut self, command: Command) {
+        if command.cancels_sleep_fade() {
+            self.cancel_sleep_fade();
+        }
         match command {
             Command::StopAfter(point) => self.stop_after = point,
+            Command::SleepFade => self.sleep_fade(),
             Command::SetSound(settings) => self.set_sound(settings),
             Command::SetCrossfade(seconds) => {
                 self.crossfade = seconds.map(|s| s.clamp(1, 15));
@@ -668,6 +696,30 @@ impl Engine {
                     self.open_current();
                 }
             }
+        }
+    }
+
+    fn sleep_fade(&mut self) {
+        if self.state != PlaybackState::Playing {
+            return;
+        }
+        let started = self.sink.as_mut().is_some_and(|k| {
+            k.chain
+                .start_sleep_fade(SLEEP_FADE_SECONDS * u64::from(k.accepted.sample_rate))
+        });
+        if started {
+            self.report();
+        } else {
+            self.set_state(PlaybackState::Paused);
+            self.emit(Event::Stopped(StopReason::SleepFade));
+        }
+    }
+
+    fn cancel_sleep_fade(&mut self) {
+        self.pending_sleep = None;
+        if let Some(k) = self.sink.as_mut().filter(|k| k.chain.sleeping()) {
+            k.chain.stop_sleep_fade();
+            self.report();
         }
     }
 
@@ -818,6 +870,7 @@ impl Engine {
             }
         }
     }
+
     /// The track that follows the current one, given the repeat mode.
     fn next_index(&self) -> Option<usize> {
         match self.repeat {
@@ -1009,6 +1062,21 @@ impl Engine {
         if let Some(sink) = &mut self.sink {
             sink.chain.clear_clip();
         }
+        // A PCM fade cannot cross into DSD. Pause before decoding its first block.
+        if (self.pending_sleep.is_some() || self.sink.as_ref().is_some_and(|k| k.chain.sleeping()))
+            && !matches!(
+                cur.decoder.info().format.encoding,
+                tonearm_core::signal_path::SampleEncoding::PcmInt
+                    | tonearm_core::signal_path::SampleEncoding::PcmFloat
+            )
+        {
+            if let Some(k) = self.sink.as_mut() {
+                let _ = k.drain(&self.tap);
+            }
+            self.cancel_sleep_fade();
+            self.set_state(PlaybackState::Paused);
+            self.emit(Event::Stopped(StopReason::SleepFade));
+        }
         self.current = Some(cur);
         self.last_position_ms = None;
         self.emit(Event::Track {
@@ -1047,6 +1115,7 @@ impl Engine {
         if let Some(k) = self.sink.as_mut() {
             let _ = k.drain(&self.tap);
         }
+        self.cancel_sleep_fade();
         self.index = self.queue.len().saturating_sub(1);
         self.set_state(PlaybackState::Stopped);
         self.emit(Event::QueueEnded);
@@ -1083,6 +1152,7 @@ impl Engine {
             let drained = old.drain(&self.tap);
             self.tap.clear();
             drained?;
+            self.pending_sleep = old.chain.sleep_fade();
         }
         let request = |format| OutputRequest {
             format,
@@ -1107,6 +1177,9 @@ impl Engine {
             .transpose()?;
         let mut chain = Chain::new(accepted);
         chain.set(&self.sound);
+        if let Some(fade) = self.pending_sleep.take() {
+            chain.resume_sleep_fade(fade, SLEEP_FADE_SECONDS * u64::from(accepted.sample_rate));
+        }
         self.sink = Some(Sink {
             chain,
             scratch: Vec::new(),
@@ -1239,6 +1312,7 @@ impl Engine {
                     .ensure_session(format)
                     .and_then(|()| self.write_track_block(block));
                 if let Err(e) = result {
+                    self.cancel_sleep_fade();
                     self.emit(Event::Error {
                         index: Some(self.index),
                         message: e.to_string(),
@@ -1253,6 +1327,18 @@ impl Engine {
                         self.current = None;
                         self.set_state(PlaybackState::Stopped);
                     }
+                    return;
+                }
+                if self.sink.as_ref().is_some_and(|k| k.chain.sleep_faded()) {
+                    if let Some(k) = self.sink.as_mut() {
+                        // Play the buffered ramp before pausing. The converter is
+                        // mid-track, so keep its pending input for resume.
+                        let _ = k.session.drain();
+                        k.chain.stop_sleep_fade();
+                    }
+                    self.report();
+                    self.set_state(PlaybackState::Paused);
+                    self.emit(Event::Stopped(StopReason::SleepFade));
                     return;
                 }
                 if self
@@ -1784,5 +1870,118 @@ mod stop_tests {
         assert_eq!(engine.state, PlaybackState::Stopped);
         assert_eq!(engine.stop_after, None);
         assert!(rx.try_iter().any(|e| e == Event::QueueEnded));
+    }
+
+    fn fading_engine(out: &MemoryOutput, dir: &std::path::Path) -> (Engine, Receiver<Event>) {
+        let path = dir.join("long.wav");
+        write_wav(&path, 8_000, 16, 1, &vec![8000; 8_000 * 13]);
+        let (mut engine, rx) = engine(out);
+        engine.handle(Command::Load {
+            queue: vec![TrackSpec::file("t", &path)],
+            start: 0,
+            play: true,
+        });
+        engine.pump();
+        (engine, rx)
+    }
+
+    #[test]
+    fn a_sleep_fade_lowers_to_silence_then_pauses_and_resumes_bit_perfect() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = fading_engine(&out, dir.path());
+        let before = out.log().int.len();
+        engine.handle(Command::SleepFade);
+        play_until_still(&mut engine);
+        assert_eq!(engine.state, PlaybackState::Paused);
+        let events: Vec<_> = rx.try_iter().collect();
+        assert!(events.contains(&Event::Stopped(StopReason::SleepFade)));
+        let paths: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::SignalPath(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            paths
+                .iter()
+                .any(|p| p.stages.iter().any(|s| s.summary.contains("Sleep fade")))
+        );
+        assert!(
+            paths
+                .last()
+                .unwrap()
+                .stages
+                .iter()
+                .all(|s| !s.summary.contains("Sleep fade"))
+        );
+        let log = out.log().int;
+        let faded = &log[before..];
+        assert!(faded.len() >= 80_000);
+        assert!((faded[0] - 8000).abs() <= 2);
+        assert!(faded[40_000] > 4000 && faded[40_000] < 6000);
+        assert!(faded[79_999].abs() <= 2);
+        assert!(faded.windows(2).all(|w| w[1] <= w[0] + 2));
+        // Play resumes at full level, untouched.
+        engine.handle(Command::Play);
+        engine.pump();
+        let resumed = &out.log().int[log.len()..];
+        assert!(!resumed.is_empty() && resumed.iter().all(|&s| s == 8000));
+    }
+
+    #[test]
+    fn transport_cancels_a_sleep_fade() {
+        for command in [
+            Command::Pause,
+            Command::Seek(0),
+            Command::Previous,
+            Command::Jump(0),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let out = MemoryOutput::new();
+            let (mut engine, _rx) = fading_engine(&out, dir.path());
+            engine.handle(Command::SleepFade);
+            engine.pump();
+            assert!(engine.sink.as_ref().unwrap().chain.sleeping());
+            engine.handle(command);
+            assert!(!engine.sink.as_ref().unwrap().chain.sleeping());
+        }
+    }
+
+    #[test]
+    fn a_sleep_fade_while_paused_does_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = fading_engine(&out, dir.path());
+        engine.handle(Command::Pause);
+        engine.handle(Command::SleepFade);
+        assert!(!engine.sink.as_ref().unwrap().chain.sleeping());
+        assert!(!rx.try_iter().any(|e| matches!(e, Event::Stopped(_))));
+    }
+
+    #[test]
+    fn changing_the_output_and_sample_rate_keeps_the_fade() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = fading_engine(&out, dir.path());
+        engine.handle(Command::Insert {
+            at: 1,
+            tracks: vec![track(dir.path(), "b", "y", 8000, 480_000)],
+        });
+        engine.handle(Command::Seek(9000));
+        engine.handle(Command::SleepFade);
+        engine.pump();
+        let other = MemoryOutput::new();
+        engine.change_output(Box::new(other.clone()));
+        play_until_still(&mut engine);
+        assert_eq!(engine.index, 1);
+        assert_eq!(engine.state, PlaybackState::Paused);
+        assert!(
+            rx.try_iter()
+                .any(|e| e == Event::Stopped(StopReason::SleepFade))
+        );
+        assert!((5800..6800).contains(&engine.position_ms()));
+        assert!(other.log().int.last().unwrap().abs() <= 2);
     }
 }
