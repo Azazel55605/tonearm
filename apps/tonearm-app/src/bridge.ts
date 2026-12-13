@@ -398,6 +398,9 @@ export const outputs = {
     invoke<AndroidAudioSettings>("android_configure_audio", { id, mode, maxRate }),
   diagnostics: () => invoke<AndroidAudioReport>("android_audio_diagnostics"),
   copyAudioReport: (report: string) => invoke<undefined>("android_copy_audio_report", { report }),
+  /** Android: whether the app can add its Quick Settings tile (13+) and whether it's added. */
+  tile: () => invoke<{ available: boolean; added: boolean }>("android_tile"),
+  addTile: () => invoke<undefined>("android_add_tile"),
   onDesktopChange: (refresh: () => void) =>
     inTauri() ? listen("desktop-outputs", refresh) : Promise.resolve(() => {}),
   desktopLimit: (id: string, rate: number) =>

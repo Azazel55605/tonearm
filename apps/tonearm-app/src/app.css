@@ -1579,3 +1579,10 @@ body {
 .app-mobile .app-you-head {
   margin-block-end: var(--ta-space-2);
 }
+
+/* Settings → Playback: Add to Quick Settings (Android 13+). */
+.app-tile-setting {
+  display: grid;
+  gap: var(--ta-space-2);
+  justify-items: start;
+}

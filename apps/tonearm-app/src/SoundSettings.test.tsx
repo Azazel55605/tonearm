@@ -30,6 +30,14 @@ vi.mock("./bridge", async (original) => ({
     },
     remember: () => Promise.resolve(undefined),
   },
+  outputs: {
+    ...(await original<typeof Bridge>()).outputs,
+    tile: () => Promise.resolve({ available: true, added: false }),
+    addTile: () => {
+      calls.push(["addTile", null]);
+      return Promise.resolve(undefined);
+    },
+  },
 }));
 
 const { CrossfadeSection, SoundSection, SoundProvider } = await import("./SoundSettings");
@@ -126,5 +134,11 @@ describe("sound settings in the app", () => {
     render(<CrossfadeSection />, { wrapper: SoundProvider });
     fireEvent.click(await screen.findByRole("checkbox", { name: /Pause history/ }));
     expect(calls.at(-1)).toEqual(["history", { paused: true }]);
+  });
+
+  it("offers to add the Quick Settings tile", async () => {
+    render(<CrossfadeSection />, { wrapper: SoundProvider });
+    fireEvent.click(await screen.findByRole("button", { name: "Add to Quick Settings" }));
+    expect(calls.at(-1)).toEqual(["addTile", null]);
   });
 });

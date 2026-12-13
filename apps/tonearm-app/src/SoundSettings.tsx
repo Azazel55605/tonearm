@@ -1,7 +1,8 @@
 /** EQ and crossfeed on the Output screen, and crossfade in Settings → Playback. */
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   ApoError,
+  Button,
   Checkbox,
   CrossfadeSetting,
   Dialog,
@@ -17,7 +18,7 @@ import {
   type OutputSound,
   type SoundStore,
 } from "@tonearm/design";
-import { errorText, history, sound } from "./bridge";
+import { errorText, history, outputs, sound } from "./bridge";
 import { soundModified, useSound } from "./sound";
 
 const SoundContext = createContext<ReturnType<typeof useSound> | null>(null);
@@ -151,7 +152,34 @@ export function CrossfadeSection() {
         onChange={(crossfade) => settings.update((s) => ({ ...s, crossfade }), true)}
       />
       <PauseHistory />
+      <QuickSettingsTile />
     </Glass>
+  );
+}
+
+/** Android 13+: adds Tonearm's tile to Quick Settings in one tap. Hidden elsewhere. */
+function QuickSettingsTile() {
+  const [tile, setTile] = useState<{ available: boolean; added: boolean } | null>(null);
+  const check = useCallback(() => {
+    outputs.tile().then(setTile, () => undefined);
+  }, []);
+  useEffect(check, [check]);
+  if (!tile?.available || tile.added) return null;
+  return (
+    <div className="app-tile-setting">
+      <p className="ta-secondary">Play and pause from Quick Settings.</p>
+      <Button
+        onClick={() => {
+          // Android asks first; check again once the user has answered.
+          void outputs.addTile().then(
+            () => setTimeout(check, 2000),
+            () => undefined,
+          );
+        }}
+      >
+        Add to Quick Settings
+      </Button>
+    </div>
   );
 }
 
