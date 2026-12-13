@@ -276,6 +276,12 @@ export function useCastPlayer(local: Player, desktop = false) {
   if (!target) return { p: local, route };
 
   const s = snapshot;
+  const video =
+    s?.videoMode === "listeningRoom"
+      ? "Listening Room"
+      : s?.videoMode === "visualizer"
+        ? "Visualizer"
+        : null;
   const localFile = target.kind === "direct" && (s?.queue[s.index] ?? 0) < 0;
   const transport =
     target.kind === "shared" ? "Streamed from the server" : "Streamed through this app";
@@ -304,12 +310,20 @@ export function useCastPlayer(local: Player, desktop = false) {
             stages: [
               {
                 kind: "transport",
-                status: "unknown",
-                summary: localFile ? "Local file" : transport,
+                status: video ? "modified" : "unknown",
+                summary: video
+                  ? `${video} · AAC stereo · 48 kHz`
+                  : localFile
+                    ? "Local file"
+                    : transport,
                 input: null,
                 output: null,
                 properties: [],
-                notes: localFile ? [transport] : [],
+                notes: video
+                  ? ["The server converts the audio to lossy AAC at 256 kbps for video playback."]
+                  : localFile
+                    ? [transport]
+                    : [],
               },
               {
                 kind: "output",

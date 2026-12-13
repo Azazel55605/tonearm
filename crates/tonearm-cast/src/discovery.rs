@@ -40,6 +40,11 @@ fn cast_device(info: &mdns_sd::ResolvedService) -> Option<Device> {
             .to_owned(),
         protocol: Protocol::Chromecast,
         address: addr.to_string(),
+        // Cast 'ca' capability bits: video out = 1, audio out = 4.
+        audio_only: info
+            .get_property_val_str("ca")
+            .and_then(|v| v.parse::<u32>().ok())
+            .is_some_and(|bits| bits & 5 == 4),
     })
 }
 
@@ -163,6 +168,7 @@ fn probe_dial(doc: &Document<'_>, addr: SocketAddr, mdns: &[Device]) -> Option<D
         name: name.map_or_else(|| addr.ip().to_string(), str::to_owned),
         protocol: Protocol::Chromecast,
         address,
+        audio_only: false,
     })
 }
 
@@ -372,11 +378,12 @@ mod tests {
             "unit.local.",
             "127.0.0.1",
             8010,
-            &[("id", "unit-1"), ("fn", "Kitchen")][..],
+            &[("id", "unit-1"), ("fn", "Kitchen"), ("ca", "2052")][..],
         )
         .unwrap();
         let receiver = cast_device(&info.as_resolved_service()).unwrap();
         assert_eq!(receiver.name, "Kitchen");
+        assert!(receiver.audio_only);
         assert_eq!(receiver.id, "cast:unit-1");
         assert_eq!(receiver.address, "127.0.0.1:8010");
     }

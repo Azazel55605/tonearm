@@ -1,4 +1,10 @@
-import type { StreamSession, Protocol, Receiver, SavedReceiver } from "@tonearm/design";
+import type {
+  StreamSession,
+  Protocol,
+  Receiver,
+  SavedReceiver,
+  CastDisplay,
+} from "@tonearm/design";
 /** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
  * session cookie set at login, so no token handling is needed here. */
 
@@ -244,6 +250,8 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     scanCast: () => request<Receiver[]>("POST", "/cast/discover", {}),
     addCastDevice: (protocol: Protocol, address: string, name?: string) =>
       request<SavedReceiver>("POST", "/cast/devices", { protocol, address, name }),
+    setCastDisplay: (id: number, display: CastDisplay) =>
+      request<SavedReceiver>("PUT", `/cast/devices/${id}/display`, display),
     removeCastDevice: (id: number) => request<undefined>("DELETE", `/cast/devices/${id}`),
     setupStatus: () => request<{ needed: boolean }>("GET", "/setup"),
     setup: (username: string, password: string) =>

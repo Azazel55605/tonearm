@@ -10,6 +10,7 @@ export type Target =
   | { kind: "direct"; device: Receiver };
 export interface Snapshot {
   connect?: ConnectDetails;
+  videoMode?: "listeningRoom" | "visualizer";
   sessionId: string;
   queue: number[];
   index: number;

@@ -69,4 +69,4 @@ LABEL org.opencontainers.image.title="Tonearm server" \
 
 # Default target: adds ffmpeg, run as a separate process for transcoding (see docs/adr/0005).
 FROM slim AS full
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg font-dejavu

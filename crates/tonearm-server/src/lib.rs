@@ -140,6 +140,14 @@ pub fn router(state: AppState) -> Router {
             "/cast/media/{key}",
             axum::routing::get(api::cast_media::granted).options(api::cast_media::preflight),
         )
+        .route(
+            "/cast/media/{key}/cover",
+            axum::routing::get(api::cast_media::cover).options(api::cast_media::preflight),
+        )
+        .route(
+            "/cast/media/{key}/video/{file}",
+            axum::routing::get(api::cast_media::video).options(api::cast_media::preflight),
+        )
         .with_state(state)
 }
 

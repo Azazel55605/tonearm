@@ -23,6 +23,30 @@ const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const APP: &str = "CC1AD845";
 const MAX_FRAME: usize = 256 * 1024;
 
+fn load_message(item: &Media) -> Value {
+    let video = item.grant.video_mode().is_some();
+    let mut metadata = json!({"metadataType":if video {0} else {3}, "title": item.title});
+    let base = item.url.split('?').next().unwrap_or(&item.url);
+    if let Some(info) = &item.grant.display {
+        metadata["artist"] = json!(info.artist);
+        metadata["albumName"] = json!(info.album);
+        if info.artwork_id.is_some() {
+            metadata["images"] = json!([{"url":format!("{base}/cover")}]);
+        }
+    }
+    let mut media = json!({"contentId":item.cast_url(),"contentType":item.mime,"streamType":"BUFFERED","metadata":metadata});
+    if item.duration_ms > 0 {
+        media["duration"] = Duration::from_millis(item.duration_ms).as_secs_f64().into();
+    }
+    if video {
+        media["contentType"] = json!("application/x-mpegURL");
+        media["hlsSegmentFormat"] = json!("ts");
+        media["hlsVideoSegmentFormat"] = json!("mpeg2_ts");
+        media["metadata"]["subtitle"] = media["metadata"]["artist"].clone();
+    }
+    json!({"type":"LOAD","autoplay":true,"currentTime":0,"media":media})
+}
+
 #[derive(Clone, PartialEq, Message)]
 struct Frame {
     #[prost(int32, required, tag = "1")]
@@ -239,7 +263,20 @@ impl Connection {
         if !self.attach(true)? {
             return Err("Chromecast could not launch the media receiver.".into());
         }
-        let res=self.media(json!({"type":"LOAD","autoplay":true,"currentTime":0,"media":{"contentId":item.url,"contentType":item.mime,"streamType":"BUFFERED","metadata":{"metadataType":3,"title":item.title}}}))?;
+        match self.load_media(item) {
+            Err(_) if item.grant.video().take().is_some() => self.load_media(item),
+            result => result,
+        }
+    }
+
+    /// The receiver may acknowledge LOAD and reject HLS while buffering.
+    pub(super) fn retry_audio(&mut self, item: &Media) -> bool {
+        let had_video = item.grant.video().take().is_some();
+        had_video && self.load_media(item).is_ok()
+    }
+
+    fn load_media(&mut self, item: &Media) -> Result<()> {
+        let res = self.media(load_message(item))?;
         let status = &res["status"][0];
         let id = status["mediaSessionId"]
             .as_i64()
@@ -308,6 +345,10 @@ impl Connection {
         })
     }
 }
+
+#[cfg(any(test, feature = "testing"))]
+#[path = "chromecast_fixture.rs"]
+pub(super) mod fixture;
 
 #[cfg(test)]
 #[path = "chromecast_tests.rs"]

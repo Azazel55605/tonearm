@@ -206,9 +206,10 @@ when test hardware is available (CarPlay later).
 Server-hosted and app-hosted casting support server-library tracks on UPnP/DLNA
 and Chromecast receivers. Server receivers are registered in the admin UI. Each
 has one shared queue that keeps playing when its controllers disconnect. Direct
-casting uses the desktop or Android app's own LAN and HTTP relay. Future
-downloaded and local tracks can use the same receiver drivers.
-See the [casting setup and hardware checks](testing/manual-checklist.md#phase-4--casting).
+casting uses the desktop or Android app's own LAN and HTTP relay, including
+device music and compatible downloads. Saved Chromecast TVs can play [server-rendered Listening Room or Visualizer video](../README.md#listening-room-on-chromecast)
+through the default Cast receiver. See the [receiver checks](testing/manual-checklist.md#receivers)
+and [Chromecast TV checks](testing/manual-checklist.md#listening-room-on-chromecast).
 
 ### Phase 5 — Extras
 Offline downloads are available on desktop and Android for tracks, albums,

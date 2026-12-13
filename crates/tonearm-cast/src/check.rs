@@ -101,6 +101,7 @@ mod tests {
             id: "x".into(),
             name: "x".into(),
             protocol,
+            audio_only: false,
             address: address.into(),
         };
         assert_eq!(

@@ -420,6 +420,30 @@ outline and the right arrow advanced playback by one second.
       once it is back.
 - [X] Server admin → Cast receivers shows the same status badges.
 
+### Listening Room on Chromecast
+
+Follow the [TV setup](../../README.md#listening-room-on-chromecast).
+Record the model, firmware, network setup, FFmpeg build, GPU and quality.
+
+- [ ] Save a Google TV Streamer. Verify Audio only by default. Switch to
+      Listening Room at 720p30, start playback and check the cover, ambient
+      colour, title, artist, album and waveform. Confirm Signal Path shows
+      lossy AAC stereo at 48 kHz.
+- [ ] Try timed embedded lyrics and a matching LRC. Check progress and the
+      highlighted line after pause, resume, large seeks in both directions
+      and across 25.6-second encoder boundaries. Listen for gaps or clicks.
+      Check a CUE cut, missing artwork and a track without timed lyrics.
+- [ ] Join from another app, close the first, then skip, adjust volume,
+      pause and resume. Check automatic advance, reconnect and Stop.
+- [ ] Choose Visualizer during playback. Verify the current track continues
+      and the next gets the live spectrum. Try both 1080p rates and both
+      encoder settings. Check server load, startup time and GPU activity.
+- [ ] Rescan and restart the server. Confirm settings survive per receiver.
+      Verify fallback with missing FFmpeg or a TV rejecting video, then
+      check normal audio on Cast speakers, UPnP and direct app casts.
+- [ ] Return to Audio only and start a track. Check the original audio path
+      and confirm that the previous playlist, segment and cover URLs expire.
+
 ### Item menu
 
 - [X] Desktop app: right-clicking a track, album, artist or folder opens its

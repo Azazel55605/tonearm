@@ -58,11 +58,44 @@ a server admin can choose **Save to server** beside it in the app's scan results
 The server checks the advertised address before saving it. For playback through
 a port mapping or reverse proxy, set `TONEARM_CAST_BASE_URL` to a URL the speaker
 or console can reach, such as `http://192.168.1.10:8350` with your server's LAN
-address. This setting controls the audio URL. Discovery uses multicast.
+address. This setting controls the media URLs. Discovery uses multicast.
 
 The full server image includes ffmpeg for standalone CUE tracks and Chromecast
 compatibility conversion. Saved receivers survive
 server restarts. Active queues belong to the running server or app.
+
+### Listening Room on Chromecast
+
+In **Server admin → Cast receivers**, find your saved Chromecast and choose
+**TV display**. Start a track on the saved server receiver in the phone or
+desktop app. Changes apply when the next track loads. No Cast developer
+account, receiver registration or TV installation is needed.
+
+- **Audio only** is the default and keeps the normal audio path. Use this for
+  lossless playback when the source and receiver support it.
+- **Listening Room** shows the cover, track details and timed lyrics from
+  embedded tags or a matching LRC file. Tracks without timed lyrics centre the
+  cover. If analysis is ready, a waveform replaces the progress bar.
+- **Visualizer** shows the cover and a spectrum driven by the playing audio.
+
+**Both video modes use lossy AAC stereo at 48 kHz, targeting 256 kbps.**
+Signal Path shows the active mode. The server renders H.264 and audio
+together as seekable HLS for the default Cast receiver. It prepares short
+batches on demand. Stopping or replacing the track revokes its temporary
+media URLs. You can close the controller and join from a second app.
+
+Start with **720p · 30 fps**. Try **1080p · 30 fps** or **1080p · 60 fps**
+if the server and TV can keep up. **Auto** tries NVIDIA NVENC or Linux VA-API
+when a GPU is visible, then software encoding. **Software** uses libx264.
+Hardware encoding needs compatible FFmpeg support, drivers and access to
+the GPU inside the server environment. A standard Compose installation
+uses software until you configure device access.
+
+Use the full Docker image for video. On a native server, install FFmpeg with
+HLS, libx264, AAC, libass and showfreqs, and a font such as DejaVu Sans.
+If encoding fails to start or the TV rejects the video, Tonearm tries the
+regular audio stream. App-hosted casting, UPnP and known audio-only Cast
+receivers continue to use audio only.
 
 ## Tonearm Connect
 

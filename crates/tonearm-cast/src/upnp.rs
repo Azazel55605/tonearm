@@ -143,6 +143,7 @@ impl Renderer {
                     id: format!("upnp:{id}"),
                     name: child(node, "friendlyName").unwrap_or(id).to_owned(),
                     protocol: Protocol::Upnp,
+                    audio_only: false,
                     address: location.to_string(),
                 };
                 return Ok((

@@ -44,6 +44,8 @@ pub struct Snapshot {
     pub volume: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<Box<crate::connect::Details>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_mode: Option<crate::VideoMode>,
     pub error: Option<String>,
 }
 
@@ -267,6 +269,7 @@ impl Session {
             Transport::Cast(r) => r.load(&media),
         }?;
         self.load = self.load.wrapping_add(1);
+        self.state.video_mode = media.grant.video_mode();
         self.media = Some(media);
         self.waiting_for_play = true;
         self.last_playing = Instant::now();
@@ -287,6 +290,7 @@ impl Session {
     }
 
     fn stop(&mut self) {
+        self.state.video_mode = None;
         self.media = None;
         self.transport = None;
         self.state.state = State::Stopped;
@@ -315,17 +319,17 @@ impl Session {
         }
     }
 
-    fn confirm_media(&mut self) -> Result<()> {
-        let url = self
-            .media
-            .as_ref()
-            .ok_or("There is no active track.")?
-            .url
-            .clone();
-        let observed = match self.transport()? {
+    fn observe(&mut self) -> Result<Observation> {
+        let media = self.media.as_ref().ok_or("There is no active track.")?;
+        let url = media.cast_url();
+        match self.transport()? {
             Transport::Upnp(r) => r.observe(&url),
             Transport::Cast(r) => r.observe(&url),
-        }?;
+        }
+    }
+
+    fn confirm_media(&mut self) -> Result<()> {
+        let observed = self.observe()?;
         if matches!(
             observed,
             Observation::Stopped | Observation::Failed | Observation::Finished
@@ -524,12 +528,8 @@ impl Session {
         let Some(media) = self.media.as_ref() else {
             return Ok(());
         };
-        let url = media.url.clone();
         let duration = media.duration_ms;
-        let obs = match self.transport()? {
-            Transport::Upnp(r) => r.observe(&url),
-            Transport::Cast(r) => r.observe(&url),
-        }?;
+        let obs = self.observe()?;
         let before = (self.state.state, self.state.index);
         self.state.error = None;
         match obs {
@@ -567,8 +567,19 @@ impl Session {
             }
             Observation::Stopped => self.stop(),
             Observation::Failed => {
-                self.stop();
-                self.state.error = Some("The receiver could not play this track.".into());
+                if self.waiting_for_play
+                    && self.state.state == State::Playing
+                    && let (Some(Transport::Cast(r)), Some(item)) =
+                        (&mut self.transport, &self.media)
+                    && r.retry_audio(item)
+                {
+                    self.state.video_mode = None;
+                    self.state.revision = self.state.revision.wrapping_add(1);
+                    self.last_playing = Instant::now();
+                } else {
+                    self.stop();
+                    self.state.error = Some("The receiver could not play this track.".into());
+                }
             }
         }
         if before != (self.state.state, self.state.index) {

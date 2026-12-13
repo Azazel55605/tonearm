@@ -138,6 +138,22 @@ describe("casting from the regular player", () => {
     expect(result.current.route.target).toBeNull();
   });
 
+  it("reports lossy video audio only while the receiver is playing video", async () => {
+    vi.mocked(cast.join).mockResolvedValue({ ...snap, videoMode: "listeningRoom" });
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(target));
+    expect(result.current.p.signalPath?.stages[0]).toMatchObject({
+      status: "modified",
+      summary: "Listening Room · AAC stereo · 48 kHz",
+    });
+    vi.mocked(cast.snapshot).mockResolvedValue({ ...snap, revision: 8 });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.p.signalPath?.stages[0]).toMatchObject({
+      status: "unknown",
+      summary: "Streamed from the server",
+    });
+  });
+
   it("joins a running server session, follows a second remote, and leaves playback running", async () => {
     const pause = vi.spyOn(native, "command").mockResolvedValue(undefined);
     const { result } = renderHook(() => useCastPlayer(local(true)));

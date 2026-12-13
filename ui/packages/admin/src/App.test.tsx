@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App";
 
 type Route = (init: RequestInit | undefined) => [number, unknown];
@@ -102,6 +102,45 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Kitchen" }));
     await screen.findByRole("button", { name: /^Add$/ });
     expect(saved.map((s) => s.device.name)).toEqual(["Den"]);
+  });
+
+  it("saves video preferences per TV and hides them for speakers", async () => {
+    const device = {
+      name: "TV",
+      protocol: "chromecast",
+      id: "cast:123",
+      address: "192.0.2.1:8009",
+    };
+    let display = { mode: "audioOnly", quality: "720p30", encoder: "auto" };
+    const row = { device, id: 1, status: "available", checkedAt: 1, lastSeen: 1, active: false };
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [
+        200,
+        [
+          { ...row, display },
+          { ...row, id: 2, device: { ...device, name: "Speaker", audioOnly: true }, display },
+        ],
+      ],
+      "PUT /api/v1/cast/devices/1/display": (init) => {
+        display = JSON.parse(String(init?.body)) as typeof display;
+        return [200, { ...row, display }];
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    const mode = await screen.findByLabelText("TV display");
+    expect(screen.queryByLabelText("Video quality")).toBeNull();
+    fireEvent.click(mode);
+    fireEvent.click(screen.getByRole("option", { name: "Listening Room" }));
+    const quality = await screen.findByLabelText("Video quality");
+    expect(screen.getByText(/lossy AAC/)).toBeTruthy();
+    fireEvent.click(quality);
+    fireEvent.click(screen.getByRole("option", { name: "1080p · 60 fps" }));
+    await waitFor(() =>
+      expect(display).toEqual({ mode: "listeningRoom", quality: "1080p60", encoder: "auto" }),
+    );
   });
 
   it("shows a previously added Chromecast in the server scan under its advertised name", async () => {

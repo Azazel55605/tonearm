@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::extract::{Path, State};
 use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json as DbJson;
 use tokio::sync::RwLock;
 use tonearm_cast::{Availability, Control, Device, Grants, Host, Media, Protocol, Snapshot};
 use tonearm_listening::count::{Counter, Entry, Observation, entry_key};
@@ -14,6 +15,7 @@ use tonearm_listening::{NewPlay, Scope as ListeningScope};
 use utoipa::ToSchema;
 
 use super::cast_media::MediaCache;
+use super::cast_video::{self, Display};
 use crate::{
     AppState,
     auth::{Principal, Scope},
@@ -73,7 +75,7 @@ impl Casting {
             .is_some_and(|(_, h)| h.snapshot().state != tonearm_cast::State::Stopped)
     }
 
-    fn entry(&self, id: i64, device: Device) -> Saved {
+    fn entry(&self, id: i64, device: Device, display: Display) -> Saved {
         let active = self.active(id);
         let checked = self
             .checks
@@ -95,6 +97,7 @@ impl Casting {
         Saved {
             id,
             device,
+            display,
             active,
             status,
             checked_at: checked.at_ms,
@@ -128,8 +131,8 @@ impl Casting {
 
     /// Starts background checks for receivers that were never checked or whose
     /// result is older than [`CHECK_EVERY`]. Receivers in use are not checked.
-    fn refresh(&self, devices: &[(i64, Device)]) {
-        for (id, device) in devices {
+    fn refresh(&self, devices: &[(i64, Device, Display)]) {
+        for (id, device, _) in devices {
             if self.active(*id) {
                 continue;
             }
@@ -155,6 +158,7 @@ impl Casting {
 pub struct Saved {
     pub id: i64,
     pub device: Device,
+    pub display: Display,
     pub active: bool,
     pub status: ReceiverStatus,
     /// When the receiver was last checked (Unix ms); null until the first check finishes.
@@ -179,14 +183,14 @@ fn decode(data: &str, label: Option<String>) -> ApiResult<Device> {
     Ok(device)
 }
 
-async fn saved(s: &AppState, id: i64) -> ApiResult<Device> {
-    let (data, label): (String, Option<String>) =
-        sqlx::query_as("SELECT device,label FROM cast_devices WHERE id=?")
+async fn saved(s: &AppState, id: i64) -> ApiResult<(Device, Display)> {
+    let (data, label, display): (String, Option<String>, DbJson<Display>) =
+        sqlx::query_as("SELECT device,label,display FROM cast_devices WHERE id=?")
             .bind(id)
             .fetch_optional(&s.db)
             .await?
             .ok_or(ApiError::NotFound("cast device"))?;
-    decode(&data, label)
+    Ok((decode(&data, label)?, display.0))
 }
 
 fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
@@ -205,6 +209,9 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
     let cache = s.casting.cache.clone();
     let config = s.settings.config.server.clone();
     let runtime = tokio::runtime::Handle::current();
+    let target = id;
+    let artwork = s.artwork.clone();
+    let analysis = s.analysis.clone();
     let source = Arc::new(move |id, receiver: &Device| {
         let base = match &config.cast_base_url {
             Some(base) => base.clone(),
@@ -213,11 +220,18 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
                 SocketAddr::new(receiver.local_ip()?, config.port)
             ),
         };
-        let track = runtime
+        let prepared = runtime
             .block_on(cache.prepare(&db, id, receiver.protocol == Protocol::Chromecast))
-            .map_err(|e| e.to_string())?
-            .description;
-        let grant = grants.issue(id)?;
+            .map_err(|e| e.to_string())?;
+        let video = if receiver.protocol == Protocol::Chromecast && !receiver.audio_only {
+            runtime.block_on(cast_video::prepare(
+                &db, &artwork, &analysis, target, id, &prepared,
+            ))
+        } else {
+            None
+        };
+        let track = prepared.description;
+        let grant = grants.for_device(id, receiver, track.metadata, video)?;
         Ok(Media {
             title: track.title,
             mime: track.mime,
@@ -239,18 +253,18 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
 #[utoipa::path(get,path="/cast/devices",tag="casting",responses((status=200,body=Vec<Saved>)),security(("bearer"=["stream"]),("cookie"=[])))]
 pub async fn devices(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Vec<Saved>>> {
     p.require(Scope::Stream)?;
-    let rows: Vec<(i64, String, Option<String>)> =
-        sqlx::query_as("SELECT id,device,label FROM cast_devices ORDER BY id")
+    let rows: Vec<(i64, String, Option<String>, DbJson<Display>)> =
+        sqlx::query_as("SELECT id,device,label,display FROM cast_devices ORDER BY id")
             .fetch_all(&s.db)
             .await?;
     let devices = rows
         .into_iter()
-        .map(|(id, data, label)| Ok((id, decode(&data, label)?)))
+        .map(|(id, data, label, display)| Ok((id, decode(&data, label)?, display.0)))
         .collect::<ApiResult<Vec<_>>>()?;
     s.casting.refresh(&devices);
     let list = devices
         .into_iter()
-        .map(|(id, device)| s.casting.entry(id, device))
+        .map(|(id, device, display)| s.casting.entry(id, device, display))
         .collect();
     Ok(Json(list))
 }
@@ -332,8 +346,8 @@ pub async fn add(
          ON CONFLICT(address) DO UPDATE SET device=excluded.device,label=COALESCE(excluded.label,label)
          RETURNING id")
         .bind(&device.id).bind(&device.address).bind(&data).bind(&label).fetch_one(&s.db).await?;
-    let device = saved(&s, id).await?;
-    Ok(Json(s.casting.entry(id, device)))
+    let (device, display) = saved(&s, id).await?;
+    Ok(Json(s.casting.entry(id, device, display)))
 }
 
 /// Check a saved receiver now and return it with the result.
@@ -344,7 +358,7 @@ pub async fn check(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Saved>> {
     p.require(Scope::Stream)?;
-    let device = saved(&s, id).await?;
+    let (device, display) = saved(&s, id).await?;
     if !s.casting.active(id) {
         let probe = device.clone();
         let found = tokio::task::spawn_blocking(move || probe.check())
@@ -352,7 +366,31 @@ pub async fn check(
             .map_err(|e| ApiError::Internal(e.to_string()))?;
         Casting::record(&s.casting.checks, id, found);
     }
-    Ok(Json(s.casting.entry(id, device)))
+    Ok(Json(s.casting.entry(id, device, display)))
+}
+
+/// Set how a saved Chromecast presents the next track without interrupting playback.
+#[utoipa::path(put,path="/cast/devices/{id}/display",tag="casting",params(("id"=i64,Path)),request_body=Display,responses((status=200,body=Saved)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub async fn display(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Json(display): Json<Display>,
+) -> ApiResult<Json<Saved>> {
+    p.require(Scope::Admin)?;
+    let _registry = s.casting.registry.write().await;
+    let (device, _) = saved(&s, id).await?;
+    if device.protocol != Protocol::Chromecast || device.audio_only {
+        return Err(ApiError::BadRequest(
+            "Choose a Chromecast with a screen.".into(),
+        ));
+    }
+    sqlx::query("UPDATE cast_devices SET display=? WHERE id=?")
+        .bind(DbJson(display))
+        .bind(id)
+        .execute(&s.db)
+        .await?;
+    Ok(Json(s.casting.entry(id, device, display)))
 }
 
 /// Forget an idle target.
@@ -437,7 +475,7 @@ pub async fn session(
 ) -> ApiResult<Json<Snapshot>> {
     p.require(Scope::Stream)?;
     let _registry = s.casting.registry.read().await;
-    let device = saved(&s, id).await?;
+    let (device, _) = saved(&s, id).await?;
     Ok(Json(host(&s, id, &device)?.snapshot()))
 }
 
@@ -456,7 +494,7 @@ pub async fn control(
         ));
     }
     let _registry = s.casting.registry.read().await;
-    let device = saved(&s, id).await?;
+    let (device, _) = saved(&s, id).await?;
     host(&s, id, &device)?
         .control_for(c, Some(p.user_id))
         .await

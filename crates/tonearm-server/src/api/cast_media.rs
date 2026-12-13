@@ -28,6 +28,9 @@ use crate::{
 struct Source {
     id: i64,
     title: String,
+    artist: String,
+    album: String,
+    artwork_id: Option<i64>,
     path: String,
     mtime: i64,
     size: i64,
@@ -69,12 +72,14 @@ pub struct Description {
     pub title: String,
     pub mime: String,
     pub duration_ms: u64,
+    #[serde(flatten)]
+    pub metadata: tonearm_cast::CastMetadata,
 }
 
 pub(super) struct Prepared {
     pub description: Description,
-    path: PathBuf,
-    _keep: Option<Arc<NamedTempFile>>,
+    pub(super) path: PathBuf,
+    pub(super) keep: Option<Arc<NamedTempFile>>,
 }
 
 impl MediaCache {
@@ -85,9 +90,11 @@ impl MediaCache {
         chromecast: bool,
     ) -> ApiResult<Prepared> {
         let row:Source=sqlx::query_as(
-            "SELECT t.id,t.title,f.path,f.mtime,f.size,t.duration_ms,t.start_ms,t.end_ms,
+            "SELECT t.id,t.title,ar.name AS artist,al.title AS album,al.artwork_id,
+                    f.path,f.mtime,f.size,t.duration_ms,t.start_ms,t.end_ms,
                     t.cue_file_id IS NOT NULL AS cut,t.codec,t.sample_rate,t.channels,? AS chromecast
-             FROM tracks t JOIN files f ON f.id=t.file_id WHERE t.id=?")
+             FROM tracks t JOIN files f ON f.id=t.file_id
+             JOIN artists ar ON ar.id=t.artist_id JOIN albums al ON al.id=t.album_id WHERE t.id=?")
             .bind(chromecast).bind(id).fetch_optional(db).await?.ok_or(ApiError::NotFound("track"))?;
         if !tokio::fs::metadata(&row.path)
             .await
@@ -99,12 +106,17 @@ impl MediaCache {
             title: row.title.clone(),
             mime: row.mime(),
             duration_ms: u64::try_from(row.duration_ms).unwrap_or_default(),
+            metadata: tonearm_cast::CastMetadata {
+                artist: row.artist.clone(),
+                album: row.album.clone(),
+                artwork_id: row.artwork_id,
+            },
         };
         if !row.convert() {
             return Ok(Prepared {
                 description,
                 path: row.path.into(),
-                _keep: None,
+                keep: None,
             });
         }
         // Serialize preparation so simultaneous HEAD/Range requests share the same cut.
@@ -157,7 +169,7 @@ impl MediaCache {
         Ok(Prepared {
             description,
             path: file.path().into(),
-            _keep: Some(file),
+            keep: Some(file),
         })
     }
 }
@@ -242,6 +254,69 @@ pub async fn granted(
     let mut res = serve(&s, id, profile, req).await?;
     cors(&mut res);
     Ok(res)
+}
+
+fn private_display(mut res: Response) -> Response {
+    cors(&mut res);
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    res
+}
+
+pub async fn cover(State(s): State<AppState>, Param(key): Param<String>) -> ApiResult<Response> {
+    let id = s
+        .casting
+        .grants
+        .cover(&key)
+        .ok_or(ApiError::NotFound("cast artwork"))?;
+    let jpeg = artwork(&s.db, &s.artwork, id).await?;
+    Ok(private_display(
+        ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
+    ))
+}
+
+pub(super) async fn artwork(
+    db: &SqlitePool,
+    store: &crate::ArtworkStore,
+    id: i64,
+) -> ApiResult<Vec<u8>> {
+    let hash: String = sqlx::query_scalar("SELECT hash FROM artwork WHERE id=?")
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+        .ok_or(ApiError::NotFound("artwork"))?;
+    store.read(&hash, Some(1024)).await
+}
+
+/// Public only for the lifetime of this track's random grant. Never use a
+/// receiver-provided filename as a path on the server.
+pub async fn video(
+    State(s): State<AppState>,
+    Param((key, file)): Param<(String, String)>,
+) -> ApiResult<Response> {
+    let video = s
+        .casting
+        .grants
+        .video(&key)
+        .ok_or(ApiError::NotFound("cast video"))?;
+    let res = if file == "index.m3u8" {
+        (
+            [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+            video.playlist(),
+        )
+            .into_response()
+    } else {
+        let index = file
+            .strip_suffix(".ts")
+            .and_then(|n| n.parse::<u64>().ok())
+            .filter(|&n| file == format!("{n}.ts") && n < video.segments())
+            .ok_or(ApiError::NotFound("video segment"))?;
+        let bytes = video.segment(index).await.map_err(ApiError::Internal)?;
+        ([(header::CONTENT_TYPE, "video/mp2t")], bytes).into_response()
+    };
+    Ok(private_display(res))
 }
 
 fn cors(res: &mut Response) {

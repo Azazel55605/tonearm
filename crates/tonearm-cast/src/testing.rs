@@ -1,4 +1,5 @@
 //! Loopback AVTransport renderer used by native relay and shared-session tests.
+pub use super::chromecast::fixture::television;
 use super::{Device, Protocol};
 use axum::{
     Router,
@@ -34,6 +35,7 @@ impl Renderer {
             id: "upnp:uuid:tonearm-test".into(),
             name: "Test speaker".into(),
             protocol: Protocol::Upnp,
+            audio_only: false,
             address: format!("http://{addr}/device.xml"),
         };
         let renderer = Self {

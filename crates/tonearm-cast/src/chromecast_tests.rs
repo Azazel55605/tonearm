@@ -1,51 +1,7 @@
+use super::fixture::{accept_receiver, frame, reply};
 use super::*;
 use crate::Grants;
-use rcgen::generate_simple_self_signed;
-use rustls::{ServerConfig, ServerConnection, pki_types::PrivatePkcs8KeyDer};
 use std::net::TcpListener;
-
-fn frame(stream: &mut impl Read) -> (Frame, Value) {
-    let mut len = [0; 4];
-    stream.read_exact(&mut len).unwrap();
-    let mut data = vec![0; u32::from_be_bytes(len) as usize];
-    stream.read_exact(&mut data).unwrap();
-    let f = Frame::decode(&*data).unwrap();
-    let body = serde_json::from_str(f.payload.as_ref().unwrap()).unwrap();
-    (f, body)
-}
-fn reply(stream: &mut impl Write, request: &Frame, ns: &str, body: &Value) {
-    let f = Frame {
-        source: request.destination.clone(),
-        destination: request.source.clone(),
-        namespace: ns.into(),
-        payload: Some(body.to_string()),
-        ..Frame::default()
-    }
-    .encode_to_vec();
-    stream
-        .write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
-        .unwrap();
-    stream.write_all(&f).unwrap();
-    stream.flush().unwrap();
-}
-
-#[allow(deprecated)] // Same ring provider as the native sender.
-fn accept_receiver(listener: &TcpListener) -> StreamOwned<ServerConnection, TcpStream> {
-    let cert = generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-    let config =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![cert.cert.der().clone()],
-                PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into(),
-            )
-            .unwrap();
-    let socket = listener.accept().unwrap().0;
-    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
-    StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), socket)
-}
 
 pub(crate) fn answer_status(kind: &'static str) -> (SocketAddr, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -141,4 +97,155 @@ fn default_receiver_tls_playback_and_finished_event() {
         Observation::Finished
     ));
     device.join().unwrap();
+}
+
+fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {
+    let device = crate::Device {
+        id: "cast:tv".into(),
+        name: "TV".into(),
+        protocol: crate::Protocol::Chromecast,
+        address: "127.0.0.1:8009".into(),
+        audio_only,
+    };
+    let grant = grants
+        .for_device(
+            7,
+            &device,
+            crate::CastMetadata {
+                artist: "Artist".into(),
+                album: "Album".into(),
+                artwork_id: Some(12),
+            },
+            Some(Arc::new(Room)),
+        )
+        .unwrap();
+    Media {
+        url: format!("{}?chromecast=true", grant.url("http://nas/music")),
+        grant,
+        title: "Cast test".into(),
+        mime: "audio/flac".into(),
+        duration_ms: 12500,
+    }
+}
+
+#[derive(Debug)]
+struct Room;
+
+impl crate::Video for Room {
+    fn mode(&self) -> crate::VideoMode {
+        crate::VideoMode::ListeningRoom
+    }
+    fn segments(&self) -> u64 {
+        1
+    }
+    fn playlist(&self) -> String {
+        unreachable!()
+    }
+    fn segment(
+        &self,
+        _: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn display_assets_are_revoked_with_audio_and_speakers_skip_video() {
+    let grants = Arc::new(Grants::default());
+    let item = tv(&grants, false);
+    let key = item.grant.key.clone();
+    assert_eq!(grants.cover(&key), Some(12));
+    assert!(grants.video(&key).is_some());
+    drop(item);
+    assert_eq!(grants.cover(&key), None);
+    assert!(grants.video(&key).is_none());
+    let speaker = tv(&grants, true);
+    assert!(grants.video(&speaker.grant.key).is_none());
+    assert_eq!(grants.cover(&speaker.grant.key), Some(12));
+    assert_eq!(load_message(&speaker)["media"]["contentType"], "audio/flac");
+    let upnp = grants.issue(7).unwrap();
+    assert!(grants.cover(&upnp.key).is_none());
+    assert!(grants.video(&upnp.key).is_none());
+}
+
+#[test]
+fn default_receiver_video_reconnect_and_audio_fallback() {
+    for rejected in [false, true] {
+        let grants = Arc::new(Grants::default());
+        let item = tv(&grants, false);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = item.url.clone();
+        let base = item.grant.url("http://nas/music");
+        let device = std::thread::spawn(move || {
+            let video_url = format!("{base}/video/index.m3u8");
+            let mut active = false;
+            let mut audio = false;
+            for step in 0..2 {
+                let mut stream = accept_receiver(&listener);
+                loop {
+                    let (f, body) = frame(&mut stream);
+                    let mut answer = match body["type"].as_str().unwrap() {
+                        "CONNECT" => continue,
+                        "GET_STATUS" | "LAUNCH" if f.namespace == RECEIVER => {
+                            if body["type"] == "LAUNCH" {
+                                assert_eq!(step, 0);
+                                assert_eq!(body["appId"], APP);
+                                active = true;
+                            }
+                            let apps = if active {
+                                json!([{"appId":APP,"transportId":"tv"}])
+                            } else {
+                                json!([])
+                            };
+                            json!({"type":"RECEIVER_STATUS","status":{"applications":apps}})
+                        }
+                        "LOAD" | "GET_STATUS" if f.namespace == MEDIA => {
+                            assert_eq!(f.destination, "tv");
+                            let expected = if audio { &url } else { &video_url };
+                            if step == 0 {
+                                assert_eq!(body["type"], "LOAD");
+                                let m = &body["media"];
+                                assert_eq!(m["contentId"], *expected);
+                                assert_eq!(m["duration"], 12.5);
+                                assert_eq!(m["metadata"]["artist"], "Artist");
+                                assert_eq!(
+                                    m["metadata"]["images"][0]["url"],
+                                    format!("{base}/cover")
+                                );
+                                assert!(m.get("customData").is_none());
+                                if !audio && rejected {
+                                    reply(
+                                        &mut stream,
+                                        &f,
+                                        MEDIA,
+                                        &json!({"type":"LOAD_FAILED","requestId":body["requestId"]}),
+                                    );
+                                    audio = true;
+                                    continue;
+                                }
+                            } else {
+                                assert_eq!(body["type"], "GET_STATUS");
+                            }
+                            json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":71,"media":{"contentId":expected},"playerState":"PLAYING","currentTime":4.5}]})
+                        }
+                        _ => panic!("unexpected message {body}"),
+                    };
+                    answer["requestId"] = body["requestId"].clone();
+                    reply(&mut stream, &f, &f.namespace, &answer);
+                    if f.namespace == MEDIA {
+                        break;
+                    }
+                }
+            }
+        });
+        Connection::connect(addr).unwrap().load(&item).unwrap();
+        let mut reconnected = Connection::connect(addr).unwrap();
+        assert!(matches!(
+            reconnected.observe(&item.cast_url()).unwrap(),
+            Observation::Playing(4500)
+        ));
+        assert_eq!(grants.video(&item.grant.key).is_none(), rejected);
+        device.join().unwrap();
+    }
 }

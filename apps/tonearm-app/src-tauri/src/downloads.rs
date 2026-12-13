@@ -385,6 +385,7 @@ impl Downloads {
             file,
             crate::casting::Description {
                 title: m.get("title")?.as_str()?.into(),
+                metadata: crate::casting::metadata(m),
                 duration_ms: m.get("durationMs")?.as_u64()?,
                 mime: tonearm_cast::representation::original_mime(path),
             },

@@ -19,7 +19,7 @@ use tonearm_engine::{Block, Decoder, process::Converter};
 use super::Description;
 use crate::device::Library;
 
-struct Asset {
+pub(super) struct Asset {
     file: File,
     len: u64,
     mime: String,
@@ -39,7 +39,7 @@ impl Source {
             assets: Mutex::default(),
         }
     }
-    pub fn prepare(&self, id: i64, cast: bool, grant: &Arc<Grant>) -> Result<Description, String> {
+    pub fn prepare(&self, id: i64, cast: bool) -> Result<(Description, Asset), String> {
         let t = self
             .library
             .get(&format!("tracks/{id}"))
@@ -63,24 +63,32 @@ impl Source {
             representation::original_mime(path)
         };
         let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+        let desc = Description {
+            title: t["title"].as_str().unwrap_or_default().into(),
+            mime: mime.clone(),
+            duration_ms: t["durationMs"].as_u64().unwrap_or_default(),
+            metadata: super::metadata(t.as_object().ok_or("Missing device track metadata.")?),
+        };
+        Ok((desc, Asset { file, len, mime }))
+    }
+
+    pub fn attach(&self, grant: &Arc<Grant>, asset: Asset) {
         let mut assets = self.assets.lock().unwrap_or_else(PoisonError::into_inner);
         assets.retain(|_, entry| entry.grant.strong_count() > 0);
         assets.insert(
-            id,
+            grant.track,
             GrantedAsset {
                 grant: Arc::downgrade(grant),
-                asset: Arc::new(Asset {
-                    file,
-                    len,
-                    mime: mime.clone(),
-                }),
+                asset: Arc::new(asset),
             },
         );
-        Ok(Description {
-            title: t["title"].as_str().unwrap_or_default().into(),
-            mime,
-            duration_ms: t["durationMs"].as_u64().unwrap_or_default(),
-        })
+    }
+
+    pub fn cover(&self, id: i64) -> Option<Vec<u8>> {
+        self.library
+            .artwork(id, Some(1024))
+            .ok()
+            .map(|(bytes, _)| bytes)
     }
 }
 

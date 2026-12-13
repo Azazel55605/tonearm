@@ -9,8 +9,15 @@ export interface Receiver {
   name: string;
   protocol: Protocol;
   address: string;
+  audioOnly?: boolean;
+}
+export interface CastDisplay {
+  mode: "audioOnly" | "listeningRoom" | "visualizer";
+  quality: "720p30" | "1080p30" | "1080p60";
+  encoder: "auto" | "software";
 }
 export interface SavedReceiver {
+  display?: CastDisplay;
   id: number;
   device: Receiver;
   active: boolean;

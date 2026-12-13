@@ -39,6 +39,13 @@ pub struct Device {
     pub name: String,
     pub protocol: Protocol,
     pub address: String,
+    /// True only when the Cast advertisement explicitly rules out video.
+    #[serde(
+        default,
+        rename = "audioOnly",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub audio_only: bool,
 }
 
 fn http_url(address: &str) -> Result<Url> {
@@ -100,6 +107,7 @@ impl Device {
                     name: host,
                     protocol,
                     address: peer.to_string(),
+                    audio_only: false,
                 })
             }
         }
@@ -141,13 +149,75 @@ pub struct Grants(std::sync::Mutex<std::collections::HashMap<String, Weak<Grant>
 pub struct Grant {
     key: String,
     pub track: i64,
+    display: Option<CastMetadata>,
+    video: std::sync::Mutex<Option<Arc<dyn Video>>>,
     store: Weak<Grants>,
+}
+
+/// A Cast device can fetch only the artwork of the playing track. The
+/// database ID stays with the host and never goes into a receiver URL.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CastMetadata {
+    pub artist: String,
+    pub album: String,
+    pub artwork_id: Option<i64>,
+}
+
+/// Only server-hosted Cast sessions can provide video. No encoder or HTTP
+/// server dependency is required on the controlling clients.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoMode {
+    #[default]
+    AudioOnly,
+    ListeningRoom,
+    Visualizer,
+}
+
+pub trait Video: std::fmt::Debug + Send + Sync {
+    fn mode(&self) -> VideoMode;
+    fn segments(&self) -> u64;
+    fn playlist(&self) -> String;
+    fn segment(
+        &self,
+        index: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>>;
 }
 
 impl Grants {
     /// # Errors
     /// Returns an error if secure randomness is unavailable.
     pub fn issue(self: &Arc<Self>, track: i64) -> Result<Arc<Grant>> {
+        self.create(track, None, None)
+    }
+
+    /// Scope optional display resources to the same lifetime as the audio.
+    /// # Errors
+    /// Returns an error if secure randomness is unavailable.
+    pub fn for_device(
+        self: &Arc<Self>,
+        track: i64,
+        device: &Device,
+        mut metadata: CastMetadata,
+        video: Option<Arc<dyn Video>>,
+    ) -> Result<Arc<Grant>> {
+        if device.protocol != Protocol::Chromecast {
+            return self.issue(track);
+        }
+        // A server-supplied ID must never select artwork from the device library.
+        metadata.artwork_id = metadata
+            .artwork_id
+            .filter(|id| id.signum() == track.signum());
+        self.create(track, Some(metadata), video.filter(|_| !device.audio_only))
+    }
+
+    fn create(
+        self: &Arc<Self>,
+        track: i64,
+        display: Option<CastMetadata>,
+        video: Option<Arc<dyn Video>>,
+    ) -> Result<Arc<Grant>> {
         use base64::Engine;
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
@@ -155,6 +225,8 @@ impl Grants {
         let grant = Arc::new(Grant {
             key: key.clone(),
             track,
+            display,
+            video: std::sync::Mutex::new(video),
             store: Arc::downgrade(self),
         });
         self.0
@@ -164,18 +236,38 @@ impl Grants {
         Ok(grant)
     }
 
-    pub fn lookup(&self, key: &str) -> Option<i64> {
-        let grant = self
-            .0
+    fn active(&self, key: &str) -> Option<Arc<Grant>> {
+        self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(key)?
-            .upgrade()?;
-        Some(grant.track)
+            .upgrade()
+    }
+
+    pub fn lookup(&self, key: &str) -> Option<i64> {
+        Some(self.active(key)?.track)
+    }
+
+    pub fn cover(&self, key: &str) -> Option<i64> {
+        self.active(key)?.display.as_ref()?.artwork_id
+    }
+
+    pub fn video(&self, key: &str) -> Option<Arc<dyn Video>> {
+        self.active(key)?.video().clone()
     }
 }
 
 impl Grant {
+    fn video(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn Video>>> {
+        self.video
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn video_mode(&self) -> Option<VideoMode> {
+        self.video().as_ref().map(|video| video.mode())
+    }
+
     pub fn url(&self, base: &str) -> String {
         format!("{}/cast/media/{}", base.trim_end_matches('/'), self.key)
     }
@@ -198,6 +290,17 @@ pub struct Media {
     pub url: String,
     pub duration_ms: u64,
     pub grant: Arc<Grant>,
+}
+
+impl Media {
+    fn cast_url(&self) -> String {
+        if self.grant.video_mode().is_some() {
+            let base = self.url.split('?').next().unwrap_or(&self.url);
+            format!("{base}/video/index.m3u8")
+        } else {
+            self.url.clone()
+        }
+    }
 }
 
 impl std::fmt::Debug for Media {

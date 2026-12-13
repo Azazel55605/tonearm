@@ -11,9 +11,12 @@ use axum::response::{IntoResponse, Response};
 use axum::{Router, routing::get};
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
+use serde_json::Value;
 use tauri::{Manager, State as App};
 use tokio::sync::{Mutex, Semaphore, mpsc};
-use tonearm_cast::{Command, Control, Device, Grants, Host, Media, Protocol, Snapshot};
+use tonearm_cast::{
+    CastMetadata, Command, Control, Device, Grants, Host, Media, Protocol, Snapshot,
+};
 use tonearm_client::Client;
 use tower_http::cors::CorsLayer;
 
@@ -44,7 +47,46 @@ struct Relay {
     client: Option<Client>,
     grants: Arc<Grants>,
     readers: Arc<Semaphore>,
+    displays: Arc<Semaphore>,
     local: Option<Arc<local_media::Source>>,
+}
+
+impl Relay {
+    fn cover(&self, id: i64) -> Option<Vec<u8>> {
+        if id < 0 {
+            return self.local.as_ref()?.cover(id);
+        }
+        self.downloads
+            .as_ref()
+            .and_then(|d| d.cover(id))
+            .or_else(|| {
+                self.client
+                    .as_ref()?
+                    .get_bytes(&format!("artwork/{id}?size=1024"))
+                    .ok()
+                    .map(|(bytes, _)| bytes)
+            })
+    }
+}
+
+async fn cover(State(relay): State<Relay>, Path(key): Path<String>) -> Response {
+    let Some(id) = relay.grants.cover(&key) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // Display requests must never consume the last audio reader slot.
+    let Ok(permit) = relay.displays.clone().try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let response = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let bytes = relay.cover(id)?;
+        Some(([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response())
+    })
+    .await;
+    match response {
+        Ok(Some(res)) => ([(header::CACHE_CONTROL, "private, no-store")], res).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn downloaded_audio(
@@ -182,6 +224,23 @@ pub(crate) struct Description {
     pub title: String,
     pub mime: String,
     pub duration_ms: u64,
+    #[serde(flatten)]
+    pub metadata: CastMetadata,
+}
+
+pub(super) fn metadata(track: &serde_json::Map<String, Value>) -> CastMetadata {
+    let name = |field: &str| {
+        track
+            .get(field)
+            .and_then(|v| v["name"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    CastMetadata {
+        artist: name("artist"),
+        album: name("album"),
+        artwork_id: track.get("artworkId").and_then(Value::as_i64),
+    }
 }
 
 impl Instance {
@@ -206,6 +265,7 @@ impl Instance {
         let local = device_library.map(|lib| Arc::new(local_media::Source::new(lib)));
         let router = Router::new()
             .route("/cast/media/{key}", get(audio))
+            .route("/cast/media/{key}/cover", get(cover))
             .layer(CorsLayer::permissive())
             .with_state(Relay {
                 chromecast: device.protocol == Protocol::Chromecast,
@@ -214,20 +274,21 @@ impl Instance {
                 grants: grants.clone(),
                 client: client.clone(),
                 readers: Arc::new(Semaphore::new(8)),
+                displays: Arc::new(Semaphore::new(4)),
             });
         let host = Host::new(
             device.clone(),
             Arc::new(move |id, receiver| {
                 let chromecast = receiver.protocol == Protocol::Chromecast;
-                let grant = grants.issue(id)?;
+                let mut device_asset = None;
                 let downloaded = downloads
                     .as_ref()
                     .and_then(|d| d.cast_media(id, chromecast));
                 let item = if id < 0 {
-                    local
-                        .as_ref()
-                        .ok_or("Device library is unavailable.")?
-                        .prepare(id, chromecast, &grant)?
+                    let source = local.as_ref().ok_or("Device library is unavailable.")?;
+                    let (desc, asset) = source.prepare(id, chromecast)?;
+                    device_asset = Some((source, asset));
+                    desc
                 } else if let Some((_, media)) = downloaded {
                     media
                 } else {
@@ -241,6 +302,10 @@ impl Instance {
                         .map_err(|e| e.to_string())?;
                     serde_json::from_value(json).map_err(|e| e.to_string())?
                 };
+                let grant = grants.for_device(id, receiver, item.metadata, None)?;
+                if let Some((source, asset)) = device_asset {
+                    source.attach(&grant, asset);
+                }
                 Ok(Media {
                     title: item.title,
                     mime: item.mime,

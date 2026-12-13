@@ -47,6 +47,21 @@ body {
   max-inline-size: none;
 }
 
+.admin-cast-saved {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding-block-start: var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+  min-inline-size: 0;
+}
+
+.admin-cast-display {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: var(--ta-space-3);
+  margin-block-end: var(--ta-space-2);
+}
+
 .admin-cast-row {
   display: flex;
   align-items: center;

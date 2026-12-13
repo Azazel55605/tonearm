@@ -245,3 +245,57 @@ async fn direct_receiver_pulls_a_picked_file_and_a_cue_segment_without_a_server(
         .unwrap();
     }
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test]
+async fn device_cast_serves_only_the_granted_cover_without_a_server() {
+    use tonearm_library::testing::{FixtureTags, png, write_wav};
+    let temp = tempfile::tempdir().unwrap();
+    let music = temp.path().join("music");
+    std::fs::create_dir(&music).unwrap();
+    let tags = FixtureTags {
+        title: "First",
+        artist: "Singer",
+        album: "Album",
+        ..FixtureTags::default()
+    };
+    write_wav(&music.join("song.wav"), &tags, 48000, 16, 48000, None);
+    std::fs::write(music.join("cover.png"), png(12, 12, [11, 22, 33])).unwrap();
+    let library = crate::device::Library::open(&temp.path().join("index"), || {}).unwrap();
+    let root = library.index_fixture(&music);
+    let id = library
+        .get(&format!("library/folders/tracks?root={root}"))
+        .unwrap()[0]["id"]
+        .as_i64()
+        .unwrap();
+    let local = Arc::new(local_media::Source::new(library));
+    let (desc, asset) = local.prepare(id, true).unwrap();
+    assert_eq!(desc.metadata.artist, "Singer");
+    assert_eq!(desc.metadata.album, "Album");
+    let device = Device {
+        id: "tv".into(),
+        name: "TV".into(),
+        address: "127.0.0.1:8009".into(),
+        protocol: Protocol::Chromecast,
+        audio_only: false,
+    };
+    let grants = Arc::new(Grants::default());
+    let grant = grants.for_device(id, &device, desc.metadata, None).unwrap();
+    local.attach(&grant, asset);
+    let key = grant.url("").rsplit('/').next().unwrap().to_string();
+    let relay = Relay {
+        chromecast: true,
+        local: Some(local),
+        downloads: None,
+        grants,
+        client: None,
+        readers: Arc::new(Semaphore::new(0)),
+        displays: Arc::new(Semaphore::new(1)),
+    };
+    let get = || cover(State(relay.clone()), Path(key.clone()));
+    let response = get().await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+    drop(grant);
+    assert_eq!(get().await.status(), StatusCode::NOT_FOUND);
+}

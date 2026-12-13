@@ -212,9 +212,13 @@ macro_rules! track_order {
 }
 
 pub(crate) async fn track_row(state: &AppState, id: i64) -> ApiResult<TrackRow> {
+    load_track(&state.db, id).await
+}
+
+async fn load_track(db: &sqlx::SqlitePool, id: i64) -> ApiResult<TrackRow> {
     sqlx::query_as::<_, TrackRow>("SELECT * FROM track_details WHERE id = ?")
         .bind(id)
-        .fetch_optional(&state.db)
+        .fetch_optional(db)
         .await?
         .ok_or(ApiError::NotFound("track"))
 }
@@ -478,7 +482,11 @@ pub async fn get_lyrics(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Lyrics>> {
     p.require(Scope::Read)?;
-    let row = track_row(&state, id).await?;
+    track_lyrics(&state.db, id).await.map(Json)
+}
+
+pub(super) async fn track_lyrics(db: &sqlx::SqlitePool, id: i64) -> ApiResult<Lyrics> {
+    let row = load_track(db, id).await?;
     let (text, source) = if let Some(t) = row.lyrics.clone().filter(|t| !t.trim().is_empty()) {
         (t, "Embedded in file".to_owned())
     } else {
@@ -496,11 +504,11 @@ pub async fn get_lyrics(
     if lines.is_empty() {
         return Err(ApiError::NotFound("lyrics"));
     }
-    Ok(Json(Lyrics {
+    Ok(Lyrics {
         synced: lines.iter().any(|l| l.time_ms.is_some()),
         lines,
         source,
-    }))
+    })
 }
 
 // Search ----------------------------------------------------------------------
@@ -803,15 +811,25 @@ pub async fn analysis(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<serde_json::Value>> {
     p.require(Scope::Read)?;
+    track_analysis(&state.db, &state.analysis, id)
+        .await
+        .map(Json)
+}
+
+pub(super) async fn track_analysis(
+    db: &sqlx::SqlitePool,
+    analysis: &tokio::sync::mpsc::Sender<i64>,
+    id: i64,
+) -> ApiResult<serde_json::Value> {
     let result: Option<sqlx::types::Json<serde_json::Value>> =
         sqlx::query_scalar("SELECT result FROM track_analysis WHERE track_id=?")
             .bind(id)
-            .fetch_optional(&state.db)
+            .fetch_optional(db)
             .await?
             .ok_or(ApiError::NotFound("track"))?;
     if let Some(result) = result {
-        return Ok(Json(result.0));
+        return Ok(result.0);
     }
-    let _ = state.analysis.try_send(id);
-    Ok(Json(serde_json::json!({"status":"pending"})))
+    let _ = analysis.try_send(id);
+    Ok(serde_json::json!({"status":"pending"}))
 }

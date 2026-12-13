@@ -99,6 +99,23 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
     let list = s.get(devices, &listener).await.json();
     assert_eq!(list.as_array().unwrap().len(), 1);
     let id = saved["id"].as_i64().unwrap();
+    for (token, status) in [
+        (&listener, StatusCode::FORBIDDEN),
+        (&admin, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(
+            s.call(
+                "PUT",
+                &format!("{devices}/{id}/display"),
+                Some(token),
+                Some(json!({"mode":"visualizer"})),
+                &[]
+            )
+            .await
+            .status,
+            status
+        );
+    }
     let checked = s
         .call(
             "POST",
@@ -344,4 +361,199 @@ async fn only_a_successful_new_queue_changes_which_listener_gets_credit() {
         .await
         .unwrap();
     assert_eq!(host.playback().unwrap().user, Some(98));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segments() {
+    use tonearm_cast::CastMetadata;
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let s = Server::at_port(socket.local_addr().unwrap().port()).await;
+    let app = s.app.clone();
+    tokio::spawn(async move {
+        axum::serve(socket, app).await.unwrap();
+    });
+    testing::write_wav(
+        &s.music.join("One.wav"),
+        &tags("One", "Artist", "Album", 1),
+        44100,
+        16,
+        44100 * 4,
+        Some(&testing::png(32, 32, [24, 43, 65])),
+    );
+    std::fs::write(s.music.join("One.lrc"), "[00:01.25]Words").unwrap();
+    let setup = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username":"admin","password":"correct horse"})),
+            &[],
+        )
+        .await
+        .json();
+    let token = setup["token"].as_str().unwrap();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(token),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(token).await;
+    let id = s.get("/api/v1/search?q=One", token).await.json()["tracks"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let desc = s
+        .get(&format!("/api/v1/cast/tracks/{id}?chromecast=true"), token)
+        .await
+        .json();
+    let info: CastMetadata = serde_json::from_value(desc).unwrap();
+    assert_eq!(info.album, "Album");
+    assert_eq!(info.artist, "Artist");
+    assert!(info.artwork_id.is_some());
+    let (addr, loads) = tonearm_cast::testing::television();
+    let devices = "/api/v1/cast/devices";
+    let saved = s
+        .call(
+            "POST",
+            devices,
+            Some(token),
+            Some(json!({"name":"TV","protocol":"chromecast","address":addr.to_string()})),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(saved["display"]["mode"], "audioOnly", "{saved}");
+    let target = saved["id"].as_i64().unwrap();
+    let display = format!("{devices}/{target}/display");
+    let session = format!("{devices}/{target}/session");
+    let settings = json!({"mode":"listeningRoom","quality":"720p30","encoder":"software"});
+    assert_eq!(
+        s.call("PUT", &display, Some(token), Some(settings.clone()), &[])
+            .await
+            .json()["display"],
+        settings
+    );
+    let load = json!({"command":{"type":"load","ids":[id,id],"index":0}});
+    let playing = s
+        .call("POST", &session, Some(token), Some(load), &[])
+        .await
+        .json();
+    assert_eq!(playing["videoMode"], "listeningRoom", "{playing}");
+    assert_eq!(s.get(devices, token).await.json()[0]["display"], settings);
+    let media = loads.try_recv().unwrap();
+    assert_eq!(media["contentType"], "application/x-mpegURL");
+    let path = |url: &Value| {
+        url::Url::parse(url.as_str().unwrap())
+            .unwrap()
+            .path()
+            .to_owned()
+    };
+    let cover = path(&media["metadata"]["images"][0]["url"]);
+    let playlist = path(&media["contentId"]);
+    let base = playlist.strip_suffix("index.m3u8").unwrap();
+    let art = s.call("GET", &cover, None, None, &[]).await;
+    assert_eq!(art.status, StatusCode::OK);
+    assert_eq!(art.headers[header::CONTENT_TYPE], "image/jpeg");
+    assert!(art.body.starts_with(&[0xff, 0xd8]));
+    let manifest = s.call("GET", &playlist, None, None, &[]).await;
+    assert_eq!(manifest.status, StatusCode::OK);
+    assert_eq!(manifest.headers[header::CACHE_CONTROL], "private, no-store");
+    assert_eq!(manifest.headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let text = String::from_utf8(manifest.body).unwrap();
+    assert!(text.contains("#EXTINF:3.200,\n0.ts"));
+    assert!(text.ends_with("1.ts\n#EXT-X-ENDLIST\n"));
+    // Give an independent HLS client exactly the URL sent over Cast. Decode
+    // both streams, including the last segment, without an API token.
+    let output = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::process::Command::new("ffmpeg")
+            .kill_on_drop(true)
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-xerror",
+                "-i",
+                media["contentId"].as_str().unwrap(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let first = format!("{base}0.ts");
+    let chunk = s.call("GET", &first, None, None, &[]).await;
+    assert_eq!(chunk.headers[header::CONTENT_TYPE], "video/mp2t");
+    assert_eq!(chunk.body[0], 0x47);
+    assert_eq!(chunk.body.len() % 188, 0);
+    for file in ["2.ts", "bad.ts", "room.ass", "-1.ts", "00.ts"] {
+        assert_eq!(
+            s.call("GET", &format!("{base}{file}"), None, None, &[])
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        s.call(
+            "PUT",
+            &display,
+            Some(token),
+            Some(json!({"mode":"audioOnly"})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        s.get(&session, token).await.json()["videoMode"],
+        "listeningRoom"
+    );
+    let next = s
+        .call(
+            "POST",
+            &session,
+            Some(token),
+            Some(json!({"command":{"type":"next"}})),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(next["state"], "playing", "{next}");
+    assert!(next.get("videoMode").is_none());
+    let audio = loads.try_recv().unwrap();
+    assert!(audio["contentType"].as_str().unwrap().starts_with("audio/"));
+    for path in [cover, playlist, first] {
+        assert_eq!(
+            s.call("GET", &path, None, None, &[]).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        s.call(
+            "POST",
+            &session,
+            Some(token),
+            Some(json!({"command":{"type":"stop"}})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
 }
