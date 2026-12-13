@@ -17,9 +17,41 @@ body {
   --ta-glass-filter-mode: none;
 }
 
-/* The fine grain overlay would cover the transparent corners of the window. */
+/*
+ * A compositor blur rule on Linux (Hyprland). The page sees a transparent window, so the
+ * glass's own backdrop-filter has nothing to darken: the smoked look is drawn as pixels
+ * instead. A shade at 1 − transmission under the tint gives the same result as
+ * brightness(transmission) under the tint in the main window, and leaves the panel about
+ * 74% opaque, so a rule with ignore_alpha blurs the panel but not the clear corners.
+ * Windows draws its own tinted Mica or Acrylic and keeps the plain glass.
+ */
+:root[data-backdrop="blur"][data-placement="layer"] {
+  --ta-glass-filter-mode: none;
+  --mini-shade: black;
+}
+:root[data-backdrop="blur"][data-placement="layer"][data-theme="light"] {
+  --mini-shade: white;
+}
+:root[data-backdrop="blur"][data-placement="layer"] .ta-flyout {
+  --mini-tint: color-mix(in srgb, var(--_tint), transparent var(--ta-glass-transparency));
+  --mini-shade-layer: color-mix(
+    in srgb,
+    var(--mini-shade),
+    transparent calc(var(--_transmission) * 100%)
+  );
+  background-color: transparent;
+  background-image:
+    linear-gradient(180deg, var(--ta-glass-sheen), transparent 38%),
+    linear-gradient(var(--mini-tint), var(--mini-tint)),
+    linear-gradient(var(--mini-shade-layer), var(--mini-shade-layer));
+}
+
+/* The fine grain covers the panel only, never the transparent corners of the window. */
 :root[data-grain="on"] body::after {
-  display: none;
+  clip-path: inset(0 round var(--ta-radius-lg));
+}
+:root[data-grain="on"][data-placement="window"] body::after {
+  clip-path: inset(0 round var(--ta-radius-md));
 }
 
 .mini {
