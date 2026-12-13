@@ -45,7 +45,22 @@ export interface Credit {
   names: string[];
 }
 
+/** Measured from the source file on the server, before output processing. */
+export type TrackAnalysis =
+  | { status: "pending" | "unavailable" }
+  | {
+      status: "ready";
+      waveform: number[];
+      bpm: number | null;
+      key: string | null;
+      loudnessLufs: number | null;
+      truePeakDb: number | null;
+      dynamicRangeDb: number | null;
+      loudnessRangeLu: number | null;
+    };
+
 export interface TrackDetailsData {
+  analysis?: TrackAnalysis | undefined;
   title: string;
   artist: string;
   album: string;

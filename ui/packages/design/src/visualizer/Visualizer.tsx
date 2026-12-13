@@ -80,6 +80,7 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
     const el = canvas.current;
     const g = el?.getContext("2d");
     if (!el || !g || !running) return;
+    g.clearRect(0, 0, el.width, el.height);
     const state = newDrawState();
     let colors = readColors(el);
     let last = performance.now();
@@ -110,7 +111,7 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
         g.fillStyle = "rgb(0 0 0 / 0.35)";
         g.fillRect(0, 0, w, h);
         g.globalCompositeOperation = "source-over";
-      } else g.clearRect(0, 0, w, h);
+      } else if (style !== "spectrum-spectrogram") g.clearRect(0, 0, w, h);
       draw(style, g, w, h, latest.current, colors, state, dt);
     };
     raf = requestAnimationFrame(frame);
@@ -230,6 +231,18 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
         </div>
       )}
       <div className="ta-visualizer__stage" {...swipe}>
+        {style === "spectrum-spectrogram" && (
+          <div
+            className="ta-spectrogram-axis ta-data"
+            role="img"
+            aria-label="Frequency, 20 Hz at the bottom to 20 kHz at the top"
+          >
+            <span>20 kHz</span>
+            <span>2 kHz</span>
+            <span>200 Hz</span>
+            <span>20 Hz</span>
+          </div>
+        )}
         <canvas
           ref={canvas}
           className="ta-visualizer__canvas"

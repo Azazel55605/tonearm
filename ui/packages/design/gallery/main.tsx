@@ -201,6 +201,7 @@ function Wordmark() {
 }
 
 function DesktopFrame() {
+  const materials = useMaterials();
   const p = useDemoPlayer(1);
   const palette = useArtPalette(p.track.artUrl);
   const [view, setView] = useState<"library" | "nowPlaying">("library");
@@ -268,6 +269,8 @@ function DesktopFrame() {
         )}
         <PlayerBar
           className="g-desktop__player"
+          glow={materials.glow !== "off" && materials.barGlow}
+          visualizer={simulatedVisualizer}
           track={p.track}
           playing={p.playing}
           onPlayPause={p.onPlayPause}

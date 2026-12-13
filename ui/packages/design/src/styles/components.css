@@ -647,6 +647,31 @@
   border-radius: var(--ta-radius-xl);
 }
 
+/*
+ * With "Also in the player bar", the cover lights the bar from behind its artwork. The box clips
+ * the blur to the bar's rounded edge and sits under the controls, inside the glass.
+ */
+.ta-player-bar__glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.ta-player-bar__glow img {
+  position: absolute;
+  inset-block-start: 50%;
+  /* Centred on the 56px cover, which starts after the bar's padding. */
+  inset-inline-start: calc(var(--ta-space-5) + var(--ta-space-6) + var(--ta-space-1));
+  inline-size: calc(2 * var(--ta-space-20));
+  aspect-ratio: 1;
+  object-fit: cover;
+  translate: -50% -50%;
+  filter: blur(40px) saturate(160%);
+  opacity: 0.55;
+}
+
 .ta-player-bar__track {
   display: flex;
   align-items: center;
@@ -674,6 +699,12 @@
 .ta-player-bar__center {
   display: grid;
   gap: 0;
+}
+
+/* The seek control and its waveform keep the bar as tall as the native slider did. */
+.ta-player-bar__center .ta-seek__control,
+.ta-player-bar__center .ta-waveform {
+  block-size: var(--ta-space-6);
 }
 
 .ta-player-bar__center .ta-icon-button[data-size="lg"] {
@@ -1787,6 +1818,12 @@ button.ta-crumbs__item:hover {
   justify-content: space-between;
 }
 
+.ta-np-view__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+
 .ta-np-view__stage {
   display: grid;
   align-content: center;
@@ -1801,10 +1838,29 @@ button.ta-crumbs__item:hover {
 }
 
 .ta-np-view__panel {
+  container-type: inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-block-size: 0;
   padding: var(--ta-space-4) var(--ta-space-5);
   border-radius: var(--ta-radius-xl);
+}
+
+/* Keep the last tab visible in a compact Now Playing panel. */
+@container (max-width: 28rem) {
+  .ta-np-view__panel .ta-tabs__tab {
+    padding-inline: var(--ta-space-2);
+    font-size: var(--ta-font-size-caption);
+  }
+  .ta-np-view__panel .ta-tabs__list {
+    justify-self: stretch;
+    justify-content: space-between;
+  }
+}
+@container (max-width: 21rem) {
+  .ta-np-view__panel .ta-tabs__tab {
+    padding-inline: var(--ta-space-1);
+  }
 }
 
 /* The tab's animation wrapper gives synced lyrics a viewport of their own.
@@ -1950,6 +2006,49 @@ button.ta-crumbs__item:hover {
   opacity: 0;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+}
+.ta-waveform {
+  display: block;
+  position: relative;
+  /* The same travel as the native range thumb, like the rail. */
+  margin-inline: 7px;
+  block-size: var(--ta-space-8);
+  pointer-events: none;
+}
+.ta-waveform svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  stroke: var(--ta-color-text-primary);
+  stroke-width: 0.85;
+}
+.ta-waveform path:first-child {
+  opacity: 0.27;
+}
+.ta-waveform path:nth-child(2) {
+  opacity: 0.3;
+  clip-path: inset(0 calc(100% - var(--buffer-end)) 0 0);
+}
+.ta-waveform path:last-child {
+  clip-path: inset(0 calc(100% - var(--seek-fill)) 0 0);
+}
+.ta-waveform__cursor {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--seek-fill);
+  inline-size: calc(var(--ta-space-1) / 2);
+  background: var(--ta-color-text-primary);
+  border-radius: var(--ta-radius-pill);
+  translate: -50% 0;
+  transition: scale var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+/* Like the rail's thumb, the cursor grows while it is dragged. */
+.ta-seek[data-scrubbing] .ta-waveform__cursor {
+  scale: 2 1.1;
+}
+.ta-slider:focus-visible + .ta-waveform {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: var(--ta-space-1);
 }
 .ta-seek__rail {
   position: relative;
@@ -2240,6 +2339,20 @@ button.ta-crumbs__item:hover {
   position: relative;
   min-block-size: 0;
   touch-action: pan-y;
+}
+.ta-visualizer__stage:has(.ta-spectrogram-axis) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.ta-spectrogram-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: end;
+  font-size: var(--ta-font-size-micro);
+  color: var(--ta-color-text-secondary);
+  padding-inline-end: var(--ta-space-2);
 }
 .ta-visualizer__canvas {
   display: block;

@@ -42,13 +42,26 @@ function MaterialRange({
 export function MaterialSettings({
   artUrl,
   miniPlayer = false,
+  playerBar = false,
 }: {
   artUrl?: string | undefined;
   /** The app has a desktop mini player, so its glow can be turned off on its own. */
   miniPlayer?: boolean;
+  /** The app has the desktop player bar, which can take the glow too. */
+  playerBar?: boolean;
 }) {
-  const { theme, glass, grain, grainStrength, transparency, motionTilt, glow, miniGlow } =
-    useMaterials();
+  const {
+    theme,
+    artworkTheme,
+    glass,
+    grain,
+    grainStrength,
+    transparency,
+    motionTilt,
+    glow,
+    miniGlow,
+    barGlow,
+  } = useMaterials();
   const systemReduced = useSystemReducedTransparency();
   // Only phones and tablets have motion sensors worth offering.
   const touch =
@@ -76,6 +89,12 @@ export function MaterialSettings({
         ]}
         value={theme}
         onChange={(e) => updateMaterials({ theme: e.target.value as Theme })}
+      />
+      <Checkbox
+        label="Match theme to album artwork"
+        hint="Light or dark to suit the cover. Without a cover, the theme above applies."
+        checked={artworkTheme}
+        onChange={(e) => updateMaterials({ artworkTheme: e.currentTarget.checked })}
       />
       <Checkbox
         label="Glass surfaces"
@@ -129,6 +148,14 @@ export function MaterialSettings({
           hint="The cover lights the mini player too."
           checked={miniGlow}
           onChange={(e) => updateMaterials({ miniGlow: e.currentTarget.checked })}
+        />
+      )}
+      {playerBar && glow !== "off" && (
+        <Checkbox
+          label="Also in the player bar"
+          hint="The cover lights the bar at the bottom of the window."
+          checked={barGlow}
+          onChange={(e) => updateMaterials({ barGlow: e.currentTarget.checked })}
         />
       )}
     </Glass>

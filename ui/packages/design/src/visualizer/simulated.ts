@@ -9,8 +9,8 @@ const toDb = (v: number) => (v <= 0 ? -120 : Math.max(-120, 20 * Math.log10(v)))
 export function simulatedFrame(t: number, kinds: readonly VisualizerKind[]): VisualizerFrame {
   const b = beat(t);
   const frame: VisualizerFrame = { available: true };
-  if (kinds.includes("spectrum"))
-    frame.spectrum = Array.from({ length: 64 }, (_, i) => {
+  if (kinds.includes("spectrum") || kinds.includes("spectrogram")) {
+    const bands = Array.from({ length: 64 }, (_, i) => {
       const x = i / 63;
       const v = clamp(
         0.85 -
@@ -23,6 +23,9 @@ export function simulatedFrame(t: number, kinds: readonly VisualizerKind[]): Vis
       );
       return -90 + v * 90;
     });
+    if (kinds.includes("spectrum")) frame.spectrum = bands;
+    if (kinds.includes("spectrogram")) frame.spectrogram = bands;
+  }
   const level = clamp(0.5 + 0.4 * b + 0.05 * Math.sin(t * 7), 0, 1);
   if (kinds.includes("meters")) {
     const l = toDb(level);

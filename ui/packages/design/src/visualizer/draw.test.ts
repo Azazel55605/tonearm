@@ -35,7 +35,7 @@ const colors: DrawColors = {
 describe("renderers", () => {
   it.each(VISUALIZER_STYLES.map((s) => s.id))("%s draws a frame", (style) => {
     const { g, calls } = recorder();
-    const frame = simulatedFrame(0.5, ["spectrum", "meters", "scope", "stereo"]);
+    const frame = simulatedFrame(0.5, ["spectrum", "spectrogram", "meters", "scope", "stereo"]);
     draw(style, g, 300, 150, frame, colors, newDrawState(), 1 / 60);
     expect(calls.some((c) => c.startsWith("fill") || c.startsWith("stroke"))).toBe(true);
   });

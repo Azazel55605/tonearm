@@ -49,6 +49,14 @@ describe("Visualizer", () => {
     expect(subs[0]?.fps).toBe(60);
   });
 
+  it("uses undecayed bands for the spectrogram", async () => {
+    const { source, subs } = fakeSource();
+    render(<Visualizer source={source} pickers="inline" />);
+    await userEvent.setup().click(radio("Spectrogram"));
+    expect(subs[0]?.kinds).toEqual(["spectrogram"]);
+    expect(screen.getByText("20 kHz")).toBeTruthy();
+  });
+
   it("switches mode and remembers each mode's style with the inline pickers", async () => {
     const { source, subs } = fakeSource();
     const user = userEvent.setup();
@@ -67,7 +75,7 @@ describe("Visualizer", () => {
     const user = userEvent.setup();
     render(<Visualizer source={source} pickers="menu" />);
     await user.click(screen.getByRole("button", { name: "Visualizer style: Spectrum, Bars" }));
-    expect(screen.getAllByRole("menuitemradio")).toHaveLength(7);
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(8);
     await user.click(screen.getByRole("menuitemradio", { name: "Stereo field" }));
     expect(subs[0]?.kinds).toEqual(["stereo"]);
     expect(screen.queryByRole("menu")).toBeNull();

@@ -20,12 +20,14 @@ export interface DrawState {
   segmentPeaks: number[];
   /** Seconds Clip stays lit. */
   clipLit: number;
+  scroll: number;
 }
 
 export const newDrawState = (): DrawState => ({
   peaks: Array<number>(64).fill(0),
   segmentPeaks: Array<number>(32).fill(0),
   clipLit: 0,
+  scroll: 1, // Paint the first column even on a narrow canvas.
 });
 
 /** Peak marks fall this much of the height per second. */
@@ -342,8 +344,38 @@ function stereoField(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColo
   }
 }
 
+/** Eight seconds of logarithmic bands, bass at the bottom. Move the
+ * canvas by whole physical pixels so old columns never blur together. */
+function spectrogram(
+  g: G,
+  w: number,
+  h: number,
+  frame: VisualizerFrame,
+  c: DrawColors,
+  state: DrawState,
+  dt: number,
+) {
+  const width = g.canvas.width || w;
+  state.scroll += (width * Math.min(dt, 0.5)) / 8;
+  const pixels = Math.floor(state.scroll);
+  if (!pixels) return;
+  state.scroll -= pixels;
+  const dx = (pixels * w) / width;
+  g.globalCompositeOperation = "copy";
+  g.drawImage(g.canvas, -dx, 0, w, h);
+  g.globalCompositeOperation = "source-over";
+  const bands = (frame.spectrogram ?? []).map((db) => dbToUnit(db, SPECTRUM_FLOOR_DB));
+  const height = h / bands.length;
+  bands.forEach((value, i) => {
+    g.fillStyle = value > 0.8 ? c.text : c.art;
+    g.globalAlpha = Math.min(1, value * value * 1.6);
+    g.fillRect(w - dx, h - (i + 1) * height, dx, height);
+  });
+  g.globalAlpha = 1;
+}
+
 /**
- * Draws one frame. The caller clears the canvas first, except for the stereo field,
+ * Draws one frame. The caller clears the canvas first, except for the spectrogram and stereo field,
  * which fades the previous frame into a short trail.
  */
 export function draw(
@@ -363,6 +395,8 @@ export function draw(
       return curve(g, w, h, frame, colors);
     case "spectrum-segments":
       return segments(g, w, h, frame, colors, state, dt);
+    case "spectrum-spectrogram":
+      return spectrogram(g, w, h, frame, colors, state, dt);
     case "meters-bars":
       return meterBars(g, w, h, frame, colors, state, dt);
     case "meters-needles":

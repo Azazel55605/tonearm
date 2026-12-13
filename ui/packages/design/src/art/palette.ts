@@ -100,9 +100,16 @@ export function useArtPalette(
   known?: ArtPalette,
   fallback?: string,
 ): ArtPalette | null {
+  return useCoverPalette(src, known, fallback).palette;
+}
+
+/** Keep generated colours for tinting, but distinguish them from real
+ * artwork when selecting the listener's preferred light or dark theme. */
+export function useCoverPalette(src?: string, known?: ArtPalette, fallback?: string) {
   const [extracted, setExtracted] = useState<{
     key: string;
     palette: ArtPalette | null;
+    real: boolean;
   } | null>(null);
   const key = `${src ?? ""}\n${fallback ?? ""}`;
   useEffect(() => {
@@ -110,15 +117,20 @@ export function useArtPalette(
     let live = true;
     const from = (url: string | undefined) =>
       url ? paletteFromImage(url).catch(() => null) : Promise.resolve(null);
-    void from(src)
-      .then((palette) => palette ?? from(fallback))
-      .then((palette) => live && setExtracted({ key, palette }));
+    void from(src).then(async (cover) => {
+      if (!live) return;
+      const palette = cover ?? (await from(fallback));
+      if (live) setExtracted({ key, palette, real: !!cover });
+    });
     return () => {
       live = false;
     };
   }, [src, fallback, known, key]);
-  if (known) return known;
-  return extracted && extracted.key === key ? extracted.palette : null;
+  if (known) return { palette: known, cover: known };
+  if (extracted && extracted.key === key)
+    return { palette: extracted.palette, cover: extracted.real ? extracted.palette : null };
+  // undefined while an actual image is loading, null for a missing cover.
+  return { palette: null, cover: src ? undefined : null };
 }
 
 /** CSS custom properties that tint glass and light backgrounds within an element. */

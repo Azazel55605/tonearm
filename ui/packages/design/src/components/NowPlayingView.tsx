@@ -38,6 +38,9 @@ interface Shared {
   favourite?: FavouriteState | undefined;
   /** The sleep timer button, when the app has one. */
   sleepTimer?: ReactNode;
+  /** Listening room and detached visualizer buttons: glass in the desktop header, plain in
+   * the phone's action row. */
+  viewActions?: ReactNode;
   palette?: ArtPalette | null | undefined;
   playing: boolean;
   position: number;
@@ -122,7 +125,10 @@ export function NowPlayingView(props: NowPlayingViewProps) {
           variant="glass"
           onClick={onClose}
         />
-        {props.sleepTimer}
+        <div className="ta-np-view__actions">
+          {props.viewActions}
+          {props.sleepTimer}
+        </div>
       </header>
       <div className="ta-np-view__stage">
         <Artwork
@@ -450,6 +456,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           key={track.id ?? `${track.title}/${track.album}`}
           position={position}
           duration={track.durationSec}
+          waveform={details.analysis?.status === "ready" ? details.analysis.waveform : undefined}
           onSeek={onSeek}
           scrubOnRelease
           seeking={props.seeking}
@@ -489,6 +496,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             icon={<ListMusic size={20} />}
             onClick={() => setSheet("queue")}
           />
+          {props.viewActions}
           {props.sleepTimer}
           <IconButton
             label="Details"

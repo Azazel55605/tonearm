@@ -57,8 +57,10 @@ function setDrift(root: HTMLElement, rate: number) {
     .forEach((field) => field.getAnimations?.().forEach((a) => a.updatePlaybackRate(rate)));
 }
 
-/** The glow layers: the cover's own glow, the phone's backdrop glow, or the mini player's. */
-const GLOW_SELECTOR = ".ta-artwork__glow, .ta-np-mobile__glow, .ta-flyout__glow";
+/** The glow layers: the cover's own glow, the phone's backdrop glow, the mini player's or the
+ * player bar's. */
+const GLOW_SELECTOR =
+  ".ta-artwork__glow, .ta-np-mobile__glow, .ta-flyout__glow, .ta-player-bar__glow img";
 
 /**
  * Moves the cover glow inside `target` with the music, following the "Glow behind the cover"

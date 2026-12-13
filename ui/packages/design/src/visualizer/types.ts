@@ -1,5 +1,5 @@
 /** Visualizer frames, as sent by the engine (`apps/tonearm-app/src-tauri/src/visualizer.rs`). */
-export type VisualizerKind = "spectrum" | "meters" | "scope" | "stereo" | "glow";
+export type VisualizerKind = "spectrum" | "spectrogram" | "meters" | "scope" | "stereo" | "glow";
 
 export interface VisualizerMeters {
   /** dBFS per channel; −120 is silence. */
@@ -17,6 +17,8 @@ export interface VisualizerFrame {
   available: boolean;
   /** 64 log-spaced bands from 20 Hz to 20 kHz, dB (−90 … 0). */
   spectrum?: number[];
+  /** Same bands before the peak decay used for bars. */
+  spectrogram?: number[];
   meters?: VisualizerMeters;
   /** 512 points per channel, −1 … 1, starting on a rising zero crossing. */
   scope?: { left: number[]; right: number[] };
@@ -46,6 +48,7 @@ export type VisualizerStyle =
   | "spectrum-bars"
   | "spectrum-curve"
   | "spectrum-segments"
+  | "spectrum-spectrogram"
   | "meters-bars"
   | "meters-needles"
   | "scope-waveform"
@@ -68,6 +71,7 @@ export const VISUALIZER_STYLES: readonly StyleInfo[] = [
   { id: "spectrum-bars", mode: "spectrum", label: "Bars", kind: "spectrum" },
   { id: "spectrum-curve", mode: "spectrum", label: "Curve", kind: "spectrum" },
   { id: "spectrum-segments", mode: "spectrum", label: "Segments", kind: "spectrum" },
+  { id: "spectrum-spectrogram", mode: "spectrum", label: "Spectrogram", kind: "spectrogram" },
   { id: "meters-bars", mode: "meters", label: "Bars", kind: "meters" },
   { id: "meters-needles", mode: "meters", label: "Needles", kind: "meters" },
   { id: "scope-waveform", mode: "scope", label: "Waveform", kind: "scope" },

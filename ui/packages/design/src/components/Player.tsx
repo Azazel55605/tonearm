@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Pause,
   PictureInPicture2,
@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
 import { cx, formatDuration } from "../util";
-import { Artwork } from "./Artwork";
+import { useReactiveGlow } from "../visualizer/glow";
+import type { VisualizerSource } from "../visualizer/types";
+import { Artwork, generatedCover } from "./Artwork";
 import { IconButton } from "./Button";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
@@ -96,7 +98,34 @@ export function Transport({
   );
 }
 
+/** Three copies of one path (all bars, the buffered part, the played part) let CSS reveal
+ * progress without rebuilding hundreds of bars at every playback tick. The range input
+ * handles seeking. */
+function Waveform({ peaks }: { peaks: number[] }) {
+  const shape = useMemo(
+    () =>
+      peaks
+        .map((value, i) => {
+          const peak = Math.max(5, Math.sqrt(value / 255) * 48);
+          return `M${i + 0.5} ${50 - peak}v${peak * 2}`;
+        })
+        .join(""),
+    [peaks],
+  );
+  return (
+    <span className="ta-waveform" aria-hidden="true">
+      <svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none">
+        <path d={shape} />
+        <path d={shape} />
+        <path d={shape} />
+      </svg>
+      <span className="ta-waveform__cursor" />
+    </span>
+  );
+}
+
 export interface SeekBarProps {
+  waveform?: number[] | undefined;
   position: number;
   duration: number;
   onSeek: (sec: number) => void;
@@ -109,7 +138,8 @@ export function SeekBar({
   position,
   duration,
   onSeek,
-  scrubOnRelease,
+  waveform,
+  scrubOnRelease = !!waveform?.length,
   seeking,
   buffered,
 }: SeekBarProps) {
@@ -166,9 +196,13 @@ export function SeekBar({
       {scrubOnRelease ? (
         <span className="ta-seek__control">
           {input}
-          <span className="ta-seek__rail" aria-hidden="true">
-            <span className="ta-seek__thumb" />
-          </span>
+          {waveform?.length ? (
+            <Waveform peaks={waveform} />
+          ) : (
+            <span className="ta-seek__rail" aria-hidden="true">
+              <span className="ta-seek__thumb" />
+            </span>
+          )}
         </span>
       ) : (
         input
@@ -209,6 +243,7 @@ export function SignalButton({
 }
 
 export interface PlayerBarProps extends Omit<TransportProps, "size"> {
+  waveform?: number[] | undefined;
   buffered?: number | undefined;
   track: NowPlayingTrack;
   /** The heart for the current track. */
@@ -230,12 +265,17 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   /** Desktop: opens the mini player window. */
   onOpenMini?: (() => void) | undefined;
   artTransitionName?: string | undefined;
+  /** Lights the bar with a blurred copy of the cover, moved by `visualizer` when given. */
+  glow?: boolean | undefined;
+  visualizer?: VisualizerSource | null | undefined;
 }
 
 /** Desktop player bar: a floating thick-glass slab along the bottom edge. */
 export function PlayerBar(props: PlayerBarProps) {
   const { track, position, onSeek, volume, onVolume, signalPath, onOpenSignalPath, outputName } =
     props;
+  const glowBox = useRef<HTMLSpanElement>(null);
+  useReactiveGlow(glowBox, props.glow ? props.visualizer : undefined, 30);
   return (
     <Glass
       as="footer"
@@ -243,6 +283,12 @@ export function PlayerBar(props: PlayerBarProps) {
       className={cx("ta-player-bar", props.className)}
       aria-label="Player"
     >
+      {props.glow && (
+        // Clipped to the bar's rounded edge; under the controls, inside the glass.
+        <span ref={glowBox} className="ta-player-bar__glow" aria-hidden="true">
+          <img src={track.artUrl ?? generatedCover(`${track.artist} — ${track.album}`)} alt="" />
+        </span>
+      )}
       <button
         type="button"
         className="ta-player-bar__track"
@@ -264,11 +310,16 @@ export function PlayerBar(props: PlayerBarProps) {
       </button>
       <div className="ta-player-bar__center">
         <Transport {...props} />
+        {/* Seeks on release with or without a waveform, so the bar doesn't change
+            behaviour or height when the analysis arrives. */}
         <SeekBar
+          key={track.id}
+          waveform={props.waveform}
           position={position}
           duration={track.durationSec}
           onSeek={onSeek}
           buffered={props.buffered}
+          scrubOnRelease
         />
       </div>
       <div className="ta-player-bar__end">

@@ -1,6 +1,13 @@
 import type { VisualizerFrame, VisualizerKind, VisualizerOpen, VisualizerSource } from "./types";
 
-const ORDER: readonly VisualizerKind[] = ["glow", "meters", "scope", "spectrum", "stereo"];
+const ORDER: readonly VisualizerKind[] = [
+  "glow",
+  "meters",
+  "scope",
+  "spectrogram",
+  "spectrum",
+  "stereo",
+];
 
 interface Subscriber {
   kinds: VisualizerKind[];

@@ -15,6 +15,8 @@ export * from "./components/Library";
 export * from "./components/Lyrics";
 export * from "./components/MaterialSettings";
 export {
+  chosenTheme,
+  imposeTheme,
   initializeMaterials,
   updateMaterials,
   useMaterials,

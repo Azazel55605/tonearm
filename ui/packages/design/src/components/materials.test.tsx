@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { initializeMaterials, updateMaterials, useMaterials } from "../materials";
+import { imposeTheme, initializeMaterials, updateMaterials, useMaterials } from "../materials";
 import { MaterialSettings } from "./MaterialSettings";
 
 afterEach(() => {
@@ -25,6 +25,42 @@ describe("advanced materials", () => {
     localStorage.setItem("tonearm.materials", '{"glow":"blinding"}');
     act(initializeMaterials);
     expect(result.current.glow).toBe("off");
+  });
+
+  it("lets the cover choose light or dark only when asked, over the chosen theme", () => {
+    const { result } = renderHook(() => useMaterials());
+    const root = document.documentElement;
+    expect(result.current.artworkTheme).toBe(false);
+    act(() => imposeTheme("light"));
+    // Off: the theme setting still decides.
+    expect(root.dataset.theme).toBeUndefined();
+    render(<MaterialSettings />);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Match theme to album artwork/ }));
+    expect(result.current.artworkTheme).toBe(true);
+    expect(root.dataset.theme).toBe("light");
+    act(() => imposeTheme(null));
+    expect(root.dataset.theme).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem("tonearm.materials") ?? "{}").artworkTheme).toBe(true);
+  });
+
+  it("lets a companion window follow the main window's theme", () => {
+    act(() => imposeTheme("light", { always: true }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    act(() => imposeTheme(null));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it("offers the glow in the player bar on desktop, off until chosen", () => {
+    const { result } = renderHook(() => useMaterials());
+    expect(result.current.barGlow).toBe(false);
+    act(() => updateMaterials({ glow: "lively" }));
+    const { unmount } = render(<MaterialSettings playerBar />);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Also in the player bar/ }));
+    expect(result.current.barGlow).toBe(true);
+    expect(JSON.parse(localStorage.getItem("tonearm.materials") ?? "{}").barGlow).toBe(true);
+    unmount();
+    render(<MaterialSettings />);
+    expect(screen.queryByRole("checkbox", { name: /Also in the player bar/ })).toBeNull();
   });
 
   it("offers the glow in the mini player only where there is one, on by default", () => {

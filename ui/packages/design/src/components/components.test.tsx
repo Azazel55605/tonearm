@@ -11,6 +11,7 @@ import { ToastRegion } from "./Toast";
 import { ArtMosaic } from "./Library";
 import { ReorderableList } from "./Queue";
 import { PlayerFlyout, signalSummary } from "./PlayerFlyout";
+import { PlayerBar } from "./Player";
 import { formatDuration } from "../util";
 
 const path = parseSignalPath(example);
@@ -132,6 +133,33 @@ describe("playlist pieces", () => {
     expect(screen.getByText(/Unavailable/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Gone/ }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Remove Gone from Mix" })).toBeTruthy();
+  });
+});
+
+describe("PlayerBar", () => {
+  beforeEach(cleanup);
+  it("lights the bar with the cover only when asked", () => {
+    const props = {
+      track: { title: "Blue Room", artist: "Ada", album: "Rooms", durationSec: 245 },
+      playing: true,
+      position: 0,
+      onSeek: vi.fn(),
+      onPlayPause: vi.fn(),
+      onPrevious: vi.fn(),
+      onNext: vi.fn(),
+      shuffle: false,
+      onShuffle: vi.fn(),
+      repeat: "off" as const,
+      onRepeat: vi.fn(),
+      signalPath: path,
+      outputName: "USB DAC",
+    };
+    const { container, rerender } = render(<PlayerBar {...props} />);
+    expect(container.querySelector(".ta-player-bar__glow")).toBeNull();
+    rerender(<PlayerBar {...props} glow />);
+    expect(container.querySelector(".ta-player-bar__glow")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
   });
 });
 
