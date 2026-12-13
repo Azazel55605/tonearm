@@ -6,6 +6,7 @@ import {
   ConnectScreen,
   QueueEndSetting,
   alarmTime,
+  startedElsewhere,
 } from "./Connect";
 import { connect, type Directory } from "./connectBridge";
 import type { CastRoute } from "./useCastPlayer";
@@ -166,5 +167,31 @@ describe("Tonearm Connect", () => {
         daily: false,
       }),
     );
+  });
+
+  it("offers control once when one of your other players starts playing", () => {
+    const [, kitchenPeer] = directory.players;
+    if (!kitchenPeer) throw new Error("fixture");
+    const peer = (over: Partial<typeof kitchenPeer>) => ({
+      ...kitchenPeer,
+      mine: true,
+      state: "playing" as const,
+      ...over,
+    });
+    const phone = peer({ id: "phone", name: "Phone" });
+    // Already playing when the app opens: offer it.
+    let seen = new Set<string>();
+    let r = startedElsewhere(seen, [phone, peer({ id: "here", here: true })]);
+    expect(r.prompt.map((p) => p.id)).toEqual(["phone"]);
+    // Still playing: not again.
+    r = startedElsewhere(r.playing, [phone]);
+    expect(r.prompt).toEqual([]);
+    // Paused, then playing again: offer it again.
+    r = startedElsewhere(r.playing, [peer({ id: "phone", state: "paused" })]);
+    r = startedElsewhere(r.playing, [phone]);
+    expect(r.prompt.map((p) => p.id)).toEqual(["phone"]);
+    // Shared players from other accounts never ask.
+    seen = new Set();
+    expect(startedElsewhere(seen, [peer({ id: "guest", mine: false })]).prompt).toEqual([]);
   });
 });

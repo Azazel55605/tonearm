@@ -23,6 +23,7 @@ import {
   type Schedule,
 } from "./connectBridge";
 import { ago } from "./listening";
+import { useNoticeStore } from "./notices";
 import { Head, Problem } from "./screens";
 import type { CastRoute } from "./useCastPlayer";
 
@@ -237,6 +238,72 @@ function canMove(route: CastRoute) {
     route.connect.tracks.length > 0 &&
     route.connect.tracks.every((t) => t.id > 0)
   );
+}
+
+// Playing elsewhere -----------------------------------------------------------------
+
+/**
+ * Which of your other players just started playing. `before` holds the ids that were playing
+ * at the last check; a player is offered again only after it stopped or paused in between.
+ */
+export function startedElsewhere(before: Set<string>, players: Peer[]) {
+  const playing = new Set(
+    players.filter((p) => p.mine && !p.here && p.state === "playing").map((p) => p.id),
+  );
+  return { playing, prompt: players.filter((p) => playing.has(p.id) && !before.has(p.id)) };
+}
+
+/**
+ * Offers to control one of your other players when it starts playing, while this device is
+ * neither playing nor controlling anything. Checks every 15 s while the app is in view.
+ */
+export function useConnectPrompt(route: CastRoute, enabled: boolean, playingHere: boolean) {
+  const notices = useNoticeStore();
+  const seen = useRef(new Set<string>());
+  const quiet = !route.target && !playingHere;
+  const latest = useRef({ route, quiet });
+  useEffect(() => {
+    latest.current = { route, quiet };
+  });
+  useEffect(() => {
+    if (!enabled || !notices) return;
+    let live = true;
+    const check = () => {
+      if (document.hidden) return;
+      connect.list().then(
+        (d) => {
+          if (!live) return;
+          const { playing, prompt } = startedElsewhere(seen.current, d.players);
+          seen.current = playing;
+          const { route: r, quiet: q } = latest.current;
+          if (!q) return;
+          for (const p of prompt) {
+            const id = `connect-playing-${p.id}`;
+            notices.show({
+              id,
+              message: `Playing on ${p.name}`,
+              seconds: 12,
+              action: {
+                label: "Control",
+                onSelect: () => {
+                  notices.dismiss(id);
+                  void r.choose(targetOf(p));
+                },
+              },
+            });
+          }
+        },
+        () => undefined,
+      );
+    };
+    const first = setTimeout(check, 1500);
+    const timer = setInterval(check, 15_000);
+    return () => {
+      live = false;
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [enabled, notices]);
 }
 
 // Connect screen ----------------------------------------------------------------------

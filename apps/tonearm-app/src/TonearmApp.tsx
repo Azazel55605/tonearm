@@ -164,7 +164,13 @@ import {
   YouScreen,
 } from "./You";
 import { isDsd, processingFormat } from "./sound";
-import { ConnectPlayerScreen, ConnectPreferences, ConnectScreen, QueueEndSetting } from "./Connect";
+import {
+  ConnectPlayerScreen,
+  ConnectPreferences,
+  ConnectScreen,
+  QueueEndSetting,
+  useConnectPrompt,
+} from "./Connect";
 import { CrossfadeSection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
 import {
@@ -560,6 +566,7 @@ function Connected({
     void media.metadata(current).catch(() => {});
   }, [current, route.target]);
   const { status } = useConnection();
+  useConnectPrompt(route, !!info && status !== "offline", local.playing);
   useServerReports(local, outputName, !!info && !android && status !== "offline");
   useResume(local, `tonearm.resume.${account}`, info && !android ? "tonearm.resume" : undefined);
 
