@@ -382,6 +382,17 @@ describe("Now Playing visualizer", () => {
     expect(screen.getByRole("tab", { name: "Queue" }).getAttribute("aria-selected")).toBe("true");
   });
 
+  it("shows the sleep timer slot on desktop and phone", () => {
+    const slot = <button type="button">Sleep timer slot</button>;
+    const { unmount } = render(
+      <NowPlayingView {...shared} sleepTimer={slot} tab="queue" onTabChange={() => {}} />,
+    );
+    expect(screen.getByRole("button", { name: "Sleep timer slot" })).toBeTruthy();
+    unmount();
+    render(<MobileNowPlaying {...shared} sleepTimer={slot} onPlayPause={() => {}} />);
+    expect(screen.getByRole("button", { name: "Sleep timer slot" })).toBeTruthy();
+  });
+
   it("swaps the cover for the visualizer on phones, like lyrics", async () => {
     const user = userEvent.setup();
     const { container } = render(

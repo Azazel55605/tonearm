@@ -77,8 +77,28 @@ import {
   SmartRuleEditor,
   emptyRules,
   type SmartRules,
+  SleepTimer,
+  type SleepTimerState,
 } from "../src";
 import { coverFor, demoAlbums, demoModifiedPath, demoSessions, useDemoPlayer } from "../src/demo";
+
+/** The sleep timer with local state; the app's timer runs in native code. */
+function SleepDemo({ sheet = false }: { sheet?: boolean }) {
+  const [state, setState] = useState<SleepTimerState>({ mode: "off", endsAt: null });
+  return (
+    <SleepTimer
+      state={state}
+      sheet={sheet}
+      onChoose={(c) =>
+        setState(
+          c.mode === "minutes"
+            ? { mode: "minutes", endsAt: Date.now() + c.minutes * 60_000 }
+            : { mode: c.mode, endsAt: null },
+        )
+      }
+    />
+  );
+}
 
 /** The You tab's parts with local state. */
 function YouDemo() {
@@ -207,6 +227,7 @@ function DesktopFrame() {
         </Sidebar>
         {view === "nowPlaying" ? (
           <NowPlayingView
+            sleepTimer={<SleepDemo />}
             track={p.track}
             palette={palette}
             playing={p.playing}
@@ -371,6 +392,7 @@ function MobileFrame() {
       <AmbientBackdrop src={p.track.artUrl} contained />
       {expanded ? (
         <MobileNowPlaying
+          sleepTimer={<SleepDemo sheet />}
           track={p.track}
           previousTrack={p.previousTrack}
           nextTrack={p.nextTrack}

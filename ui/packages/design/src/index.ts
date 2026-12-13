@@ -73,6 +73,7 @@ export * from "./components/SoundCard";
 export * from "./components/CrossfadeSetting";
 export * from "./listening/rules";
 export * from "./components/Favourite";
+export * from "./components/SleepTimer";
 export * from "./components/ShortcutTile";
 export * from "./components/RankedList";
 export * from "./components/SmartRuleEditor";

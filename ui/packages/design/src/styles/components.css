@@ -1764,6 +1764,9 @@ button.ta-crumbs__item:hover {
 
 .ta-np-view__bar {
   grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .ta-np-view__stage {
@@ -3375,4 +3378,9 @@ button.ta-ranked__hit:hover {
     grid-column: 1 / -1;
     grid-row: 2;
   }
+}
+
+/* Sleep timer: the minutes left keep their width while counting down. */
+.ta-sleep-timer {
+  font-variant-numeric: tabular-nums;
 }

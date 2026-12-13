@@ -36,6 +36,8 @@ interface Shared {
   track: NowPlayingTrack;
   /** The heart for the current track. */
   favourite?: FavouriteState | undefined;
+  /** The sleep timer button, when the app has one. */
+  sleepTimer?: ReactNode;
   palette?: ArtPalette | null | undefined;
   playing: boolean;
   position: number;
@@ -120,6 +122,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
           variant="glass"
           onClick={onClose}
         />
+        {props.sleepTimer}
       </header>
       <div className="ta-np-view__stage">
         <Artwork
@@ -486,6 +489,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             icon={<ListMusic size={20} />}
             onClick={() => setSheet("queue")}
           />
+          {props.sleepTimer}
           <IconButton
             label="Details"
             icon={<Info size={20} />}
