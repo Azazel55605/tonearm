@@ -5,7 +5,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => p,
 }));
 
-const { FavouriteStore, makeListeningApi, groupByDay, dayLabel, ago } = await import("./listening");
+const { FavouriteStore, makeListeningApi, reportFavourites, groupByDay, dayLabel, ago } =
+  await import("./listening");
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -18,6 +19,22 @@ const memory = () => {
 const ids = (tracks: number[]) => ({ tracks, albums: [], artists: [] });
 
 describe("favourites", () => {
+  it("reports favourite tracks to native code whenever they change", async () => {
+    const send = vi.fn((method: string, path: string) =>
+      Promise.resolve(path === "favourites/ids" ? ids([3]) : null),
+    );
+    const api = makeListeningApi(send as never);
+    const store = new FavouriteStore({ server: api, device: makeListeningApi(vi.fn() as never) });
+    const sent: unknown[] = [];
+    const stop = reportFavourites(store, (r) => sent.push(r));
+    expect(sent).toEqual([{ server: [], device: [], serverWritable: true }]);
+    await store.refresh("server");
+    expect(sent.at(-1)).toEqual({ server: [3], device: [], serverWritable: true });
+    stop();
+    await store.refresh("server");
+    expect(sent).toHaveLength(2);
+  });
+
   it("change at once and revert when the request fails", async () => {
     let fail = false;
     const send = vi.fn((method: string, path: string) => {

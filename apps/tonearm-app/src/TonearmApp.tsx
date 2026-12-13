@@ -134,6 +134,7 @@ import {
   outputs,
   server,
   history,
+  inTauri,
   type Album,
   type Artist,
   type SendMethod,
@@ -146,6 +147,7 @@ import {
   FavouriteStore,
   makeListeningApi,
   favouriteOf,
+  reportFavourites,
   useFavourite,
   useFavourites,
   useListeningApi,
@@ -1671,6 +1673,19 @@ function Stores({
     void favourites.refresh("device").catch(() => undefined);
     if (info) void favourites.refresh("server").catch(() => undefined);
   }, [favourites, info]);
+  useEffect(() => {
+    if (!inTauri()) return;
+    const stop = reportFavourites(favourites, (report) => {
+      void media.favourites(report).catch(() => undefined);
+    });
+    const unlisten = media.onFavourites((scope) => {
+      void favourites.refresh(scope).catch(() => undefined);
+    });
+    return () => {
+      stop();
+      void unlisten.then((u) => u());
+    };
+  }, [favourites]);
   const sheet = useNarrow() || android;
   useEffect(() => (info ? store.start() : undefined), [store, info]);
   useEffect(() => monitor?.start(), [monitor]);

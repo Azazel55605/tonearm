@@ -518,6 +518,12 @@ export const media = {
       durationMs: t.durationMs,
       artworkId: t.artworkId,
     }),
+  /** The favourite tracks, for the lock-screen heart while the web view sleeps. */
+  favourites: (favourites: { server: number[]; device: number[]; serverWritable: boolean }) =>
+    invoke<undefined>("media_favourites", { favourites }),
+  /** Native code changed a favourite (from the lock screen); refresh that library. */
+  onFavourites: (cb: (scope: "server" | "device") => void) =>
+    listen<"server" | "device">("favourites", (e) => cb(e.payload)),
 };
 
 export interface SoundView {

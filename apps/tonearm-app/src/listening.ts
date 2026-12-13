@@ -202,6 +202,31 @@ export class FavouriteStore {
   }
 }
 
+/** What native code needs for the lock-screen heart. */
+export interface FavouriteReport {
+  server: number[];
+  device: number[];
+  serverWritable: boolean;
+}
+
+/** Sends the favourite tracks now and whenever they change; returns a function that stops. */
+export function reportFavourites(
+  store: FavouriteStore,
+  send: (report: FavouriteReport) => void,
+): () => void {
+  const report = () =>
+    send({
+      server: [...store.ids("server").tracks],
+      device: [...store.ids("device").tracks],
+      serverWritable: store.canChange(1),
+    });
+  report();
+  const unsubscribe = store.subscribe(report);
+  return () => {
+    unsubscribe();
+  };
+}
+
 const FavouriteContext = createContext<FavouriteStore | null>(null);
 export const FavouriteProvider = FavouriteContext.Provider;
 export const useFavouriteStore = () => useContext(FavouriteContext);
