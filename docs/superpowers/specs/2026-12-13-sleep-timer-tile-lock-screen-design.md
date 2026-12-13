@@ -25,7 +25,7 @@ tiles or buttons on platforms other than Android.
 | Cancel timer | Shown only while a timer is set. |
 
 Setting a new choice replaces the running one. A timer ends after it has stopped playback once.
-It also ends when the queue ends or the user presses Stop; pausing by hand keeps it running.
+It also ends when the queue ends; pausing or stopping by hand keeps it running.
 
 ### Interface
 
@@ -107,24 +107,27 @@ Two `PlaybackState.CustomAction`s, also added as notification actions for Androi
 earlier:
 
 - **Favourite**: heart outline or filled, labelled "Add to favourites" or "Remove from
-  favourites". Hidden while nothing is playing.
-- **Shuffle**: labelled "Shuffle on" or "Shuffle off", following the engine's shuffle mode. Hidden
+  favourites". Hidden while nothing is playing or when the track can't be changed.
+- **Shuffle**: labelled "Turn shuffle on" or "Turn shuffle off", following the engine's shuffle
+  mode; dimmed while off. Hidden
   while playing on a receiver, because receivers don't follow the local shuffle setting.
 
 Favourites from native code:
 
-- The native side keeps the favourite track IDs for the current library (server account or this
-  device), loaded with `GET favourites/ids` on connect and when the web view reports a change
-  (`favourites_changed` command, sent by `FavouriteStore` after every toggle and refresh).
+- The web view reports the favourite track IDs of both libraries to native code
+  (`media_favourites`) whenever `FavouriteStore` changes, and whether server favourites can be
+  changed (false without a server account). Native code keeps the last report, so the heart
+  works while the web view sleeps.
 - A heart tap sends `PUT` or `DELETE favourites/track/{id}` through the same paths as
   `api_send` / `local_send`, updates the icon at once, reverts it if the request fails, and emits
   a `favourites` event so the web view's `FavouriteStore` refreshes.
-- Offline server music: the heart is shown disabled. It needs the server to change.
+- Without a server account the heart for server tracks is hidden. Offline, a tap fails and the
+  heart goes back.
 
 ## Errors
 
-- A failed receiver pause leaves the timer set, and the timer tries again once 5 s later. If that
-  fails too, the timer ends and the error shows as a notice in the app.
+- A timer ends as soon as it fires. A failed receiver pause is tried once more 5 s later; if that
+  fails too, a notice in the app says so.
 - Unknown `sleep_set` modes or minutes other than 15, 30, 45 or 60 are refused with an error
   message.
 
