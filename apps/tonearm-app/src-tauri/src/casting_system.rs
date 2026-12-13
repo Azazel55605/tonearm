@@ -10,6 +10,10 @@ use tonearm_client::Client;
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum Focus {
+    Connect {
+        id: String,
+        device: tonearm_cast::connect::Choice,
+    },
     Shared {
         id: i64,
         device: tonearm_cast::Device,
@@ -20,12 +24,21 @@ pub(super) enum Focus {
 }
 #[derive(Clone)]
 enum Remote {
+    Connect(Client, String),
     Shared(Client, i64),
     Direct(Host),
 }
 impl Remote {
     async fn request(&self, command: Option<Control>) -> Result<Snapshot, String> {
         match self {
+            Self::Connect(client, id) => {
+                crate::connect::remote(
+                    client.clone(),
+                    id.clone(),
+                    command.map(tonearm_cast::connect::Request::transport),
+                )
+                .await
+            }
             Self::Direct(host) => {
                 if let Some(c) = command {
                     host.control(c).await
@@ -411,6 +424,7 @@ pub(super) async fn cast_focus(
         return Ok(());
     };
     let (remote, mode) = match &focus {
+        Focus::Connect { id, .. } => (Remote::Connect(s.server.client()?, id.clone()), "connect"),
         Focus::Shared { id, .. } => (Remote::Shared(s.server.client()?, *id), "shared"),
         Focus::Direct { device } => (Remote::Direct(s.direct.host(&device.id).await?), "direct"),
     };

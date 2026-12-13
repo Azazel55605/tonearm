@@ -20,6 +20,7 @@ struct Session {
     cast_art: Option<i64>,
     cast_track_id: Option<i64>,
     shuffle: bool,
+    repeat: &'static str,
     active: bool,
     last_track_id: Option<i64>,
     output: String,
@@ -67,6 +68,7 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
         cast_art: None,
         cast_track_id: None,
         shuffle: false,
+        repeat: "off",
         active: false,
         last_track_id: None,
         output: String::new(),
@@ -186,7 +188,7 @@ pub fn snapshot() -> Option<Value> {
     Some(json!({
         "queue": s.ids.iter().filter_map(|id| s.tracks.get(id)).collect::<Vec<_>>(),
         "index": s.index, "state": s.state, "positionMs": s.position, "bufferedMs": s.buffered, "signalPath": s.path, "error": s.error,
-        "skippedOffline": skipped,
+        "skippedOffline": skipped, "shuffle":s.shuffle, "repeat":s.repeat,
     }))
 }
 
@@ -361,7 +363,11 @@ pub fn outputs_changed() {
 
 pub fn event(event: &PlayerEvent) {
     let mut s = session();
-    if s.ids.is_empty() && s.last_track_id.is_none() && !matches!(event, PlayerEvent::Modes { .. })
+    // A remote load stages metadata first. Queue is the confirmation that
+    // the engine opened the new tracks, including on an idle player.
+    if s.ids.is_empty()
+        && s.last_track_id.is_none()
+        && !matches!(event, PlayerEvent::Modes { .. } | PlayerEvent::Queue { .. })
     {
         return;
     }
@@ -421,11 +427,14 @@ pub fn event(event: &PlayerEvent) {
             s.skipped_offline += count;
             None
         }
-        PlayerEvent::Stopped { .. }
+        PlayerEvent::Fence(_)
+        | PlayerEvent::TrackEnded
+        | PlayerEvent::Stopped { .. }
         | PlayerEvent::OutputBuffer { .. }
         | PlayerEvent::Output { .. } => None,
-        PlayerEvent::Modes { shuffle, .. } => {
+        PlayerEvent::Modes { shuffle, repeat } => {
             s.shuffle = *shuffle;
+            s.repeat = repeat;
             Some(json!({"type": "modes", "shuffle": shuffle}))
         }
     };

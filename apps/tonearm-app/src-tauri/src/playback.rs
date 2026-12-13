@@ -183,6 +183,10 @@ pub type QueueItem = (QueueTrack, Arc<dyn tonearm_engine::StreamOpener>);
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PlayerEvent {
+    #[serde(skip)]
+    Fence(u64),
+    #[serde(skip)]
+    TrackEnded,
     State {
         state: &'static str,
     },
@@ -232,6 +236,8 @@ pub enum PlayerEvent {
 impl From<Event> for PlayerEvent {
     fn from(e: Event) -> Self {
         match e {
+            Event::Fence(id) => Self::Fence(id),
+            Event::TrackEnded => Self::TrackEnded,
             Event::State(s) => Self::State {
                 state: match s {
                     PlaybackState::Stopped => "stopped",
@@ -407,7 +413,7 @@ impl Playback {
     }
 }
 
-fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
+pub(super) fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
     items
         .into_iter()
         .map(|(t, opener)| TrackSpec {

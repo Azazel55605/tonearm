@@ -312,7 +312,9 @@ class PlaybackService : Service() {
     }
 
     private fun updateWakeLock() {
-        keepPlaybackAwake((state == "playing" || state == "loading") && (castMode != "shared" || sleepTimer))
+        // Server receivers and Connect players run independently of this controller.
+        val remote = castMode == "shared" || castMode == "connect"
+        keepPlaybackAwake((state == "playing" || state == "loading") && (!remote || sleepTimer))
     }
 
     private fun extrasForTrack() = if (hasTrack && state != "stopped")

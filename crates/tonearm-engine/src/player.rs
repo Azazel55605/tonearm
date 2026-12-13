@@ -92,6 +92,19 @@ pub enum Command {
     /// Fade length in seconds for automatic track changes, or `None` for no crossfade.
     SetCrossfade(Option<u32>),
 
+    /// Restore the exact play order. Unlike Load, never skip a broken entry
+    /// or shuffle a queue a second time during a handoff.
+    Restore {
+        queue: Vec<TrackSpec>,
+        index: usize,
+        position_ms: u64,
+        play: bool,
+        shuffle: bool,
+        repeat: Repeat,
+        deadline: std::time::Instant,
+    },
+    /// Acknowledge prior commands in order on the event channel.
+    Fence(u64),
     /// Replaces the queue and moves to `start`.
     Load {
         queue: Vec<TrackSpec>,
@@ -145,6 +158,7 @@ impl Command {
                 | Self::Previous
                 | Self::Jump(_)
                 | Self::Load { .. }
+                | Self::Restore { .. }
         )
     }
 }
@@ -181,6 +195,9 @@ pub enum StopReason {
 /// What the player reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    Fence(u64),
+    /// A decoder reached a natural boundary, including crossfade transitions.
+    TrackEnded,
     State(PlaybackState),
     /// The current track changed.
     Track {
@@ -601,11 +618,127 @@ impl Engine {
         self.output = output;
     }
 
+    /// Validate the requested decoder and first block before touching the old
+    /// queue. A successful playing restore also requires a working output.
+    #[allow(clippy::too_many_arguments)]
+    fn restore(
+        &mut self,
+        queue: Vec<TrackSpec>,
+        index: usize,
+        ms: u64,
+        play: bool,
+        shuffle: bool,
+        repeat: Repeat,
+        deadline: std::time::Instant,
+    ) -> tonearm_core::Result<()> {
+        use tonearm_core::Error;
+        let spec = queue
+            .get(index)
+            .ok_or_else(|| Error::InvalidInput("Missing queue entry".into()))?;
+        let mut current = open_track(spec)?;
+        let format = current.decoder.info().format;
+        if ms > 0 {
+            current.decoder.seek(
+                current
+                    .start_frame
+                    .saturating_add(ms_to_frames(ms, format.sample_rate)),
+            )?;
+        }
+        let block = if play {
+            Some(
+                current
+                    .decoder
+                    .next_block()?
+                    .ok_or_else(|| Error::Decode("No audio at the requested position.".into()))?,
+            )
+        } else {
+            None
+        };
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::Device("Playback request expired.".into()));
+        }
+        if play {
+            self.ensure_session(format)?;
+        }
+        self.flush();
+        self.queue = queue;
+        self.prepared = None;
+        self.unshuffled = None;
+        self.index = index;
+        self.shuffle = shuffle;
+        self.repeat = repeat;
+        self.emit_queue();
+        self.emit_modes();
+        self.became_current(current);
+        self.emit(Event::Position { ms });
+        self.set_state(if play {
+            PlaybackState::Playing
+        } else {
+            PlaybackState::Paused
+        });
+        if let Some(first) = block
+            && let Err(e) = self.write_track_block(first)
+        {
+            self.set_state(PlaybackState::Paused);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn load(&mut self, queue: Vec<TrackSpec>, start: usize, play: bool) {
+        self.queue = queue;
+        self.prepared = None;
+        self.current = None;
+        self.unshuffled = None;
+        self.flush();
+        if self.queue.is_empty() {
+            self.index = 0;
+            self.emit_queue();
+            self.set_state(PlaybackState::Stopped);
+            return;
+        }
+        self.index = start.min(self.queue.len() - 1);
+        if self.shuffle {
+            // Start with the chosen track; the rest follows in random order.
+            self.unshuffled = Some(self.queue.clone());
+            let first = self.queue.remove(self.index);
+            self.shuffle_slice(0);
+            self.queue.insert(0, first);
+            self.index = 0;
+        }
+        self.emit_queue();
+        self.open_current();
+        self.set_state(if play {
+            PlaybackState::Playing
+        } else {
+            PlaybackState::Paused
+        });
+    }
+
     fn handle(&mut self, command: Command) {
         if command.cancels_sleep_fade() {
             self.cancel_sleep_fade();
         }
         match command {
+            Command::Fence(id) => self.emit(Event::Fence(id)),
+            Command::Restore {
+                queue,
+                index,
+                position_ms,
+                play,
+                shuffle,
+                repeat,
+                deadline,
+            } => {
+                if let Err(e) =
+                    self.restore(queue, index, position_ms, play, shuffle, repeat, deadline)
+                {
+                    self.emit(Event::Error {
+                        index: Some(index),
+                        message: e.to_string(),
+                    });
+                }
+            }
             Command::StopAfter(point) => self.stop_after = point,
             Command::SleepFade => self.sleep_fade(),
             Command::SetSound(settings) => self.set_sound(settings),
@@ -615,33 +748,7 @@ impl Engine {
                     self.report();
                 }
             }
-            Command::Load { queue, start, play } => {
-                self.queue = queue;
-                self.prepared = None;
-                self.current = None;
-                self.unshuffled = None;
-                self.flush();
-                if self.queue.is_empty() {
-                    self.set_state(PlaybackState::Stopped);
-                    return;
-                }
-                self.index = start.min(self.queue.len() - 1);
-                if self.shuffle {
-                    // Start with the chosen track; the rest follows in random order.
-                    self.unshuffled = Some(self.queue.clone());
-                    let first = self.queue.remove(self.index);
-                    self.shuffle_slice(0);
-                    self.queue.insert(0, first);
-                    self.index = 0;
-                    self.emit_queue();
-                }
-                self.open_current();
-                self.set_state(if play {
-                    PlaybackState::Playing
-                } else {
-                    PlaybackState::Paused
-                });
-            }
+            Command::Load { queue, start, play } => self.load(queue, start, play),
             Command::Play => {
                 if self.queue.is_empty() {
                     return;
@@ -903,14 +1010,16 @@ impl Engine {
             self.flush();
             self.prepared = None;
             self.current = None;
+            let ended = self.index >= self.queue.len();
+            self.index = self.index.min(self.queue.len().saturating_sub(1));
             self.queue_changed();
-            if self.index < self.queue.len() {
-                self.open_current();
-            } else {
-                self.index = self.queue.len().saturating_sub(1);
+            if ended {
                 self.finish_queue();
+            } else {
+                self.open_current();
             }
         } else {
+            self.index = self.index.min(self.queue.len().saturating_sub(1));
             self.queue_changed();
         }
     }
@@ -1287,6 +1396,7 @@ impl Engine {
             }
             mix.push_outgoing(&overlap);
             self.fade = self.current.take().map(|old| (old, mix));
+            self.emit(Event::TrackEnded);
             self.index = next;
             // The position update at the end of this pump now belongs to the incoming track.
             self.became_current(incoming);
@@ -1361,7 +1471,16 @@ impl Engine {
                     self.report_buffer();
                 }
             }
-            Ok(None) => self.advance(),
+            Ok(None) => {
+                // A sleep fade can span the last few frames of a short queue.
+                // Don't let an automatic end action start it up again.
+                if !self.sink.as_ref().is_some_and(|k| k.chain.sleeping())
+                    || self.next_index().is_some()
+                {
+                    self.emit(Event::TrackEnded);
+                }
+                self.advance();
+            }
             Err(e) => {
                 if self.reopen() {
                     tracing::warn!(error = %e, "read error, reopened the track where it was");
@@ -1783,6 +1902,78 @@ mod stop_tests {
         while engine.state == PlaybackState::Playing {
             engine.pump();
         }
+    }
+
+    #[test]
+    fn connect_restore_keeps_order_position_and_exact_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = engine(&out);
+        let queue = vec![
+            track(dir.path(), "x", "a", 111, 4800),
+            track(dir.path(), "z", "b", 222, 4800),
+            track(dir.path(), "y", "b", 333, 4800),
+        ];
+        engine.handle(Command::Restore {
+            queue,
+            index: 1,
+            position_ms: 50,
+            play: true,
+            shuffle: true,
+            repeat: Repeat::Off,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        });
+        engine.handle(Command::Fence(12));
+        assert!(engine.shuffle);
+        assert!(rx.try_iter().any(|e| e == Event::Fence(12)));
+        play_until_still(&mut engine);
+        assert_eq!(out.log().int, [vec![222; 2400], vec![333; 4800]].concat());
+    }
+    #[test]
+    fn removing_the_last_playing_item_publishes_a_valid_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = engine(&out);
+        let t = track(dir.path(), "x", "a", 111, 4800);
+        engine.handle(Command::Load {
+            queue: vec![t.clone(), t],
+            start: 1,
+            play: true,
+        });
+        engine.handle(Command::Remove(1));
+        assert!(
+            rx.try_iter()
+                .any(|e| matches!(e,Event::Queue{ids,index:0} if ids.len()==1))
+        );
+        assert_eq!(engine.state, PlaybackState::Stopped);
+    }
+
+    #[test]
+    fn failed_restore_never_skips_to_the_next_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = engine(&out);
+        let valid = track(dir.path(), "ok", "a", 123, 4800);
+        engine.handle(Command::Load {
+            queue: vec![valid.clone()],
+            start: 0,
+            play: true,
+        });
+        engine.handle(Command::Restore {
+            queue: vec![TrackSpec::file("bad", dir.path().join("gone.wav")), valid],
+            index: 0,
+            position_ms: 0,
+            play: true,
+            shuffle: true,
+            repeat: Repeat::All,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        });
+        assert!(rx.try_iter().any(|e| matches!(e, Event::Error { .. })));
+        assert_eq!(engine.queue.len(), 1);
+        assert_eq!(engine.state, PlaybackState::Playing);
+        assert!(!engine.shuffle);
+        play_until_still(&mut engine);
+        assert_eq!(out.log().int, vec![123; 4800]);
     }
 
     #[test]

@@ -1,0 +1,585 @@
+//! Native Connect runs while the webview sleeps. The server routes commands,
+//! the local engine remains the only source of playback events and history.
+mod local;
+use crate::{AppState, playback::PlayerEvent, server::Server};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::{Notify, watch};
+use tonearm_cast::{
+    Command, Control, Repeat, Snapshot, State,
+    connect::{Ack, Action, Poll, Queue, Report, Request, Schedule, incarnation, valid_tracks},
+};
+use tonearm_client::Client;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EndAction {
+    #[default]
+    Stop,
+    Restart,
+    ShuffleLibrary,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    enabled: bool,
+    shared: bool,
+    name: String,
+    end_action: EndAction,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    account: Option<String>,
+    settings: Settings,
+}
+
+fn settings(file: &Path, account: Option<&str>) -> Settings {
+    let saved: Option<Stored> = std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    if let Some(old) = saved.filter(|s| s.account.as_deref() == account) {
+        return old.settings;
+    }
+    Settings {
+        enabled: false,
+        shared: false,
+        name: crate::server::device_name(),
+        end_action: EndAction::Stop,
+    }
+}
+
+struct Live {
+    snapshot: Snapshot,
+    path: Option<Value>,
+    account: Option<String>,
+    settings: Settings,
+    natural: bool,
+    resume_dirty: bool,
+    played: bool,
+    failures: u64,
+    last_error: String,
+}
+impl Live {
+    fn new(file: &Path, server: &Server, session_id: String) -> Self {
+        let account = server.history_connection().map(|(key, _)| key);
+        Self {
+            settings: settings(file, account.as_deref()),
+            account,
+            snapshot: Snapshot {
+                session_id,
+                track_ends: Some(0),
+                ..Snapshot::default()
+            },
+            path: None,
+            natural: false,
+            resume_dirty: false,
+            played: false,
+            failures: 0,
+            last_error: String::new(),
+        }
+    }
+
+    fn eligible(&self) -> bool {
+        self.settings.enabled
+            && self.account.is_some()
+            && (self.snapshot.queue.is_empty() || valid_tracks(&self.snapshot.queue))
+    }
+
+    fn event(&mut self, event: &PlayerEvent) -> bool {
+        let s = &mut self.snapshot;
+        match event {
+            PlayerEvent::State { state } => {
+                let old = s.state;
+                s.state = match *state {
+                    "playing" => State::Playing,
+                    "paused" => State::Paused,
+                    _ => State::Stopped,
+                };
+                self.played |= s.state == State::Playing;
+                self.resume_dirty |= s.state == State::Playing || old == State::Playing;
+            }
+            PlayerEvent::Queue { ids, index } => {
+                s.queue = ids.iter().map(|id| id.parse().unwrap_or(0)).collect();
+                s.index = *index;
+                self.natural = false;
+                if ids.is_empty() {
+                    s.position_ms = 0;
+                    self.path = None;
+                }
+            }
+            PlayerEvent::Track { index, .. } => {
+                s.index = *index;
+                s.position_ms = 0;
+                s.error = None;
+                self.path = None;
+                self.natural = false;
+            }
+            PlayerEvent::Position { ms } => {
+                s.position_ms = *ms;
+                self.resume_dirty |=
+                    s.state == State::Playing || (self.played && s.state == State::Paused);
+                return false;
+            }
+            PlayerEvent::Modes { shuffle, repeat } => {
+                s.shuffle = *shuffle;
+                s.repeat = match *repeat {
+                    "one" => Repeat::One,
+                    "all" => Repeat::All,
+                    _ => Repeat::Off,
+                };
+            }
+            PlayerEvent::SignalPath { path } => {
+                self.path = Some(json!(path));
+                s.error = None;
+                return false;
+            }
+            PlayerEvent::Error { message, .. } => {
+                self.natural = false;
+                self.failures += 1;
+                self.last_error.clone_from(message);
+                s.error = Some(message.clone());
+            }
+            PlayerEvent::TrackEnded => {
+                self.natural = true;
+                return false;
+            }
+            PlayerEvent::QueueEnded => {
+                s.position_ms = 0;
+                self.resume_dirty = false;
+                self.played = false;
+                s.revision += 1;
+                if self.natural {
+                    s.track_ends = Some(s.track_ends.unwrap_or(0) + 1);
+                }
+                return std::mem::take(&mut self.natural);
+            }
+            _ => return false,
+        }
+        self.resume_dirty |=
+            self.played && matches!(event, PlayerEvent::Queue { .. } | PlayerEvent::Modes { .. });
+        s.revision += 1;
+        false
+    }
+}
+
+pub struct Connect {
+    file: PathBuf,
+    live: Mutex<Live>,
+    applied: watch::Sender<u64>,
+    serial: tokio::sync::Mutex<()>,
+    wake: Notify,
+    progress: Notify,
+    next_fence: std::sync::atomic::AtomicU64,
+}
+impl Connect {
+    pub fn new(dir: &Path, server: &Server) -> std::io::Result<Self> {
+        let file = dir.join("connect.json");
+        let live = Live::new(&file, server, incarnation().map_err(std::io::Error::other)?);
+        Ok(Self {
+            file,
+            live: Mutex::new(live),
+            applied: watch::channel(0).0,
+            serial: tokio::sync::Mutex::new(()),
+            wake: Notify::new(),
+            progress: Notify::new(),
+            next_fence: std::sync::atomic::AtomicU64::new(1),
+        })
+    }
+    fn lock(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn reset(&self, server: &Server) {
+        *self.lock() = Live::new(&self.file, server, incarnation().unwrap_or_default());
+        self.wake.notify_one();
+    }
+}
+
+pub fn engine_event(app: &AppHandle, s: &AppState, e: &PlayerEvent) {
+    if let PlayerEvent::Fence(id) = e {
+        s.connect.applied.send_replace(*id);
+        return;
+    }
+    let (end, action, revision) = {
+        let mut live = s.connect.lock();
+        if matches!(e, PlayerEvent::Track { .. }) && live.natural {
+            live.snapshot.track_ends = Some(live.snapshot.track_ends.unwrap_or(0) + 1);
+        }
+        let ended = live.event(e);
+        if live.resume_dirty {
+            s.connect.progress.notify_one();
+        }
+        (ended, live.settings.end_action, live.snapshot.revision)
+    };
+    if end
+        && action != EndAction::Stop
+        && s.sleep.get().mode == crate::sleep::Mode::Off
+        && !s.cast_system.active()
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(message) = local::after_queue(&app, action, revision).await {
+                let _ = app.emit(
+                    "player",
+                    PlayerEvent::Error {
+                        index: None,
+                        message,
+                    },
+                );
+            }
+        });
+    }
+}
+
+#[tauri::command]
+pub fn connect_settings(state: tauri::State<'_, AppState>) -> Settings {
+    state.connect.lock().settings.clone()
+}
+
+#[tauri::command]
+pub async fn connect_configure(app: AppHandle, mut settings: Settings) -> Result<Settings, String> {
+    crate::blocking(app, move |s| {
+        settings.name = settings.name.trim().into();
+        if settings.name.is_empty() || settings.name.chars().count() > 64 {
+            return Err("Use a player name of 1–64 characters.".into());
+        }
+        if !settings.enabled {
+            settings.shared = false;
+        }
+        let account = s.connect.lock().account.clone();
+        if settings.enabled && account.is_none() {
+            return Err("Connect to a server first.".into());
+        }
+        crate::save_json(
+            &s.connect.file,
+            &Stored {
+                account,
+                settings: settings.clone(),
+            },
+        )?;
+        s.connect.lock().settings = settings.clone();
+        s.connect.wake.notify_one();
+        Ok(settings)
+    })
+    .await
+}
+
+pub async fn remote(
+    client: Client,
+    id: String,
+    request: Option<Request>,
+) -> Result<Snapshot, String> {
+    if id.len() != 43
+        || !id
+            .bytes()
+            .all(|v| v.is_ascii_alphanumeric() || v == b'_' || v == b'-')
+    {
+        return Err("Invalid player.".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let path = format!("connect/players/{id}");
+        let result = if let Some(r) = request {
+            client.post_json(&path, &json!(r))
+        } else {
+            client.get_json(&path)
+        }
+        .map_err(|e| e.to_string())?;
+        serde_json::from_value(result).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn connect_action(
+    app: AppHandle,
+    id: String,
+    request: Request,
+) -> Result<Snapshot, String> {
+    if !request.valid() {
+        return Err("Only server tracks can play on another player.".into());
+    }
+    let client = app.state::<AppState>().server.client()?;
+    remote(client, id, Some(request)).await
+}
+
+#[tauri::command]
+pub async fn connect_schedule(app: AppHandle, schedule: Schedule) -> Result<Value, String> {
+    if !valid_tracks(&schedule.ids) {
+        return Err("Choose music from the server.".into());
+    }
+    crate::blocking(app, move |s| {
+        s.server
+            .client()?
+            .post_json("connect/schedules", &json!(schedule))
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn connect_remove(app: AppHandle, schedule: Option<u64>) -> Result<(), String> {
+    let path = schedule.map_or_else(
+        || "connect/resume".into(),
+        |id| format!("connect/schedules/{id}"),
+    );
+    crate::blocking(app, move |s| {
+        s.server
+            .client()?
+            .send_json("DELETE", &path, None)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+async fn send_to(
+    app: &AppHandle,
+    client: &Client,
+    id: Option<String>,
+    request: Request,
+) -> Result<Snapshot, String> {
+    if let Some(id) = id {
+        return remote(client.clone(), id, Some(request)).await;
+    }
+    local::execute(app, client, request, None).await?;
+    Ok(app.state::<AppState>().connect.lock().snapshot.clone())
+}
+fn pause(s: &Snapshot) -> Request {
+    Request::transport(Control {
+        session_id: Some(s.session_id.clone()),
+        revision: Some(s.revision),
+        command: Command::Pause,
+        pause_history: false,
+    })
+}
+
+/// The source continues playing throughout destination preparation. Never send
+/// a pause to a replacement queue. If the pause fails, roll back the new player.
+#[tauri::command]
+pub async fn connect_move(
+    app: AppHandle,
+    source: Option<String>,
+    destination: Option<String>,
+) -> Result<Snapshot, String> {
+    if source == destination {
+        return Err("Choose a different player.".into());
+    }
+    let s = app.state::<AppState>();
+    let client = s.server.client()?;
+    let from = if let Some(id) = source.as_ref() {
+        remote(
+            client.clone(),
+            id.clone(),
+            Some(Request {
+                revision: None,
+                session_id: None,
+                action: Action::Observe,
+            }),
+        )
+        .await?
+    } else {
+        s.connect.lock().snapshot.clone()
+    };
+    let queue = Queue::from_snapshot(&from);
+    if !queue.valid() {
+        return Err("Choose a queue of server tracks first.".into());
+    }
+    let to = if let Some(id) = destination.as_ref() {
+        remote(client.clone(), id.clone(), None).await?
+    } else {
+        s.connect.lock().snapshot.clone()
+    };
+    let play = from.state == State::Playing;
+    let transfer = Request {
+        session_id: Some(to.session_id),
+        revision: Some(to.revision),
+        action: Action::Transfer {
+            queue,
+            play,
+            output: None,
+        },
+    };
+    let started = send_to(&app, &client, destination.clone(), transfer).await?;
+    if play && let Err(e) = send_to(&app, &client, source, pause(&from)).await {
+        let _ = send_to(&app, &client, destination, pause(&started)).await;
+        return Err(format!("Couldn't pause the original player. {e}"));
+    }
+    Ok(started)
+}
+
+#[tauri::command]
+pub async fn connect_resume(app: AppHandle, queue: Queue) -> Result<(), String> {
+    let s = app.state::<AppState>();
+    local::execute(
+        &app,
+        &s.server.client()?,
+        Request {
+            session_id: None,
+            revision: None,
+            action: Action::Transfer {
+                queue,
+                play: true,
+                output: None,
+            },
+        },
+        None,
+    )
+    .await
+}
+
+async fn withdraw(client: Client) {
+    let _ = tokio::task::spawn_blocking(move || client.send_json("DELETE", "connect/report", None))
+        .await;
+}
+
+async fn poll(
+    app: &AppHandle,
+    client: &Client,
+    previous: &mut Option<Snapshot>,
+    ack: Option<Ack>,
+    outputs: &mut local::OutputCache,
+) -> Result<Poll, String> {
+    let snapshot = outputs
+        .status(app, ack.is_some() || previous.is_none())
+        .await?;
+    let mut full = ack.is_some() || previous.is_none();
+    if let Some(old) = previous.as_mut() {
+        old.position_ms = snapshot.position_ms;
+        full |= *old != snapshot;
+    }
+    let s = app.state::<AppState>();
+    if client.token() != s.server.client()?.token() {
+        return Err("The account changed.".into());
+    }
+    let cfg = s.connect.lock().settings.clone();
+    let report = Report {
+        name: cfg.name,
+        shared: cfg.shared,
+        position_ms: snapshot.position_ms,
+        snapshot: full.then(|| snapshot.clone()),
+        ack,
+    };
+    *previous = Some(snapshot);
+    let client = client.clone();
+    tokio::task::spawn_blocking(move || {
+        let v = client
+            .post_json("connect/report", &json!(report))
+            .map_err(|e| e.to_string())?;
+        serde_json::from_value(v).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn serve(app: AppHandle) {
+    let s = app.state::<AppState>();
+    let mut last: Option<Client> = None;
+    let mut previous = None;
+    let mut outputs = local::OutputCache::default();
+    let mut ack = None;
+    loop {
+        let client = s
+            .server
+            .client()
+            .ok()
+            .filter(|_| s.connect.lock().eligible() && !s.cast_system.active());
+        if last
+            .as_ref()
+            .is_some_and(|c| client.as_ref().and_then(Client::token) != c.token())
+        {
+            if let Some(old) = last.take() {
+                withdraw(old).await;
+            }
+            previous = None;
+            ack = None;
+        }
+        let Some(client) = client else {
+            if !s.connect.lock().settings.enabled {
+                s.connect.wake.notified().await;
+                continue;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(2), s.connect.wake.notified()).await;
+            continue;
+        };
+        last = Some(client.clone());
+        if let Ok(response) = poll(&app, &client, &mut previous, ack.take(), &mut outputs).await {
+            if response.refresh {
+                previous = None;
+            }
+            if let Some(job) = response.job {
+                let error = if job.guest && !s.connect.lock().settings.shared {
+                    Some("Sharing has been disabled.".to_string())
+                } else {
+                    local::execute(
+                        &app,
+                        &client,
+                        job.request,
+                        Some(Instant::now() + Duration::from_secs(11)),
+                    )
+                    .await
+                    .err()
+                };
+                ack = Some(Ack { id: job.id, error });
+            }
+        } else {
+            previous = None;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+}
+
+/// A short listen is resumable before it qualifies for history. An idle
+/// player restored on startup must never overwrite another player's progress.
+pub async fn save_resume(app: AppHandle) {
+    let s = app.state::<AppState>();
+    let mut sent: Option<(String, Queue)> = None;
+    loop {
+        s.connect.progress.notified().await;
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        let Some((account, client)) = s.server.history_connection() else {
+            continue;
+        };
+        let paused = s.history.paused() || s.cast_system.active();
+        let queue = {
+            let mut l = s.connect.lock();
+            if paused {
+                l.resume_dirty = false;
+                continue;
+            }
+            if !l.resume_dirty || l.account.as_ref() != Some(&account) {
+                continue;
+            }
+            let q = Queue::from_snapshot(&l.snapshot);
+            if !q.valid() {
+                l.resume_dirty = false;
+                continue;
+            }
+            if l.snapshot.state == State::Playing
+                && sent.as_ref().is_some_and(|(key, last)| {
+                    key == &account
+                        && q.ids == last.ids
+                        && q.index == last.index
+                        && q.position_ms.abs_diff(last.position_ms) < 4000
+                        && q.repeat == last.repeat
+                        && q.shuffle == last.shuffle
+                })
+            {
+                continue;
+            }
+            l.resume_dirty = false;
+            q
+        };
+        let body = json!(&queue);
+        let ok =
+            tokio::task::spawn_blocking(move || client.post_json("connect/resume", &body)).await;
+        if matches!(ok, Ok(Ok(_))) {
+            sent = Some((account, queue));
+        } else {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+}

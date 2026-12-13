@@ -16,6 +16,7 @@ mod android;
 mod android_pcm;
 mod casting;
 mod casting_system;
+mod connect;
 #[cfg(any(target_os = "linux", windows))]
 mod desktop;
 #[cfg(any(target_os = "linux", windows))]
@@ -116,6 +117,7 @@ struct AppState {
     device: Arc<device::Library>,
     direct: casting::Direct,
     cast_system: casting_system::System,
+    connect: connect::Connect,
     visualizer: visualizer::State,
     favourites: favourites::Favourites,
     history: history::History,
@@ -187,6 +189,7 @@ async fn server_connect(
         let info = s
             .server
             .connect(&url, &username, &password, check_certificate)?;
+        s.connect.reset(&s.server);
         s.history.connected(&s.server);
         Ok(info)
     })
@@ -208,6 +211,7 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
         }
         s.playback().send(tonearm_engine::Command::Stop);
         s.server.disconnect();
+        s.connect.reset(&s.server);
         s.history.connected(&s.server);
         Ok(())
     })
@@ -471,6 +475,13 @@ fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
     android::output(output);
     playback::Playback::start(output, move |e| {
         if let Some(s) = handle.try_state::<AppState>() {
+            connect::engine_event(&handle, &s, &e);
+            if matches!(
+                e,
+                playback::PlayerEvent::Fence(_) | playback::PlayerEvent::TrackEnded
+            ) {
+                return;
+            }
             history::engine_event(&s, &e);
             sleep::engine_event(&handle, &s, &e);
         }
@@ -739,6 +750,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let history = history::History::load(&config_dir);
     history.connected(&server);
     app.manage(AppState {
+        connect: connect::Connect::new(&config_dir, &server)?,
         history,
         sleep: Arc::default(),
         favourites: favourites::Favourites::default(),
@@ -753,6 +765,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sound_notice: Mutex::new(sound_notice),
         config_dir,
     });
+    tauri::async_runtime::spawn(connect::serve(app.handle().clone()));
+    tauri::async_runtime::spawn(connect::save_resume(app.handle().clone()));
     tauri::async_runtime::spawn(history::upload(app.handle().clone()));
     tauri::async_runtime::spawn(history::record_direct(app.handle().clone()));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -857,6 +871,13 @@ pub fn run() {
             #[cfg(any(target_os = "linux", windows))]
             desktop::main_show,
             engine_self_test,
+            connect::connect_settings,
+            connect::connect_configure,
+            connect::connect_action,
+            connect::connect_move,
+            connect::connect_resume,
+            connect::connect_schedule,
+            connect::connect_remove,
             #[cfg(target_os = "android")]
             android_player_snapshot,
             #[cfg(target_os = "android")]
