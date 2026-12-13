@@ -582,3 +582,14 @@ Desktop:
 - [ ] Cast directly from the app. Check that device tracks appear only in device history and server tracks only in the signed-in account. Confirm that pauses and seeks add no listening time.
 - [ ] Skip a track longer than 30 seconds three times within its first 30 seconds, with no counted play in the last 90 days. Check that it leaves the ready-made mixes. Play it past the counting threshold to make it eligible again.
 - [ ] Save a smart playlist with a favourite rule. Change a heart, reopen the mix and compare the tracks and duration with the editor preview. Check that removing an individual play and clearing history update Stats and mixes without removing favourites.
+
+## Sleep timer, Quick Settings tile and lock screen
+
+- [ ] Start a bit-perfect PCM track on Android, set **15 min** and turn off the screen. Check for a ten-second fade and pause. During the fade, Signal Path should show “Modified” and “Sleep fade”. Resume and check that full volume and Bit-perfect return.
+- [ ] Replace a timer, cancel it and try pausing by hand. Only the current timer should fire. Seek during a fade and check that playback continues at full volume. Native DSD and DoP should pause immediately at expiry.
+- [ ] Turn crossfade on. Try **End of track** and **End of album** with two tracks from one album followed by a different album. Check that the selected boundary has no overlap, the next track waits at zero and the timer clears. Repeat with Repeat one and at the end of the queue.
+- [ ] Try all three timer modes with the screen off on both a shared receiver and a direct receiver. A minute timer pauses in place. A track or album timer pauses the next track and rewinds it to zero. Check the notice when the receiver stays unreachable through the retry.
+- [ ] Switch between this device and a receiver with a timer running. Check that the timer follows the selected output and that the local track and controls return when leaving the receiver.
+- [ ] On Android 13 or later, choose **Settings → Playback → Add to Quick Settings**. Cancel once, then add the tile. Check that the row disappears after adding it and returns when you remove the tile and reopen Settings.
+- [ ] With Tonearm in the background, tap the tile to pause and resume. Check the icon and track subtitle, long-press to open Tonearm and tap with nothing loaded to open the app.
+- [ ] Check the notification and lock screen for the Signal Path verdict and output format. Note which surfaces show the line on this Android version. Try the heart for device and server tracks, including a failed offline write. Check that the app follows each change. Toggle shuffle and confirm that it disappears while casting.

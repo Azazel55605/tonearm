@@ -220,6 +220,10 @@ The You tab on phones and the desktop sidebar now include favourites, history, s
 Each server account has its own listening data. Device music keeps a separate history and favourites in the local catalog.
 Downloaded plays sync on reconnect, and shared receivers record for the account that loaded the queue.
 See the [listening design](superpowers/specs/2026-12-12-favourites-history-mixes-design.md) and [manual checks](testing/manual-checklist.md#favourites-history-and-mixes).
+The sleep timer follows playback on this device and on direct or shared receivers. It can stop after 15, 30, 45 or 60 minutes, at the end of a track or at the end of an album. Timed PCM playback fades out over ten seconds on this device.
+Android adds a play/pause Quick Settings tile, favourite and shuffle actions in media controls, and the Signal Path line in the notification.
+See the [sleep timer and Android controls design](superpowers/specs/2026-12-13-sleep-timer-tile-lock-screen-design.md) and [manual checks](testing/manual-checklist.md#sleep-timer-quick-settings-tile-and-lock-screen).
+
 Other extras include the OpenSubsonic layer, DSD/DoP, lyrics, handoff and
 AirPlay. macOS and iOS clients when test hardware is available.
 
