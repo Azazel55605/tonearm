@@ -51,6 +51,9 @@ class PlaybackService : Service() {
         private var bitmap: Bitmap? = null
         private var widgetArt: WidgetArt? = null
         private var hasTrack = false
+        private var heart: Heart? = null
+        private var shuffle = false
+        private var sleepTimer = false
         private var signal = WidgetSignal.read(null)
 
         // The widget follows the player, not the service: a restored, paused queue has a track
@@ -133,6 +136,8 @@ class PlaybackService : Service() {
                 when (event.getString("type")) {
                     "track" -> {
                         hasTrack = true
+                        heart = null
+                        shuffle = event.optBoolean("shuffle", shuffle)
                         signal = WidgetSignal.read(event.optJSONObject("signal"))
                         title = event.optString("title", "Tonearm")
                         artist = event.optString("artist")
@@ -150,6 +155,7 @@ class PlaybackService : Service() {
                         state = event.getString("state")
                         if (state == "stopped") {
                             hasTrack = false
+                            heart = null
                             changeCover(context, null)
                         }
                         if (state == "playing") start(context)
@@ -157,8 +163,26 @@ class PlaybackService : Service() {
                         publishWidget(context)
                     }
                     "signal" -> {
-                        signal = WidgetSignal.read(event.optJSONObject("signal"))
+                        val next = WidgetSignal.read(event.optJSONObject("signal"))
+                        if (next == signal) return@post
+                        signal = next
                         publishWidget(context)
+                        if (state != "stopped") instance?.notifyPlayer()
+                    }
+                    "sleep" -> {
+                        sleepTimer = event.optBoolean("active")
+                        // Give a shared receiver time to acknowledge Pause and one retry
+                        // before releasing the timer's wake lock.
+                        if (sleepTimer) instance?.updateWakeLock()
+                        else main.postDelayed({ instance?.updateWakeLock() }, 10_000)
+                    }
+                    "favourite" -> {
+                        heart = Heart.read(event.optJSONObject("heart")?.let { it::optBoolean })
+                        instance?.refreshActions()
+                    }
+                    "modes" -> {
+                        shuffle = event.optBoolean("shuffle")
+                        instance?.refreshActions()
                     }
                     "position" -> {
                         position = event.getLong("ms")
@@ -231,6 +255,9 @@ class PlaybackService : Service() {
                 override fun onSkipToNext() = transport("next")
                 override fun onSkipToPrevious() = transport("previous")
                 override fun onSeekTo(pos: Long) = AudioBridge.control("seek", pos)
+                override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                    if (extrasForTrack().any { it.command == action }) AudioBridge.control(action)
+                }
             })
             isActive = true
         }
@@ -281,12 +308,25 @@ class PlaybackService : Service() {
         foreground = true
     }
 
+    private fun updateWakeLock() {
+        keepPlaybackAwake((state == "playing" || state == "loading") && (castMode != "shared" || sleepTimer))
+    }
+
+    private fun extrasForTrack() = if (hasTrack && state != "stopped")
+        extraActions(heart, shuffle, castMode != null) else emptyList()
+
+    private fun refreshActions() {
+        if (state == "stopped") return
+        publishPosition()
+        if (Build.VERSION.SDK_INT < 33) notifyPlayer()
+    }
+
     private fun refresh() {
         publishPosition()
         when (state) {
             "playing", "loading" -> {
                 if (!foreground) promote() else notifyPlayer()
-                keepPlaybackAwake(castMode != "shared")
+                updateWakeLock()
                 if (state == "playing") {
                     if (castMode != null) {
                         if (focused) releaseFocus()
@@ -327,12 +367,15 @@ class PlaybackService : Service() {
             "paused" -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_STOPPED
         }
-        session.setPlaybackState(PlaybackState.Builder()
+        val builder = PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
                 PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
             .setState(mode, position, if (mode == PlaybackState.STATE_PLAYING) 1f else 0f, SystemClock.elapsedRealtime())
-            .build())
+        for (extra in extrasForTrack()) {
+            builder.addCustomAction(PlaybackState.CustomAction.Builder(extra.command, extra.label, extra.icon).build())
+        }
+        session.setPlaybackState(builder.build())
     }
 
     private fun action(command: String, icon: Int, label: String): Notification.Action {
@@ -344,6 +387,7 @@ class PlaybackService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         val playing = state == "playing" || state == "loading"
         return builder.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title).setContentText(artist)
+            .setSubText(if (hasTrack) signal.text else null)
             .setLargeIcon(bitmap)
             .setContentIntent(openApp(this)).setOnlyAlertOnce(true).setOngoing(playing).setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -351,6 +395,12 @@ class PlaybackService : Service() {
             .addAction(if (playing) action("pause", android.R.drawable.ic_media_pause, "Pause")
                 else action("play", android.R.drawable.ic_media_play, "Play"))
             .addAction(action("next", android.R.drawable.ic_media_next, "Next"))
+            .apply {
+                // Android 13 and later use PlaybackState custom actions for these slots.
+                if (Build.VERSION.SDK_INT < 33) {
+                    extrasForTrack().forEach { addAction(action(it.command, it.icon, it.label)) }
+                }
+            }
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .build()
     }

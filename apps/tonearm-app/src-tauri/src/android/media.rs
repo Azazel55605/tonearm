@@ -18,6 +18,8 @@ use crate::playback::{PlayerEvent, QueueTrack};
 struct Session {
     connection_epoch: u64,
     cast_art: Option<i64>,
+    cast_track_id: Option<i64>,
+    shuffle: bool,
     active: bool,
     last_track_id: Option<i64>,
     output: String,
@@ -53,6 +55,8 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
     Mutex::new(Session {
         connection_epoch: 0,
         cast_art: None,
+        cast_track_id: None,
+        shuffle: false,
         active: false,
         last_track_id: None,
         output: String::new(),
@@ -146,6 +150,8 @@ pub fn reset() -> Option<Value> {
     s.connection_epoch += 1;
     s.active = false;
     s.last_track_id = None;
+    s.cast_track_id = None;
+    s.cast_art = None;
     s.tracks.clear();
     s.ids.clear();
     s.index = 0;
@@ -208,6 +214,36 @@ pub fn artwork(epoch: i64, id: i64) -> Option<Vec<u8>> {
     active().then_some(bytes)
 }
 
+/// The track the lock screen shows: the receiver's while casting, otherwise this player's.
+fn current_track_id() -> Option<i64> {
+    let casting = APP
+        .get()
+        .and_then(Manager::try_state::<AppState>)
+        .is_some_and(|s| s.cast_system.active());
+    let s = session();
+    if casting {
+        s.cast_track_id
+    } else {
+        s.current().and_then(|t| t["id"].as_i64())
+    }
+}
+
+/// Sends the current track's heart to the media session.
+pub fn refresh_heart() {
+    let heart = current_track_id().and_then(|id| {
+        APP.get()?
+            .try_state::<AppState>()
+            .map(|s| s.favourites.heart(id))
+    });
+    publish(&json!({"type": "favourite", "heart": heart}));
+}
+
+/// Shared casting normally leaves the CPU free to sleep. A timer needs to monitor
+/// transitions and send Pause even when the screen is off.
+pub fn sleep_timer(active: bool) {
+    publish(&json!({"type": "sleep", "active": active}));
+}
+
 pub fn control(command: &str, ms: i64) {
     let Some(state) = APP.get().and_then(Manager::try_state::<AppState>) else {
         return;
@@ -219,6 +255,16 @@ pub fn control(command: &str, ms: i64) {
         "next" => Command::Next,
         "previous" => Command::Previous,
         "seek" => Command::Seek(u64::try_from(ms).unwrap_or_default()),
+        "shuffle" if !state.cast_system.active() => Command::SetShuffle(!session().shuffle),
+        "favourite" => {
+            if let (Some(app), Some(id)) = (APP.get().cloned(), current_track_id()) {
+                tauri::async_runtime::spawn(async move {
+                    let _ = crate::favourites::toggle(app, id).await;
+                    refresh_heart();
+                });
+            }
+            return;
+        }
         _ => return,
     };
     if !state.cast_system.dispatch(&command) {
@@ -230,17 +276,21 @@ pub fn cast_track(t: &Value) {
     let epoch = {
         let mut s = session();
         s.cast_art = t["artworkId"].as_i64();
+        s.cast_track_id = t["id"].as_i64();
         s.connection_epoch
     };
     publish(
         &json!({"type":"track","title":t["title"],"artist":t["artist"]["name"],"album":t["album"]["name"],"durationMs":t["durationMs"],"artworkId":t["artworkId"],"connectionEpoch":epoch,"signal":crate::widget_signal::line(&SignalPath::default())}),
     );
+    refresh_heart();
 }
 
 pub fn cast_state(state: Option<&'static str>, position: u64, mode: Option<&str>) {
     if let Some(state) = state {
         if mode.is_none() {
-            session().cast_art = None;
+            let mut s = session();
+            s.cast_art = None;
+            s.cast_track_id = None;
         }
         publish(&json!({"type":"state","state":state,"castMode":mode}));
     }
@@ -285,7 +335,8 @@ pub fn outputs_changed() {
 
 pub fn event(event: &PlayerEvent) {
     let mut s = session();
-    if s.ids.is_empty() && s.last_track_id.is_none() {
+    if s.ids.is_empty() && s.last_track_id.is_none() && !matches!(event, PlayerEvent::Modes { .. })
+    {
         return;
     }
     let notification = match event {
@@ -296,7 +347,7 @@ pub fn event(event: &PlayerEvent) {
             s.path = SignalPath::default();
             s.buffered = None;
             s.error = None;
-            s.tracks.get(id).map(|t| json!({"type":"track", "title":t["title"],
+            s.tracks.get(id).map(|t| json!({"type":"track", "shuffle":s.shuffle, "title":t["title"],
                 "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"],
                 "artworkId":t["artworkId"], "connectionEpoch":s.connection_epoch,
                 "signal":crate::widget_signal::line(&s.path)}))
@@ -349,8 +400,11 @@ pub fn event(event: &PlayerEvent) {
         }
         PlayerEvent::Stopped { .. }
         | PlayerEvent::OutputBuffer { .. }
-        | PlayerEvent::Output { .. }
-        | PlayerEvent::Modes { .. } => None,
+        | PlayerEvent::Output { .. } => None,
+        PlayerEvent::Modes { shuffle, .. } => {
+            s.shuffle = *shuffle;
+            Some(json!({"type": "modes", "shuffle": shuffle}))
+        }
     };
     drop(s);
     if let Some(n) = notification
@@ -360,6 +414,9 @@ pub fn event(event: &PlayerEvent) {
             .is_some_and(|s| s.cast_system.active())
     {
         publish(&n);
+        if matches!(event, PlayerEvent::Track { .. }) {
+            refresh_heart();
+        }
     }
     if matches!(
         event,

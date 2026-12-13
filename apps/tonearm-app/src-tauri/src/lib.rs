@@ -22,6 +22,7 @@ mod desktop;
 mod desktop_audio;
 mod device;
 mod downloads;
+mod favourites;
 mod history;
 #[cfg(target_os = "linux")]
 mod mpris;
@@ -116,6 +117,7 @@ struct AppState {
     direct: casting::Direct,
     cast_system: casting_system::System,
     visualizer: visualizer::State,
+    favourites: favourites::Favourites,
     history: history::History,
     sleep: Arc<sleep::Sleep>,
     server: server::Server,
@@ -727,6 +729,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(AppState {
         history,
         sleep: Arc::default(),
+        favourites: favourites::Favourites::default(),
         device: device.clone(),
         #[cfg(any(target_os = "linux", windows))]
         desktop,
@@ -817,6 +820,7 @@ pub fn run() {
             app_info,
             visualizer::visualizer_subscribe,
             visualizer::visualizer_stop,
+            favourites::media_favourites,
             history::history_get,
             history::history_set_paused,
             history::history_remember,

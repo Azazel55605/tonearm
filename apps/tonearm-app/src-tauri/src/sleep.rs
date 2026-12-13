@@ -160,6 +160,8 @@ fn now_ms() -> u64 {
 }
 
 fn emit(app: &tauri::AppHandle, state: SleepState) {
+    #[cfg(target_os = "android")]
+    crate::android::sleep_timer(state.mode != Mode::Off);
     let _ = app.emit("sleep", state);
 }
 
