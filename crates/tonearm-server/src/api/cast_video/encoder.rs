@@ -35,22 +35,34 @@ impl Backend {
         options
     }
 
-    fn configure(&self, cmd: &mut Command, quality: Quality) {
+    fn configure(&self, cmd: &mut Command, quality: Quality, hevc: bool) {
         let uhd = quality == Quality::UltraHd60;
         match self {
+            Self::Software if hevc => cmd.args([
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-x265-params",
+                "pools=4:frame-threads=2:scenecut=0:open-gop=0:repeat-headers=1",
+            ]),
             Self::Software => cmd.args([
                 "-c:v",
                 "libx264",
                 "-preset",
-                if uhd { "superfast" } else { "veryfast" },
+                if uhd && !hevc {
+                    "superfast"
+                } else {
+                    "veryfast"
+                },
                 "-threads:v",
-                if uhd { "6" } else { "3" },
+                if uhd && !hevc { "6" } else { "3" },
                 "-sc_threshold",
                 "0",
             ]),
             Self::Nvenc => cmd.args([
                 "-c:v",
-                "h264_nvenc",
+                if hevc { "hevc_nvenc" } else { "h264_nvenc" },
                 "-preset",
                 "p3",
                 "-no-scenecut",
@@ -58,9 +70,9 @@ impl Backend {
                 "-forced-idr",
                 "1",
             ]),
-            Self::Vaapi(_) => cmd.args(["-c:v", "h264_vaapi"]),
+            Self::Vaapi(_) => cmd.args(["-c:v", if hevc { "hevc_vaapi" } else { "h264_vaapi" }]),
         };
-        if uhd {
+        if uhd && !hevc {
             // Google TV Streamer supports AVC High Profile level 5.2 at 4K60.
             // HEVC is not supported in the Cast MPEG-TS transport.
             cmd.args(["-profile:v", "high", "-level:v", "5.2"]);
@@ -190,7 +202,15 @@ impl Batch {
             .args(["-i", "room.ppm", "-filter_complex"])
             .arg(filters(stream, start, length, preroll, backend))
             .args(["-map", "[video]", "-map", "[audio]"]);
-        backend.configure(&mut cmd, quality);
+        backend.configure(
+            &mut cmd,
+            quality,
+            stream
+                .settings
+                .upnp
+                .and_then(|o| o.delivery)
+                .is_some_and(tonearm_cast::upnp::Delivery::hevc),
+        );
         let rate = quality.bitrate_kbps();
         // FFmpeg 7's loop filter can leave the frame rate unspecified, so
         // HLS otherwise defaults to 25 fps even with a 60 Hz input clock.

@@ -30,6 +30,9 @@ pub enum Repeat {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub session_id: String,
+    /// Identifies a specific playback even when another controller reloads the same track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_id: Option<u64>,
     pub queue: Vec<i64>,
     pub index: usize,
     pub state: State,
@@ -42,6 +45,10 @@ pub struct Snapshot {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub volume: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_output: Option<crate::upnp::AudioOutput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<Box<crate::connect::Details>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,8 +152,10 @@ impl Host {
                     source,
                     state: initial,
                     user: None,
-                    load: 0,
                     media: None,
+                    preparing: None,
+                    queued: None,
+                    next_attempted: false,
                     transport: None,
                     last_playing: Instant::now(),
                     waiting_for_play: true,
@@ -160,7 +169,7 @@ impl Host {
                     view.playback = s.media.as_ref().map(|media| Playback {
                         user: s.user,
                         session_id: s.state.session_id.clone(),
-                        load: s.load,
+                        load: s.state.load_id.unwrap_or_default(),
                         track_id: media.grant.track,
                         duration_ms: media.duration_ms,
                         playing: s.state.state == State::Playing,
@@ -247,8 +256,10 @@ struct Session {
     source: MediaSource,
     state: Snapshot,
     user: Option<i64>,
-    load: u64,
     media: Option<Media>,
+    queued: Option<Media>,
+    preparing: Option<mpsc::Receiver<Option<Media>>>,
+    next_attempted: bool,
     transport: Option<Transport>,
     last_playing: Instant,
     waiting_for_play: bool,
@@ -270,15 +281,118 @@ impl Session {
             Transport::Upnp(r) => r.load(&media),
             Transport::Cast(r) => r.load(&media),
         }?;
-        self.load = self.load.wrapping_add(1);
+        self.clear_next();
+        self.accept(media);
+        Ok(())
+    }
+
+    fn accept(&mut self, media: Media) {
+        self.state.load_id = Some(self.state.load_id.unwrap_or_default().wrapping_add(1));
         self.state.video_mode = media.grant.video_mode();
         self.state.video_output = media.grant.video().as_ref().map(|video| video.output());
+        self.state.audio_output = media.grant.audio.get().cloned();
         self.media = Some(media);
         self.waiting_for_play = true;
         self.last_playing = Instant::now();
         self.state.state = State::Playing;
         self.state.position_ms = 0;
-        Ok(())
+        self.next_attempted = false;
+    }
+
+    fn clear_next(&mut self) {
+        self.preparing = None;
+        self.next_attempted = false;
+        if self.queued.take().is_some()
+            && let Some(Transport::Upnp(r)) = &self.transport
+        {
+            let _ = r.set_next(None);
+        }
+    }
+
+    // Only queue a single audio item on renderers advertising the action.
+    // Preparation can transcode a whole track. Keep transport controls live.
+    fn preload(&mut self) {
+        let Some(Transport::Upnp(r)) = &self.transport else {
+            return;
+        };
+        if let Some(rx) = &self.preparing {
+            let item = match rx.try_recv() {
+                Ok(media) => media,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => None,
+            };
+            self.preparing = None;
+            if let Some(media) = item
+                && media.grant.video_mode().is_none()
+                && r.set_next(Some(&media)).is_ok()
+            {
+                self.queued = Some(media);
+            }
+            return;
+        }
+        let Some(media) = self.media.as_ref() else {
+            return;
+        };
+        if self.next_attempted
+            || self.state.video_mode.is_some()
+            || !media.grant.preload.get().copied().unwrap_or(false)
+            || self.state.repeat == Repeat::One
+            || self.state.state != State::Playing
+        {
+            return;
+        }
+        let Some(&next) = self.state.queue.get(self.state.index + 1) else {
+            return;
+        };
+        self.next_attempted = true;
+        if !r.supports_next() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let source = self.source.clone();
+        let device = self.device.clone();
+        if std::thread::Builder::new()
+            .name("tonearm-next".into())
+            .spawn(move || {
+                let _ = tx.send(source(next, &device).ok());
+            })
+            .is_ok()
+        {
+            self.preparing = Some(rx);
+        }
+    }
+
+    fn fallback(&mut self) -> bool {
+        if self.state.video_mode.is_none()
+            || !self.waiting_for_play
+            || self.state.state != State::Playing
+        {
+            return false;
+        }
+        let Some(item) = &self.media else {
+            return false;
+        };
+        let success = match self.transport.as_mut() {
+            Some(Transport::Upnp(r)) => r.retry_audio(item).is_ok(),
+            Some(Transport::Cast(r)) => r.retry_audio(item),
+            None => false,
+        };
+        if success {
+            self.state.video_mode = None;
+            self.state.video_output = None;
+            self.state.revision = self.state.revision.wrapping_add(1);
+            self.last_playing = Instant::now();
+        }
+        success
+    }
+
+    fn refresh_volume(&mut self) {
+        if let Some(Transport::Upnp(r)) = &self.transport {
+            if let Some(level) = r.level(false) {
+                self.state.volume = Some(level);
+            }
+            self.state.muted = r.muted(false);
+        }
     }
 
     fn jump(&mut self, index: usize) -> Result<()> {
@@ -293,6 +407,10 @@ impl Session {
     }
 
     fn stop(&mut self) {
+        self.queued = None;
+        self.preparing = None;
+        self.state.audio_output = None;
+        self.state.muted = None;
         self.state.video_mode = None;
         self.state.video_output = None;
         self.media = None;
@@ -326,8 +444,9 @@ impl Session {
     fn observe(&mut self) -> Result<Observation> {
         let media = self.media.as_ref().ok_or("There is no active track.")?;
         let url = media.cast_url();
+        let next = self.queued.as_ref().map(Media::cast_url);
         match self.transport()? {
-            Transport::Upnp(r) => r.observe(&url),
+            Transport::Upnp(r) => r.observe(&url, next.as_deref()),
             Transport::Cast(r) => r.observe(&url),
         }
     }
@@ -364,7 +483,19 @@ impl Session {
         }
         let replaces = matches!(control.command, Command::Load { .. })
             || (self.state.queue.is_empty() && matches!(control.command, Command::Insert { .. }));
+        let edit = matches!(
+            control.command,
+            Command::Insert { .. }
+                | Command::Move { .. }
+                | Command::Remove { .. }
+                | Command::ClearUpcoming
+                | Command::Shuffle { .. }
+                | Command::Repeat { .. }
+        );
         self.command(control.command)?;
+        if edit {
+            self.clear_next();
+        }
         if replaces {
             self.user = user.filter(|_| !control.pause_history);
         }
@@ -537,6 +668,15 @@ impl Session {
         let before = (self.state.state, self.state.index);
         self.state.error = None;
         match obs {
+            Observation::Next(ms) => {
+                let next = self.queued.take().ok_or("Missing queued track.")?;
+                self.accept(next);
+                self.state.index += 1;
+                self.waiting_for_play = false;
+                self.state.position_ms = ms;
+                self.state.track_ends =
+                    Some(self.state.track_ends.unwrap_or_default().wrapping_add(1));
+            }
             Observation::Playing(ms) => {
                 self.waiting_for_play = false;
                 self.state.state = State::Playing;
@@ -547,13 +687,18 @@ impl Session {
                 self.state.state = State::Paused;
                 self.state.position_ms = ms;
             }
-            Observation::Loading => {}
             Observation::Finished => self.finish()?,
             // AVTransport reports STOPPED for both EOF and a physical stop.
             // Use the last receiver position to distinguish them.
             Observation::TransportStopped(0)
                 if self.waiting_for_play
                     && self.last_playing.elapsed() < Duration::from_secs(3) => {}
+            Observation::TransportStopped(0) | Observation::Failed if self.fallback() => {}
+            Observation::Loading
+                if self.device.protocol == crate::Protocol::Upnp
+                    && self.last_playing.elapsed() >= Duration::from_secs(12)
+                    && self.fallback() => {}
+            Observation::Loading => {}
             Observation::TransportStopped(ms) => {
                 let elapsed =
                     u64::try_from(self.last_playing.elapsed().as_millis()).unwrap_or_default();
@@ -571,21 +716,13 @@ impl Session {
             }
             Observation::Stopped => self.stop(),
             Observation::Failed => {
-                if self.waiting_for_play
-                    && self.state.state == State::Playing
-                    && let (Some(Transport::Cast(r)), Some(item)) =
-                        (&mut self.transport, &self.media)
-                    && r.retry_audio(item)
-                {
-                    self.state.video_mode = None;
-                    self.state.video_output = None;
-                    self.state.revision = self.state.revision.wrapping_add(1);
-                    self.last_playing = Instant::now();
-                } else {
-                    self.stop();
-                    self.state.error = Some("The receiver could not play this track.".into());
-                }
+                self.stop();
+                self.state.error = Some("The receiver could not play this track.".into());
             }
+        }
+        if self.media.is_some() {
+            self.preload();
+            self.refresh_volume();
         }
         if before != (self.state.state, self.state.index) {
             self.state.revision = self.state.revision.wrapping_add(1);

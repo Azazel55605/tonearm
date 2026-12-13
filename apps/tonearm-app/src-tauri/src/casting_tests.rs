@@ -10,27 +10,31 @@ async fn direct_receiver_pulls_ranges_from_the_app_with_private_upstream_auth() 
     let app = Router::new()
         .route(
             "/api/v1/cast/tracks/1",
-            get(|| async {
+            get(|uri: axum::http::Uri| async move {
+                assert_eq!(uri.query(), Some("chromecast=false&accepts=audio%2Fflac"));
                 Json(json!({"title":"Direct test","mime":"audio/flac","durationMs":10000}))
             }),
         )
         .route(
             "/api/v1/cast/tracks/1/audio",
-            get(|method: Method, headers: HeaderMap| async move {
-                assert_eq!(headers[header::AUTHORIZATION], "Bearer test-credential");
-                let res = Response::builder().header(header::CONTENT_TYPE, "audio/flac");
-                if method == Method::HEAD {
-                    return res
-                        .header(header::CONTENT_LENGTH, "8")
-                        .body(Body::empty())
-                        .unwrap();
-                }
-                assert_eq!(headers[header::RANGE], "bytes=3-5");
-                res.status(206)
-                    .header(header::CONTENT_RANGE, "bytes 3-5/8")
-                    .body(Body::from("345"))
-                    .unwrap()
-            }),
+            get(
+                |method: Method, headers: HeaderMap, uri: axum::http::Uri| async move {
+                    assert_eq!(uri.query(), Some("chromecast=false&accepts=audio%2Fflac"));
+                    assert_eq!(headers[header::AUTHORIZATION], "Bearer test-credential");
+                    let res = Response::builder().header(header::CONTENT_TYPE, "audio/flac");
+                    if method == Method::HEAD {
+                        return res
+                            .header(header::CONTENT_LENGTH, "8")
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                    assert_eq!(headers[header::RANGE], "bytes=3-5");
+                    res.status(206)
+                        .header(header::CONTENT_RANGE, "bytes 3-5/8")
+                        .body(Body::from("345"))
+                        .unwrap()
+                },
+            ),
         );
     tokio::spawn(async move {
         let _ = axum::serve(server, app).await;
@@ -38,7 +42,7 @@ async fn direct_receiver_pulls_ranges_from_the_app_with_private_upstream_auth() 
     let client = Client::new(&format!("http://{addr}"))
         .unwrap()
         .with_token("test-credential");
-    let r = Renderer::start().await;
+    let r = Renderer::with_formats("http-get:*:audio/flac:*").await;
     let instance = Instance::new(r.device.clone(), Some(client), None, None)
         .await
         .unwrap();
@@ -269,7 +273,7 @@ async fn device_cast_serves_only_the_granted_cover_without_a_server() {
         .as_i64()
         .unwrap();
     let local = Arc::new(local_media::Source::new(library));
-    let (desc, asset) = local.prepare(id, true).unwrap();
+    let (desc, asset) = local.prepare(id, true, &Policy::default()).unwrap();
     assert_eq!(desc.metadata.artist, "Singer");
     assert_eq!(desc.metadata.album, "Album");
     let device = Device {
@@ -284,6 +288,8 @@ async fn device_cast_serves_only_the_granted_cover_without_a_server() {
     local.attach(&grant, asset);
     let key = grant.url("").rsplit('/').next().unwrap().to_string();
     let relay = Relay {
+        profile: String::new(),
+        policy: Policy::default(),
         chromecast: true,
         local: Some(local),
         downloads: None,

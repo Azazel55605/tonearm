@@ -134,6 +134,7 @@ struct Room;
 impl crate::Video for Room {
     fn output(&self) -> crate::VideoOutput {
         crate::VideoOutput {
+            delivery: None,
             width: 3840,
             height: 2160,
             fps: 60,

@@ -30,7 +30,7 @@ struct GrantedAsset {
 }
 pub(super) struct Source {
     library: Arc<Library>,
-    assets: Mutex<HashMap<i64, GrantedAsset>>,
+    assets: Mutex<HashMap<String, GrantedAsset>>,
 }
 impl Source {
     pub fn new(library: Arc<Library>) -> Self {
@@ -39,7 +39,12 @@ impl Source {
             assets: Mutex::default(),
         }
     }
-    pub fn prepare(&self, id: i64, cast: bool) -> Result<(Description, Asset), String> {
+    pub fn prepare(
+        &self,
+        id: i64,
+        cast: bool,
+        policy: &tonearm_cast::upnp::Policy,
+    ) -> Result<(Description, Asset), String> {
         let t = self
             .library
             .get(&format!("tracks/{id}"))
@@ -48,22 +53,51 @@ impl Source {
         let mut file = self.library.open_file(id).map_err(|e| e.to_string())?;
         let format = &t["format"];
         let cut = t["startMs"].as_u64().unwrap_or_default() > 0 || !t["endMs"].is_null();
-        let mime = if representation::needs_conversion(
-            path,
-            format["codec"].as_str().unwrap_or_default(),
-            format["sampleRate"].as_i64(),
-            format["channels"].as_i64(),
-            cut,
-            cast,
-        ) {
-            file = wave_file(&self.library.directory, file, path, &t, cast)
-                .map_err(|e| e.to_string())?;
+        let mut audio = super::audio_format(format);
+        let original = representation::original_mime(path);
+        let mime = if !policy.accepts_original(&original, &audio)
+            || representation::needs_conversion(
+                path,
+                format["codec"].as_str().unwrap_or_default(),
+                format["sampleRate"].as_i64(),
+                format["channels"].as_i64(),
+                cut,
+                cast,
+            ) {
+            if !cast && !policy.supports("audio/wav") {
+                return Err(
+                    "This receiver cannot play the original or a PCM WAV. Try a server track."
+                        .into(),
+                );
+            }
+            let limit = if cast {
+                48000
+            } else {
+                policy.limits.max_rate.unwrap_or(u32::MAX)
+            };
+            file = wave_file(
+                &self.library.directory,
+                file,
+                path,
+                &t,
+                limit,
+                cast || policy.stereo,
+            )
+            .map_err(|e| e.to_string())?;
+            audio.codec = "PCM".into();
+            audio.converted = true;
+            audio.bit_depth = Some(16);
+            audio.sample_rate = audio.sample_rate.map(|r| r.min(limit));
+            if (cast || policy.stereo) && audio.channels.is_some_and(|c| c > 2) {
+                audio.channels = Some(1);
+            }
             "audio/wav".to_owned()
         } else {
-            representation::original_mime(path)
+            original
         };
         let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
         let desc = Description {
+            audio: Some(audio),
             title: t["title"].as_str().unwrap_or_default().into(),
             mime: mime.clone(),
             duration_ms: t["durationMs"].as_u64().unwrap_or_default(),
@@ -76,7 +110,7 @@ impl Source {
         let mut assets = self.assets.lock().unwrap_or_else(PoisonError::into_inner);
         assets.retain(|_, entry| entry.grant.strong_count() > 0);
         assets.insert(
-            grant.track,
+            grant.key().to_owned(),
             GrantedAsset {
                 grant: Arc::downgrade(grant),
                 asset: Arc::new(asset),
@@ -97,7 +131,8 @@ fn wave_file(
     file: File,
     path: &Path,
     track: &Value,
-    cast: bool,
+    limit: u32,
+    stereo: bool,
 ) -> Result<File, Box<dyn std::error::Error>> {
     let mut dec = Decoder::open_stream(
         Box::new(crate::server::LocalFile::new(file)?),
@@ -110,11 +145,7 @@ fn wave_file(
         dec.seek(start)?;
     }
     dec.set_end(track["endMs"].as_u64().map(frames));
-    let rate = if cast {
-        from.sample_rate.min(48_000)
-    } else {
-        from.sample_rate
-    };
+    let rate = from.sample_rate.min(limit);
     let to = AudioFormat {
         sample_rate: rate,
         encoding: SampleEncoding::PcmInt,
@@ -122,7 +153,7 @@ fn wave_file(
         ..from
     };
     let mut converter = (from != to).then(|| Converter::new(from, to)).transpose()?;
-    let channels = if from.channels > 2 && cast {
+    let channels = if from.channels > 2 && stereo {
         1
     } else {
         from.channels
@@ -182,7 +213,7 @@ fn write_pcm(writer: &mut impl Write, block: Block, from: u16, to: u16) -> io::R
 
 pub(super) fn serve(
     source: Arc<Source>,
-    id: i64,
+    key: &str,
     method: Method,
     headers: HeaderMap,
     permit: OwnedSemaphorePermit,
@@ -191,7 +222,7 @@ pub(super) fn serve(
         .assets
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get(&id)
+        .get(key)
         .map(|entry| entry.asset.clone());
     let Some(asset) = asset else {
         return StatusCode::NOT_FOUND.into_response();

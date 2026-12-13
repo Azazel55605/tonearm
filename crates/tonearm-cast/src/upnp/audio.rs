@@ -1,0 +1,251 @@
+use super::UpnpInfo;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Format {
+    #[default]
+    Auto,
+    Original,
+    Flac,
+    Wav,
+    Mp3,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Limits {
+    pub format: Format,
+    pub max_rate: Option<u32>,
+    pub max_depth: Option<u8>,
+}
+
+impl Limits {
+    pub fn valid(self) -> bool {
+        matches!(
+            self.max_rate,
+            None | Some(44_100 | 48_000 | 88_200 | 96_000 | 176_400 | 192_000 | 352_800 | 384_000)
+        ) && matches!(self.max_depth, None | Some(16 | 24))
+    }
+}
+
+/// A bounded, HTTP-safe representation of the receiver's audio capabilities.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Policy {
+    pub limits: Limits,
+    pub stereo: bool,
+    pub accepts: Vec<String>,
+}
+
+impl UpnpInfo {
+    pub fn policy(&self, mut limits: Limits) -> Policy {
+        let sonos = self.sonos.is_some()
+            || self.model.as_ref().is_some_and(|s| {
+                s.to_lowercase().contains("sonos") || s.to_lowercase().contains("symfonisk")
+            });
+        if sonos {
+            limits.max_rate.get_or_insert(48_000);
+            limits.max_depth.get_or_insert(24);
+        }
+        let mut accepts = self.audio.clone();
+        if sonos && accepts.is_empty() {
+            accepts = [
+                "audio/flac",
+                "audio/mpeg",
+                "audio/mp4",
+                "audio/wav",
+                "audio/ogg",
+                "audio/aiff",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+        }
+        Policy {
+            limits,
+            stereo: sonos,
+            accepts,
+        }
+    }
+}
+
+fn canonical(mime: &str) -> &str {
+    match mime {
+        "audio/x-flac" => "audio/flac",
+        "audio/x-wav" | "audio/wave" => "audio/wav",
+        "audio/x-aiff" => "audio/aiff",
+        "audio/mp3" => "audio/mpeg",
+        "audio/x-m4a" => "audio/mp4",
+        "application/ogg" => "audio/ogg",
+        _ => mime,
+    }
+}
+
+impl Policy {
+    /// For an app-hosted relay the server never receives a LAN address.
+    pub fn query(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(rate) = self.limits.max_rate {
+            query.append_pair("maxRate", &rate.to_string());
+        }
+        if let Some(bits) = self.limits.max_depth {
+            query.append_pair("maxDepth", &bits.to_string());
+        }
+        if self.stereo {
+            query.append_pair("stereo", "true");
+        }
+        if !self.accepts.is_empty() {
+            query.append_pair("accepts", &self.accepts.join(","));
+        }
+        query.finish()
+    }
+
+    pub fn supports(&self, mime: &str) -> bool {
+        self.accepts.is_empty()
+            || self
+                .accepts
+                .iter()
+                .any(|entry| entry == "audio/*" || canonical(entry) == canonical(mime))
+    }
+
+    /// Keep a strict renderer's preferred MIME alias consistent between DIDL
+    /// and HTTP. Never put untrusted protocolInfo strings into either header.
+    pub fn mime_for(&self, mime: &str) -> String {
+        if self.accepts.iter().any(|s| s == mime) {
+            return mime.to_owned();
+        }
+        for alias in [
+            "audio/x-flac",
+            "audio/x-wav",
+            "audio/wave",
+            "audio/x-aiff",
+            "audio/mp3",
+            "audio/x-m4a",
+            "application/ogg",
+        ] {
+            if canonical(alias) == canonical(mime) && self.accepts.iter().any(|s| s == alias) {
+                return alias.into();
+            }
+        }
+        mime.to_owned()
+    }
+
+    pub fn accepts_original(&self, mime: &str, audio: &AudioOutput) -> bool {
+        self.supports(mime)
+            && audio
+                .sample_rate
+                .zip(self.limits.max_rate)
+                .is_none_or(|(r, m)| r <= m)
+            && audio
+                .bit_depth
+                .zip(self.limits.max_depth)
+                .is_none_or(|(b, m)| b <= m)
+            && (!self.stereo || audio.channels.is_none_or(|c| c <= 2))
+    }
+
+    pub fn fallback(&self) -> Format {
+        if self.limits.format != Format::Auto {
+            return self.limits.format;
+        }
+        if self.supports("audio/flac") {
+            Format::Flac
+        } else if self.supports("audio/wav") {
+            Format::Wav
+        } else if self.supports("audio/mpeg") {
+            Format::Mp3
+        } else {
+            Format::Original
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutput {
+    pub codec: String,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    pub converted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Delivery {
+    Ts,
+    Mp2t,
+    Mp4,
+    HevcTs,
+    HevcMp4,
+}
+
+impl Delivery {
+    pub fn hevc(self) -> bool {
+        matches!(self, Self::HevcTs | Self::HevcMp4)
+    }
+    pub fn mp4(self) -> bool {
+        matches!(self, Self::Mp4 | Self::HevcMp4)
+    }
+    pub fn file(self) -> &'static str {
+        if self.mp4() {
+            "stream.mp4"
+        } else {
+            "stream.ts"
+        }
+    }
+    pub fn mime(self) -> &'static str {
+        if self.mp4() {
+            "video/mp4"
+        } else if self == Self::Mp2t {
+            "video/mp2t"
+        } else {
+            "video/mpeg"
+        }
+    }
+}
+
+impl UpnpInfo {
+    pub fn delivery(&self) -> Option<Delivery> {
+        if self.sonos.is_some() {
+            return None;
+        }
+        if self
+            .video
+            .iter()
+            .any(|m| matches!(m.as_str(), "video/mpeg" | "video/*"))
+        {
+            Some(Delivery::Ts)
+        } else if self.video.iter().any(|m| m == "video/mp2t") {
+            Some(Delivery::Mp2t)
+        } else if self.video.iter().any(|m| m == "video/mp4") {
+            Some(Delivery::Mp4)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_aliases_and_sonos_defaults() {
+        let info = UpnpInfo {
+            model: Some("IKEA SYMFONISK".into()),
+            audio: vec!["audio/x-flac".into(), "audio/x-wav".into()],
+            ..UpnpInfo::default()
+        };
+        let policy = info.policy(Limits::default());
+        assert_eq!(policy.fallback(), Format::Flac);
+        assert_eq!(policy.mime_for("audio/flac"), "audio/x-flac");
+        assert_eq!(policy.mime_for("audio/wav"), "audio/x-wav");
+        assert_eq!(policy.limits.max_rate, Some(48000));
+        assert_eq!(policy.limits.max_depth, Some(24));
+        assert!(policy.stereo);
+        let info = UpnpInfo {
+            video: vec!["video/mp2t".into()],
+            ..UpnpInfo::default()
+        };
+        assert_eq!(info.delivery().unwrap().mime(), "video/mp2t");
+    }
+}

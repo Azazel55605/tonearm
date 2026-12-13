@@ -344,10 +344,10 @@ impl Client {
         &self,
         id: i64,
         head: bool,
-        chromecast: bool,
+        profile: &str,
         range: Option<&str>,
     ) -> Result<ureq::http::Response<ureq::Body>> {
-        let url = self.url(&format!("cast/tracks/{id}/audio?chromecast={chromecast}"));
+        let url = self.url(&format!("cast/tracks/{id}/audio?{profile}"));
         let mut req = if head {
             self.agent.head(url)
         } else {

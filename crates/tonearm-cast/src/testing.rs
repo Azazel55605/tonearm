@@ -17,6 +17,15 @@ struct Playback {
     state: String,
     time: String,
     loads: u32,
+    metadata: String,
+    next: String,
+    sinks: String,
+    zone: String,
+    volume: u8,
+    group_volume: u8,
+    muted: bool,
+    group_muted: bool,
+    reject_video: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -29,10 +38,27 @@ impl Renderer {
     /// # Panics
     /// Panics if the test cannot bind a local socket.
     pub async fn start() -> Self {
+        Self::configured("", "", "").await
+    }
+
+    pub async fn with_formats(sinks: &str) -> Self {
+        Self::configured(sinks, "", "").await
+    }
+
+    pub async fn sonos(uid: &str, topology: &str) -> Self {
+        Self::configured("http-get:*:audio/flac:*", uid, topology).await
+    }
+
+    async fn configured(sinks: &str, uid: &str, topology: &str) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let id = if uid.is_empty() {
+            "tonearm-test".to_string()
+        } else {
+            format!("{uid}_MR")
+        };
         let device = Device {
-            id: "upnp:uuid:tonearm-test".into(),
+            id: format!("upnp:uuid:{id}"),
             name: "Test speaker".into(),
             protocol: Protocol::Upnp,
             audio_only: false,
@@ -40,24 +66,71 @@ impl Renderer {
         };
         let renderer = Self {
             device,
-            inner: Arc::default(),
+            inner: Arc::new(Mutex::new(Playback {
+                state: "STOPPED".into(),
+                sinks: sinks.into(),
+                zone: topology.into(),
+                volume: 37,
+                group_volume: 45,
+                ..Playback::default()
+            })),
         };
-        let description = "<root><device>
-          <friendlyName>Test speaker</friendlyName><UDN>uuid:tonearm-test</UDN>
-          <serviceList>
-            <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
-                     <controlURL>/transport</controlURL></service>
-            <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
-                     <controlURL>/transport</controlURL></service>
-          </serviceList></device></root>";
+        let service = |name| {
+            format!(
+                "<service><serviceType>urn:schemas-upnp-org:service:{name}:1</serviceType><controlURL>/transport</controlURL><SCPDURL>/service.xml</SCPDURL></service>"
+            )
+        };
+        let mut services = service("AVTransport") + &service("RenderingControl");
+        if !sinks.is_empty() {
+            services += &service("ConnectionManager");
+        }
+        if !uid.is_empty() {
+            services += &service("GroupRenderingControl");
+        }
+        let mut device = format!(
+            "<device><friendlyName>Test speaker</friendlyName><UDN>uuid:{id}</UDN><serviceList>{services}</serviceList></device>"
+        );
+        if !uid.is_empty() {
+            let zone = service("ZoneGroupTopology");
+            device = format!(
+                "<device><UDN>uuid:{uid}</UDN><modelName>SYMFONISK</modelName><serviceList>{zone}</serviceList><deviceList>{device}</deviceList></device>"
+            );
+        }
+        let description = format!("<root>{device}</root>");
+        let next = if sinks.is_empty() {
+            "<scpd/>"
+        } else {
+            "<scpd><actionList><action><name>SetNextAVTransportURI</name></action></actionList></scpd>"
+        };
         let app = Router::new()
             .route("/device.xml", get(move || async move { description }))
+            .route("/service.xml", get(move || async move { next }))
             .route("/transport", post(soap))
             .with_state(renderer.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
         renderer
+    }
+    fn state(&self) -> std::sync::MutexGuard<'_, Playback> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn next_url(&self) -> String {
+        self.state().next.clone()
+    }
+    pub fn metadata(&self) -> String {
+        self.state().metadata.clone()
+    }
+    pub fn advance(&self) {
+        let mut state = self.state();
+        state.uri = std::mem::take(&mut state.next);
+        state.time = "0:00:00".into();
+    }
+    pub fn reject_video(&self) {
+        self.state().reject_video = true;
+    }
+    pub fn set_topology(&self, zone: &str) {
+        self.state().zone = zone.into();
     }
     pub fn url(&self) -> String {
         self.inner
@@ -104,8 +177,30 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
             .unwrap_or_default()
     };
     let mut s = r.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    if matches!(action, "GetProtocolInfo" | "GetZoneGroupState") != value("InstanceID").is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let response = match action {
+        "GetProtocolInfo" => format!("<Sink>{}</Sink>", s.sinks),
+        "GetZoneGroupState" => format!("<ZoneGroupState><![CDATA[{}]]></ZoneGroupState>", s.zone),
+        "SetNextAVTransportURI" => {
+            s.next = value("NextURI").into();
+            String::new()
+        }
+        "BecomeCoordinatorOfStandaloneGroup" => {
+            s.uri.clear();
+            String::new()
+        }
+        "SnapshotGroupVolume" => String::new(),
         "SetAVTransportURI" => {
+            if s.reject_video && value("CurrentURI").contains("/video/") {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "<Fault><errorCode>714</errorCode></Fault>",
+                )
+                    .into_response();
+            }
+            s.metadata = value("CurrentURIMetaData").into();
             s.uri = value("CurrentURI").into();
             s.loads += 1;
             s.time = "0:00:00".into();
@@ -124,7 +219,30 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
             s.time = value("Target").into();
             String::new()
         }
-        "SetVolume" => String::new(),
+        "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", s.volume),
+        "GetMute" => format!("<CurrentMute>{}</CurrentMute>", u8::from(s.muted)),
+        "GetGroupVolume" => format!("<CurrentVolume>{}</CurrentVolume>", s.group_volume),
+        "GetGroupMute" => format!("<CurrentMute>{}</CurrentMute>", u8::from(s.group_muted)),
+        "SetVolume" | "SetGroupVolume" => {
+            let Ok(level) = value("DesiredVolume").parse() else {
+                return StatusCode::BAD_REQUEST.into_response();
+            };
+            if action == "SetVolume" {
+                s.volume = level;
+            } else {
+                s.group_volume = level;
+            }
+            String::new()
+        }
+        "SetMute" | "SetGroupMute" => {
+            let muted = value("DesiredMute") == "1";
+            if action == "SetMute" {
+                s.muted = muted;
+            } else {
+                s.group_muted = muted;
+            }
+            String::new()
+        }
         "GetTransportInfo" => format!("<CurrentTransportState>{}</CurrentTransportState>", s.state),
         "GetPositionInfo" => format!(
             "<TrackURI>{}</TrackURI><RelTime>{}</RelTime>",

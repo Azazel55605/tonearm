@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Manager, State as App};
 use tokio::sync::{Mutex, Semaphore, mpsc};
+use tonearm_cast::upnp::{AudioOutput, Policy, RoomAction, UpnpInfo};
 use tonearm_cast::{
     CastMetadata, Command, Control, Device, Grants, Host, Media, Protocol, Snapshot,
 };
@@ -43,6 +44,8 @@ impl Drop for Instance {
 #[derive(Clone)]
 struct Relay {
     chromecast: bool,
+    profile: String,
+    policy: Policy,
     downloads: Option<Arc<crate::downloads::Downloads>>,
     client: Option<Client>,
     grants: Arc<Grants>,
@@ -139,14 +142,14 @@ async fn audio(
     };
     if id < 0 {
         return match relay.local {
-            Some(source) => local_media::serve(source, id, method, headers, permit),
+            Some(source) => local_media::serve(source, &key, method, headers, permit),
             None => StatusCode::NOT_FOUND.into_response(),
         };
     }
     if let Some((file, media)) = relay
         .downloads
         .as_ref()
-        .and_then(|d| d.cast_media(id, relay.chromecast))
+        .and_then(|d| d.cast_media(id, relay.chromecast, &relay.policy))
     {
         return downloaded_audio(file, &media.mime, method, headers, permit).await;
     }
@@ -159,7 +162,7 @@ async fn audio(
         return StatusCode::NOT_FOUND.into_response();
     };
     let upstream = tokio::task::spawn_blocking(move || {
-        client.cast_audio(id, head, relay.chromecast, range.as_deref())
+        client.cast_audio(id, head, &relay.profile, range.as_deref())
     })
     .await;
     let Ok(Ok(response)) = upstream else {
@@ -221,11 +224,22 @@ async fn audio(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Description {
+    pub audio: Option<AudioOutput>,
     pub title: String,
     pub mime: String,
     pub duration_ms: u64,
     #[serde(flatten)]
     pub metadata: CastMetadata,
+}
+
+pub(super) fn audio_format(f: &Value) -> AudioOutput {
+    AudioOutput {
+        codec: f["codec"].as_str().unwrap_or_default().into(),
+        sample_rate: f["sampleRate"].as_u64().and_then(|v| u32::try_from(v).ok()),
+        bit_depth: f["bitDepth"].as_u64().and_then(|v| u8::try_from(v).ok()),
+        channels: f["channels"].as_u64().and_then(|v| u8::try_from(v).ok()),
+        converted: false,
+    }
 }
 
 pub(super) fn metadata(track: &serde_json::Map<String, Value>) -> CastMetadata {
@@ -251,9 +265,23 @@ impl Instance {
         device_library: Option<Arc<crate::device::Library>>,
     ) -> Result<Self, String> {
         let target = device.clone();
-        let ip = tokio::task::spawn_blocking(move || target.local_ip())
-            .await
-            .map_err(|e| e.to_string())??;
+        let (ip, info) = tokio::task::spawn_blocking(move || {
+            let info = if target.protocol == Protocol::Upnp {
+                target.upnp_info()?
+            } else {
+                UpnpInfo::default()
+            };
+            if info
+                .sonos
+                .as_ref()
+                .is_some_and(|room| room.coordinator != room.id)
+            {
+                return Err("Choose the Sonos group coordinator to play to this group.".to_owned());
+            }
+            target.local_ip().map(|ip| (ip, info))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, 0))
             .await
             .map_err(|e| e.to_string())?;
@@ -263,11 +291,19 @@ impl Instance {
         );
         let grants = Arc::new(Grants::default());
         let local = device_library.map(|lib| Arc::new(local_media::Source::new(lib)));
+        let policy = info.policy(tonearm_cast::upnp::Limits::default());
+        let profile = format!(
+            "chromecast={}&{}",
+            device.protocol == Protocol::Chromecast,
+            policy.query()
+        );
         let router = Router::new()
             .route("/cast/media/{key}", get(audio))
             .route("/cast/media/{key}/cover", get(cover))
             .layer(CorsLayer::permissive())
             .with_state(Relay {
+                profile: profile.clone(),
+                policy: policy.clone(),
                 chromecast: device.protocol == Protocol::Chromecast,
                 local: local.clone(),
                 downloads: downloads.clone(),
@@ -283,10 +319,10 @@ impl Instance {
                 let mut device_asset = None;
                 let downloaded = downloads
                     .as_ref()
-                    .and_then(|d| d.cast_media(id, chromecast));
+                    .and_then(|d| d.cast_media(id, chromecast, &policy));
                 let item = if id < 0 {
                     let source = local.as_ref().ok_or("Device library is unavailable.")?;
-                    let (desc, asset) = source.prepare(id, chromecast)?;
+                    let (desc, asset) = source.prepare(id, chromecast, &policy)?;
                     device_asset = Some((source, asset));
                     desc
                 } else if let Some((_, media)) = downloaded {
@@ -295,14 +331,12 @@ impl Instance {
                     let json = client
                         .as_ref()
                         .ok_or("Connect to a server to play this track.")?
-                        .get_json(&format!(
-                            "cast/tracks/{id}?chromecast={}",
-                            receiver.protocol == Protocol::Chromecast
-                        ))
+                        .get_json(&format!("cast/tracks/{id}?{profile}"))
                         .map_err(|e| e.to_string())?;
                     serde_json::from_value(json).map_err(|e| e.to_string())?
                 };
                 let grant = grants.for_device(id, receiver, item.metadata, None)?;
+                grant.attach(item.audio, None, info.next_uri);
                 if let Some((source, asset)) = device_asset {
                     source.attach(&grant, asset);
                 }
@@ -393,10 +427,43 @@ pub(super) async fn cast_save_receiver(
     .await
 }
 
+#[tauri::command]
+pub(super) async fn cast_room(
+    app: tauri::AppHandle,
+    id: i64,
+    action: RoomAction,
+) -> Result<Value, String> {
+    blocking(app, move |s| {
+        s.server
+            .client()?
+            .post_json(
+                &format!("cast/devices/{id}/room"),
+                &serde_json::json!(action),
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(super) async fn cast_direct_room(
+    device: Device,
+    action: RoomAction,
+) -> Result<UpnpInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        device.room_action(&action)?;
+        device.upnp_info()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Checks a receiver this app found itself (server receivers are checked by the server).
 #[tauri::command]
-pub(super) async fn cast_check(device: Device) -> Result<tonearm_cast::Availability, String> {
-    tauri::async_runtime::spawn_blocking(move || device.check())
+pub(super) async fn cast_check(
+    device: Device,
+) -> Result<(tonearm_cast::Availability, Option<UpnpInfo>), String> {
+    tauri::async_runtime::spawn_blocking(move || device.inspect())
         .await
         .map_err(|e| e.to_string())
 }

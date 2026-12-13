@@ -66,6 +66,13 @@ fn source(dir: &TempDir) -> cast_media::Prepared {
     assert!(status.success());
     cast_media::Prepared {
         description: cast_media::Description {
+            audio: tonearm_cast::upnp::AudioOutput {
+                codec: "PCM".into(),
+                sample_rate: Some(44100),
+                channels: Some(1),
+                bit_depth: Some(16),
+                converted: false,
+            },
             title: "Test".into(),
             mime: "audio/wav".into(),
             duration_ms: 30_000,
@@ -89,6 +96,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         let settings = Display {
             mode,
             quality,
+            upnp: None,
             encoder: Encoder::Software,
         };
         let mut scene = scene();
@@ -175,15 +183,28 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     let mut display: Display =
         serde_json::from_str(r#"{"mode":"visualizer","quality":"2160p60","encoder":"software"}"#)
             .unwrap();
-    for mode in [VideoMode::ListeningRoom, VideoMode::Visualizer] {
+    for (mode, delivery) in [
+        (VideoMode::ListeningRoom, None),
+        (VideoMode::Visualizer, None),
+        (VideoMode::ListeningRoom, Some(Delivery::HevcTs)),
+    ] {
+        display.upnp = delivery.map(|d| Options {
+            delivery: Some(d),
+            ..Options::default()
+        });
         display.mode = mode;
         let uhd = Stream::start(display, &track, scene()).await.unwrap();
         let actual = probe(&uhd.segment(0).await.unwrap());
         assert_eq!(actual[0]["width"], 3840);
         assert_eq!(actual[0]["height"], 2160);
         assert_eq!(actual[0]["r_frame_rate"], "60/1");
-        assert_eq!(actual[0]["level"], 52);
-        assert_eq!(actual[0]["profile"], "High");
+        if delivery.is_some() {
+            assert_eq!(actual[0]["codec_name"], "hevc");
+            assert_eq!(actual[0]["profile"], "Main");
+        } else {
+            assert_eq!(actual[0]["level"], 52);
+            assert_eq!(actual[0]["profile"], "High");
+        }
         assert_eq!(actual[0]["pix_fmt"], "yuv420p");
         assert_eq!(actual[0]["nb_read_packets"], "24");
         assert_eq!(actual[0]["start_pts"], actual[1]["start_pts"]);
@@ -214,10 +235,18 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
 async fn nvenc_encodes_4k60_on_the_host() {
     let dir = tempfile::tempdir().unwrap();
     let track = source(&dir);
-    for mode in [VideoMode::ListeningRoom, VideoMode::Visualizer] {
+    for (mode, delivery) in [
+        (VideoMode::ListeningRoom, None),
+        (VideoMode::Visualizer, None),
+        (VideoMode::ListeningRoom, Some(Delivery::HevcTs)),
+    ] {
         let display = Display {
             mode,
             quality: Quality::UltraHd60,
+            upnp: delivery.map(|d| Options {
+                delivery: Some(d),
+                ..Options::default()
+            }),
             encoder: Encoder::Auto,
         };
         let stream = Stream::start(display, &track, scene()).await.unwrap();
@@ -226,10 +255,55 @@ async fn nvenc_encodes_4k60_on_the_host() {
             let actual = probe(&stream.segment(index).await.unwrap());
             assert_eq!(actual[0]["width"], 3840);
             assert_eq!(actual[0]["height"], 2160);
-            assert_eq!(actual[0]["level"], 52);
+            if delivery.is_some() {
+                assert_eq!(actual[0]["codec_name"], "hevc");
+            } else {
+                assert_eq!(actual[0]["level"], 52);
+            }
             assert_eq!(actual[0]["nb_read_packets"], "192");
             assert_eq!(actual[1]["nb_read_packets"], "150");
             assert_eq!(actual[0]["start_pts"], actual[1]["start_pts"]);
         }
     }
+}
+
+#[tokio::test]
+async fn continuous_upnp_stream_crosses_encoder_batches() {
+    use http_body_util::BodyExt;
+    let dir = tempfile::tempdir().unwrap();
+    let track = source(&dir);
+    let settings = Display {
+        mode: VideoMode::ListeningRoom,
+        quality: Quality::Hd,
+        upnp: Some(Options {
+            delivery: Some(Delivery::Ts),
+            ..Options::default()
+        }),
+        encoder: Encoder::Software,
+    };
+    let stream: Arc<dyn Video> = Arc::new(Stream::start(settings, &track, scene()).await.unwrap());
+    let req = axum::extract::Request::new(axum::body::Body::empty());
+    let body = dlna::response(&stream, Delivery::Ts, &req)
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let file = dir.path().join("stream.ts");
+    std::fs::write(&file, &body).unwrap();
+    let result = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+        .arg(file)
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let streams = probe(&body);
+    assert_eq!(streams[0]["nb_read_packets"], "900");
+    assert_eq!(streams[1]["nb_read_packets"], "1407");
 }

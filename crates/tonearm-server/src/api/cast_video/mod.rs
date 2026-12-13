@@ -1,5 +1,6 @@
 //! Seekable, server-rendered Cast video. A grant owns its scene and at most
 //! one short batch of segments. A distant seek starts directly at that time.
+pub(super) mod dlna;
 mod encoder;
 mod scene;
 
@@ -17,6 +18,7 @@ use utoipa::ToSchema;
 
 use super::{cast_media, library};
 use crate::ArtworkStore;
+use tonearm_cast::upnp::{Delivery, Limits};
 
 // 96 frames at 30 fps, 192 at 60 fps, and exactly 150 AAC packets at 48 kHz.
 // This keeps fresh encoders aligned on both sides of a batch boundary.
@@ -30,6 +32,16 @@ pub struct Display {
     pub mode: VideoMode,
     pub quality: Quality,
     pub encoder: Encoder,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upnp: Option<Options>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Options {
+    pub audio: Limits,
+    pub delivery: Option<Delivery>,
+    pub preload: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -80,15 +92,8 @@ pub(super) async fn prepare(
     receiver: i64,
     id: i64,
     track: &cast_media::Prepared,
+    settings: Display,
 ) -> Option<Arc<dyn Video>> {
-    let settings = sqlx::query_scalar::<_, sqlx::types::Json<Display>>(
-        "SELECT display FROM cast_devices WHERE id=?",
-    )
-    .bind(receiver)
-    .fetch_one(db)
-    .await
-    .ok()?
-    .0;
     let desc = &track.description;
     // The subtitle clock has one hour digit. Unknown or excessive durations
     // should stay playable through the ordinary audio path.
@@ -241,6 +246,7 @@ impl Video for Stream {
             encoder::Backend::Software => VideoEncoder::Software,
         };
         VideoOutput {
+            delivery: self.settings.upnp.and_then(|o| o.delivery),
             width,
             height,
             fps,
@@ -248,6 +254,9 @@ impl Video for Stream {
         }
     }
 
+    fn duration_ms(&self) -> u64 {
+        self.duration_ms
+    }
     fn mode(&self) -> VideoMode {
         self.settings.mode
     }

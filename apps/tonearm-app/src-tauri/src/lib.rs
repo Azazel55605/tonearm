@@ -845,6 +845,7 @@ fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
 /// # Panics
 /// Panics if the Tauri runtime fails to start, which is unrecoverable.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[allow(clippy::too_many_lines)] // Keep the command registration list in one Tauri handler.
 pub fn run() {
     let (context, builder) = runtime();
     builder
@@ -927,6 +928,8 @@ pub fn run() {
             casting::cast_save_receiver,
             casting::cast_check,
             casting::cast_check_saved,
+            casting::cast_room,
+            casting::cast_direct_room,
             casting::cast_attach,
             casting::cast_direct,
             casting::cast_shared,

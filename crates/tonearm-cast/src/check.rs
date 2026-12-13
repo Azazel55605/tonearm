@@ -19,6 +19,28 @@ pub enum Availability {
 }
 
 impl Device {
+    /// Probe availability and optional UPnP services on one connection.
+    /// A receiver with incomplete service descriptions can still play audio.
+    pub fn inspect(&self) -> (Availability, Option<upnp::UpnpInfo>) {
+        if self.protocol == Protocol::Chromecast {
+            return (self.check(), None);
+        }
+        let Ok(renderer) = self.renderer() else {
+            return (Availability::Offline, None);
+        };
+        let state = renderer.transport_state();
+        let info = renderer.info();
+        let found = match state {
+            Ok(state) => transport_availability(&state),
+            // Sonos members can reject transport queries while grouped.
+            Err(_) if info.sonos.as_ref().is_some_and(|r| r.id != r.coordinator) => {
+                Availability::Busy
+            }
+            Err(_) => Availability::Offline,
+        };
+        (found, Some(info))
+    }
+
     /// Checks the receiver. Blocks for up to a few seconds; run it off the async runtime.
     #[must_use]
     pub fn check(&self) -> Availability {

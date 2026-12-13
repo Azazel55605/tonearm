@@ -69,13 +69,14 @@ LABEL org.opencontainers.image.title="Tonearm server" \
       org.opencontainers.image.licenses="MIT"
 
 # NVENC needs a glibc runtime for the host's NVIDIA libraries. Debian's FFmpeg
-# includes h264_nvenc. Docker supplies the driver at runtime via the toolkit.
+# includes H.264 and HEVC NVENC. Docker supplies the driver at runtime via the toolkit.
 FROM debian:trixie-slim AS nvidia
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates ffmpeg fonts-dejavu-core gosu wget \
  && ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw h264_nvenc \
  && rm -rf /var/lib/apt/lists/*
+RUN ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw hevc_nvenc
 COPY --from=builder /tonearm-server /usr/local/bin/tonearm-server
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 ENV TONEARM_PORT=8350 \

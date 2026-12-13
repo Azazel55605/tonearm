@@ -21,6 +21,10 @@ use crate::{
     auth::{Principal, Scope},
     error::{ApiError, ApiResult},
 };
+use tonearm_cast::{
+    VideoMode,
+    upnp::{AudioOutput, Policy, RoomAction, UpnpInfo},
+};
 
 #[derive(Debug, Default)]
 pub struct Casting {
@@ -44,6 +48,8 @@ struct Checked {
     at_ms: Option<i64>,
     last_seen: Option<i64>,
     running: bool,
+    requested: Option<Instant>,
+    info: Option<UpnpInfo>,
 }
 
 /// What listeners see for a receiver: a Tonearm session on it, or what the last check found.
@@ -67,6 +73,26 @@ fn now_ms() -> i64 {
 }
 
 impl Casting {
+    async fn probe(&self, id: i64, device: &Device) -> ApiResult<Option<UpnpInfo>> {
+        let d = device.clone();
+        let started = Instant::now();
+        let (found, info) = tokio::task::spawn_blocking(move || d.inspect())
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        Self::record(&self.checks, id, started, found, info.clone());
+        Ok(info)
+    }
+
+    fn info(&self, id: i64) -> Option<UpnpInfo> {
+        self.checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .filter(|c| c.at.is_some_and(|t| t.elapsed() < CHECK_EVERY))?
+            .info
+            .clone()
+    }
+
     fn snapshot(&self, id: i64) -> Option<Snapshot> {
         self.hosts
             .lock()
@@ -104,7 +130,11 @@ impl Casting {
             id,
             device,
             display,
-            active_video: snapshot.and_then(|s| s.video_output),
+            info: checked.info,
+            active_video: snapshot.as_ref().and_then(|s| s.video_output),
+            active_audio: snapshot
+                .filter(|snap| snap.video_mode.is_none())
+                .and_then(|snap| snap.audio_output),
             active,
             status,
             checked_at: checked.at_ms,
@@ -123,10 +153,23 @@ impl Casting {
         true
     }
 
-    fn record(checks: &Mutex<HashMap<i64, Checked>>, id: i64, found: Availability) {
+    fn record(
+        checks: &Mutex<HashMap<i64, Checked>>,
+        id: i64,
+        started: Instant,
+        found: Availability,
+        info: Option<UpnpInfo>,
+    ) {
         let mut checks = checks.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = checks.entry(id).or_default();
+        if entry.requested.is_some_and(|at| at > started) {
+            return;
+        }
+        entry.requested = Some(started);
         let now = now_ms();
+        if info.is_some() {
+            entry.info = info;
+        }
         entry.found = Some(found);
         entry.at = Some(Instant::now());
         entry.at_ms = Some(now);
@@ -137,10 +180,10 @@ impl Casting {
     }
 
     /// Starts background checks for receivers that were never checked or whose
-    /// result is older than [`CHECK_EVERY`]. Receivers in use are not checked.
+    /// result is older than [`CHECK_EVERY`]. Active UPnP rooms also report group changes.
     fn refresh(&self, devices: &[(i64, Device, Display)]) {
         for (id, device, _) in devices {
-            if self.active(*id) {
+            if self.active(*id) && device.protocol != Protocol::Upnp {
                 continue;
             }
             let stale = self
@@ -155,7 +198,11 @@ impl Casting {
             }
             let checks = self.checks.clone();
             let (id, device) = (*id, device.clone());
-            tokio::task::spawn_blocking(move || Self::record(&checks, id, device.check()));
+            let started = Instant::now();
+            tokio::task::spawn_blocking(move || {
+                let (found, info) = device.inspect();
+                Self::record(&checks, id, started, found, info);
+            });
         }
     }
 }
@@ -169,6 +216,10 @@ pub struct Saved {
     /// The actual stream, which can differ from the saved next-track preference.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_video: Option<tonearm_cast::VideoOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<UpnpInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_audio: Option<AudioOutput>,
     pub active: bool,
     pub status: ReceiverStatus,
     /// When the receiver was last checked (Unix ms); null until the first check finishes.
@@ -220,6 +271,7 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
     let config = s.settings.config.server.clone();
     let runtime = tokio::runtime::Handle::current();
     let target = id;
+    let checks = s.casting.checks.clone();
     let artwork = s.artwork.clone();
     let analysis = s.analysis.clone();
     let source = Arc::new(move |id, receiver: &Device| {
@@ -230,21 +282,58 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
                 SocketAddr::new(receiver.local_ip()?, config.port)
             ),
         };
+        let mut settings = runtime
+            .block_on(
+                sqlx::query_scalar::<_, DbJson<Display>>(
+                    "SELECT display FROM cast_devices WHERE id=?",
+                )
+                .bind(target)
+                .fetch_one(&db),
+            )
+            .map_err(|e| e.to_string())?
+            .0;
+        let mut policy = Policy::default();
+        let mut preload = false;
+        if receiver.protocol == Protocol::Upnp {
+            let info = checks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&target)
+                .and_then(|c| c.info.clone())
+                .or_else(|| receiver.upnp_info().ok())
+                .unwrap_or_default();
+            if info
+                .sonos
+                .as_ref()
+                .is_some_and(|room| room.id != room.coordinator)
+            {
+                return Err("This room is grouped. Select the Sonos group coordinator.".into());
+            }
+            let options = settings.upnp.get_or_insert_default();
+            policy = info.policy(options.audio);
+            preload = info.next_uri && options.preload;
+            options.delivery = options.delivery.or_else(|| info.delivery());
+            if info.sonos.is_some() || options.delivery.is_none() {
+                settings.mode = VideoMode::AudioOnly;
+            }
+        } else {
+            settings.upnp = None;
+        }
         let prepared = runtime
-            .block_on(cache.prepare(&db, id, receiver.protocol == Protocol::Chromecast))
+            .block_on(cache.prepare(&db, id, receiver.protocol == Protocol::Chromecast, &policy))
             .map_err(|e| e.to_string())?;
-        let video = if receiver.protocol == Protocol::Chromecast && !receiver.audio_only {
+        let video = if !receiver.audio_only && settings.mode != VideoMode::AudioOnly {
             runtime.block_on(cast_video::prepare(
-                &db, &artwork, &analysis, target, id, &prepared,
+                &db, &artwork, &analysis, target, id, &prepared, settings,
             ))
         } else {
             None
         };
-        let track = prepared.description;
-        let grant = grants.for_device(id, receiver, track.metadata, video)?;
-        Ok(Media {
-            title: track.title,
-            mime: track.mime,
+        let track = &prepared.description;
+        let grant = grants.for_device(id, receiver, track.metadata.clone(), video)?;
+        let item = Media {
+            title: track.title.clone(),
+            mime: track.mime.clone(),
             duration_ms: track.duration_ms,
             url: if receiver.protocol == Protocol::Chromecast {
                 format!("{}?chromecast=true", grant.url(&base))
@@ -252,7 +341,10 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
                 grant.url(&base)
             },
             grant,
-        })
+        };
+        item.grant
+            .attach(Some(track.audio.clone()), Some(Arc::new(prepared)), preload);
+        Ok(item)
     });
     let host = Host::new(device.clone(), source).map_err(ApiError::Internal)?;
     hosts.insert(id, (device.address.clone(), host.clone()));
@@ -357,6 +449,14 @@ pub async fn add(
          RETURNING id")
         .bind(&device.id).bind(&device.address).bind(&data).bind(&label).fetch_one(&s.db).await?;
     let (device, display) = saved(&s, id).await?;
+    s.casting
+        .checks
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&id);
+    if device.protocol == Protocol::Upnp {
+        s.casting.refresh(&[(id, device.clone(), display)]);
+    }
     Ok(Json(s.casting.entry(id, device, display)))
 }
 
@@ -369,17 +469,13 @@ pub async fn check(
 ) -> ApiResult<Json<Saved>> {
     p.require(Scope::Stream)?;
     let (device, display) = saved(&s, id).await?;
-    if !s.casting.active(id) {
-        let probe = device.clone();
-        let found = tokio::task::spawn_blocking(move || probe.check())
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-        Casting::record(&s.casting.checks, id, found);
+    if !s.casting.active(id) || device.protocol == Protocol::Upnp {
+        s.casting.probe(id, &device).await?;
     }
     Ok(Json(s.casting.entry(id, device, display)))
 }
 
-/// Set how a saved Chromecast presents the next track without interrupting playback.
+/// Set how a saved receiver presents the next track without interrupting playback.
 #[utoipa::path(put,path="/cast/devices/{id}/display",tag="casting",params(("id"=i64,Path)),request_body=Display,responses((status=200,body=Saved)),security(("bearer"=["admin"]),("cookie"=[])))]
 pub async fn display(
     State(s): State<AppState>,
@@ -388,11 +484,33 @@ pub async fn display(
     Json(display): Json<Display>,
 ) -> ApiResult<Json<Saved>> {
     p.require(Scope::Admin)?;
-    let _registry = s.casting.registry.write().await;
     let (device, _) = saved(&s, id).await?;
-    if device.protocol != Protocol::Chromecast || device.audio_only {
+    if device.protocol == Protocol::Upnp {
+        let options = display.upnp.unwrap_or_default();
+        if !options.audio.valid() {
+            return Err(ApiError::BadRequest(
+                "Invalid receiver audio limits.".into(),
+            ));
+        }
+        if display.mode != VideoMode::AudioOnly {
+            let info = s.casting.probe(id, &device).await?.ok_or_else(|| {
+                ApiError::BadRequest("Check the receiver connection first.".into())
+            })?;
+            if info.sonos.is_some() || (info.delivery().is_none() && options.delivery.is_none()) {
+                return Err(ApiError::BadRequest(
+                    "This receiver did not advertise compatible video.".into(),
+                ));
+            }
+        }
+    } else if device.audio_only || display.upnp.is_some() {
         return Err(ApiError::BadRequest(
             "Choose a Chromecast with a screen.".into(),
+        ));
+    }
+    let _registry = s.casting.registry.write().await;
+    if saved(&s, id).await?.0.id != device.id {
+        return Err(ApiError::Conflict(
+            "The receiver changed. Check it again.".into(),
         ));
     }
     sqlx::query("UPDATE cast_devices SET display=? WHERE id=?")
@@ -476,6 +594,89 @@ pub async fn tracks(
     ))
 }
 
+// Use one queue and one history recorder for a Sonos group. Never connect to
+// a URL supplied in ZoneGroupState. Only registered rooms are controllable.
+async fn playback_device(s: &AppState, id: i64) -> ApiResult<(i64, Device)> {
+    let (device, _) = saved(s, id).await?;
+    if device.protocol == Protocol::Upnp {
+        let info = if let Some(info) = s.casting.info(id) {
+            Some(info)
+        } else {
+            s.casting.probe(id, &device).await?
+        };
+        if let Some(room) = info.and_then(|i| i.sonos)
+            && room.coordinator != room.id
+        {
+            let coordinator = registered_room(s, &room.coordinator).await?;
+            return Ok((coordinator, saved(s, coordinator).await?.0));
+        }
+    }
+    Ok((id, device))
+}
+
+async fn registered_room(s: &AppState, uid: &str) -> ApiResult<i64> {
+    sqlx::query_scalar("SELECT id FROM cast_devices WHERE receiver_id=? OR receiver_id=?")
+        .bind(format!("upnp:uuid:{uid}_MR"))
+        .bind(format!("upnp:uuid:{uid}"))
+        .fetch_optional(&s.db)
+        .await?
+        .ok_or_else(|| {
+            ApiError::Conflict("Save the Sonos group coordinator in Cast receivers first.".into())
+        })
+}
+
+/// Adjust an individual renderer or change a saved Sonos room's grouping.
+#[utoipa::path(post,path="/cast/devices/{id}/room",tag="casting",params(("id"=i64,Path)),request_body=RoomAction,responses((status=200,body=Saved)),security(("bearer"=["stream"]),("cookie"=[])))]
+pub async fn room(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Json(action): Json<RoomAction>,
+) -> ApiResult<Json<Saved>> {
+    p.require(Scope::Stream)?;
+    let changes_group = matches!(action, RoomAction::Join { .. } | RoomAction::Leave);
+    // Volume and mute commands must never stall playback on unrelated outputs.
+    let registry = if changes_group {
+        Some(s.casting.registry.write().await)
+    } else {
+        None
+    };
+    let (device, display) = saved(&s, id).await?;
+    if let RoomAction::Join { coordinator } = &action {
+        registered_room(&s, coordinator).await?;
+        if s.casting.active(id) {
+            return Err(ApiError::Conflict(
+                "Stop playback in this room before grouping it.".into(),
+            ));
+        }
+    }
+    let probe = device.clone();
+    tokio::task::spawn_blocking(move || probe.room_action(&action))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(ApiError::BadRequest)?;
+    if changes_group {
+        let mut checks = s
+            .casting
+            .checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for entry in checks
+            .values_mut()
+            .filter(|c| c.info.as_ref().is_some_and(|i| i.sonos.is_some()))
+        {
+            entry.at = None;
+            // Keep room names and level controls while peers refresh. Re-probe
+            // this room before routing its next playback command.
+            entry.requested = Some(Instant::now());
+            entry.running = false;
+        }
+    }
+    drop(registry);
+    s.casting.probe(id, &device).await?;
+    Ok(Json(s.casting.entry(id, device, display)))
+}
+
 /// Join this receiver's current session without changing playback.
 #[utoipa::path(get,path="/cast/devices/{id}/session",tag="casting",params(("id"=i64,Path)),responses((status=200,body=Snapshot)),security(("bearer"=["stream"]),("cookie"=[])))]
 pub async fn session(
@@ -485,7 +686,7 @@ pub async fn session(
 ) -> ApiResult<Json<Snapshot>> {
     p.require(Scope::Stream)?;
     let _registry = s.casting.registry.read().await;
-    let (device, _) = saved(&s, id).await?;
+    let (id, device) = playback_device(&s, id).await?;
     Ok(Json(host(&s, id, &device)?.snapshot()))
 }
 
@@ -504,7 +705,7 @@ pub async fn control(
         ));
     }
     let _registry = s.casting.registry.read().await;
-    let (device, _) = saved(&s, id).await?;
+    let (id, device) = playback_device(&s, id).await?;
     host(&s, id, &device)?
         .control_for(c, Some(p.user_id))
         .await

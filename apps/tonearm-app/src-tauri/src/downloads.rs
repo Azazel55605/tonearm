@@ -357,6 +357,7 @@ impl Downloads {
         &self,
         id: i64,
         chromecast: bool,
+        policy: &tonearm_cast::upnp::Policy,
     ) -> Option<(PathBuf, crate::casting::Description)> {
         let file = self.file(id)?;
         let s = self.lock();
@@ -371,23 +372,27 @@ impl Downloads {
         let path = Path::new(&t.file_name);
         let cut = m.get("startMs").and_then(Value::as_u64).unwrap_or_default() > 0
             || m.get("endMs").is_some_and(|v| !v.is_null());
-        if tonearm_cast::representation::needs_conversion(
-            path,
-            f["codec"].as_str()?,
-            f["sampleRate"].as_i64(),
-            f["channels"].as_i64(),
-            cut,
-            chromecast,
-        ) {
+        let audio = crate::casting::audio_format(f);
+        if !policy.accepts_original(&tonearm_cast::representation::original_mime(path), &audio)
+            || tonearm_cast::representation::needs_conversion(
+                path,
+                f["codec"].as_str()?,
+                f["sampleRate"].as_i64(),
+                f["channels"].as_i64(),
+                cut,
+                chromecast,
+            )
+        {
             return None;
         }
         Some((
             file,
             crate::casting::Description {
+                audio: Some(audio),
                 title: m.get("title")?.as_str()?.into(),
                 metadata: crate::casting::metadata(m),
                 duration_ms: m.get("durationMs")?.as_u64()?,
-                mime: tonearm_cast::representation::original_mime(path),
+                mime: policy.mime_for(&tonearm_cast::representation::original_mime(path)),
             },
         ))
     }

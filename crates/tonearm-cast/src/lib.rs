@@ -7,7 +7,7 @@ pub mod representation;
 mod session;
 #[cfg(feature = "testing")]
 pub mod testing;
-mod upnp;
+pub mod upnp;
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Weak};
@@ -152,6 +152,9 @@ pub struct Grant {
     display: Option<CastMetadata>,
     video: std::sync::Mutex<Option<Arc<dyn Video>>>,
     store: Weak<Grants>,
+    audio: std::sync::OnceLock<upnp::AudioOutput>,
+    file: std::sync::OnceLock<Arc<dyn AudioFile>>,
+    preload: std::sync::OnceLock<bool>,
 }
 
 /// A Cast device can fetch only the artwork of the playing track. The
@@ -186,15 +189,28 @@ pub enum VideoEncoder {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct VideoOutput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<upnp::Delivery>,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
     pub encoder: VideoEncoder,
 }
 
+/// Keep the prepared representation alive while a receiver can request it.
+/// No receiver-controlled query parameter can change the selected file.
+pub trait AudioFile: std::fmt::Debug + Send + Sync {
+    fn path(&self) -> &std::path::Path;
+    fn mime(&self) -> &str;
+    fn converted(&self) -> bool;
+}
+
 pub trait Video: std::fmt::Debug + Send + Sync {
     fn output(&self) -> VideoOutput;
     fn mode(&self) -> VideoMode;
+    fn duration_ms(&self) -> u64 {
+        self.segments() * 3200
+    }
     fn segments(&self) -> u64;
     fn playlist(&self) -> String;
     fn segment(
@@ -220,9 +236,6 @@ impl Grants {
         mut metadata: CastMetadata,
         video: Option<Arc<dyn Video>>,
     ) -> Result<Arc<Grant>> {
-        if device.protocol != Protocol::Chromecast {
-            return self.issue(track);
-        }
         // A server-supplied ID must never select artwork from the device library.
         metadata.artwork_id = metadata
             .artwork_id
@@ -246,6 +259,9 @@ impl Grants {
             display,
             video: std::sync::Mutex::new(video),
             store: Arc::downgrade(self),
+            audio: std::sync::OnceLock::new(),
+            file: std::sync::OnceLock::new(),
+            preload: std::sync::OnceLock::new(),
         });
         self.0
             .lock()
@@ -266,6 +282,10 @@ impl Grants {
         Some(self.active(key)?.track)
     }
 
+    pub fn file(&self, key: &str) -> Option<Arc<dyn AudioFile>> {
+        self.active(key)?.file.get().cloned()
+    }
+
     pub fn cover(&self, key: &str) -> Option<i64> {
         self.active(key)?.display.as_ref()?.artwork_id
     }
@@ -276,6 +296,25 @@ impl Grants {
 }
 
 impl Grant {
+    /// Opaque identifier to bind a local file handle to this exact playback.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn attach(
+        &self,
+        audio: Option<upnp::AudioOutput>,
+        file: Option<Arc<dyn AudioFile>>,
+        preload: bool,
+    ) {
+        if let Some(output) = audio {
+            let _ = self.audio.set(output);
+        }
+        if let Some(source) = file {
+            let _ = self.file.set(source);
+        }
+        let _ = self.preload.set(preload);
+    }
     fn video(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn Video>>> {
         self.video
             .lock()
@@ -314,7 +353,13 @@ impl Media {
     fn cast_url(&self) -> String {
         if self.grant.video_mode().is_some() {
             let base = self.url.split('?').next().unwrap_or(&self.url);
-            format!("{base}/video/index.m3u8")
+            let file = self
+                .grant
+                .video()
+                .as_ref()
+                .and_then(|v| v.output().delivery)
+                .map_or("index.m3u8", upnp::Delivery::file);
+            format!("{base}/video/{file}")
         } else {
             self.url.clone()
         }
@@ -338,6 +383,7 @@ enum Transport {
 }
 
 enum Observation {
+    Next(u64),
     Playing(u64),
     Paused(u64),
     Loading,

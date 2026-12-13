@@ -1,3 +1,7 @@
+mod audio;
+mod info;
+pub use audio::{AudioOutput, Delivery, Format, Limits, Policy};
+pub use info::{Room, RoomAction, UpnpInfo};
 use roxmltree::{Document, Node};
 use url::Url;
 
@@ -6,11 +10,18 @@ use super::{Device, Media, Observation, Protocol, Result, TIMEOUT, http_url};
 struct Service {
     kind: String,
     url: Url,
+    description: Option<Url>,
 }
 pub(super) struct Renderer {
     http: ureq::Agent,
     transport: Service,
     volume: Option<Service>,
+    connection: Option<Service>,
+    topology: Option<Service>,
+    group: Option<Service>,
+    model: Option<String>,
+    uid: String,
+    next: std::sync::OnceLock<bool>,
 }
 
 pub(super) fn child<'a>(node: Node<'a, '_>, tag: &str) -> Option<&'a str> {
@@ -123,25 +134,26 @@ impl Renderer {
             {
                 continue;
             }
-            let services = node
-                .children()
-                .find(|n| n.tag_name().name() == "serviceList");
-            let service = |name: &str| -> Option<Service> {
-                let prefix = format!("urn:schemas-upnp-org:service:{name}:");
-                services?.children().find_map(|s| {
-                    let kind = child(s, "serviceType")?;
-                    kind.strip_prefix(&prefix)?.parse::<u16>().ok()?;
-                    Some(Service {
-                        kind: kind.into(),
-                        url: control_url(location, &base, child(s, "controlURL")?)?,
-                    })
-                })
-            };
+            let service = |name| info::find_service(node, location, &base, name);
             if let Some(transport) = service("AVTransport") {
                 let id = child(node, "UDN").ok_or("Receiver did not provide a UPnP device ID.")?;
+                let root = doc
+                    .descendants()
+                    .find(|n| n.has_tag_name("device"))
+                    .unwrap_or(node);
+                let topology = info::find_service(root, location, &base, "ZoneGroupTopology");
+                let uid = child(root, "UDN")
+                    .unwrap_or(id)
+                    .trim_start_matches("uuid:")
+                    .trim_end_matches("_MR")
+                    .to_owned();
                 let device = Device {
                     id: format!("upnp:{id}"),
-                    name: child(node, "friendlyName").unwrap_or(id).to_owned(),
+                    name: child(root, "roomName")
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| child(node, "friendlyName"))
+                        .unwrap_or(id)
+                        .to_owned(),
                     protocol: Protocol::Upnp,
                     audio_only: false,
                     address: location.to_string(),
@@ -152,6 +164,14 @@ impl Renderer {
                         http,
                         transport,
                         volume: service("RenderingControl"),
+                        connection: service("ConnectionManager"),
+                        group: service("GroupRenderingControl"),
+                        topology,
+                        uid,
+                        model: child(root, "modelName")
+                            .or_else(|| child(node, "modelName"))
+                            .map(str::to_owned),
+                        next: std::sync::OnceLock::new(),
                     },
                 ));
             }
@@ -161,8 +181,13 @@ impl Renderer {
 
     fn call(&self, service: &Service, action: &str, args: &str) -> Result<String> {
         let kind = &service.kind;
+        let instance = if matches!(action, "GetProtocolInfo" | "GetZoneGroupState") {
+            ""
+        } else {
+            "<InstanceID>0</InstanceID>"
+        };
         let xml = format!(
-            r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{kind}"><InstanceID>0</InstanceID>{args}</u:{action}></s:Body></s:Envelope>"#
+            r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{kind}">{instance}{args}</u:{action}></s:Body></s:Envelope>"#
         );
         let mut res = self
             .http
@@ -190,18 +215,94 @@ impl Renderer {
         Ok(body)
     }
 
-    pub(super) fn load(&self, media: &Media) -> Result<()> {
-        let url = escape(&media.url);
+    fn metadata(media: &Media, next: bool) -> String {
+        use std::fmt::Write as _;
+        let url = escape(&media.cast_url());
+        let video = media
+            .grant
+            .video()
+            .as_ref()
+            .and_then(|v| v.output().delivery);
+        let class = if video.is_some() {
+            "object.item.videoItem"
+        } else {
+            "object.item.audioItem.musicTrack"
+        };
+        let mime = if let Some(format) = video {
+            format.mime()
+        } else {
+            media.mime.as_str()
+        };
+        let mut tags = String::new();
+        if let Some(detail) = &media.grant.display {
+            if !detail.artist.is_empty() {
+                let _ = write!(
+                    tags,
+                    "<upnp:artist>{}</upnp:artist><dc:creator>{}</dc:creator>",
+                    escape(&detail.artist),
+                    escape(&detail.artist)
+                );
+            }
+            if !detail.album.is_empty() {
+                let _ = write!(tags, "<upnp:album>{}</upnp:album>", escape(&detail.album));
+            }
+            if detail.artwork_id.is_some() {
+                let base = media.url.split('?').next().unwrap_or(&media.url);
+                let _ = write!(
+                    tags,
+                    "<upnp:albumArtURI>{}/cover</upnp:albumArtURI>",
+                    escape(base)
+                );
+            }
+        }
+        let mut attributes = String::new();
+        if let Some(audio) = media.grant.audio.get().filter(|_| video.is_none()) {
+            if let Some(rate) = audio.sample_rate {
+                let _ = write!(attributes, r#" sampleFrequency="{rate}""#);
+            }
+            if let Some(bits) = audio.bit_depth {
+                let _ = write!(attributes, r#" bitsPerSample="{bits}""#);
+            }
+            if let Some(channels) = audio.channels {
+                let _ = write!(attributes, r#" nrAudioChannels="{channels}""#);
+            }
+        }
         let metadata = format!(
-            r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:{}:*" duration="{}">{url}</res></item></DIDL-Lite>"#,
+            r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title>{tags}<upnp:class>{class}</upnp:class><res protocolInfo="http-get:*:{}:*" duration="{}"{attributes}>{url}</res></item></DIDL-Lite>"#,
             escape(&media.title),
-            escape(&media.mime),
+            escape(mime),
             time(media.duration_ms)
         );
-        let args = format!(
-            "<CurrentURI>{url}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
+        let which = if next { "Next" } else { "Current" };
+        format!(
+            "<{which}URI>{url}</{which}URI><{which}URIMetaData>{}</{which}URIMetaData>",
             escape(&metadata)
+        )
+    }
+
+    pub(super) fn set_next(&self, media: Option<&Media>) -> Result<()> {
+        let args = media.map_or_else(
+            || "<NextURI/><NextURIMetaData/>".to_owned(),
+            |m| Self::metadata(m, true),
         );
+        self.call(&self.transport, "SetNextAVTransportURI", &args)
+            .map(|_| ())
+    }
+
+    pub(super) fn load(&self, media: &Media) -> Result<()> {
+        match self.start(media) {
+            Err(_) if media.grant.video_mode().is_some() => self.retry_audio(media),
+            result => result,
+        }
+    }
+
+    pub(super) fn retry_audio(&self, media: &Media) -> Result<()> {
+        media.grant.video().take();
+        self.start(media)
+    }
+
+    fn start(&self, media: &Media) -> Result<()> {
+        let args = Self::metadata(media, false);
         if let Err(error) = self.call(&self.transport, "SetAVTransportURI", &args) {
             // Some AVTransport state machines require STOPPED before a new URI.
             if !error.contains("(701)") {
@@ -257,7 +358,7 @@ impl Renderer {
             .to_owned())
     }
 
-    pub(super) fn observe(&self, url: &str) -> Result<Observation> {
+    pub(super) fn observe(&self, url: &str, next: Option<&str>) -> Result<Observation> {
         let state = self.call(&self.transport, "GetTransportInfo", "")?;
         let state = Document::parse(&state).map_err(|e| e.to_string())?;
         let state =
@@ -271,12 +372,18 @@ impl Renderer {
         }
         let pos = self.call(&self.transport, "GetPositionInfo", "")?;
         let pos = Document::parse(&pos).map_err(|e| e.to_string())?;
+        let ms = value(&pos, "RelTime").and_then(seconds).unwrap_or_default();
+        if let Some(expected) = next
+            && value(&pos, "TrackURI") == Some(expected)
+            && state == "PLAYING"
+        {
+            return Ok(Observation::Next(ms));
+        }
         if value(&pos, "TrackURI")
             .is_some_and(|uri| !uri.is_empty() && uri != "NOT_IMPLEMENTED" && uri != url)
         {
             return Ok(Observation::Stopped);
         }
-        let ms = value(&pos, "RelTime").and_then(seconds).unwrap_or_default();
         match state {
             "PLAYING" => Ok(Observation::Playing(ms)),
             "PAUSED_PLAYBACK" => Ok(Observation::Paused(ms)),

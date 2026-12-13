@@ -14,6 +14,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 use tokio::sync::Mutex;
+use tonearm_cast::upnp::{AudioOutput, Format, Limits, Policy};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::ToSchema;
@@ -41,34 +42,141 @@ struct Source {
     codec: String,
     chromecast: bool,
     sample_rate: Option<i64>,
+    bit_depth: Option<i64>,
     channels: Option<i64>,
 }
 impl Source {
-    fn convert(&self) -> bool {
-        tonearm_cast::representation::needs_conversion(
+    fn plan(&self, policy: &Policy) -> (String, AudioOutput) {
+        let mime = tonearm_cast::representation::original_mime(Path::new(&self.path));
+        let rate = self.sample_rate.and_then(|n| u32::try_from(n).ok());
+        let bits = self.bit_depth.and_then(|n| u8::try_from(n).ok());
+        let channels = self.channels.and_then(|n| u8::try_from(n).ok());
+        let original = AudioOutput {
+            codec: self.codec.clone(),
+            sample_rate: rate,
+            bit_depth: bits,
+            channels,
+            converted: false,
+        };
+        let limits = policy.limits;
+        let format = policy.fallback();
+        let beyond = rate.zip(limits.max_rate).is_some_and(|(r, max)| r > max)
+            || bits.zip(limits.max_depth).is_some_and(|(d, max)| d > max)
+            || policy.stereo && channels.is_some_and(|c| c > 2);
+        let convert = tonearm_cast::representation::needs_conversion(
             Path::new(&self.path),
             &self.codec,
             self.sample_rate,
             self.channels,
             self.cut,
             self.chromecast,
+        );
+        let compatible = match limits.format {
+            Format::Original => true,
+            Format::Auto => policy.supports(&mime) && !beyond,
+            Format::Flac => mime == "audio/flac" && !beyond,
+            Format::Wav => mime == "audio/wav" && !beyond,
+            Format::Mp3 => mime == "audio/mpeg" && !beyond,
+        };
+        if !convert && (compatible || format == Format::Original && !beyond) {
+            return (policy.mime_for(&mime), original);
+        }
+        let (codec, mime) = match format {
+            Format::Mp3 => ("MP3", "audio/mpeg"),
+            Format::Wav => ("PCM", "audio/wav"),
+            _ => ("FLAC", "audio/flac"),
+        };
+        let mp3 = format == Format::Mp3;
+        let dsd = self.codec.eq_ignore_ascii_case("DSD") || rate.is_some_and(|r| r > 768_000);
+        let max_rate = if self.chromecast && rate.is_some_and(|r| r > 96_000) {
+            48000
+        } else {
+            limits
+                .max_rate
+                .unwrap_or(if dsd { 88200 } else { u32::MAX })
+        }
+        .min(if mp3 { 48000 } else { u32::MAX });
+        let sample_rate = if dsd {
+            Some(max_rate.min(176_400))
+        } else {
+            rate.map(|r| r.min(max_rate))
+        };
+        let bit_depth = (!mp3).then(|| {
+            let bits = if dsd { 24 } else { bits.unwrap_or(24) };
+            if bits.min(limits.max_depth.unwrap_or(24)) <= 16 {
+                16
+            } else {
+                24
+            }
+        });
+        (
+            policy.mime_for(mime),
+            AudioOutput {
+                codec: codec.into(),
+                sample_rate,
+                bit_depth,
+                channels: channels.map(|c| {
+                    if self.chromecast || policy.stereo || mp3 {
+                        c.min(2)
+                    } else {
+                        c
+                    }
+                }),
+                converted: true,
+            },
         )
     }
-    fn mime(&self) -> String {
-        if self.convert() {
-            "audio/flac".into()
-        } else {
-            tonearm_cast::representation::original_mime(Path::new(&self.path))
+
+    fn encode(output: &AudioOutput, cmd: &mut tokio::process::Command) {
+        if let Some(rate) = output.sample_rate {
+            cmd.arg("-ar").arg(rate.to_string());
         }
+        if let Some(channels) = output.channels {
+            cmd.arg("-ac").arg(channels.to_string());
+        }
+        cmd.args(["-map", "0:a:0", "-map_metadata", "-1"]);
+        match output.codec.as_str() {
+            "PCM" => cmd.args([
+                "-c:a",
+                if output.bit_depth == Some(16) {
+                    "pcm_s16le"
+                } else {
+                    "pcm_s24le"
+                },
+                "-f",
+                "wav",
+            ]),
+            "MP3" => cmd.args(["-c:a", "libmp3lame", "-b:a", "320k", "-f", "mp3"]),
+            _ => cmd.args([
+                "-c:a",
+                "flac",
+                "-sample_fmt",
+                if output.bit_depth == Some(16) {
+                    "s16"
+                } else {
+                    "s32"
+                },
+                "-bits_per_raw_sample",
+                if output.bit_depth == Some(16) {
+                    "16"
+                } else {
+                    "24"
+                },
+                "-f",
+                "flac",
+            ]),
+        };
     }
 }
 
+type CacheEntry = (Source, AudioOutput, Arc<NamedTempFile>);
 #[derive(Debug, Default)]
-pub struct MediaCache(Mutex<VecDeque<(Source, Arc<NamedTempFile>)>>);
+pub struct MediaCache(Mutex<VecDeque<CacheEntry>>);
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Description {
+    pub audio: AudioOutput,
     pub title: String,
     pub mime: String,
     pub duration_ms: u64,
@@ -76,10 +184,23 @@ pub struct Description {
     pub metadata: tonearm_cast::CastMetadata,
 }
 
+#[derive(Debug)]
 pub(super) struct Prepared {
     pub description: Description,
     pub(super) path: PathBuf,
     pub(super) keep: Option<Arc<NamedTempFile>>,
+}
+
+impl tonearm_cast::AudioFile for Prepared {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn mime(&self) -> &str {
+        &self.description.mime
+    }
+    fn converted(&self) -> bool {
+        self.description.audio.converted
+    }
 }
 
 impl MediaCache {
@@ -88,11 +209,12 @@ impl MediaCache {
         db: &SqlitePool,
         id: i64,
         chromecast: bool,
+        policy: &Policy,
     ) -> ApiResult<Prepared> {
         let row:Source=sqlx::query_as(
             "SELECT t.id,t.title,ar.name AS artist,al.title AS album,al.artwork_id,
                     f.path,f.mtime,f.size,t.duration_ms,t.start_ms,t.end_ms,
-                    t.cue_file_id IS NOT NULL AS cut,t.codec,t.sample_rate,t.channels,? AS chromecast
+                    t.cue_file_id IS NOT NULL AS cut,t.codec,t.sample_rate,t.bit_depth,t.channels,? AS chromecast
              FROM tracks t JOIN files f ON f.id=t.file_id
              JOIN artists ar ON ar.id=t.artist_id JOIN albums al ON al.id=t.album_id WHERE t.id=?")
             .bind(chromecast).bind(id).fetch_optional(db).await?.ok_or(ApiError::NotFound("track"))?;
@@ -102,9 +224,11 @@ impl MediaCache {
         {
             return Err(ApiError::NotFound("audio file"));
         }
+        let (mime, audio) = row.plan(policy);
         let description = Description {
+            audio,
             title: row.title.clone(),
-            mime: row.mime(),
+            mime,
             duration_ms: u64::try_from(row.duration_ms).unwrap_or_default(),
             metadata: tonearm_cast::CastMetadata {
                 artist: row.artist.clone(),
@@ -112,7 +236,7 @@ impl MediaCache {
                 artwork_id: row.artwork_id,
             },
         };
-        if !row.convert() {
+        if !description.audio.converted {
             return Ok(Prepared {
                 description,
                 path: row.path.into(),
@@ -121,7 +245,10 @@ impl MediaCache {
         }
         // Serialize preparation so simultaneous HEAD/Range requests share the same cut.
         let mut cache = self.0.lock().await;
-        let file = if let Some((_, file)) = cache.iter().find(|(key, _)| key == &row) {
+        let file = if let Some((_, _, file)) = cache
+            .iter()
+            .find(|(key, output, _)| key == &row && output == &description.audio)
+        {
             file.clone()
         } else {
             let file = Arc::new(NamedTempFile::new()?);
@@ -136,14 +263,8 @@ impl MediaCache {
                 cmd.arg("-t")
                     .arg(format!("{}ms", end.saturating_sub(row.start_ms)));
             }
-            if row.chromecast && row.sample_rate.is_some_and(|rate| rate > 96_000) {
-                cmd.args(["-ar", "48000"]);
-            }
-            if row.chromecast && row.channels.is_some_and(|n| n > 2) {
-                cmd.args(["-ac", "2"]);
-            }
-            cmd.args(["-map", "0:a:0", "-c:a", "flac", "-f", "flac"])
-                .arg(file.path())
+            Source::encode(&description.audio, &mut cmd);
+            cmd.arg(file.path())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             let status = tokio::time::timeout(Duration::from_secs(120), cmd.status())
@@ -151,7 +272,7 @@ impl MediaCache {
                 .map_err(|_| ApiError::BadRequest("Preparing the track took too long.".into()))?
                 .map_err(|_| {
                     ApiError::BadRequest(
-                        "This track needs ffmpeg on the server to prepare a playable FLAC file."
+                        "This track needs ffmpeg on the server to prepare a compatible file."
                             .into(),
                     )
                 })?;
@@ -163,7 +284,7 @@ impl MediaCache {
             if cache.len() >= 8 {
                 cache.pop_front();
             }
-            cache.push_back((row, file.clone()));
+            cache.push_back((row, description.audio.clone(), file.clone()));
             file
         };
         Ok(Prepared {
@@ -178,6 +299,42 @@ impl MediaCache {
 pub struct Profile {
     #[serde(default)]
     chromecast: bool,
+    #[serde(rename = "maxRate")]
+    max_rate: Option<u32>,
+    #[serde(rename = "maxDepth")]
+    max_depth: Option<u8>,
+    #[serde(default)]
+    stereo: bool,
+    accepts: Option<String>,
+}
+impl Profile {
+    fn policy(&self) -> ApiResult<Policy> {
+        let limits = Limits {
+            max_rate: self.max_rate,
+            max_depth: self.max_depth,
+            ..Limits::default()
+        };
+        if !limits.valid() || self.accepts.as_ref().is_some_and(|s| s.len() > 4096) {
+            return Err(ApiError::BadRequest(
+                "Invalid receiver audio profile.".into(),
+            ));
+        }
+        if self.chromecast {
+            return Ok(Policy::default());
+        }
+        let accepts = self
+            .accepts
+            .iter()
+            .flat_map(|s| s.split(','))
+            .take(100)
+            .map(str::to_owned)
+            .collect();
+        Ok(Policy {
+            limits,
+            stereo: self.stereo,
+            accepts,
+        })
+    }
 }
 
 /// Metadata and actual representation that a direct sender will relay.
@@ -192,7 +349,7 @@ pub async fn description(
     Ok(Json(
         s.casting
             .cache
-            .prepare(&s.db, id, profile.chromecast)
+            .prepare(&s.db, id, profile.chromecast, &profile.policy()?)
             .await?
             .description,
     ))
@@ -202,15 +359,18 @@ async fn serve(s: &AppState, id: i64, profile: Profile, req: Request) -> ApiResu
     let file = s
         .casting
         .cache
-        .prepare(&s.db, id, profile.chromecast)
+        .prepare(&s.db, id, profile.chromecast, &profile.policy()?)
         .await?;
-    let Ok(response) = ServeFile::new(&file.path).oneshot(req).await;
+    serve_file(&file, req).await
+}
+
+async fn serve_file(file: &dyn tonearm_cast::AudioFile, req: Request) -> ApiResult<Response> {
+    let Ok(response) = ServeFile::new(file.path()).oneshot(req).await;
     let mut res = response.map(Body::new);
     let h = res.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_str(&file.description.mime)
-            .map_err(|e| ApiError::Internal(e.to_string()))?,
+        HeaderValue::from_str(file.mime()).map_err(|e| ApiError::Internal(e.to_string()))?,
     );
     h.insert(
         header::CACHE_CONTROL,
@@ -222,7 +382,11 @@ async fn serve(s: &AppState, id: i64, profile: Profile, req: Request) -> ApiResu
     );
     h.insert(
         "contentfeatures.dlna.org",
-        HeaderValue::from_static("DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000"),
+        HeaderValue::from_static(if file.converted() {
+            "DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+        } else {
+            "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+        }),
     );
     Ok(res)
 }
@@ -243,15 +407,14 @@ pub async fn direct(
 pub async fn granted(
     State(s): State<AppState>,
     Param(key): Param<String>,
-    axum::extract::Query(profile): axum::extract::Query<Profile>,
     req: Request,
 ) -> ApiResult<Response> {
-    let id = s
+    let file = s
         .casting
         .grants
-        .lookup(&key)
+        .file(&key)
         .ok_or(ApiError::NotFound("cast stream"))?;
-    let mut res = serve(&s, id, profile, req).await?;
+    let mut res = serve_file(file.as_ref(), req).await?;
     cors(&mut res);
     Ok(res)
 }
@@ -295,13 +458,19 @@ pub(super) async fn artwork(
 pub async fn video(
     State(s): State<AppState>,
     Param((key, file)): Param<(String, String)>,
+    req: Request,
 ) -> ApiResult<Response> {
     let video = s
         .casting
         .grants
         .video(&key)
         .ok_or(ApiError::NotFound("cast video"))?;
-    let res = if file == "index.m3u8" {
+    let res = if let Some(delivery) = video.output().delivery {
+        if file != delivery.file() {
+            return Err(ApiError::NotFound("cast video"));
+        }
+        super::cast_video::dlna::response(&video, delivery, &req)?
+    } else if file == "index.m3u8" {
         (
             [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
             video.playlist(),

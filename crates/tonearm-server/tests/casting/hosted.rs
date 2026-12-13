@@ -569,3 +569,6 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
         StatusCode::OK
     );
 }
+
+#[path = "upnp.rs"]
+mod upnp;

@@ -158,6 +158,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(casting::remove))
         .routes(routes!(casting::check))
         .routes(routes!(casting::display))
+        .routes(routes!(casting::room))
         .routes(routes!(casting::discover))
         .routes(routes!(casting::tracks))
         .routes(routes!(casting::session, casting::control))
