@@ -544,6 +544,7 @@ Desktop:
 - [ ] Linux, GNOME without the AppIndicator extension: the desktop's media controls bring the window back.
 - [ ] Hyprland: "Mini player" in the tray menu and `tonearm --mini` open the mini player in the chosen corner; changing the corner in Settings moves it.
 - [ ] Hyprland with `layerrule = blur, tonearm-mini`: the panel is blurred glass; without the rule it is opaque and readable.
+- [ ] Hyprland with a Lua config whose `tonearm-mini` blur rule sits in a file loaded with `require`: the panel is blurred glass. Comment out the `require`, restart the app and check that the panel is opaque.
 - [ ] KDE Plasma (Wayland) and Sway: the mini player opens in the corner too.
 - [ ] GNOME: the mini player opens as a small window that can be dragged by its top.
 - [ ] Unpinned, the mini player closes when another window is clicked; with Keep open it stays. Escape and ✕ close it.
@@ -561,6 +562,7 @@ Desktop:
 - [ ] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
 - [ ] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
 - [ ] On the phone, with Subtle and Lively glow, the light behind the cover spreads past the cover's sides into the background, like on desktop. Play for a few minutes, swipe between tracks and open the visualizer: no grey or blank blocks appear anywhere in the app.
+- [ ] Desktop with Subtle and Lively glow: the cover lights the mini player and moves with the music. Turning off **Also in the mini player** leaves it without the glow. With the mini player hidden for a minute, CPU use matches the glow being off.
 
 ## EQ, crossfeed and crossfade
 
@@ -604,3 +606,4 @@ Desktop:
 - [ ] Listen for a few seconds, pause, then quit the source. Resume on the other device before the play counts in History. Exercise Pause history, Forget and a server restart. Verify a single History entry after a full play.
 - [ ] Schedule a song and a queue on named outputs. Close the controller and check the time and output. Cancel one, disconnect the output for another and try an offline player. Confirm a missed start stays silent. Check the next occurrence of a repeating alarm.
 - [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.
+- [ ] With the same account on two devices and the phone idle, start music on the desktop. Within about 15 seconds the phone shows "Playing on <name>" with Control; choosing it connects. The notice doesn't return while that music keeps playing, comes back after pausing and playing again, and never appears while the phone plays or controls a player.
