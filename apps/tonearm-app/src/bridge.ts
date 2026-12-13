@@ -6,6 +6,7 @@ import {
   parseSignalPath,
   type EqPreset,
   type SignalPath,
+  type SleepTimerState,
   type SoundStore,
   type VisualizerFrame,
   type VisualizerSource,
@@ -206,6 +207,7 @@ export type PlayerEvent =
   | { type: "error"; index: number | null; message: string }
   | { type: "skippedOffline"; count: number }
   | { type: "queueEnded" }
+  | { type: "stopped"; reason: "stopPoint" | "sleepFade" }
   | { type: "queue"; ids: string[]; index: number }
   | { type: "modes"; shuffle: boolean; repeat: "off" | "all" | "one" }
   | { type: "output"; id: string };
@@ -441,6 +443,16 @@ export const history = {
         }),
       )
       .catch(() => undefined),
+};
+
+/** The sleep timer runs in native code so it keeps going with the screen off. */
+export const sleep = {
+  get: () => invoke<SleepTimerState>("sleep_get"),
+  set: (mode: SleepTimerState["mode"], minutes?: number) =>
+    invoke<SleepTimerState>("sleep_set", { mode, minutes }),
+  listen: (cb: (state: SleepTimerState) => void) =>
+    listen<SleepTimerState>("sleep", (e) => cb(e.payload)),
+  onError: (cb: (message: string) => void) => listen<string>("sleep-error", (e) => cb(e.payload)),
 };
 
 export const player = {

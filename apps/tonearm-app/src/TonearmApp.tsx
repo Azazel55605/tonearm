@@ -117,6 +117,7 @@ import {
   type QueueItem,
   type NowPlayingTrack,
   generatedCover,
+  SleepTimer,
   ToastRegion,
 } from "@tonearm/design";
 import {
@@ -174,6 +175,7 @@ import {
   type LibraryTool,
   type LibraryView,
 } from "./screens";
+import { useSleepTimer } from "./sleep";
 import { useCastPlayer } from "./useCastPlayer";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
@@ -470,6 +472,10 @@ function Connected({
   useDocumentArtPalette(palette);
   const smallWindow = useNarrow();
   const narrow = smallWindow || android;
+  const sleepTimer = useSleepTimer();
+  const sleepButton = sleepTimer ? (
+    <SleepTimer state={sleepTimer.state} onChoose={sleepTimer.choose} sheet={narrow} />
+  ) : undefined;
   // Screens opened from another (an album from the library or search) stack up,
   // so Back returns to where you were. The library stays mounted underneath.
   const [stack, setStack] = useState<Screen[]>([{ kind: "library" }]);
@@ -1264,6 +1270,7 @@ function Connected({
             <AmbientBackdrop src={track.artUrl} />
             <div className="app-mobile-player">
               <MobileNowPlaying
+                sleepTimer={sleepButton}
                 visualizer={visualizer}
                 open={nowOpen}
                 shuffle={p.shuffle}
@@ -1483,6 +1490,7 @@ function Connected({
           >
             {nowOpen && (
               <NowPlayingView
+                sleepTimer={sleepButton}
                 visualizer={visualizer}
                 track={track}
                 favourite={p.current ? currentHeart : undefined}
