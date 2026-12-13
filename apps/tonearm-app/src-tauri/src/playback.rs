@@ -212,6 +212,10 @@ pub enum PlayerEvent {
         count: usize,
     },
     QueueEnded,
+    /// The player paused by itself for the sleep timer: `stopPoint` or `sleepFade`.
+    Stopped {
+        reason: &'static str,
+    },
     Queue {
         ids: Vec<String>,
         index: usize,
@@ -247,6 +251,12 @@ impl From<Event> for PlayerEvent {
             Event::Error { index, message } => Self::Error { index, message },
             Event::SkippedOffline(count) => Self::SkippedOffline { count },
             Event::QueueEnded => Self::QueueEnded,
+            Event::Stopped(reason) => Self::Stopped {
+                reason: match reason {
+                    tonearm_engine::StopReason::StopPoint => "stopPoint",
+                    tonearm_engine::StopReason::SleepFade => "sleepFade",
+                },
+            },
             Event::Queue { ids, index } => Self::Queue { ids, index },
             Event::Modes { shuffle, repeat } => Self::Modes {
                 shuffle,
@@ -425,6 +435,17 @@ fn spawn_forwarder(events: Receiver<Event>, forward: impl Fn(PlayerEvent) + Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sleep_stops_serialise_with_a_reason() {
+        let json = serde_json::to_value(PlayerEvent::from(Event::Stopped(
+            tonearm_engine::StopReason::StopPoint,
+        )))
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "stopped", "reason": "stopPoint"})
+        );
+    }
 
     #[test]
     fn queue_tracks_carry_their_album() {

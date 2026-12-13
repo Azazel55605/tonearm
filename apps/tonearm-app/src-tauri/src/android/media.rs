@@ -347,7 +347,8 @@ pub fn event(event: &PlayerEvent) {
             s.skipped_offline += count;
             None
         }
-        PlayerEvent::OutputBuffer { .. }
+        PlayerEvent::Stopped { .. }
+        | PlayerEvent::OutputBuffer { .. }
         | PlayerEvent::Output { .. }
         | PlayerEvent::Modes { .. } => None,
     };

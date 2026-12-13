@@ -24,4 +24,6 @@ pub use decode::{Block, BufferMonitor, Decoder, SourceInfo, StreamOpener, Stream
 pub use output::{
     AudioOutput, MemoryLog, MemoryOutput, NullOutput, OutputRequest, OutputSession, Samples,
 };
-pub use player::{Command, Event, PlaybackState, Player, Repeat, TrackSource, TrackSpec};
+pub use player::{
+    Command, Event, PlaybackState, Player, Repeat, StopPoint, StopReason, TrackSource, TrackSpec,
+};

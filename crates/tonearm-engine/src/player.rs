@@ -126,6 +126,9 @@ pub enum Command {
     /// Shuffles what comes after the current track; off restores the order.
     SetShuffle(bool),
     SetRepeat(Repeat),
+    /// Stop at the next track or album boundary, or `None` to play on. Kept until it is reached
+    /// or the queue ends.
+    StopAfter(Option<StopPoint>),
 }
 
 /// What happens at the end of a track or of the queue.
@@ -140,6 +143,23 @@ pub enum Repeat {
     One,
 }
 
+/// Where a sleep timer stops playback in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopPoint {
+    /// When the current track ends.
+    Track,
+    /// When the last queued track of the current album ends.
+    Album,
+}
+
+/// Why the player paused by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// A stop point was reached; the next track waits at its start.
+    StopPoint,
+    /// A sleep fade finished.
+    SleepFade,
+}
 /// What the player reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -170,6 +190,8 @@ pub enum Event {
     SkippedOffline(usize),
     /// The last track in the queue finished.
     QueueEnded,
+    /// The player paused by itself, for a sleep timer.
+    Stopped(StopReason),
     /// The queue was edited: the track ids in order and where playback is.
     Queue {
         ids: Vec<String>,
@@ -433,6 +455,8 @@ fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
 struct Engine {
     sound: SoundSettings,
     crossfade: Option<u32>,
+    /// A sleep timer's stop point.
+    stop_after: Option<StopPoint>,
     fade: Option<(Current, FadeMix)>,
     tap: Arc<crate::analysis::Tap>,
     output: Box<dyn AudioOutput>,
@@ -468,6 +492,7 @@ impl Engine {
             tap,
             sound: SoundSettings::default(),
             crossfade: None,
+            stop_after: None,
             fade: None,
             output,
             events,
@@ -554,6 +579,7 @@ impl Engine {
 
     fn handle(&mut self, command: Command) {
         match command {
+            Command::StopAfter(point) => self.stop_after = point,
             Command::SetSound(settings) => self.set_sound(settings),
             Command::SetCrossfade(seconds) => {
                 self.crossfade = seconds.map(|s| s.clamp(1, 15));
@@ -779,6 +805,19 @@ impl Engine {
         self.queue.extend(keyed.into_iter().map(|(_, t)| t));
     }
 
+    /// Whether the stop point ends playback before the track at `next`.
+    fn stop_applies(&self, next: usize) -> bool {
+        match self.stop_after {
+            None => false,
+            Some(StopPoint::Track) => true,
+            Some(StopPoint::Album) => {
+                let album = |i: usize| self.queue.get(i).and_then(|t| t.album_id.as_deref());
+                next == self.index
+                    || album(self.index).is_none()
+                    || album(self.index) != album(next)
+            }
+        }
+    }
     /// The track that follows the current one, given the repeat mode.
     fn next_index(&self) -> Option<usize> {
         match self.repeat {
@@ -1004,6 +1043,7 @@ impl Engine {
     }
 
     fn finish_queue(&mut self) {
+        self.stop_after = None;
         if let Some(k) = self.sink.as_mut() {
             let _ = k.drain(&self.tap);
         }
@@ -1096,6 +1136,9 @@ impl Engine {
         let seconds = self.crossfade?;
         let cur = self.current.as_ref()?;
         let next = self.next_index()?;
+        if self.stop_applies(next) {
+            return None;
+        }
         let (from, to) = (&self.queue[self.index], &self.queue[next]);
         if self.repeat == Repeat::One || from.album_id.is_some() && from.album_id == to.album_id {
             return None;
@@ -1279,10 +1322,22 @@ impl Engine {
     }
 
     /// Moves to the next track without touching the output, so the join is
-    /// gapless when the format stays the same.
+    /// gapless when the format stays the same. At a stop point the track before
+    /// it plays out and the next one waits, paused, at its start.
     fn advance(&mut self) {
         self.fade = None;
         if let Some(next) = self.next_index() {
+            if self.stop_applies(next) {
+                self.stop_after = None;
+                if let Some(k) = self.sink.as_mut() {
+                    let _ = k.drain(&self.tap);
+                }
+                self.set_state(PlaybackState::Paused);
+                self.index = next;
+                self.open_current();
+                self.emit(Event::Stopped(StopReason::StopPoint));
+                return;
+            }
             self.index = next;
             self.open_current();
         } else {
@@ -1610,5 +1665,124 @@ mod output_tests {
             .map(|sample| f32::from(i16::try_from(sample).unwrap()) / 32768.0)
             .collect();
         assert_eq!(tapped, expected);
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    use crate::MemoryOutput;
+    use crate::testing::write_wav;
+
+    fn track(dir: &std::path::Path, id: &str, album: &str, value: i32, frames: usize) -> TrackSpec {
+        let path = dir.join(format!("{id}.wav"));
+        write_wav(&path, 48_000, 16, 1, &vec![value; frames]);
+        TrackSpec {
+            album_id: Some(album.into()),
+            ..TrackSpec::file(id, &path)
+        }
+    }
+
+    fn engine(out: &MemoryOutput) -> (Engine, Receiver<Event>) {
+        let (tx, rx) = mpsc::channel();
+        (Engine::new(Box::new(out.clone()), tx, Arc::default()), rx)
+    }
+
+    fn play_until_still(engine: &mut Engine) {
+        while engine.state == PlaybackState::Playing {
+            engine.pump();
+        }
+    }
+
+    #[test]
+    fn stops_at_the_end_of_the_track_and_waits_at_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = engine(&out);
+        engine.handle(Command::Load {
+            queue: vec![
+                track(dir.path(), "a", "x", 1000, 4_800),
+                track(dir.path(), "b", "x", 2000, 4_800),
+            ],
+            start: 0,
+            play: true,
+        });
+        engine.handle(Command::StopAfter(Some(StopPoint::Track)));
+        play_until_still(&mut engine);
+        assert_eq!(engine.state, PlaybackState::Paused);
+        assert_eq!(engine.index, 1);
+        assert!(out.log().int.iter().all(|&s| s == 1000));
+        assert!(
+            rx.try_iter()
+                .any(|e| e == Event::Stopped(StopReason::StopPoint))
+        );
+        // Play continues from the start of the next track; the stop point is used up.
+        engine.handle(Command::Play);
+        play_until_still(&mut engine);
+        assert_eq!(engine.state, PlaybackState::Stopped);
+        assert_eq!(out.log().int.iter().filter(|&&s| s == 2000).count(), 4_800);
+    }
+
+    #[test]
+    fn stops_where_the_album_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, _rx) = engine(&out);
+        engine.handle(Command::Load {
+            queue: vec![
+                track(dir.path(), "a", "x", 1000, 4_800),
+                track(dir.path(), "b", "x", 2000, 4_800),
+                track(dir.path(), "c", "y", 3000, 4_800),
+            ],
+            start: 0,
+            play: true,
+        });
+        engine.handle(Command::StopAfter(Some(StopPoint::Album)));
+        play_until_still(&mut engine);
+        assert_eq!(engine.state, PlaybackState::Paused);
+        assert_eq!(engine.index, 2);
+        assert_eq!(out.log().int.len(), 9_600);
+        assert!(!out.log().int.contains(&3000));
+    }
+
+    #[test]
+    fn a_stop_point_skips_the_crossfade() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, _rx) = engine(&out);
+        engine.handle(Command::SetCrossfade(Some(1)));
+        engine.handle(Command::Load {
+            queue: vec![
+                track(dir.path(), "a", "x", 1000, 144_000),
+                track(dir.path(), "b", "y", 2000, 144_000),
+            ],
+            start: 0,
+            play: true,
+        });
+        // Without the stop point this queue would crossfade: make the next track ready.
+        let prepared = engine.prepared.as_mut().unwrap();
+        prepared.ready = Some(prepared.receiver.recv().unwrap());
+        engine.handle(Command::StopAfter(Some(StopPoint::Track)));
+        play_until_still(&mut engine);
+        assert_eq!(engine.state, PlaybackState::Paused);
+        assert_eq!(engine.index, 1);
+        assert!(out.log().int.iter().all(|&s| s == 1000));
+    }
+
+    #[test]
+    fn the_last_track_ends_the_queue_and_the_stop_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut engine, rx) = engine(&out);
+        engine.handle(Command::Load {
+            queue: vec![track(dir.path(), "a", "x", 1000, 4_800)],
+            start: 0,
+            play: true,
+        });
+        engine.handle(Command::StopAfter(Some(StopPoint::Track)));
+        play_until_still(&mut engine);
+        assert_eq!(engine.state, PlaybackState::Stopped);
+        assert_eq!(engine.stop_after, None);
+        assert!(rx.try_iter().any(|e| e == Event::QueueEnded));
     }
 }
