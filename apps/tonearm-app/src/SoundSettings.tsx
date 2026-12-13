@@ -138,7 +138,8 @@ export function SoundSection({
 }
 
 /** Settings → Playback. */
-export function CrossfadeSection() {
+/** Settings → Playback. `children` adds settings that live elsewhere, e.g. the end of the queue. */
+export function CrossfadeSection({ children }: { children?: ReactNode }) {
   const settings = useContext(SoundContext);
   if (!settings?.view) return null;
   const { store } = settings.view;
@@ -151,6 +152,7 @@ export function CrossfadeSection() {
         value={store.crossfade}
         onChange={(crossfade) => settings.update((s) => ({ ...s, crossfade }), true)}
       />
+      {children}
       <PauseHistory />
       <QuickSettingsTile />
     </Glass>
@@ -197,7 +199,7 @@ function PauseHistory() {
   return (
     <Checkbox
       label="Pause history"
-      hint="Stops recording plays on this device. History, stats and mixes keep what they have."
+      hint="Stops recording plays on this device, and saving your place for your other devices. History, stats and mixes keep what they have."
       checked={paused}
       onChange={(e) => {
         const next = e.target.checked;

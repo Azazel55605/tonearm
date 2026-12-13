@@ -43,6 +43,19 @@ const path = {
 };
 
 describe("player state", () => {
+  it("uses Connect metadata only once the engine confirms a queue, including repeats", () => {
+    const s = reduce(initialPlayer, {
+      type: "event",
+      event: { type: "remember", tracks: [track(1), track(2)] },
+    });
+    expect(s.queue).toEqual([]);
+    const q = reduce(s, {
+      type: "event",
+      event: { type: "queue", ids: ["2", "1", "2"], index: 1 },
+    });
+    expect(q.queue.map((t) => t.id)).toEqual([2, 1, 2]);
+    expect(q.index).toBe(1);
+  });
   it("keeps a mobile scrub target through old position ticks until the decoder confirms it", () => {
     let s = reduce(initialPlayer, { type: "seek", ms: 71000, waitForDecoder: true });
     s = reduce(s, { type: "event", event: { type: "position", ms: 5000 } });
@@ -163,6 +176,22 @@ describe("queue edits", () => {
 });
 
 describe("shuffle and repeat", () => {
+  it("restores handoff modes from the Android service when the webview is recreated", () => {
+    const s = reduce(initialPlayer, {
+      type: "snapshot",
+      snapshot: {
+        queue: [track(1)],
+        index: 0,
+        state: "paused",
+        positionMs: 2000,
+        signalPath: path,
+        error: null,
+        shuffle: true,
+        repeat: "all",
+      },
+    });
+    expect([s.shuffle, s.repeat]).toEqual([true, "all"]);
+  });
   it("follow the engine's modes", () => {
     const s = reduce(initialPlayer, {
       type: "event",

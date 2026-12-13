@@ -4,6 +4,7 @@ import { cast, type Target, type Snapshot } from "./castBridge";
 import { player as native, type Track } from "./bridge";
 import { initialPlayer, type Player } from "./usePlayer";
 import { useCastPlayer } from "./useCastPlayer";
+import { connect, type ConnectTarget } from "./connectBridge";
 
 vi.mock("./castBridge", () => ({
   cast: {
@@ -75,6 +76,66 @@ describe("casting from the regular player", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  const peer: ConnectTarget = {
+    kind: "connect",
+    id: "studio",
+    device: { id: "studio", name: "Studio" },
+  };
+  it("controls an idle app without sending the local queue, then shows the real output path", async () => {
+    vi.mocked(cast.join).mockResolvedValue({ ...snap, queue: [], state: "stopped" });
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(peer));
+    expect(cast.command).not.toHaveBeenCalled();
+    const signalPath = {
+      stages: [
+        {
+          kind: "output",
+          status: "bitPerfect",
+          summary: "Studio DAC",
+          input: null,
+          output: null,
+          properties: [],
+          notes: [],
+        },
+      ],
+    };
+    vi.mocked(cast.snapshot).mockResolvedValue({
+      ...snap,
+      revision: 9,
+      connect: {
+        output: "usb",
+        outputs: [],
+        presets: [],
+        sound: { preset: null, crossfeed: "off", bypass: false },
+        signalPath,
+      },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.p.signalPath.stages[0]?.summary).toBe("Studio DAC");
+    await act(() => result.current.route.leave());
+    expect(cast.command).not.toHaveBeenCalled();
+  });
+  it("keeps local audio and focus when a handoff fails, then supports moving back", async () => {
+    const pause = vi.spyOn(native, "command").mockResolvedValue(undefined);
+    const move = vi
+      .spyOn(connect, "move")
+      .mockRejectedValueOnce(new Error("No DAC"))
+      .mockResolvedValue(snap);
+    const { result } = renderHook(() => useCastPlayer(local(true)));
+    await act(async () => {
+      await expect(result.current.route.connect.move(peer)).rejects.toThrow("No DAC");
+    });
+    expect(result.current.route.target).toBeNull();
+    expect(pause).not.toHaveBeenCalled();
+    expect(cast.focus).not.toHaveBeenCalled();
+    await act(() => result.current.route.connect.move(peer));
+    expect(move).toHaveBeenLastCalledWith(null, "studio");
+    expect(result.current.route.target).toEqual(peer);
+    await act(() => result.current.route.connect.playHere());
+    expect(move).toHaveBeenLastCalledWith("studio", null);
+    expect(result.current.route.target).toBeNull();
   });
 
   it("joins a running server session, follows a second remote, and leaves playback running", async () => {

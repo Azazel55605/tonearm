@@ -20,6 +20,7 @@ import {
 import {
   ArrowLeft,
   Cast,
+  MonitorSpeaker,
   ChevronRight,
   ListPlus,
   ListStart,
@@ -1500,6 +1501,7 @@ export function DevicesScreen({
   format,
   compact = false,
   castRoute,
+  onConnect,
   onReceivers,
 }: {
   android?: boolean;
@@ -1507,6 +1509,8 @@ export function DevicesScreen({
   format?: AudioFormat | undefined;
   compact?: boolean;
   castRoute?: CastRoute;
+  /** Opens Tonearm Connect; left out when not signed in to a server. */
+  onConnect?: (() => void) | undefined;
   onReceivers?: () => void;
 }) {
   return (
@@ -1518,6 +1522,7 @@ export function DevicesScreen({
         format={format}
         compact={compact}
         castRoute={castRoute}
+        onConnect={onConnect}
         onReceivers={onReceivers}
       />
     </>
@@ -1529,6 +1534,7 @@ export function DevicesScreen({
  * so neither list has to scroll past the other.
  */
 export function OutputHub({
+  onConnect,
   outputName,
   receiversText,
   onDevice,
@@ -1536,6 +1542,8 @@ export function OutputHub({
 }: {
   outputName: string;
   receiversText: string;
+  /** Opens Tonearm Connect; left out when not signed in to a server. */
+  onConnect?: (() => void) | undefined;
   onDevice: () => void;
   onReceivers: () => void;
 }) {
@@ -1563,6 +1571,18 @@ export function OutputHub({
             <ChevronRight size={16} aria-hidden="true" />
           </button>
         </li>
+        {onConnect && (
+          <li>
+            <button type="button" className="app-device" onClick={onConnect}>
+              <MonitorSpeaker size={20} aria-hidden="true" />
+              <span className="app-device__text">
+                <span>Tonearm Connect</span>
+                <span className="ta-tertiary">Your other phones and computers</span>
+              </span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </li>
+        )}
       </ul>
     </>
   );
@@ -1570,6 +1590,7 @@ export function OutputHub({
 
 /** The output devices to choose from; `onChosen` runs after a switch. */
 export function OutputList({
+  onConnect,
   onChosen,
   castRoute,
   android = false,
@@ -1580,6 +1601,8 @@ export function OutputList({
 }: {
   onChosen?: (id: string) => void;
   castRoute?: CastRoute | undefined;
+  /** Opens Tonearm Connect; left out when not signed in to a server. */
+  onConnect?: (() => void) | undefined;
   android?: boolean;
   dsd?: boolean;
   format?: AudioFormat | undefined;
@@ -1733,6 +1756,16 @@ export function OutputList({
           <span className="app-device__text">
             <span>Receivers</span>
             <span className="ta-tertiary">Chromecast and UPnP / DLNA devices</span>
+          </span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}
+      {onConnect && (
+        <button type="button" className="app-device app-connect-link" onClick={onConnect}>
+          <MonitorSpeaker size={18} aria-hidden="true" />
+          <span className="app-device__text">
+            <span>Tonearm Connect</span>
+            <span className="ta-tertiary">Your other phones and computers</span>
           </span>
           <ChevronRight size={16} aria-hidden="true" />
         </button>

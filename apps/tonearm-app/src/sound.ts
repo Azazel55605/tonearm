@@ -49,6 +49,23 @@ export function useSound() {
   const latest = useRef<SoundStore | null>(null);
   const unsaved = useRef(false);
   const writes = useRef(Promise.resolve());
+  useEffect(() => {
+    if (!inTauri() || !sound.onChange) return;
+    const stop = sound.onChange(() => {
+      void sound.get().then(
+        (v) => {
+          if (!unsaved.current) {
+            latest.current = v.store;
+            setView(v);
+          }
+        },
+        () => undefined,
+      );
+    });
+    return () => {
+      void stop.then((off) => off());
+    };
+  }, []);
   const problem = useCallback(
     (message: string) => {
       notices?.show({ id: "sound-settings", tone: "problem", message });

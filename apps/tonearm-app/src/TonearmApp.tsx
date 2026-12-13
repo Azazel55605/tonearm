@@ -82,6 +82,7 @@ import {
   Sparkles,
   UserRound,
   Cast,
+  MonitorSpeaker,
   Disc3,
   Library,
   ListMusic,
@@ -163,6 +164,7 @@ import {
   YouScreen,
 } from "./You";
 import { isDsd, processingFormat } from "./sound";
+import { ConnectPlayerScreen, ConnectPreferences, ConnectScreen, QueueEndSetting } from "./Connect";
 import { CrossfadeSection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
 import {
@@ -192,6 +194,8 @@ type Screen =
   | { kind: "downloads" }
   | { kind: "receivers" }
   | { kind: "receiver"; key: string }
+  | { kind: "connect" }
+  | { kind: "connect-player"; id: string }
   | { kind: "diagnostics" }
   | { kind: "settings" }
   | { kind: "playlists" }
@@ -612,7 +616,14 @@ function Connected({
     [navigate],
   );
   const toggleNow = (open: boolean) => navigate(() => setNowOpen(open));
-  const playbackScreen = ["devices", "outputs", "receivers", "receiver"].includes(screen.kind);
+  const playbackScreen = [
+    "devices",
+    "outputs",
+    "receivers",
+    "receiver",
+    "connect",
+    "connect-player",
+  ].includes(screen.kind);
   const receivers = useReceivers(
     route,
     playbackScreen || outputOpen,
@@ -620,16 +631,23 @@ function Connected({
     source.kind === "device",
   );
   const openReceivers = () => (narrow ? push({ kind: "receivers" }) : root({ kind: "receivers" }));
+  const openConnect = info
+    ? () => (narrow ? push({ kind: "connect" }) : root({ kind: "connect" }))
+    : undefined;
   // The output label in the player bar opens the receiver in use, if any.
   const openOutput = () => {
-    if (!route.target) {
+    const target = route.target;
+    if (!target) {
       setOutputOpen(true);
       return;
     }
-    const key = receiverKey(route.target);
     navigate(() => {
       setDirection("forward");
-      setStack([{ kind: "receivers" }, { kind: "receiver", key }]);
+      setStack(
+        target.kind === "connect"
+          ? [{ kind: "connect" }, { kind: "connect-player", id: target.id }]
+          : [{ kind: "receivers" }, { kind: "receiver", key: receiverKey(target) }],
+      );
       setNowOpen(false);
     });
   };
@@ -1005,10 +1023,12 @@ function Connected({
         format={soundFormat}
         compact={narrow}
         castRoute={route}
+        onConnect={openConnect}
         onReceivers={openReceivers}
       />
     ) : screen.kind === "outputs" ? (
       <OutputHub
+        onConnect={info ? () => push({ kind: "connect" }) : undefined}
         outputName={route.target ? `Playing on ${route.target.device.name}` : outputName}
         receiversText={receiversSummary}
         onDevice={() => push({ kind: "devices" })}
@@ -1022,6 +1042,14 @@ function Connected({
       />
     ) : screen.kind === "receiver" ? (
       receiverEntry(screen.key)
+    ) : screen.kind === "connect" ? (
+      <ConnectScreen
+        route={route}
+        narrow={narrow}
+        onOpen={(id) => push({ kind: "connect-player", id })}
+      />
+    ) : screen.kind === "connect-player" ? (
+      <ConnectPlayerScreen key={screen.id} id={screen.id} route={route} />
     ) : screen.kind === "you" ? (
       <YouScreen
         title={
@@ -1138,7 +1166,14 @@ function Connected({
       <DownloadsScreen onPlay={actions.playTracks} />
     ) : screen.kind === "settings" ? (
       <Settings
-        playback={<CrossfadeSection />}
+        playback={
+          <>
+            <CrossfadeSection>
+              <QueueEndSetting signedIn={!!info} />
+            </CrossfadeSection>
+            <ConnectPreferences signedIn={!!info} />
+          </>
+        }
         artUrl={track.artUrl}
         server={info ? null : <ConnectServerSection onConnect={onConnect} />}
         device={<DeviceFoldersSection />}
@@ -1450,6 +1485,16 @@ function Connected({
                     active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
                     onSelect={() => root({ kind: "receivers" })}
                   />
+                  {info && (
+                    <NavItem
+                      icon={<MonitorSpeaker size={18} />}
+                      label="Tonearm Connect"
+                      active={
+                        !nowOpen && (screen.kind === "connect" || screen.kind === "connect-player")
+                      }
+                      onSelect={() => root({ kind: "connect" })}
+                    />
+                  )}
                   <NavItem
                     icon={<Activity size={18} />}
                     label="Diagnostics"
@@ -1543,6 +1588,14 @@ function Connected({
                 format={soundFormat}
                 compact={narrow}
                 castRoute={route}
+                onConnect={
+                  info
+                    ? () => {
+                        setOutputOpen(false);
+                        root({ kind: "connect" });
+                      }
+                    : undefined
+                }
                 android={android}
                 onChosen={() => {
                   setOutputVersion((v) => v + 1);

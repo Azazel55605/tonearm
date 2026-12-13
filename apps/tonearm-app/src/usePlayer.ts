@@ -66,7 +66,7 @@ type Action =
   | { type: "seek"; ms: number; waitForDecoder?: boolean }
   | { type: "error"; message: string };
 
-function safePath(raw: unknown): SignalPath {
+export function safePath(raw: unknown): SignalPath {
   try {
     return parseSignalPath(raw);
   } catch {
@@ -87,8 +87,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
         signalPath: safePath(a.snapshot.signalPath),
         known: remember({}, a.snapshot.queue),
         skippedOffline: a.snapshot.skippedOffline || s.skippedOffline,
-        shuffle: s.shuffle,
-        repeat: s.repeat,
+        shuffle: a.snapshot.shuffle ?? s.shuffle,
+        repeat: a.snapshot.repeat ?? s.repeat,
       };
     case "load":
       return {
@@ -159,6 +159,8 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
           return { ...s, skippedOffline: e.count };
         case "queueEnded":
           return { ...s, positionMs: 0, bufferedMs: null, seekTargetMs: null };
+        case "remember":
+          return { ...s, known: remember(s.known, e.tracks) };
         case "queue":
           return {
             ...s,

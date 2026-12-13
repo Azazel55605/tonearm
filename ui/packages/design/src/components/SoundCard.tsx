@@ -1,17 +1,21 @@
 import { useId } from "react";
 import { CROSSFEED_LEVELS, type EqPreset, type OutputSound } from "../sound/types";
 import { Button } from "./Button";
-import { SelectField } from "./Form";
+import { Checkbox, SelectField } from "./Form";
 import { Glass } from "./Glass";
 import { Segmented } from "./Segmented";
 
 export interface SoundCardProps {
   outputName: string;
-  builtins: EqPreset[];
-  presets: EqPreset[];
+  /** Only the id and name are shown, so another player's presets fit too. */
+  builtins: Pick<EqPreset, "id" | "name">[];
+  presets: Pick<EqPreset, "id" | "name">[];
   value: OutputSound;
   onChange: (value: OutputSound) => void;
-  onEdit: () => void;
+  /** Opens the EQ editor. Without it there is no Edit button, e.g. for another player. */
+  onEdit?: () => void;
+  /** Shows a Bypass EQ checkbox while a preset is chosen; the editor has its own otherwise. */
+  onBypass?: (bypass: boolean) => void;
   /** True when this output's settings change the sound. */
   modified: boolean;
   /** Why the settings don't apply right now, e.g. "Not applied while casting". */
@@ -42,10 +46,19 @@ export function SoundCard(props: SoundCardProps) {
           options={options}
           onChange={(e) => props.onChange({ ...props.value, preset: e.target.value || null })}
         />
-        <Button variant="glass" disabled={props.value.preset === null} onClick={props.onEdit}>
-          Edit
-        </Button>
+        {props.onEdit && (
+          <Button variant="glass" disabled={props.value.preset === null} onClick={props.onEdit}>
+            Edit
+          </Button>
+        )}
       </div>
+      {props.onBypass && props.value.preset !== null && (
+        <Checkbox
+          label="Bypass EQ"
+          checked={props.value.bypass}
+          onChange={(e) => props.onBypass?.(e.target.checked)}
+        />
+      )}
       <div className="ta-sound-card__crossfeed">
         <span className="ta-field__label" aria-hidden="true">
           Crossfeed

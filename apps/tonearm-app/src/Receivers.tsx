@@ -19,7 +19,7 @@ import { Head, Problem } from "./screens";
 import { type CastRoute } from "./useCastPlayer";
 
 export interface ReceiverEntry {
-  target: Target;
+  target: Exclude<Target, { kind: "connect" }>;
   status: ReceiverStatus;
   /** False until the first check finished, so "unknown" reads as "Checking…". */
   checked: boolean;

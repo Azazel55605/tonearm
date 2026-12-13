@@ -220,6 +220,37 @@ describe("Sound card and crossfade", () => {
     expect(screen.getByText("Modified")).toBeTruthy();
   });
 
+  it("can leave out Edit and offer a bypass instead, for another player's output", () => {
+    const onChange = vi.fn();
+    const onBypass = vi.fn();
+    const { rerender } = render(
+      <SoundCard
+        outputName="USB DAC"
+        builtins={[]}
+        presets={[{ id: "harman", name: "Harman" }]}
+        value={{ preset: null, bypass: false, crossfeed: "off" }}
+        onChange={onChange}
+        onBypass={onBypass}
+        modified={false}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Bypass EQ" })).toBeNull();
+    rerender(
+      <SoundCard
+        outputName="USB DAC"
+        builtins={[]}
+        presets={[{ id: "harman", name: "Harman" }]}
+        value={{ preset: "harman", bypass: false, crossfeed: "off" }}
+        onChange={onChange}
+        onBypass={onBypass}
+        modified
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Bypass EQ" }));
+    expect(onBypass).toHaveBeenCalledWith(true);
+  });
+
   it("crossfade shows its length only when on", () => {
     const onChange = vi.fn();
     const { rerender } = render(

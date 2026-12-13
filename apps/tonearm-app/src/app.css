@@ -362,9 +362,14 @@ body {
   margin: 0;
 }
 
-.app-device.app-receivers-link {
+.app-device.app-receivers-link,
+.app-device.app-connect-link {
   margin-block-start: var(--ta-space-2);
   border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-device.app-receivers-link + .app-device.app-connect-link {
+  margin-block-start: 0;
 }
 
 .app-devices {
@@ -1585,4 +1590,58 @@ body {
   display: grid;
   gap: var(--ta-space-2);
   justify-items: start;
+}
+
+/* Tonearm Connect: players use the device rows; alarms and the saved queue sit below. */
+.app-connect-group {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-5);
+  max-inline-size: calc(var(--ta-space-20) * 8);
+}
+
+.app-connect-group h2,
+.app-connect-group p {
+  margin: 0;
+}
+
+.app-connect-group .app-receiver-actions {
+  margin-block: var(--ta-space-2) 0;
+}
+
+.app-connect-alarms {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-connect-alarms li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  padding-block: var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-connect-form {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+
+.app-connect-form p {
+  margin: 0;
+}
+
+.app-connect-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ta-space-3);
+}
+
+.app-connect-remote {
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
 }

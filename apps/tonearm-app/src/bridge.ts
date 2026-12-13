@@ -198,6 +198,7 @@ export interface OutputBuffer {
 }
 
 export type PlayerEvent =
+  | { type: "remember"; tracks: Track[] }
   | { type: "state"; state: "stopped" | "playing" | "paused" }
   | { type: "track"; index: number; id: string }
   | { type: "position"; ms: number }
@@ -492,6 +493,8 @@ export const player = {
 };
 
 export interface AndroidSnapshot {
+  shuffle?: boolean;
+  repeat?: "one" | "all" | "off";
   skippedOffline?: number;
   bufferedMs?: number | null;
   queue: Track[];
@@ -537,6 +540,7 @@ export interface SoundView {
 
 /** EQ, crossfeed and crossfade settings, kept by the app in `sound.json`. */
 export const sound = {
+  onChange: (cb: () => void) => listen("sound-changed", cb),
   get: () => invoke<SoundView>("sound_get"),
   /** Applies now; writes the file when `save` is set. */
   set: (store: SoundStore, save: boolean) => invoke<undefined>("sound_set", { store, save }),

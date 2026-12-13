@@ -64,6 +64,28 @@ The full server image includes ffmpeg for standalone CUE tracks and Chromecast
 compatibility conversion. Saved receivers survive
 server restarts. Active queues belong to the running server or app.
 
+## Tonearm Connect
+
+Update the server and both apps, then sign in to the same server on each.
+
+1. On the device that should play, enable **Settings → Tonearm Connect → Use this device as a player**. Give it a name and choose its audio output. Leave Tonearm running.
+2. On the controller, open **Tonearm Connect** in the desktop sidebar or **Output → Tonearm Connect** on Android. Select a player and choose **Connect** to follow its queue and Signal Path. Change its output, EQ preset, bypass or crossfeed here. **Disconnect** leaves the music running.
+3. To transfer playback, select a player and choose **Move my queue here**. Once connected, choose **Move here** to bring the queue back to your device. A paused queue stays paused. The destination opens the same track before the source pauses.
+
+Players are private to your account by default. **Share with other accounts** lets other signed-in listeners on the server see and control live playback, including the output and sound settings. The playing account records history. Saved positions and alarm management stay private.
+
+Connect uses the server library. A player with device files queued or one controlling another receiver temporarily leaves the list. Both apps make outbound connections to the server, so no additional network ports are needed.
+
+### Resume and alarms
+
+**Resume here** in Tonearm Connect restores your account's latest saved server queue even when the previous player is offline. **Pause history** also pauses saving positions on that device. **Forget** removes the saved queue. Playing again saves a new position.
+
+For a music alarm, queue a song or album, open **Tonearm Connect → New alarm**, and select the current song or whole queue, one of your players, its output and a start time. Choose **Set alarm**. The server runs the schedule once or every 24 hours, even if the controller closes. Repeating alarms use a fixed interval, so local time can shift with daylight saving.
+
+The player must stay signed in and running with the selected output available. Android may suspend or close an idle app. A missed alarm appears under **Tonearm Connect → Alarms** and never switches to a different player. After signing out of a target, recreate its alarms for the new login.
+
+Under **Settings → Playback**, choose what happens at the end of the queue. With repeat off, the player can stop, replay the queue or shuffle the server library. A sleep timer takes priority.
+
 ## Offline playback
 
 Choose **Download** in the menu of a track, album, artist or folder on desktop

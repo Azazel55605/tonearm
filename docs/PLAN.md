@@ -1,9 +1,8 @@
 # Tonearm — Project Plan
 
-Status: **Phase 1 complete.** This document describes the intended
-architecture, the reasoning behind deviations from the initial sketch, and the
-phased delivery plan with acceptance criteria. Individual decisions will be
-recorded as Architecture Decision Records in [`docs/adr/`](adr/).
+Phases 0–6 cover implemented work and remaining verification, including
+[Tonearm Connect](#phase-6--tonearm-connect). Architecture decisions
+are recorded in [`docs/adr/`](adr/).
 
 ## 1. Goals
 
@@ -224,8 +223,27 @@ The sleep timer follows playback on this device and on direct or shared receiver
 Android adds a play/pause Quick Settings tile, favourite and shuffle actions in media controls, and the Signal Path line in the notification.
 See the [sleep timer and Android controls design](superpowers/specs/2026-12-13-sleep-timer-tile-lock-screen-design.md) and [manual checks](testing/manual-checklist.md#sleep-timer-quick-settings-tile-and-lock-screen).
 
-Other extras include the OpenSubsonic layer, DSD/DoP, lyrics, handoff and
-AirPlay. macOS and iOS clients when test hardware is available.
+Longer-term options include OpenSubsonic, DSD/DoP and AirPlay. macOS and iOS
+clients depend on access to test hardware.
+
+### Phase 6 — Tonearm Connect
+
+Implemented on the server, desktop and Android. See the [setup guide](../README.md#tonearm-connect)
+and [device checks](testing/manual-checklist.md#tonearm-connect).
+
+- An opted-in app accepts controls from the same account. Each player can
+  also share live controls with other accounts on its server. The player
+  streams server tracks itself and keeps playing when a controller closes.
+- The player screen shows the remote output, EQ presets and crossfeed. The normal
+  queue, transport and Signal Path follow the selected player.
+- Moving playback carries over queue order, position, shuffle and repeat. The
+  destination confirms playback before the source pauses.
+- Server history stays with the playing account. A separate account-wide
+  checkpoint makes short listens resumable after a player goes offline.
+- The server schedules a song or queue once or every 24 hours on a specific
+  player and output. Missed starts appear under Tonearm Connect → Alarms.
+- Each player can stop, start the queue again or shuffle server music after
+  the final track. A sleep timer takes priority.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),

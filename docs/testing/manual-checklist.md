@@ -593,3 +593,14 @@ Desktop:
 - [ ] On Android 13 or later, choose **Settings → Playback → Add to Quick Settings**. Cancel once, then add the tile. Check that the row disappears after adding it and returns when you remove the tile and reopen Settings.
 - [ ] With Tonearm in the background, tap the tile to pause and resume. Check the icon and track subtitle, long-press to open Tonearm and tap with nothing loaded to open the app.
 - [ ] Check the notification and lock screen for the Signal Path verdict and output format. Note which surfaces show the line on this Android version. Try the heart for device and server tracks, including a failed offline write. Check that the app follows each change. Toggle shuffle and confirm that it disappears while casting.
+
+## Tonearm Connect
+
+- [ ] Sign in on desktop and Android. Confirm neither device is advertised until enabled. Enable the desktop, name it and play a server album through a USB DAC. On the phone, open Output → Tonearm Connect, select the desktop and choose Connect. Compare queue, output, playback position and Signal Path.
+- [ ] Seek, reorder and remove tracks from either app. Change the desktop output, EQ preset, bypass and crossfeed from the phone. Check the actual DAC and the desktop settings. Close the controller and reopen it. The desktop should keep playing.
+- [ ] Move a shuffled queue with repeat enabled to the phone and back, including a CUE track and duplicate entries. Check the same order, current entry and position. Try an unavailable output or missing file and check that the source keeps playing.
+- [ ] Enable the phone as an idle player. Load its first song from desktop. Verify the widget, Bluetooth media keys and lock screen. Lock the phone, let playback advance and recreate the app view. Check the queue, shuffle and repeat.
+- [ ] Try a second account before and after enabling sharing. Check live control and revocation. Saved positions and alarms must stay private. Queue a device file and confirm the player disappears from Connect.
+- [ ] Listen for a few seconds, pause, then quit the source. Resume on the other device before the play counts in History. Exercise Pause history, Forget and a server restart. Verify a single History entry after a full play.
+- [ ] Schedule a song and a queue on named outputs. Close the controller and check the time and output. Cancel one, disconnect the output for another and try an offline player. Confirm a missed start stays silent. Check the next occurrence of a repeating alarm.
+- [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.

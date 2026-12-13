@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, history, library, player as native, type Track } from "./bridge";
 import { cast, type Command, type Snapshot, type Target } from "./castBridge";
-import { type Player } from "./usePlayer";
+import { safePath, type Player } from "./usePlayer";
+import { connect, type Adjustment, type ConnectTarget, type SavedQueue } from "./connectBridge";
 
 function missingTrack(id: number): Track {
   const unknown = { id: 0, name: "" };
@@ -171,7 +172,7 @@ export function useCastPlayer(local: Player, desktop = false) {
     for (const t of tracks) cache.current.set(t.id, t);
     void history.remember(tracks);
   };
-  const choose = async (t: Target) => {
+  const choose = async (t: Target, move = false) => {
     if (switching.current) return;
     switching.current = true;
     setBusy(true);
@@ -179,9 +180,12 @@ export function useCastPlayer(local: Player, desktop = false) {
     setConnectionError(null);
     const previous = selected.current;
     try {
-      let s = await cast.join(t);
+      let s =
+        move && t.kind === "connect"
+          ? await connect.move(previous?.kind === "connect" ? previous.id : null, t.id)
+          : await cast.join(t);
       // Play here / Take over: an idle receiver starts this app's queue, even if paused here.
-      if (!previous && local.queue.length && !s.queue.length) {
+      if (t.kind !== "connect" && !previous && local.queue.length && !s.queue.length) {
         remember(local.queue);
         s = await cast.command(
           t,
@@ -203,8 +207,8 @@ export function useCastPlayer(local: Player, desktop = false) {
         }
       }
       await cast.focus(t, s);
-      if (previous?.kind === "direct" && t.kind === "shared") await cast.leave();
-      if (local.playing) await native.command("pause");
+      if (previous?.kind === "direct" && t.kind !== "direct") await cast.leave();
+      if (local.playing && !move) await native.command("pause");
       selected.current = t;
       snapshotRef.current = null;
       accepted.current = 0;
@@ -226,8 +230,40 @@ export function useCastPlayer(local: Player, desktop = false) {
     setSnapshot(null);
     setTarget(null);
     setError(null);
+    setConnectionError(null);
+  };
+  const adjust = async (action: Adjustment) => {
+    const t = selected.current;
+    const current = snapshotRef.current;
+    if (t?.kind !== "connect" || !current) throw new Error("Select the player again.");
+    const ticket = ++issued.current;
+    await accept(t, await connect.adjust(t.id, action, current), ticket);
+  };
+  const playHere = async (saved?: SavedQueue) => {
+    if (switching.current) return;
+    switching.current = true;
+    setBusy(true);
+    try {
+      const t = selected.current;
+      if (saved) await connect.resume(saved);
+      else if (t?.kind === "connect") await connect.move(t.id, null);
+      else throw new Error("Select a player first.");
+    } finally {
+      switching.current = false;
+      setBusy(false);
+    }
+    await leave();
   };
   const route = {
+    connect: {
+      details: snapshot?.connect,
+      adjust,
+      playHere,
+      move: (t: ConnectTarget) => choose(t, true),
+      tracks: target ? queue : local.queue,
+      index: target ? (snapshot?.index ?? 0) : local.index,
+      error: connectionError,
+    },
     hasDeviceQueue: !target && local.queue.some((track) => track.id < 0),
     target,
     choose,
@@ -261,28 +297,31 @@ export function useCastPlayer(local: Player, desktop = false) {
     error: error ?? connectionError ?? s?.error ?? null,
     shuffle: s?.shuffle ?? false,
     repeat: s?.repeat ?? "off",
-    signalPath: {
-      stages: [
-        {
-          kind: "transport",
-          status: "unknown",
-          summary: localFile ? "Local file" : transport,
-          input: null,
-          output: null,
-          properties: [],
-          notes: localFile ? [transport] : [],
-        },
-        {
-          kind: "output",
-          status: "unknown",
-          summary: target.device.name,
-          input: null,
-          output: null,
-          properties: [],
-          notes: ["The receiver controls decoding and hardware output."],
-        },
-      ],
-    },
+    signalPath:
+      target.kind === "connect"
+        ? safePath(s?.connect?.signalPath)
+        : {
+            stages: [
+              {
+                kind: "transport",
+                status: "unknown",
+                summary: localFile ? "Local file" : transport,
+                input: null,
+                output: null,
+                properties: [],
+                notes: localFile ? [transport] : [],
+              },
+              {
+                kind: "output",
+                status: "unknown",
+                summary: target.device.name,
+                input: null,
+                output: null,
+                properties: [],
+                notes: ["The receiver controls decoding and hardware output."],
+              },
+            ],
+          },
     playTracks,
     playPause: () => send({ type: s?.state === "playing" ? "pause" : "play" }),
     next: () => send({ type: "next" }, true),

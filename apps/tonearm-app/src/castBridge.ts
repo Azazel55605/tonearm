@@ -3,9 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { server, type Track } from "./bridge";
 
 import type { Receiver, Protocol, SavedReceiver } from "@tonearm/design";
+import type { ConnectDetails, ConnectTarget } from "./connectBridge";
 export type Target =
-  { kind: "shared"; id: number; device: Receiver } | { kind: "direct"; device: Receiver };
+  | ConnectTarget
+  | { kind: "shared"; id: number; device: Receiver }
+  | { kind: "direct"; device: Receiver };
 export interface Snapshot {
+  connect?: ConnectDetails;
   sessionId: string;
   queue: number[];
   index: number;
@@ -40,9 +44,11 @@ export const cast = {
   probe: (protocol: Protocol, address: string) =>
     invoke<Receiver>("cast_probe", { protocol, address }),
   join: (t: Target) =>
-    t.kind === "shared"
-      ? server.get<Snapshot>(`cast/devices/${t.id}/session`)
-      : invoke<Snapshot>("cast_attach", { device: t.device }),
+    t.kind === "connect"
+      ? server.get<Snapshot>(`connect/players/${t.id}`)
+      : t.kind === "shared"
+        ? server.get<Snapshot>(`cast/devices/${t.id}/session`)
+        : invoke<Snapshot>("cast_attach", { device: t.device }),
   focus: (focus: Target | null, snapshot?: Snapshot) =>
     invoke<undefined>("cast_focus", { focus, snapshot }),
   current: () => invoke<Target | null>("cast_current"),
@@ -54,10 +60,19 @@ export const cast = {
     revision: number | null,
     sessionId: string | null = null,
   ) =>
-    invoke<Snapshot>(t.kind === "shared" ? "cast_shared" : "cast_direct", {
-      id: t.kind === "shared" ? t.id : t.device.id,
-      control: { revision, command, sessionId },
-    }),
+    t.kind === "connect"
+      ? invoke<Snapshot>("connect_action", {
+          id: t.id,
+          request: {
+            revision,
+            sessionId,
+            action: { type: "transport", control: { revision, command, sessionId } },
+          },
+        })
+      : invoke<Snapshot>(t.kind === "shared" ? "cast_shared" : "cast_direct", {
+          id: t.kind === "shared" ? t.id : t.device.id,
+          control: { revision, command, sessionId },
+        }),
   leave: () => invoke<undefined>("cast_leave"),
   tracks: async (ids: number[]) => {
     const remote = ids.filter((id) => id > 0);
