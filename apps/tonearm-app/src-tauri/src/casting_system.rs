@@ -404,7 +404,10 @@ pub(super) async fn cast_focus(
         s.cast_system.clear();
         crate::sleep::sync_stop_point(&s);
         #[cfg(target_os = "android")]
-        crate::android::refresh_outputs();
+        {
+            crate::android::restore_local_media();
+            crate::android::refresh_outputs();
+        }
         return Ok(());
     };
     let (remote, mode) = match &focus {

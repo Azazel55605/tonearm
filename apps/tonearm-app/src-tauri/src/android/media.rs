@@ -38,6 +38,16 @@ impl Session {
     fn current(&self) -> Option<&Value> {
         self.tracks.get(self.ids.get(self.index)?)
     }
+
+    fn track_event(&self, track: &Value) -> Value {
+        json!({
+            "type": "track", "shuffle": self.shuffle,
+            "title": track["title"], "artist": track["artist"]["name"], "album": track["album"]["name"],
+            "durationMs": track["durationMs"], "artworkId": track["artworkId"],
+            "connectionEpoch": self.connection_epoch, "signal": crate::widget_signal::line(&self.path),
+        })
+    }
+
     fn report(&self) -> Option<Value> {
         let track_id = self
             .current()
@@ -272,6 +282,22 @@ pub fn control(command: &str, ms: i64) {
     }
 }
 
+/// Leaving a receiver can reveal a paused queue. Play resumes its existing decoder,
+/// so no new Track event would otherwise restore the widget, tile or media actions.
+pub fn restore_local_media() {
+    let (track, state, ms) = {
+        let s = session();
+        let Some(t) = s.current().filter(|_| s.state != "stopped") else {
+            return;
+        };
+        (s.track_event(t), s.state, s.position)
+    };
+    publish(&track);
+    publish(&json!({"type": "state", "state": state}));
+    publish(&json!({"type": "position", "ms": ms}));
+    refresh_heart();
+}
+
 pub fn cast_track(t: &Value) {
     let epoch = {
         let mut s = session();
@@ -347,10 +373,7 @@ pub fn event(event: &PlayerEvent) {
             s.path = SignalPath::default();
             s.buffered = None;
             s.error = None;
-            s.tracks.get(id).map(|t| json!({"type":"track", "shuffle":s.shuffle, "title":t["title"],
-                "artist":t["artist"]["name"], "album":t["album"]["name"], "durationMs":t["durationMs"],
-                "artworkId":t["artworkId"], "connectionEpoch":s.connection_epoch,
-                "signal":crate::widget_signal::line(&s.path)}))
+            s.tracks.get(id).map(|track| s.track_event(track))
         }
         PlayerEvent::State { state } => {
             s.state = state;

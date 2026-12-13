@@ -180,6 +180,8 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
             .await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.json());
     }
+    // Manual controls, including seek, leave the sleep timer armed.
+    assert_eq!(s.get(&session, &listener).await.json()["trackEnds"], 0);
     receiver.finish();
     tokio::time::timeout(Duration::from_secs(8), async {
         while receiver.loads() < 2 {
@@ -195,6 +197,7 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
     })
     .await
     .unwrap();
+    assert_eq!(s.get(&session, &listener).await.json()["trackEnds"], 1);
     let first = url::Url::parse(&first).unwrap();
     assert_eq!(
         s.call("GET", first.path(), None, None, &[]).await.status,
@@ -213,6 +216,7 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
         .status,
         StatusCode::OK
     );
+    assert_eq!(s.get(&session, &listener).await.json()["trackEnds"], 1);
     assert_eq!(
         s.call("GET", active.path(), None, None, &[]).await.status,
         StatusCode::NOT_FOUND

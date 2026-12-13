@@ -125,8 +125,13 @@ impl Sleep {
         let generation = inner.generation;
         let Some(wait) = wait else { return };
         let me = Arc::downgrade(self);
+        let deadline = SystemTime::now() + wait;
         inner.task = Some(tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(wait).await;
+            // While paused the phone can suspend. Tokio's monotonic clock then
+            // stops, so recheck the wall deadline after waking up.
+            while let Ok(remaining) = deadline.duration_since(SystemTime::now()) {
+                tokio::time::sleep(remaining.min(Duration::from_secs(1))).await;
+            }
             if let Some(me) = me.upgrade() {
                 let mut inner = me.lock();
                 if inner.generation == generation && inner.state.mode == Mode::Minutes {
