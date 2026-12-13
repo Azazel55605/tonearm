@@ -135,6 +135,11 @@ pub(super) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         return;
     };
     match (window.label(), event) {
+        ("visualizer", WindowEvent::Destroyed) => {
+            if let Some(s) = window.try_state::<crate::AppState>() {
+                s.visualizer.close("visualizer");
+            }
+        }
         ("main", WindowEvent::CloseRequested { api, .. }) => {
             if desktop.keep_running.load(Ordering::Relaxed) {
                 api.prevent_close();
@@ -216,6 +221,32 @@ fn toggle(app: &tauri::AppHandle) -> tauri::Result<()> {
     } else {
         show_mini(app)
     }
+}
+
+/// Construct on demand. A second request raises the same resizable window.
+#[tauri::command]
+pub(super) async fn visualizer_show(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("visualizer") {
+        existing.unminimize().map_err(err)?;
+        existing.show().map_err(err)?;
+        return existing.set_focus().map_err(err);
+    }
+    let win = WebviewWindowBuilder::new(
+        &app,
+        "visualizer",
+        WebviewUrl::App("visualizer.html".into()),
+    )
+    .title("Tonearm visualizer")
+    .inner_size(900., 540.)
+    .min_inner_size(380., 320.)
+    .disable_drag_drop_handler()
+    .browser_accelerator_keys(false)
+    .zoom_hotkeys_enabled(false)
+    .devtools(false)
+    .build()
+    .map_err(err)?;
+    super::tune_webview(&win);
+    Ok(())
 }
 
 #[tauri::command]

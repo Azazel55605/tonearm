@@ -498,6 +498,7 @@ const PERIODS: { value: Period; label: string }[] = [
 ];
 
 export function StatsScreen({
+  onRecap,
   api,
   picker,
   onPlay,
@@ -505,7 +506,8 @@ export function StatsScreen({
   onAlbum,
 }: {
   api: ListeningApi | null;
-  /** Server or This device; left out on phones, where the You tab has it. */
+  /** Opens the annual recap; only the online server library has one. */
+  onRecap?: (() => void) | undefined;
   picker?: ReactNode;
   onPlay: PlayTracks;
   onArtist: (a: Artist) => void;
@@ -516,7 +518,13 @@ export function StatsScreen({
   const s = stats.data;
   return (
     <>
-      <PageHead title="Stats" picker={picker} />
+      <PageHead title="Stats" picker={picker}>
+        {onRecap && (
+          <Button size="sm" onClick={onRecap}>
+            Annual recap
+          </Button>
+        )}
+      </PageHead>
       <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} />
       {stats.error && <Problem message={stats.error} />}
       {s && (

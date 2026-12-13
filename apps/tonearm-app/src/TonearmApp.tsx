@@ -11,6 +11,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useCoverTheme } from "./appearance";
+import { useAnalysis } from "./analysis";
+import { ListeningRoom, ViewActions } from "./ListeningRoom";
+import { defaultBindings, ShortcutSettings, useShortcuts } from "./Shortcuts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   DownloadStore,
@@ -108,7 +113,8 @@ import {
   Sidebar,
   TabBar,
   TabItem,
-  useArtPalette,
+  useCoverPalette,
+  useMaterials,
   useDocumentArtPalette,
   finishSwipe,
   useSwipe,
@@ -173,6 +179,7 @@ import {
 } from "./Connect";
 import { CrossfadeSection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
+import { RecapScreen } from "./AnnualRecap";
 import {
   AlbumScreen,
   ArtistScreen,
@@ -210,6 +217,7 @@ type Screen =
   | { kind: "favourites" }
   | { kind: "history" }
   | { kind: "stats" }
+  | { kind: "recap" }
   | { kind: "mixes" }
   | { kind: "mix"; id: string; scope: PlaylistScope };
 
@@ -480,7 +488,12 @@ function Connected({
     () => generatedCover(`${track.artist} — ${track.album}`),
     [track.artist, track.album],
   );
-  const palette = useArtPalette(track.artUrl, undefined, fallbackArt);
+  const { palette, cover } = useCoverPalette(track.artUrl, undefined, fallbackArt);
+  const [room, setRoom] = useState(false);
+  const theme = useCoverTheme(cover, android, room);
+  const materials = useMaterials();
+  const [savedBindings, setBindings] = useRemembered("tonearm.shortcuts", defaultBindings);
+  const bindings = { ...defaultBindings, ...savedBindings };
   useDocumentArtPalette(palette);
   const smallWindow = useNarrow();
   const narrow = smallWindow || android;
@@ -542,6 +555,8 @@ function Connected({
   const [outputName, setOutputName] = useState("…");
   const [lyrics, setLyrics] = useState<{ id: number; value: Lyrics | null } | null>(null);
   const trackId = p.current?.id;
+  const analysis = useAnalysis(info && sources.remote.kind === "server" ? trackId : undefined);
+  const waveform = analysis?.status === "ready" ? analysis.waveform : undefined;
   // Lyrics for the current track, from its tags or a .lrc file on the server.
   useEffect(() => {
     if (trackId === undefined) return;
@@ -664,6 +679,8 @@ function Connected({
   const visualizer = engineVisualizer && (route.target ? null : engineVisualizer);
   const nextUp = p.queue[p.index + 1];
   const miniState: MiniState = {
+    casting: !!route.target,
+    theme,
     track: p.current
       ? {
           title: track.title,
@@ -783,6 +800,40 @@ function Connected({
   };
 
   const positionSec = (p.seekTargetMs ?? p.positionMs) / 1000;
+  const detach = () => {
+    void invoke("visualizer_show").catch((error: unknown) =>
+      notices?.show({ id: "visualizer", tone: "problem", message: errorText(error) }),
+    );
+  };
+  const views = <ViewActions open={() => setRoom(true)} detach={desktop ? detach : undefined} />;
+  const roomView = room && (
+    <ListeningRoom
+      p={p}
+      track={track}
+      position={positionSec}
+      waveform={waveform}
+      desktop={desktop}
+      narrow={narrow}
+      source={visualizer}
+      close={() => setRoom(false)}
+    />
+  );
+  useShortcuts(desktop, bindings, (action) => {
+    switch (action) {
+      case "back":
+        return p.seek(Math.max(0, positionSec - 10));
+      case "forward":
+        return p.seek(Math.min(track.durationSec, positionSec + 10));
+      case "room":
+        return setRoom(!room);
+      case "mini":
+        return void windows.showMini();
+      case "visualizer":
+        return detach();
+      default:
+        return miniAct({ type: action });
+    }
+  });
   // Albums and artists opened from the library still count as the library.
   const onLibrary = stack[0]?.kind === "library";
 
@@ -812,7 +863,8 @@ function Connected({
   const handleBack = useEffectEvent(goBack);
   const interceptBack =
     android &&
-    (nowOpen ||
+    (room ||
+      nowOpen ||
       outputOpen ||
       signalOpen ||
       stack.length > 1 ||
@@ -1110,6 +1162,11 @@ function Connected({
       withBack(
         screen,
         <StatsScreen
+          onRecap={
+            playlistScope === "server" && status !== "offline"
+              ? () => push({ kind: "recap" })
+              : undefined
+          }
           key={playlistScope}
           api={listening}
           picker={narrow ? null : picker}
@@ -1118,6 +1175,8 @@ function Connected({
           onAlbum={goAlbum}
         />,
       )
+    ) : screen.kind === "recap" ? (
+      withBack(screen, <RecapScreen />)
     ) : screen.kind === "mixes" ? (
       <MixesScreen
         key={playlistScope}
@@ -1187,7 +1246,10 @@ function Connected({
         device={<DeviceFoldersSection />}
         desktop={
           desktop ? (
-            <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
+            <>
+              <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
+              <ShortcutSettings bindings={bindings} change={setBindings} />
+            </>
           ) : null
         }
         downloads={
@@ -1310,13 +1372,15 @@ function Connected({
     const next = p.queue[p.index + 1];
     return (
       <SourceProvider value={source}>
+        {roomView}
         <DownloadsProvider onManage={openDownloads}>
           <ItemMenuHost narrow handlers={menuHandlers} trackSource={trackSource}>
             <AmbientBackdrop src={track.artUrl} />
             <div className="app-mobile-player">
               <MobileNowPlaying
+                viewActions={<ViewActions open={() => setRoom(true)} detach={undefined} plain />}
                 sleepTimer={sleepButton}
-                visualizer={visualizer}
+                visualizer={room ? undefined : visualizer}
                 open={nowOpen}
                 shuffle={p.shuffle}
                 onShuffle={p.toggleShuffle}
@@ -1334,7 +1398,7 @@ function Connected({
                 position={positionSec}
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
-                details={trackDetails(p.current)}
+                details={{ ...trackDetails(p.current), analysis }}
                 queue={
                   <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
                 }
@@ -1406,6 +1470,7 @@ function Connected({
 
   return (
     <SourceProvider value={source}>
+      {roomView}
       <DownloadsProvider onManage={openDownloads}>
         <ItemMenuHost narrow={false} handlers={menuHandlers} trackSource={trackSource}>
           <AmbientBackdrop src={track.artUrl} />
@@ -1446,7 +1511,7 @@ function Connected({
                   <NavItem
                     icon={<ChartNoAxesColumn size={18} />}
                     label="Stats"
-                    active={!nowOpen && screen.kind === "stats"}
+                    active={!nowOpen && (screen.kind === "stats" || screen.kind === "recap")}
                     onSelect={() => root({ kind: "stats" })}
                   />
                   <NavItem
@@ -1520,6 +1585,9 @@ function Connected({
             }
             player={
               <PlayerBar
+                glow={materials.glow !== "off" && materials.barGlow}
+                visualizer={room ? undefined : visualizer}
+                waveform={waveform}
                 buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                 track={track}
                 favourite={p.current ? currentHeart : undefined}
@@ -1545,8 +1613,9 @@ function Connected({
           >
             {nowOpen && (
               <NowPlayingView
+                viewActions={views}
                 sleepTimer={sleepButton}
-                visualizer={visualizer}
+                visualizer={room ? undefined : visualizer}
                 track={track}
                 favourite={p.current ? currentHeart : undefined}
                 palette={palette}
@@ -1554,7 +1623,7 @@ function Connected({
                 position={positionSec}
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
-                details={trackDetails(p.current)}
+                details={{ ...trackDetails(p.current), analysis }}
                 queue={
                   <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
                 }
@@ -1640,6 +1709,7 @@ export function TonearmApp() {
       ([app, connection]) => {
         setAndroid(app?.os === "android");
         setOs(app?.os ?? "");
+        document.documentElement.dataset.nativeOs = app?.os ?? "";
         if (app && app.os !== "android") startDesktopPrefs();
         setInfo(connection);
       },

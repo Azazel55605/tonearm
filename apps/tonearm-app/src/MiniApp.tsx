@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   PlayerFlyout,
   generatedCover,
+  imposeTheme,
   useArtPalette,
   useDocumentArtPalette,
   useMaterials,
@@ -53,6 +54,8 @@ export function MiniApp({ placement }: { placement: Placement }) {
     t ? generatedCover(`${t.artist} — ${t.album}`) : undefined,
   );
   useDocumentArtPalette(palette);
+  // The main window's theme, which can follow the cover.
+  useLayoutEffect(() => imposeTheme(s.theme ?? null, { always: true }), [s.theme]);
 
   // The window is as tall as the panel.
   const box = useRef<HTMLDivElement>(null);
@@ -72,7 +75,7 @@ export function MiniApp({ placement }: { placement: Placement }) {
   const { glow, miniGlow } = useMaterials();
   const lit = glow !== "off" && miniGlow;
   const visible = useMiniVisible();
-  useReactiveGlow(box, lit && visible ? engineVisualizer : undefined, 30);
+  useReactiveGlow(box, lit && visible && !s.casting ? engineVisualizer : undefined, 30);
 
   const pin = (on: boolean) => {
     setPinned(on);

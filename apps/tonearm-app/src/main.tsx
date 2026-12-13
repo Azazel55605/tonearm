@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { initializeMaterials, installAppInteractions } from "@tonearm/design";
 import "@tonearm/design/styles.css";
 import "./app.css";
+import "./immersive.css";
 import { App } from "./App";
 
 const removeInteractions = installAppInteractions();

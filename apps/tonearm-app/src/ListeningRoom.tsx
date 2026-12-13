@@ -1,0 +1,177 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AudioLines, Expand, Minimize, PanelsTopLeft, Disc3 } from "lucide-react";
+import {
+  Artwork,
+  Glass,
+  IconButton,
+  ImmersiveBackdrop,
+  SeekBar,
+  Transport,
+  Visualizer,
+  useReactiveGlow,
+  type NowPlayingTrack,
+  type VisualizerSource,
+} from "@tonearm/design";
+import type { Player } from "./usePlayer";
+import { inTauri } from "./bridge";
+
+/** Return to the original native mode even if the room closed while the
+ * platform was still entering fullscreen. Android handles this with its bars. */
+export function useFullscreen(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled || !inTauri()) return;
+    const win = getCurrentWindow();
+    let closed = false;
+    const changed = win
+      .isFullscreen()
+      .then(async (wasFull) => {
+        if (closed || wasFull) return false;
+        await win.setFullscreen(true);
+        return true;
+      })
+      .catch(() => false);
+    return () => {
+      closed = true;
+      void changed.then((did) => (did ? win.setFullscreen(false) : undefined)).catch(() => {});
+    };
+  }, [enabled]);
+}
+
+/** Glass in the desktop Now playing header; plain in the phone's action row, like its neighbours. */
+export function ViewActions({
+  open,
+  detach,
+  plain = false,
+}: {
+  open: () => void;
+  detach: (() => void) | undefined;
+  plain?: boolean;
+}) {
+  const variant = plain ? "ghost" : "glass";
+  return (
+    <>
+      {detach && (
+        <IconButton
+          variant={variant}
+          label="Open detached visualizer"
+          icon={<PanelsTopLeft size={20} />}
+          onClick={detach}
+        />
+      )}
+      <IconButton
+        variant={variant}
+        label="Open listening room"
+        icon={<Expand size={20} />}
+        onClick={open}
+      />
+    </>
+  );
+}
+
+export function ListeningRoom({
+  p,
+  track,
+  position,
+  source,
+  waveform,
+  desktop,
+  narrow,
+  close,
+}: {
+  p: Player;
+  track: NowPlayingTrack;
+  position: number;
+  source: VisualizerSource | null | undefined;
+  waveform: number[] | undefined;
+  desktop: boolean;
+  narrow: boolean;
+  close: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [show, setShow] = useState(false);
+  useFullscreen(desktop);
+  useReactiveGlow(dialog, show ? undefined : source, narrow ? 30 : 60);
+  useLayoutEffect(() => {
+    const d = dialog.current;
+    d?.showModal();
+    // Focus the room, not its first action, so Space still controls playback.
+    d?.focus();
+    return () => {
+      d?.close();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="app-room ta-art"
+      aria-label="Listening room"
+      tabIndex={-1}
+      onClose={(e) => {
+        if (!e.currentTarget.open) close();
+      }}
+    >
+      <ImmersiveBackdrop src={track.artUrl} playing={p.playing} />
+      <header>
+        <span className="ta-label">Listening room</span>
+        {source && (
+          <IconButton
+            variant="glass"
+            label={show ? "Show cover" : "Show visualizer"}
+            icon={show ? <Disc3 size={20} /> : <AudioLines size={20} />}
+            onClick={() => setShow(!show)}
+          />
+        )}
+        <IconButton
+          variant="glass"
+          label="Exit listening room"
+          icon={<Minimize size={20} />}
+          onClick={close}
+        />
+      </header>
+      <div className="app-room__stage">
+        {show && source ? (
+          <Visualizer
+            key={track.id}
+            source={source}
+            pickers={narrow ? "menu" : "inline"}
+            fps={narrow ? 30 : 60}
+          />
+        ) : (
+          <Artwork
+            src={track.artUrl}
+            seed={`${track.artist} — ${track.album}`}
+            alt={`Cover of ${track.album}`}
+            glow
+            className="app-room__art"
+          />
+        )}
+      </div>
+      <Glass className="app-room__transport">
+        <h1 className="ta-headline">{track.title}</h1>
+        <p className="ta-secondary">{[track.artist, track.album].filter(Boolean).join(" · ")}</p>
+        <SeekBar
+          key={track.id}
+          waveform={waveform}
+          position={position}
+          duration={track.durationSec}
+          onSeek={p.seek}
+          buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
+          seeking={p.seekTargetMs !== null}
+          scrubOnRelease
+        />
+        <Transport
+          playing={p.playing}
+          onPlayPause={p.playPause}
+          onPrevious={p.previous}
+          onNext={p.next}
+          shuffle={p.shuffle}
+          onShuffle={p.toggleShuffle}
+          repeat={p.repeat}
+          onRepeat={p.cycleRepeat}
+          size={narrow ? "md" : "lg"}
+        />
+      </Glass>
+    </dialog>
+  );
+}

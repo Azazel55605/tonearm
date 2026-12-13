@@ -18,11 +18,12 @@ export default defineConfig({
   build: {
     outDir: "dist",
     target: "es2022",
-    // The mini player is a second window with its own page.
+    // Desktop companion windows have their own entry points.
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         mini: resolve(import.meta.dirname, "mini.html"),
+        visualizer: resolve(import.meta.dirname, "visualizer.html"),
       },
     },
   },

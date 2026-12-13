@@ -11,6 +11,10 @@ import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.media.AudioTrack
 import android.os.Build
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import java.lang.ref.WeakReference
 import org.json.JSONObject
 
 internal val AudioDeviceInfo.isUsb: Boolean get() = when (type) {
@@ -322,6 +326,41 @@ object AudioBridge {
     fun tileState(): String = JSONObject()
         .put("available", Build.VERSION.SDK_INT >= 33 && context.getSystemService(android.app.StatusBarManager::class.java) != null)
         .put("added", TonearmTile.added(context)).toString()
+
+    @Volatile private var activity = WeakReference<MainActivity>(null)
+    @Volatile private var lightSurface = false
+    @Volatile private var listeningRoom = false
+
+    fun attachWindow(screen: MainActivity) {
+        activity = WeakReference(screen)
+        updateBars()
+    }
+
+    fun detachWindow(screen: MainActivity) {
+        if (activity.get() === screen) activity.clear()
+    }
+
+    fun appearance(light: Boolean, immersive: Boolean) {
+        lightSurface = light
+        listeningRoom = immersive
+        updateBars()
+    }
+
+    private fun updateBars() {
+        val screen = activity.get() ?: return
+        screen.runOnUiThread {
+            if (screen !== activity.get()) return@runOnUiThread
+            val window = screen.window
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            bars.isAppearanceLightStatusBars = lightSurface
+            bars.isAppearanceLightNavigationBars = lightSurface
+            bars.systemBarsBehavior = if (listeningRoom)
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            else WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            if (listeningRoom) bars.hide(WindowInsetsCompat.Type.systemBars())
+            else bars.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     fun addTile() {
         if (Build.VERSION.SDK_INT < 33) return

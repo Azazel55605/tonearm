@@ -369,6 +369,19 @@ pub fn tile_state() -> std::result::Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+pub fn appearance(light: bool, immersive: bool) -> std::result::Result<(), String> {
+    with_bridge(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("appearance"),
+            jni_sig!((boolean, boolean) -> void),
+            &[light.into(), immersive.into()],
+        )?
+        .v()
+    })
+    .map_err(|e| e.to_string())
+}
+
 pub fn add_tile() -> std::result::Result<(), String> {
     with_bridge(|env, bridge| {
         env.call_method(bridge, jni_str!("addTile"), jni_sig!(() -> void), &[])?

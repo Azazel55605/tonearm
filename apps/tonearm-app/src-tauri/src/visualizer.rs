@@ -1,4 +1,4 @@
-//! Streams visualizer frames from the engine's output tap to the main window.
+//! Streams visualizer frames from the engine's output tap to each visible webview.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -36,6 +36,8 @@ pub(super) struct FrameDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     spectrum: Option<Vec<f32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    spectrogram: Option<Vec<f32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     meters: Option<MetersDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<ScopeDto>,
@@ -50,6 +52,7 @@ impl From<Frame> for FrameDto {
         Self {
             available: true,
             spectrum: f.spectrum.map(|b| b.to_vec()),
+            spectrogram: f.spectrogram.map(|b| b.to_vec()),
             meters: f.meters.map(|m: MeterReading| MetersDto {
                 rms: m.rms,
                 peak: m.peak,
@@ -73,6 +76,7 @@ fn kinds(names: &[String]) -> Kinds {
     for n in names {
         match n.as_str() {
             "spectrum" => k.spectrum = true,
+            "spectrogram" => k.spectrogram = true,
             "meters" => k.meters = true,
             "scope" => k.scope = true,
             "stereo" => k.stereo = true,
@@ -83,26 +87,30 @@ fn kinds(names: &[String]) -> Kinds {
     k
 }
 
-/// The main webview shares one subscription between the canvas and the cover glow.
+/// Each webview shares one subscription between its canvas and cover glow.
 #[derive(Debug, Default)]
 pub(super) struct State(Mutex<Current>);
 
 #[derive(Debug, Default)]
 struct Current {
     id: u64,
-    worker: Option<Visualizer>,
+    workers: std::collections::HashMap<String, (u64, Visualizer)>,
 }
 
 impl State {
     fn replace(
         &self,
+        label: &str,
         open: impl FnOnce() -> Result<Option<Visualizer>, String>,
     ) -> Result<u64, String> {
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let next = open()?;
-        let old = std::mem::replace(&mut current.worker, next);
         current.id += 1;
         let id = current.id;
+        let old = current.workers.remove(label);
+        if let Some(worker) = next {
+            current.workers.insert(label.to_owned(), (id, worker));
+        }
         drop(current);
         drop(old);
         Ok(id)
@@ -110,22 +118,34 @@ impl State {
 
     pub(super) fn stop(&self, id: Option<u64>) {
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if id.is_none_or(|id| id == current.id) {
-            let old = current.worker.take();
-            drop(current);
-            drop(old);
-        }
+        let old: Vec<_> = current
+            .workers
+            .extract_if(|_, (worker_id, _)| id.is_none_or(|id| id == *worker_id))
+            .collect();
+        drop(current);
+        drop(old);
+    }
+
+    pub(super) fn close(&self, label: &str) {
+        let old = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .workers
+            .remove(label);
+        drop(old);
     }
 }
 
 #[tauri::command]
 pub(super) fn visualizer_subscribe(
+    webview: tauri::Webview,
     state: tauri::State<'_, crate::AppState>,
     kinds: Vec<String>,
     fps: u32,
     channel: Channel<FrameDto>,
 ) -> Result<u64, String> {
-    state.visualizer.replace(|| {
+    state.visualizer.replace(webview.label(), || {
         if state.cast_system.active() {
             channel
                 .send(FrameDto::default())
@@ -207,11 +227,14 @@ mod tests {
             .map(Some)
             .map_err(|e| e.to_string())
         };
-        let first = state.replace(open).unwrap();
-        let next = state.replace(open).unwrap();
+        let first = state.replace("main", open).unwrap();
+        let next = state.replace("main", open).unwrap();
         state.stop(Some(first));
         assert!(tap.active());
+        state.replace("visualizer", open).unwrap();
         state.stop(Some(next));
+        assert!(tap.active());
+        state.close("visualizer");
         assert!(!tap.active());
         assert_eq!(
             serde_json::to_value(FrameDto::default()).unwrap(),

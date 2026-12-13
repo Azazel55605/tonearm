@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "immersive",
+  "description": "Toggle native fullscreen in the listening room and detached visualizer.",
+  "platforms": ["linux", "windows"],
+  "windows": ["main", "visualizer"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen"
+  ]
+}

@@ -35,6 +35,7 @@ import {
   type FolderRef,
   type Track,
 } from "./bridge";
+import { useAnalysis } from "./analysis";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
   playlistCount,
@@ -447,11 +448,17 @@ function Rows({ rows }: { rows: [string, ReactNode, boolean?][] }) {
 
 const length = (ms: number) => formatDuration(ms / 1000);
 
+function TrackInfo({ track }: { track: Track }) {
+  const source = useLibrarySource();
+  const analysis = useAnalysis(source.kind === "offline" ? undefined : track.id);
+  return <TrackDetails details={{ ...trackDetails(track), analysis }} />;
+}
+
 /** What the Info dialog shows for an item. */
 export function ItemInfo({ item }: { item: MenuItem }) {
   switch (item.kind) {
     case "track":
-      return <TrackDetails details={trackDetails(item.track)} />;
+      return <TrackInfo track={item.track} />;
     case "album": {
       const a = item.album;
       const format = a.format

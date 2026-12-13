@@ -12,6 +12,8 @@ import type { NowPlayingTrack, RepeatMode, SignalPath } from "@tonearm/design";
 import { inTauri } from "./bridge";
 
 export interface MiniState {
+  theme?: "light" | "dark";
+  casting?: boolean;
   track: Omit<NowPlayingTrack, "id"> | null;
   playing: boolean;
   positionMs: number;

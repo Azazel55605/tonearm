@@ -602,6 +602,12 @@ async fn android_tile(app: tauri::AppHandle) -> Result<serde_json::Value, String
 
 #[cfg(target_os = "android")]
 #[tauri::command]
+async fn android_appearance(light: bool, immersive: bool) -> Result<(), String> {
+    android::appearance(light, immersive)
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
 async fn android_add_tile(app: tauri::AppHandle) -> Result<(), String> {
     blocking(app, |_| android::add_tile()).await
 }
@@ -818,11 +824,10 @@ fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
     let builder = builder
         .setup(setup)
         .on_page_load(|webview, payload| {
-            if webview.label() == "main"
-                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
                 && let Some(s) = webview.try_state::<AppState>()
             {
-                s.visualizer.stop(None);
+                s.visualizer.close(webview.label());
             }
         })
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
@@ -872,6 +877,8 @@ pub fn run() {
             desktop::mini_resize,
             #[cfg(any(target_os = "linux", windows))]
             desktop::main_show,
+            #[cfg(any(target_os = "linux", windows))]
+            desktop::visualizer_show,
             engine_self_test,
             connect::connect_settings,
             connect::connect_configure,
@@ -898,6 +905,8 @@ pub fn run() {
             android_tile,
             #[cfg(target_os = "android")]
             android_add_tile,
+            #[cfg(target_os = "android")]
+            android_appearance,
             device::local_state,
             device::local_action,
             device::local_get,

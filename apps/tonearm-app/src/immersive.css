@@ -1,0 +1,227 @@
+/* WebKitGTK can skip the blur on a dialog over the glass player. Apply
+   the overlay transmission to the tint so the text underneath stays dim. */
+:root[data-native-os="linux"] .ta-dialog:has(.ta-details) {
+  background-color: color-mix(
+    in srgb,
+    var(--_tint),
+    transparent calc(var(--ta-glass-transparency) * var(--ta-glass-overlay-transmission))
+  );
+}
+
+/* App pages and desktop companion window. */
+.app-room[open],
+.app-detached {
+  display: grid;
+  isolation: isolate;
+  inline-size: 100%;
+  block-size: 100dvh;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  border: none;
+  overflow: hidden;
+  color: var(--ta-color-text-primary);
+  background: var(--ta-color-base-plinth);
+  padding: max(env(safe-area-inset-top), var(--ta-space-4))
+    max(env(safe-area-inset-right), var(--ta-space-5))
+    max(env(safe-area-inset-bottom), var(--ta-space-4))
+    max(env(safe-area-inset-left), var(--ta-space-5));
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--ta-space-5);
+}
+.app-room[open] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  outline: none;
+}
+.app-room > header,
+.app-detached > header,
+.app-recap__summary header {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.app-room > header > :first-child,
+.app-detached > header > div,
+.app-recap__summary header > div:first-child {
+  min-inline-size: 0;
+  margin-inline-end: auto;
+}
+.app-detached h1,
+.app-detached p,
+.app-room h1,
+.app-room p,
+.app-recap__ranking p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-room__stage {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.app-room__art {
+  inline-size: min(100cqw, 100cqh);
+  border-radius: var(--ta-radius-lg);
+}
+.app-room__stage .ta-visualizer {
+  inline-size: 100%;
+  min-block-size: 0;
+}
+.app-room__transport {
+  justify-self: center;
+  text-align: center;
+  min-inline-size: 0;
+  inline-size: min(100%, calc(10 * var(--ta-space-20)));
+  padding: var(--ta-space-5) var(--ta-space-8);
+  border-radius: var(--ta-radius-xl);
+  display: grid;
+  gap: var(--ta-space-2);
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-room .ta-seek__control {
+  block-size: var(--ta-space-16);
+}
+.app-room .ta-waveform {
+  block-size: var(--ta-space-12);
+}
+@media (max-width: 760px), (max-height: 580px) {
+  .app-room[open] {
+    gap: var(--ta-space-3);
+    padding-inline: max(env(safe-area-inset-left), var(--ta-space-3))
+      max(env(safe-area-inset-right), var(--ta-space-3));
+  }
+  .app-room__transport {
+    padding: var(--ta-space-3);
+    gap: var(--ta-space-1);
+  }
+  .app-room__transport .ta-transport {
+    gap: var(--ta-space-1);
+  }
+  .app-room h1 {
+    font-size: var(--ta-font-size-title);
+  }
+}
+@media (orientation: landscape) and (max-height: 580px) {
+  .app-room[open] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: auto;
+  }
+  .app-room > header {
+    grid-column: 1 / -1;
+  }
+  .app-room__transport {
+    align-self: center;
+  }
+}
+/* A disclosure like the rest of the app, not the browser's triangle. */
+.app-shortcuts summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+  cursor: pointer;
+  list-style: none;
+}
+.app-shortcuts summary::-webkit-details-marker {
+  display: none;
+}
+.app-shortcuts summary svg {
+  flex: none;
+  color: var(--ta-color-text-secondary);
+  transition: rotate var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.app-shortcuts[open] summary svg {
+  rotate: 180deg;
+}
+.app-shortcuts > * + * {
+  margin-block-start: var(--ta-space-3);
+}
+.app-shortcut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-shortcut > p {
+  grid-column: 1 / -1;
+}
+.app-shortcut button[aria-pressed="true"] {
+  outline: 2px solid var(--ta-color-accent-default);
+}
+.app-you-head:has(+ .app-recap, + .ta-segmented) > .app-library-head__tools {
+  flex: none;
+  margin-inline-start: auto;
+}
+.app-recap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-6);
+  margin-block: var(--ta-space-4);
+}
+.app-recap__summary {
+  container-type: inline-size;
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+.app-recap__summary header {
+  flex-wrap: wrap;
+}
+.app-recap__summary .app-you__totals {
+  flex-wrap: wrap;
+  gap: var(--ta-space-3) var(--ta-space-6);
+}
+.app-recap__ranking,
+.app-recap__months {
+  margin-block: var(--ta-space-3);
+  padding: 0;
+  list-style: none;
+}
+.app-recap__months {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.app-recap__months button {
+  cursor: pointer;
+  inline-size: 100%;
+  padding-inline: var(--ta-space-1);
+  display: grid;
+  justify-items: center;
+  align-items: end;
+  grid-template-rows: calc(var(--ta-space-16) * 2) auto;
+  gap: var(--ta-space-2);
+  font-size: var(--ta-font-size-small);
+  color: var(--ta-color-text-secondary);
+}
+@container (max-width: 26rem) {
+  .app-recap__months small span {
+    display: none;
+  }
+  .app-recap__months button {
+    padding-inline: calc(var(--ta-space-1) / 2);
+  }
+}
+.app-recap__months button > span {
+  inline-size: min(100%, var(--ta-space-12));
+  min-block-size: var(--ta-space-1);
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-line-strong);
+}
+/* The busiest month stands out in a neutral tone; the accent marks only the chosen month. */
+.app-recap__months button > span[data-busiest] {
+  background: var(--ta-color-text-secondary);
+}
+.app-recap__months button > span[data-selected] {
+  background: var(--ta-color-accent-default);
+}
+.app-recap__ranking li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+  gap: var(--ta-space-3);
+}

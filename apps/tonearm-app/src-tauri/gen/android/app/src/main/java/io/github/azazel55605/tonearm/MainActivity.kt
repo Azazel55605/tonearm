@@ -21,10 +21,11 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     AudioBridge.attach(applicationContext)
     volumeControlStream = AudioManager.STREAM_MUSIC
-    // The shared player interface uses a dark surface in both Android themes.
+    // Start on the default surface until the saved appearance is loaded.
     val darkSurface = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(statusBarStyle = darkSurface, navigationBarStyle = darkSurface)
     super.onCreate(savedInstanceState)
+    AudioBridge.attachWindow(this)
     DeviceFolders.attach(musicFolder)
     bluetoothAccess.attach()
     if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
@@ -44,6 +45,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     if (isFinishing && !isChangingConfigurations) UsbAudio.cancelPending()
+    AudioBridge.detachWindow(this)
     DeviceFolders.detach(musicFolder, isFinishing)
     bluetoothAccess.detach()
     super.onDestroy()

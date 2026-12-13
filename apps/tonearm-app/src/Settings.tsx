@@ -18,13 +18,13 @@ export function Settings({
   device?: ReactNode;
   /** Connecting a server, when the app is used without one. */
   server?: ReactNode;
-  /** Desktop: background playback and the mini player. */
+  /** Desktop: background playback, the mini player and keyboard shortcuts. */
   desktop?: ReactNode;
-  /** Crossfade. */
+  /** Crossfade, the end of the queue and Tonearm Connect. */
   playback?: ReactNode;
   /** Phones: Diagnostics and the server account, which have no tab of their own. */
   more?: ReactNode;
-  /** Desktop: offer to turn the cover glow off in the mini player. */
+  /** Desktop: offer the cover glow settings for the mini player and the player bar. */
   miniPlayer?: boolean;
 }) {
   return (
@@ -33,15 +33,16 @@ export function Settings({
         <h1 className="ta-headline">Settings</h1>
       </header>
       <div className="app-stacks">
+        {/* Music and playback on the left; this app's windows and look on the right. */}
         <div className="app-stack">
           {server}
           {device}
           {downloads}
+          {playback}
         </div>
         <div className="app-stack">
-          {playback}
           {desktop}
-          <MaterialSettings artUrl={artUrl} miniPlayer={miniPlayer} />
+          <MaterialSettings artUrl={artUrl} miniPlayer={miniPlayer} playerBar={miniPlayer} />
           {more}
         </div>
       </div>
