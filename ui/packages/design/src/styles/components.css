@@ -793,6 +793,24 @@ button.ta-player-bar__output:hover {
   min-inline-size: 0;
 }
 
+/* The cover lights the panel from behind the artwork, under the controls and inside the glass. */
+.ta-flyout {
+  overflow: hidden;
+}
+.ta-flyout__glow {
+  position: absolute;
+  z-index: -1;
+  inset-block-start: calc(-1 * var(--ta-space-6));
+  inset-inline-start: calc(-1 * var(--ta-space-6));
+  inline-size: 70%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  filter: blur(48px) saturate(160%);
+  opacity: 0.55;
+  transform-origin: 30% 30%;
+  pointer-events: none;
+}
+
 .ta-flyout__head {
   display: flex;
   align-items: flex-start;

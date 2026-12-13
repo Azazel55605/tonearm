@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Pin, X } from "lucide-react";
 import { formatAudio, overallStatus, type SignalPath, type StageStatus } from "../types/signalPath";
 import { cx } from "../util";
-import { Artwork } from "./Artwork";
+import { Artwork, generatedCover } from "./Artwork";
 import { Button, IconButton } from "./Button";
 import { Glass } from "./Glass";
 import { SeekBar, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
@@ -20,6 +20,8 @@ export function signalSummary(path: SignalPath): { status: StageStatus; format: 
 export interface PlayerFlyoutProps {
   /** Null when nothing is queued. */
   track: NowPlayingTrack | null;
+  /** Lights the panel with a blurred copy of the cover; `useReactiveGlow` moves it with the music. */
+  glow?: boolean;
   playing: boolean;
   /** Seconds. */
   position: number;
@@ -71,6 +73,14 @@ export function PlayerFlyout(props: PlayerFlyoutProps) {
       className={cx("ta-flyout", props.className)}
       aria-label="Mini player"
     >
+      {props.glow && track && (
+        <img
+          className="ta-flyout__glow"
+          src={track.artUrl ?? generatedCover(`${track.artist} — ${track.album}`)}
+          alt=""
+          aria-hidden="true"
+        />
+      )}
       <header className="ta-flyout__head" {...drag}>
         {track ? (
           <button

@@ -27,6 +27,24 @@ describe("advanced materials", () => {
     expect(result.current.glow).toBe("off");
   });
 
+  it("offers the glow in the mini player only where there is one, on by default", () => {
+    const { result } = renderHook(() => useMaterials());
+    expect(result.current.miniGlow).toBe(true);
+    const { unmount } = render(<MaterialSettings miniPlayer />);
+    // Only once the glow is on at all.
+    expect(screen.queryByRole("checkbox", { name: /Also in the mini player/ })).toBeNull();
+    act(() => updateMaterials({ glow: "subtle" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Also in the mini player/ }));
+    expect(result.current.miniGlow).toBe(false);
+    expect(JSON.parse(localStorage.getItem("tonearm.materials") ?? "{}").miniGlow).toBe(false);
+    unmount();
+    render(<MaterialSettings />);
+    expect(screen.queryByRole("checkbox", { name: /Also in the mini player/ })).toBeNull();
+    localStorage.setItem("tonearm.materials", '{"miniGlow":"no"}');
+    act(initializeMaterials);
+    expect(result.current.miniGlow).toBe(true);
+  });
+
   it("keeps the legacy glass choice and remembers transparency and grain independently", () => {
     localStorage.setItem("tonearm.transparency", "reduced");
     initializeMaterials();

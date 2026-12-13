@@ -39,8 +39,16 @@ function MaterialRange({
   );
 }
 
-export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
-  const { theme, glass, grain, grainStrength, transparency, motionTilt, glow } = useMaterials();
+export function MaterialSettings({
+  artUrl,
+  miniPlayer = false,
+}: {
+  artUrl?: string | undefined;
+  /** The app has a desktop mini player, so its glow can be turned off on its own. */
+  miniPlayer?: boolean;
+}) {
+  const { theme, glass, grain, grainStrength, transparency, motionTilt, glow, miniGlow } =
+    useMaterials();
   const systemReduced = useSystemReducedTransparency();
   // Only phones and tablets have motion sensors worth offering.
   const touch =
@@ -115,6 +123,14 @@ export function MaterialSettings({ artUrl }: { artUrl?: string | undefined }) {
         value={glow}
         onChange={(e) => updateMaterials({ glow: e.target.value as GlowLevel })}
       />
+      {miniPlayer && glow !== "off" && (
+        <Checkbox
+          label="Also in the mini player"
+          hint="The cover lights the mini player too."
+          checked={miniGlow}
+          onChange={(e) => updateMaterials({ miniGlow: e.currentTarget.checked })}
+        />
+      )}
     </Glass>
   );
 }

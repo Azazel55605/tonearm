@@ -181,6 +181,26 @@ describe("PlayerFlyout", () => {
     expect(h.onPin).toHaveBeenCalledWith(true);
   });
 
+  it("lights the panel with the cover only when asked and something plays", () => {
+    const h = handlers();
+    const props = {
+      ...h,
+      playing: true,
+      position: 0,
+      shuffle: false,
+      repeat: "off" as const,
+      signalPath: path,
+      outputName: "USB DAC",
+      pinned: false,
+    };
+    const { container, rerender } = render(<PlayerFlyout {...props} track={track} />);
+    expect(container.querySelector(".ta-flyout__glow")).toBeNull();
+    rerender(<PlayerFlyout {...props} track={track} glow />);
+    expect(container.querySelector(".ta-flyout__glow")?.getAttribute("aria-hidden")).toBe("true");
+    rerender(<PlayerFlyout {...props} track={null} glow />);
+    expect(container.querySelector(".ta-flyout__glow")).toBeNull();
+  });
+
   it("offers only Open Tonearm when nothing plays, and closes on Escape", () => {
     const h = handlers();
     render(

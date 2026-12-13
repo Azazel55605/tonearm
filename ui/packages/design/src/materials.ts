@@ -18,6 +18,8 @@ interface Materials {
   motionTilt: boolean;
   /** Glow behind the cover moving with the music (off by default). */
   glow: GlowLevel;
+  /** Whether that glow also lights the desktop mini player (on, while the glow is on). */
+  miniGlow: boolean;
 }
 
 const key = "tonearm.materials";
@@ -30,6 +32,7 @@ const defaults: Materials = {
   transparency: tokens.glass.defaultTransparency,
   motionTilt: false,
   glow: "off",
+  miniGlow: true,
 };
 let current = defaults;
 const listeners = new Set<() => void>();
@@ -55,6 +58,7 @@ function read(): Materials {
       glow: glowLevels.includes(saved?.glow as GlowLevel)
         ? (saved?.glow as GlowLevel)
         : defaults.glow,
+      miniGlow: typeof saved?.miniGlow === "boolean" ? saved.miniGlow : defaults.miniGlow,
     };
   } catch {
     return { ...defaults, glass };

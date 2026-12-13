@@ -1,4 +1,4 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
@@ -57,6 +57,7 @@ import {
   initializeMaterials,
   updateMaterials,
   useMaterials,
+  useReactiveGlow,
   SelectField,
   type GlowLevel,
   CrossfadeSetting,
@@ -544,11 +545,16 @@ function FlyoutFrame({ empty = false }: { empty?: boolean }) {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<"off" | "all" | "one">("off");
   const noop = () => {};
+  // With "Glow behind the cover" on, the cover lights the mini player too.
+  const frame = useRef<HTMLDivElement>(null);
+  const { glow } = useMaterials();
+  useReactiveGlow(frame, simulatedVisualizer, 30);
   return (
-    <div className="g-frame g-frame--corner ta-art" style={artStyle(palette)}>
+    <div ref={frame} className="g-frame g-frame--corner ta-art" style={artStyle(palette)}>
       <AmbientBackdrop src={p.track.artUrl} contained />
       <PlayerFlyout
         className="g-flyout"
+        glow={glow !== "off"}
         track={empty ? null : p.track}
         playing={p.playing}
         position={p.position}
