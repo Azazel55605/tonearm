@@ -41,6 +41,7 @@ struct Window {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Kinds {
     pub spectrum: bool,
+    pub spectrogram: bool,
     pub meters: bool,
     pub scope: bool,
     pub stereo: bool,
@@ -50,6 +51,7 @@ pub struct Kinds {
 #[derive(Debug, Default, PartialEq)]
 pub struct Frame {
     pub spectrum: Option<[f32; BANDS]>,
+    pub spectrogram: Option<[f32; BANDS]>,
     pub meters: Option<MeterReading>,
     pub scope: Option<(Vec<f32>, Vec<f32>)>,
     pub stereo: Option<Vec<f32>>,
@@ -69,7 +71,7 @@ impl Analyser {
     fn new(kinds: Kinds) -> Self {
         Self {
             kinds,
-            spectrum: kinds.spectrum.then(Spectrum::default),
+            spectrum: (kinds.spectrum || kinds.spectrogram).then(Spectrum::default),
             meters: kinds.meters.then(Meters::default),
             glow: kinds.glow.then(Glow::default),
         }
@@ -77,7 +79,7 @@ impl Analyser {
 
     fn history(&self, rate: u32) -> usize {
         let mut frames = 0;
-        if self.kinds.spectrum {
+        if self.spectrum.is_some() {
             frames = Spectrum::frames_needed(rate);
         }
         if self.kinds.scope {
@@ -90,8 +92,16 @@ impl Analyser {
     }
 
     fn frame(&mut self, w: &Window, fresh: usize, dt: f32, format: Option<AudioFormat>) -> Frame {
+        let mut spectrum = None;
+        let mut spectrogram = None;
+        if let Some(s) = &mut self.spectrum {
+            let bars = s.bands(w, dt);
+            spectrum = self.kinds.spectrum.then_some(bars);
+            spectrogram = self.kinds.spectrogram.then_some(s.instant);
+        }
         Frame {
-            spectrum: self.spectrum.as_mut().map(|s| s.bands(w, dt)),
+            spectrum,
+            spectrogram,
             meters: self.meters.as_mut().map(|m| m.read(w, fresh, dt, format)),
             scope: self.kinds.scope.then(|| scope::scope(w)),
             stereo: self.kinds.stereo.then(|| scope::stereo(w)),

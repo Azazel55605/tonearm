@@ -1,0 +1,17 @@
+[package]
+name = "tonearm-decode"
+description = "PCM decoding shared by playback and background analysis."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tonearm-core.workspace = true
+symphonia.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

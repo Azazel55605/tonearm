@@ -23,45 +23,7 @@ pub struct OutputRequest {
     pub exclusive: bool,
 }
 
-/// Interleaved samples on their way to an output.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Samples<'a> {
-    /// Integer PCM, each sample in the low bits of an `i32` (sign-extended),
-    /// with the bit depth of the accepted format.
-    Int(&'a [i32]),
-    /// Float PCM in -1.0..=1.0, from lossy decoders.
-    Float(&'a [f32]),
-}
-
-impl Samples<'_> {
-    pub(crate) fn split_at(self, at: usize) -> (Self, Self) {
-        match self {
-            Self::Int(s) => {
-                let (a, b) = s.split_at(at);
-                (Self::Int(a), Self::Int(b))
-            }
-            Self::Float(s) => {
-                let (a, b) = s.split_at(at);
-                (Self::Float(a), Self::Float(b))
-            }
-        }
-    }
-
-    /// Number of samples (not frames).
-    #[must_use]
-    pub fn len(&self) -> usize {
-        match self {
-            Self::Int(s) => s.len(),
-            Self::Float(s) => s.len(),
-        }
-    }
-
-    /// True when there are no samples.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
+pub use tonearm_decode::Samples;
 
 /// A live measurement of the PCM queue feeding the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

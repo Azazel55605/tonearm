@@ -107,6 +107,28 @@ fn dsd_is_not_tapped() {
     assert_eq!(tap.rate(), 0);
 }
 #[test]
+fn spectrogram_has_no_bar_decay_or_extra_fft() {
+    let mut a = Analyser::new(Kinds {
+        spectrum: true,
+        spectrogram: true,
+        ..Kinds::default()
+    });
+    let rate = 48_000;
+    let mut w = Window {
+        rate,
+        left: vec![0.4; a.history(rate)],
+        right: vec![],
+    };
+    w.left[0..2048].fill(-0.4);
+    let first = a.frame(&w, w.left.len(), 0.01, None);
+    assert_eq!(first.spectrum, first.spectrogram);
+    w.left.fill(0.);
+    let quiet = a.frame(&w, w.left.len(), 0.01, None);
+    assert!(quiet.spectrum.unwrap().iter().any(|db| *db > -88.));
+    assert!(quiet.spectrogram.unwrap().iter().all(|db| *db <= -89.9));
+}
+
+#[test]
 fn frames_carry_only_what_is_subscribed() {
     let mut a = Analyser::new(Kinds {
         meters: true,

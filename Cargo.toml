@@ -20,6 +20,8 @@ roxmltree = "0.21.2"
 uuid = "1.29.3"
 url = "2.5.9"
 tonearm-core = { path = "crates/tonearm-core" }
+tonearm-decode = { path = "crates/tonearm-decode" }
+ebur128 = "0.1.11"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
@@ -96,5 +98,5 @@ opt-level = 2
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
+codegen-units = 12
 strip = true

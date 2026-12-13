@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 tonearm-core.workspace = true
-symphonia.workspace = true
+tonearm-decode.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 realfft.workspace = true

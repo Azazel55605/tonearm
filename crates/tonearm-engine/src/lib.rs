@@ -7,7 +7,7 @@
 #[cfg(target_os = "linux")]
 pub mod alsa;
 pub mod analysis;
-pub mod decode;
+pub use tonearm_decode as decode;
 pub mod output;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 pub mod pipewire;

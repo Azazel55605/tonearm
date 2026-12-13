@@ -1821,6 +1821,7 @@ mod output_tests {
             engine.tap.clone(),
             crate::analysis::Kinds {
                 meters: true,
+                spectrogram: true,
                 ..Default::default()
             },
             30,

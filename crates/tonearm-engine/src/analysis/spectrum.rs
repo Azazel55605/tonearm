@@ -81,6 +81,8 @@ impl Transform {
 pub(super) struct Spectrum {
     transform: Option<Transform>,
     smoothed: [f32; BANDS],
+    /// A spectrogram needs the actual level in each time slice, before bar decay.
+    pub(super) instant: [f32; BANDS],
 }
 
 impl Default for Spectrum {
@@ -88,6 +90,7 @@ impl Default for Spectrum {
         Self {
             transform: None,
             smoothed: [SPECTRUM_FLOOR_DB; BANDS],
+            instant: [SPECTRUM_FLOOR_DB; BANDS],
         }
     }
 }
@@ -118,8 +121,10 @@ impl Spectrum {
         t.channel(&w.left, &mut powers);
         t.channel(&w.right, &mut powers);
         let scale = (4.0 / t.input.len() as f32).powi(2);
-        for (value, power) in self.smoothed.iter_mut().zip(powers) {
+        for ((value, instant), power) in self.smoothed.iter_mut().zip(&mut self.instant).zip(powers)
+        {
             let db = (10.0 * (power * scale).max(1e-9).log10()).clamp(SPECTRUM_FLOOR_DB, 0.0);
+            *instant = db;
             *value = db.max(*value - FALL_DB_PER_SEC * dt);
         }
         self.smoothed
