@@ -1,0 +1,365 @@
+//! Tonearm Connect. Players make outbound authenticated requests only. A
+//! command has one delivery and one reply, and never survives a lost player.
+pub mod schedules;
+use crate::{
+    AppState,
+    auth::{Principal, Scope},
+    error::{ApiError, ApiResult},
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+pub use schedules::run_schedules;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
+use tokio::sync::{Notify, oneshot};
+use tonearm_cast::{
+    Snapshot,
+    connect::{Choice, Job, Poll, Queue, Report, Request},
+};
+use tonearm_listening::now_ms;
+use utoipa::ToSchema;
+
+const TTL: Duration = Duration::from_secs(12);
+const TIMEOUT: Duration = Duration::from_secs(15);
+type Reply = oneshot::Sender<ApiResult<Snapshot>>;
+
+#[derive(Debug)]
+struct Pending {
+    id: u64,
+    user: i64,
+    request: Option<Request>,
+    reply: Reply,
+}
+#[derive(Debug)]
+struct Player {
+    owner: i64,
+    name: String,
+    shared: bool,
+    seen: Instant,
+    snapshot: Snapshot,
+    wake: Arc<Notify>,
+    pending: Option<Pending>,
+}
+impl Player {
+    fn visible(&self, user: i64) -> bool {
+        (self.owner == user || self.shared) && self.seen.elapsed() < TTL
+    }
+    fn job(&mut self) -> Option<Job> {
+        let p = self.pending.as_mut()?;
+        if p.reply.is_closed() {
+            self.pending = None;
+            return None;
+        }
+        let request = p.request.take()?;
+        if (!self.shared && self.owner != p.user) || !request.matches(&self.snapshot) {
+            if let Some(p) = self.pending.take() {
+                let _ = p.reply.send(Err(changed()));
+            }
+            return None;
+        }
+        Some(Job {
+            id: p.id,
+            guest: p.user != self.owner,
+            request,
+        })
+    }
+}
+fn changed() -> ApiError {
+    ApiError::Conflict("Playback changed. Try again.".into())
+}
+fn unavailable() -> ApiError {
+    ApiError::NotFound("available Connect player")
+}
+#[derive(Debug, Default)]
+pub struct Hub {
+    players: Mutex<HashMap<String, Player>>,
+    counter: AtomicU64,
+}
+impl Hub {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Player>> {
+        let mut players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
+        players.retain(|_, p| {
+            p.seen.elapsed() < TTL || p.pending.as_ref().is_some_and(|j| !j.reply.is_closed())
+        });
+        players
+    }
+
+    fn update(&self, key: &str, user: i64, report: Report) -> ApiResult<Option<Arc<Notify>>> {
+        let mut players = self.lock();
+        if report.name.trim().is_empty()
+            || report.name.len() > 256
+            || u32::try_from(report.position_ms).is_err()
+        {
+            return Err(ApiError::BadRequest("Invalid player details.".into()));
+        }
+        if let Some(snapshot) = report.snapshot {
+            if snapshot.connect.is_none()
+                || snapshot.session_id.is_empty()
+                || !(snapshot.queue.is_empty() || Queue::from_snapshot(&snapshot).valid())
+            {
+                return Err(ApiError::BadRequest("Invalid player state.".into()));
+            }
+            let p = players.entry(key.into()).or_insert_with(|| Player {
+                owner: user,
+                name: String::new(),
+                shared: false,
+                seen: Instant::now(),
+                snapshot: Snapshot::default(),
+                wake: Arc::default(),
+                pending: None,
+            });
+            if p.owner != user {
+                return Err(ApiError::Forbidden);
+            }
+            if p.snapshot.session_id != snapshot.session_id {
+                p.pending = None;
+            }
+            p.snapshot = snapshot;
+        }
+        let Some(p) = players.get_mut(key).filter(|p| p.owner == user) else {
+            return Ok(None);
+        };
+        p.name = report.name;
+        p.shared = report.shared;
+        p.snapshot.position_ms = report.position_ms;
+        p.seen = Instant::now();
+        if let Some(ack) = report.ack
+            && p.pending
+                .as_ref()
+                .is_some_and(|j| j.id == ack.id && j.request.is_none())
+            && let Some(j) = p.pending.take()
+        {
+            let result = if !p.shared && p.owner != j.user {
+                Err(unavailable())
+            } else if let Some(e) = ack.error {
+                Err(ApiError::Conflict(e))
+            } else {
+                Ok(p.snapshot.clone())
+            };
+            let _ = j.reply.send(result);
+        }
+        Ok(Some(p.wake.clone()))
+    }
+    async fn dispatch(&self, user: i64, id: &str, request: Request) -> ApiResult<Snapshot> {
+        if !request.valid() {
+            return Err(ApiError::BadRequest(
+                "Choose tracks from the server library.".into(),
+            ));
+        }
+        let (reply, rx) = oneshot::channel();
+        {
+            let mut players = self.lock();
+            let p = players
+                .get_mut(id)
+                .filter(|p| p.visible(user))
+                .ok_or_else(unavailable)?;
+            if !request.matches(&p.snapshot) {
+                return Err(changed());
+            }
+            if p.pending.as_ref().is_some_and(|j| !j.reply.is_closed()) {
+                return Err(ApiError::Conflict("This player is busy. Try again.".into()));
+            }
+            p.pending = Some(Pending {
+                id: self.counter.fetch_add(1, Ordering::Relaxed),
+                user,
+                request: Some(request),
+                reply,
+            });
+            p.wake.notify_one();
+        }
+        tokio::time::timeout(TIMEOUT, rx)
+            .await
+            .map_err(|_| ApiError::Conflict("The player didn't respond in time.".into()))?
+            .map_err(|_| unavailable())?
+    }
+}
+
+fn access(p: &Principal) -> ApiResult<i64> {
+    p.require(Scope::Read)?;
+    p.require(Scope::Stream)?;
+    p.session_id.ok_or(ApiError::Forbidden)
+}
+/// Row IDs can be reused after logout. Derive a public opaque player ID
+/// from the login's verifier, so a new session cannot inherit old alarms.
+pub(super) async fn player_id(s: &AppState, p: &Principal) -> ApiResult<String> {
+    let hash: Vec<u8> =
+        sqlx::query_scalar("SELECT token_hash FROM sessions WHERE id=? AND user_id=?")
+            .bind(access(p)?)
+            .bind(p.user_id)
+            .fetch_optional(&s.db)
+            .await?
+            .ok_or(ApiError::Unauthorized)?;
+    Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(hash)))
+}
+
+#[utoipa::path(post,path="/connect/report",tag="connect",request_body=Report,responses((status=200,body=Poll)),security(("bearer"=[])))]
+pub async fn report(
+    State(s): State<AppState>,
+    p: Principal,
+    Json(body): Json<Report>,
+) -> ApiResult<Json<Poll>> {
+    let id = player_id(&s, &p).await?;
+    let Some(wake) = s.connect.update(&id, p.user_id, body)? else {
+        return Ok(Json(Poll {
+            refresh: true,
+            job: None,
+        }));
+    };
+    // A notify permit survives the race between updating state and going to sleep.
+    let _ = tokio::time::timeout(Duration::from_secs(1), wake.notified()).await;
+    let mut players = s.connect.lock();
+    let player = players.get_mut(&id).filter(|v| Arc::ptr_eq(&v.wake, &wake));
+    Ok(Json(Poll {
+        refresh: player.is_none(),
+        job: player.and_then(Player::job),
+    }))
+}
+
+#[utoipa::path(delete,path="/connect/report",tag="connect",responses((status=204)),security(("bearer"=[])))]
+pub async fn withdraw(State(s): State<AppState>, p: Principal) -> ApiResult<StatusCode> {
+    let id = player_id(&s, &p).await?;
+    remove_player(s.connect.as_ref(), &id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) fn remove_player(hub: &Hub, id: &str) {
+    if let Some(old) = hub.lock().remove(id) {
+        old.wake.notify_one();
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct ConnectPlayer {
+    id: String,
+    name: String,
+    mine: bool,
+    here: bool,
+    state: tonearm_cast::State,
+    current: Option<i64>,
+    output: String,
+    outputs: Vec<Choice>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct Checkpoint {
+    saved_at: i64,
+    queue: Queue,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ConnectDirectory {
+    players: Vec<ConnectPlayer>,
+    resume: Option<Checkpoint>,
+    schedules: Vec<schedules::Alarm>,
+}
+
+/// Live players visible to this login plus private resume and schedule data.
+#[utoipa::path(get,path="/connect",tag="connect",responses((status=200,body=ConnectDirectory)),security(("bearer"=[])))]
+pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<ConnectDirectory>> {
+    let me = player_id(&s, &p).await?;
+    let mut players: Vec<_> = s
+        .connect
+        .lock()
+        .iter()
+        .filter(|(_, player)| player.visible(p.user_id))
+        .filter_map(|(id, player)| {
+            let view = &player.snapshot;
+            let details = view.connect.as_ref()?;
+            Some(ConnectPlayer {
+                id: id.clone(),
+                name: player.name.clone(),
+                mine: player.owner == p.user_id,
+                here: id == &me,
+                state: view.state,
+                current: view.queue.get(view.index).copied(),
+                output: details.output.clone(),
+                outputs: details.outputs.clone(),
+            })
+        })
+        .collect();
+    players.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    let resume: Option<(i64, sqlx::types::Json<Queue>)> =
+        sqlx::query_as("SELECT saved_at,queue FROM connect_resume WHERE user_id=?")
+            .bind(p.user_id)
+            .fetch_optional(&s.db)
+            .await?;
+    let resume = resume.map(|(saved_at, q)| Checkpoint {
+        saved_at,
+        queue: q.0,
+    });
+    let schedules = schedules::list(&s.db, p.user_id).await?;
+    Ok(Json(ConnectDirectory {
+        players,
+        resume,
+        schedules,
+    }))
+}
+
+#[utoipa::path(get,path="/connect/players/{id}",tag="connect",params(("id"=String,Path)),responses((status=200,body=Snapshot)),security(("bearer"=[])))]
+pub async fn player(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Snapshot>> {
+    access(&p)?;
+    let players = s.connect.lock();
+    let v = players
+        .get(&id)
+        .filter(|v| v.visible(p.user_id))
+        .ok_or_else(unavailable)?;
+    Ok(Json(v.snapshot.clone()))
+}
+
+#[utoipa::path(post,path="/connect/players/{id}",tag="connect",params(("id"=String,Path)),request_body=Request,responses((status=200,body=Snapshot),(status=409)),security(("bearer"=[])))]
+pub async fn control(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    Json(r): Json<Request>,
+) -> ApiResult<Json<Snapshot>> {
+    access(&p)?;
+    Ok(Json(s.connect.dispatch(p.user_id, &id, r).await?))
+}
+
+#[utoipa::path(post,path="/connect/resume",tag="connect",request_body=Queue,responses((status=204)),security(("bearer"=[])))]
+pub async fn save(
+    State(s): State<AppState>,
+    p: Principal,
+    Json(q): Json<Queue>,
+) -> ApiResult<StatusCode> {
+    access(&p)?;
+    if !q.valid() {
+        return Err(ApiError::BadRequest("Invalid saved queue.".into()));
+    }
+    sqlx::query(
+        "INSERT INTO connect_resume(user_id,saved_at,queue) VALUES(?,?,?)
+         ON CONFLICT(user_id) DO UPDATE SET saved_at=excluded.saved_at,queue=excluded.queue",
+    )
+    .bind(p.user_id)
+    .bind(now_ms())
+    .bind(sqlx::types::Json(q))
+    .execute(&s.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(delete,path="/connect/resume",tag="connect",responses((status=204)),security(("bearer"=[])))]
+pub async fn forget(State(s): State<AppState>, p: Principal) -> ApiResult<StatusCode> {
+    access(&p)?;
+    sqlx::query("DELETE FROM connect_resume WHERE user_id=?")
+        .bind(p.user_id)
+        .execute(&s.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

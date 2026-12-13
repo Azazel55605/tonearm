@@ -1,6 +1,7 @@
 //! Shared LAN receiver discovery, transport and playback for both casting hosts.
 mod check;
 mod chromecast;
+pub mod connect;
 mod discovery;
 pub mod representation;
 mod session;

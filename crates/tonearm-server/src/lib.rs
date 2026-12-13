@@ -35,6 +35,7 @@ pub struct AppState {
     pub dummy_hash: String,
     /// What apps report they are playing.
     pub streams: Arc<api::playback::Streams>,
+    pub connect: Arc<api::connect::Hub>,
     pub casting: Arc<api::casting::Casting>,
 }
 
@@ -72,8 +73,13 @@ impl AppState {
             dummy_hash,
             streams: Arc::default(),
             casting: Arc::default(),
+            connect: Arc::default(),
         };
         state.seed().await?;
+        tokio::spawn(api::connect::run_schedules(
+            state.db.clone(),
+            Arc::downgrade(&state.connect),
+        ));
         tokio::spawn(api::casting::record_plays(
             state.db.clone(),
             Arc::downgrade(&state.casting),

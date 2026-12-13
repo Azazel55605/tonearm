@@ -1,0 +1,163 @@
+//! Wire protocol for native players. No file paths, stream URLs or credentials
+//! are accepted as playback requests. The player resolves IDs in its own library.
+use crate::{Control, Repeat, Snapshot};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+pub const MAX_QUEUE: usize = 10_000;
+
+/// Random per-process incarnation, distinct from the server's stable player ID.
+/// # Errors
+/// Returns an error if OS randomness is unavailable.
+pub fn incarnation() -> crate::Result<String> {
+    Ok(format!(
+        "{:016x}",
+        getrandom::u64().map_err(|e| e.to_string())?
+    ))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+pub struct Sound {
+    pub preset: Option<String>,
+    pub bypass: bool,
+    pub crossfeed: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Details {
+    pub outputs: Vec<Choice>,
+    pub output: String,
+    pub presets: Vec<Choice>,
+    pub sound: Sound,
+    pub signal_path: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Queue {
+    pub ids: Vec<i64>,
+    pub index: usize,
+    pub position_ms: u64,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+}
+impl Queue {
+    pub fn from_snapshot(s: &Snapshot) -> Self {
+        Self {
+            ids: s.queue.clone(),
+            index: s.index,
+            position_ms: s.position_ms,
+            shuffle: s.shuffle,
+            repeat: s.repeat,
+        }
+    }
+    pub fn valid(&self) -> bool {
+        valid_tracks(&self.ids)
+            && self.index < self.ids.len()
+            && u32::try_from(self.position_ms).is_ok()
+    }
+}
+
+pub fn valid_tracks(ids: &[i64]) -> bool {
+    !ids.is_empty() && ids.len() <= MAX_QUEUE && ids.iter().all(|&id| id > 0)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Action {
+    /// A handoff asks for a fresh playhead before starting the destination.
+    Observe,
+    Transport {
+        control: Control,
+    },
+    Transfer {
+        queue: Queue,
+        play: bool,
+        output: Option<String>,
+    },
+    Output {
+        id: String,
+    },
+    Sound {
+        output: String,
+        sound: Sound,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Request {
+    pub revision: Option<u64>,
+    pub session_id: Option<String>,
+    pub action: Action,
+}
+impl Request {
+    pub fn transport(control: Control) -> Self {
+        Self {
+            revision: control.revision,
+            session_id: control.session_id.clone(),
+            action: Action::Transport { control },
+        }
+    }
+    pub fn matches(&self, s: &Snapshot) -> bool {
+        self.session_id.as_ref().is_none_or(|v| v == &s.session_id)
+            && self.revision.is_none_or(|v| v == s.revision)
+    }
+    pub fn valid(&self) -> bool {
+        use crate::Command;
+        match &self.action {
+            Action::Transport { control } => match &control.command {
+                Command::Load { ids, index } => valid_tracks(ids) && *index < ids.len(),
+                Command::Insert { ids, .. } => valid_tracks(ids),
+                Command::Seek { position_ms } => u32::try_from(*position_ms).is_ok(),
+                Command::Volume { .. } => false,
+                _ => true,
+            },
+            Action::Transfer { queue, .. } => queue.valid(),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Job {
+    pub id: u64,
+    pub guest: bool,
+    pub request: Request,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Ack {
+    pub id: u64,
+    pub error: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub name: String,
+    pub shared: bool,
+    pub snapshot: Option<Snapshot>,
+    pub position_ms: u64,
+    pub ack: Option<Ack>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Poll {
+    pub refresh: bool,
+    pub job: Option<Job>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    pub player: String,
+    pub output: String,
+    pub ids: Vec<i64>,
+    pub name: String,
+    pub at_ms: i64,
+    pub daily: bool,
+}

@@ -8,6 +8,7 @@
 pub mod auth;
 pub mod cast_media;
 pub mod casting;
+pub mod connect;
 pub mod dto;
 pub mod folders;
 pub mod library;
@@ -44,6 +45,7 @@ use crate::AppState;
         (name = "listening", description = "Favourites, listening history, stats and mixes"),
         (name = "playlists", description = "The signed-in user's playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
+        (name = "connect",description = "Native players, resume and playback schedules"),
         (name = "media", description = "Streaming and artwork"),
         (name = "scans", description = "Library scans"),
         (name = "system", description = "Health"),
@@ -92,6 +94,12 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(users::list, users::create))
         .routes(routes!(users::update, users::delete))
         .routes(routes!(users::sign_out))
+        .routes(routes!(connect::list))
+        .routes(routes!(connect::report, connect::withdraw))
+        .routes(routes!(connect::player, connect::control))
+        .routes(routes!(connect::save, connect::forget))
+        .routes(routes!(connect::schedules::schedule))
+        .routes(routes!(connect::schedules::cancel))
         .routes(routes!(library::stats))
         .routes(routes!(library::list_roots, library::add_root))
         .routes(routes!(library::delete_root))

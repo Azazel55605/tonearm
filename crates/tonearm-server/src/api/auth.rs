@@ -157,9 +157,13 @@ pub async fn login(
     responses((status = 204)), security(("bearer" = []), ("cookie" = [])))]
 pub async fn logout(State(state): State<AppState>, p: Principal) -> ApiResult<Response> {
     if let Some(id) = p.session_id {
+        let player = super::connect::player_id(&state, &p).await.ok();
         sqlx::query!("DELETE FROM sessions WHERE id = ?", id)
             .execute(&state.db)
             .await?;
+        if let Some(player) = player {
+            super::connect::remove_player(&state.connect, &player);
+        }
     }
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().insert(SET_COOKIE, session_cookie("", 0));

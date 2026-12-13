@@ -20,6 +20,8 @@ use tower::ServiceExt;
 
 #[path = "casting/hosted.rs"]
 mod casting;
+#[path = "connect/requests.rs"]
+mod connect;
 #[path = "listening/requests.rs"]
 mod listening;
 #[path = "playlists/requests.rs"]

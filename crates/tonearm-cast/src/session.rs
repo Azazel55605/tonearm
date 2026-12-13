@@ -42,6 +42,8 @@ pub struct Snapshot {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub volume: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect: Option<Box<crate::connect::Details>>,
     pub error: Option<String>,
 }
 
