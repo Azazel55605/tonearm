@@ -329,8 +329,8 @@ the same unprivileged user as the server and encodes 192 frames of 4K60.
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.nvidia.yml run --rm --no-deps tonearm \
   ffmpeg -hide_banner -nostdin -f lavfi -i testsrc2=size=3840x2160:rate=60 \
-  -frames:v 192 -c:v h264_nvenc -preset p3 -profile:v high -level:v 5.2 \
-  -b:v 16000k -g 192 -bf 0 -f null -
+  -frames:v 192 -c:v hevc_nvenc -preset p3 -profile:v main -level:v 5.1 -tier:v main \
+  -spatial-aq 1 -b:v 24000k -maxrate 24000k -bufsize 40000k -g 96 -bf 0 -f null -
 ```
 
 On an NVIDIA development host with NVENC-enabled FFmpeg and ffprobe,

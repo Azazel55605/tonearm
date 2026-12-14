@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::process::Command;
-use tonearm_cast::{Result, VideoMode};
+use tonearm_cast::{Result, SegmentKind, VideoMode};
 use tonearm_core::tokens::{COLOR_ACCENT_DEFAULT, Rgba};
 
-use super::{BATCH_SIZE, Glow, Quality, SEGMENT_MS, Stream};
+use super::{BATCH_SIZE, Display, Glow, Quality, SEGMENT_MS, Stream, dash};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Backend {
     Software,
     Vaapi(PathBuf),
@@ -35,9 +35,22 @@ impl Backend {
         options
     }
 
-    fn configure(&self, cmd: &mut Command, quality: Quality, hevc: bool) {
-        let uhd = quality == Quality::UltraHd60;
+    fn configure(&self, cmd: &mut Command, settings: Display) {
+        let uhd = settings.quality == Quality::UltraHd60;
+        let hevc = settings.dash()
+            || settings
+                .upnp
+                .and_then(|o| o.delivery)
+                .is_some_and(tonearm_cast::upnp::Delivery::hevc);
         match self {
+            Self::Software if settings.dash() => cmd.args([
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-x265-params",
+                "pools=6:frame-threads=2:scenecut=0:open-gop=0:repeat-headers=0:aq-mode=3:level-idc=5.1:high-tier=0",
+            ]),
             Self::Software if hevc => cmd.args([
                 "-c:v",
                 "libx265",
@@ -76,9 +89,12 @@ impl Backend {
             ]),
             Self::Vaapi(_) => cmd.args(["-c:v", if hevc { "hevc_vaapi" } else { "h264_vaapi" }]),
         };
-        if uhd && !hevc {
-            // Google TV Streamer supports AVC High Profile level 5.2 at 4K60.
-            // HEVC is not supported in the Cast MPEG-TS transport.
+        if settings.dash() {
+            cmd.args(["-tag:v", "hvc1", "-profile:v", "main"]);
+            if !matches!(self, Self::Software) {
+                cmd.args(["-level:v", "5.1", "-tier:v", "main"]);
+            }
+        } else if uhd && !hevc {
             cmd.args(["-profile:v", "high", "-level:v", "5.2"]);
         }
     }
@@ -181,6 +197,7 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
 pub(super) struct Batch {
     first: u64,
     next: u64,
+    dash: bool,
     worker: tokio::task::JoinHandle<io::Result<std::process::ExitStatus>>,
     // A separate directory per encoder prevents stale reads after a seek.
     dir: TempDir,
@@ -194,20 +211,70 @@ impl Drop for Batch {
 }
 
 impl Batch {
-    pub(super) async fn contains(&self, index: u64) -> bool {
-        // On a forward seek, don't wait for all intervening segments to render.
-        (self.first..self.first + BATCH_SIZE).contains(&index)
-            && (index <= self.next
-                || tokio::fs::try_exists(self.dir.path().join(format!("{index}.ts")))
-                    .await
-                    .unwrap_or(false))
+    fn file(&self, index: u64, kind: SegmentKind) -> Option<PathBuf> {
+        if self.dash {
+            let number = index.checked_sub(self.first)? + 1;
+            let id = u8::from(kind == SegmentKind::Audio);
+            Some(self.dir.path().join(format!("{id}-{number}.m4s")))
+        } else {
+            Some(self.dir.path().join(format!("{index}.ts")))
+        }
+    }
+
+    pub(super) async fn ready(&self, index: u64, kind: SegmentKind) -> bool {
+        if let Some(file) = self.file(index, kind) {
+            return tokio::fs::try_exists(file).await.unwrap_or(false);
+        }
+        false
+    }
+
+    pub(super) async fn contains(&self, index: u64, kind: SegmentKind) -> bool {
+        // Accommodate parallel requests for adjacent DASH fragments, but
+        // start a new batch for a distant seek.
+        let count = if self.dash {
+            BATCH_SIZE * 2
+        } else {
+            BATCH_SIZE
+        };
+        (self.first..self.first + count).contains(&index)
+            && (index <= self.next + u64::from(self.dash) || self.ready(index, kind).await)
+    }
+
+    pub(super) async fn presentation(
+        &self,
+        settings: Display,
+        duration_ms: u64,
+    ) -> Result<dash::Presentation> {
+        dash::Presentation::load(self.dir.path(), settings, duration_ms).await
+    }
+
+    fn output(cmd: &mut Command, dir: &Path, first: u64, dash: bool) {
+        if dash {
+            dash::configure(cmd, dir, first);
+        } else {
+            cmd.arg("-start_number")
+                .arg(first.to_string())
+                .args([
+                    "-hls_time",
+                    "3.2",
+                    "-hls_flags",
+                    "independent_segments+temp_file",
+                    "-hls_list_size",
+                    "0",
+                    "-hls_segment_filename",
+                ])
+                .arg(dir.join("%d.ts"))
+                .args(["-f", "hls"])
+                .arg(dir.join("batch.m3u8"));
+        }
     }
 
     pub(super) fn start(stream: &Stream, backend: &Backend, first: u64) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         let quality = stream.settings.quality;
         let (_, _, fps) = quality.dimensions();
-        let start = first * SEGMENT_MS;
+        let segment_ms = stream.settings.segment_ms();
+        let start = first * segment_ms;
         let length = (stream.duration_ms - start).min(SEGMENT_MS * BATCH_SIZE);
         // Give the resampler and AAC encoder 15 packets of real preceding
         // samples at a batch boundary. Negative timestamps are discarded
@@ -245,20 +312,19 @@ impl Batch {
         cmd.arg("-filter_complex")
             .arg(filters(stream, start, length, preroll, backend))
             .args(["-map", "[video]", "-map", "[audio]"]);
-        backend.configure(
-            &mut cmd,
-            quality,
-            stream
-                .settings
-                .upnp
-                .and_then(|o| o.delivery)
-                .is_some_and(tonearm_cast::upnp::Delivery::hevc),
-        );
+        backend.configure(&mut cmd, stream.settings);
         let rate = quality.bitrate_kbps(stream.settings.bitrate);
+        let dash = stream.settings.dash();
+        // HEVC Main tier level 5.1 has a smaller CPB than the 2s AVC buffer.
+        let buffer = if dash {
+            (rate * 2).min(40_000)
+        } else {
+            rate * 2
+        };
         // FFmpeg 7's loop filter can leave the frame rate unspecified, so
         // HLS otherwise defaults to 25 fps even with a 60 Hz input clock.
         // Count frames to keep IDRs aligned without rounding timestamps.
-        let gop = u64::from(fps) * SEGMENT_MS / 1000;
+        let gop = u64::from(fps) * segment_ms / 1000;
         cmd.arg("-r:v")
             .arg(framerate)
             .arg("-g")
@@ -270,7 +336,7 @@ impl Batch {
             .arg("-maxrate")
             .arg(format!("{rate}k"))
             .arg("-bufsize")
-            .arg(format!("{}k", rate * 2))
+            .arg(format!("{buffer}k"))
             .args([
                 "-c:a",
                 "aac",
@@ -286,27 +352,15 @@ impl Batch {
                 "disabled",
                 "-output_ts_offset",
             ])
-            .arg(format!("{start}ms"))
-            .arg("-start_number")
-            .arg(first.to_string())
-            .args([
-                "-hls_time",
-                "3.2",
-                "-hls_flags",
-                "independent_segments+temp_file",
-                "-hls_list_size",
-                "0",
-                "-hls_segment_filename",
-            ])
-            .arg(dir.path().join("%d.ts"))
-            .args(["-f", "hls"])
-            .arg(dir.path().join("batch.m3u8"));
+            .arg(format!("{start}ms"));
+        Self::output(&mut cmd, dir.path(), first, dash);
         let mut child = cmd.spawn()?;
         // Reap the process when a batch finishes, even if the TV is paused.
         let worker = tokio::spawn(async move { child.wait().await });
         Ok(Self {
             first,
             next: first,
+            dash,
             worker,
             dir,
         })
@@ -317,11 +371,11 @@ impl Batch {
         let _ = (&mut self.worker).await;
     }
 
-    pub(super) async fn read(&mut self, index: u64) -> Result<Vec<u8>> {
-        let file = self.dir.path().join(format!("{index}.ts"));
+    pub(super) async fn read(&mut self, index: u64, kind: SegmentKind) -> Result<Vec<u8>> {
+        let file = self.file(index, kind).ok_or("Outside this Cast batch.")?;
         loop {
             let finished = self.worker.is_finished();
-            // The HLS muxer renames each .tmp file after closing it.
+            // Both muxers publish closed fragments by atomic rename.
             match tokio::fs::read(&file).await {
                 Ok(data) if !data.is_empty() => {
                     self.next = self.next.max(index + 1);

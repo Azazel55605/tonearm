@@ -24,7 +24,8 @@ const APP: &str = "CC1AD845";
 const MAX_FRAME: usize = 256 * 1024;
 
 fn load_message(item: &Media) -> Value {
-    let video = item.grant.video_mode().is_some();
+    let output = item.grant.video().as_ref().map(|video| video.output());
+    let video = output.is_some();
     let mut metadata = json!({"metadataType":if video {0} else {3}, "title": item.title});
     let base = item.url.split('?').next().unwrap_or(&item.url);
     if let Some(info) = &item.grant.display {
@@ -38,10 +39,14 @@ fn load_message(item: &Media) -> Value {
     if item.duration_ms > 0 {
         media["duration"] = Duration::from_millis(item.duration_ms).as_secs_f64().into();
     }
-    if video {
-        media["contentType"] = json!("application/x-mpegURL");
-        media["hlsSegmentFormat"] = json!("ts");
-        media["hlsVideoSegmentFormat"] = json!("mpeg2_ts");
+    if let Some(output) = output {
+        if output.dash {
+            media["contentType"] = json!("application/dash+xml");
+        } else {
+            media["contentType"] = json!("application/x-mpegURL");
+            media["hlsSegmentFormat"] = json!("ts");
+            media["hlsVideoSegmentFormat"] = json!("mpeg2_ts");
+        }
         media["metadata"]["subtitle"] = media["metadata"]["artist"].clone();
     }
     json!({"type":"LOAD","autoplay":true,"currentTime":0,"media":media})
@@ -263,16 +268,30 @@ impl Connection {
         if !self.attach(true)? {
             return Err("Chromecast could not launch the media receiver.".into());
         }
-        match self.load_media(item) {
-            Err(_) if item.grant.video().take().is_some() => self.load_media(item),
-            result => result,
-        }
+        self.load_media(item).or_else(|error| {
+            if item.grant.video_mode().is_some() {
+                self.retry(item)
+            } else {
+                Err(error)
+            }
+        })
     }
 
-    /// The receiver may acknowledge LOAD and reject HLS while buffering.
-    pub(super) fn retry_audio(&mut self, item: &Media) -> bool {
-        let had_video = item.grant.video().take().is_some();
-        had_video && self.load_media(item).is_ok()
+    /// An initial LOAD can fail immediately or later while buffering. Never
+    /// hold the grant lock across LOAD: the receiver fetches media before
+    /// acknowledging it. Each retry uses a distinct URL on the same grant.
+    pub(super) fn retry(&mut self, item: &Media) -> Result<()> {
+        let current = item.grant.video().take().ok_or("No video to retry.")?;
+        let alternative = current.fallback();
+        drop(current);
+        if let Some(video) = alternative {
+            *item.grant.video() = Some(video);
+            if self.load_media(item).is_ok() {
+                return Ok(());
+            }
+            item.grant.video().take();
+        }
+        self.load_media(item)
     }
 
     fn load_media(&mut self, item: &Media) -> Result<()> {

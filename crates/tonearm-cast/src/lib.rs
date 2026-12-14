@@ -191,6 +191,9 @@ pub enum VideoEncoder {
 pub struct VideoOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<upnp::Delivery>,
+    /// Chromecast HEVC and AAC in separate fragmented MP4 tracks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dash: bool,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -205,6 +208,14 @@ pub trait AudioFile: std::fmt::Debug + Send + Sync {
     fn converted(&self) -> bool;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentKind {
+    /// The video track, including audio for MPEG-TS.
+    Video,
+    /// Separate AAC track for DASH.
+    Audio,
+}
+
 pub trait Video: std::fmt::Debug + Send + Sync {
     fn output(&self) -> VideoOutput;
     fn mode(&self) -> VideoMode;
@@ -213,9 +224,23 @@ pub trait Video: std::fmt::Debug + Send + Sync {
     }
     fn segments(&self) -> u64;
     fn playlist(&self) -> String;
+    fn initialization(&self, _kind: SegmentKind) -> Option<&[u8]> {
+        None
+    }
+    /// A more compatible stream for the same grant, when available.
+    fn fallback(&self) -> Option<Arc<dyn Video>> {
+        None
+    }
     fn segment(
         &self,
         index: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+        self.fragment(index, SegmentKind::Video)
+    }
+    fn fragment(
+        &self,
+        index: u64,
+        kind: SegmentKind,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>>;
 }
 
@@ -351,14 +376,14 @@ pub struct Media {
 
 impl Media {
     fn cast_url(&self) -> String {
-        if self.grant.video_mode().is_some() {
+        if let Some(video) = self.grant.video().as_ref() {
             let base = self.url.split('?').next().unwrap_or(&self.url);
-            let file = self
-                .grant
-                .video()
-                .as_ref()
-                .and_then(|v| v.output().delivery)
-                .map_or("index.m3u8", upnp::Delivery::file);
+            let output = video.output();
+            let file = if output.dash {
+                "manifest.mpd"
+            } else {
+                output.delivery.map_or("index.m3u8", upnp::Delivery::file)
+            };
             format!("{base}/video/{file}")
         } else {
             self.url.clone()

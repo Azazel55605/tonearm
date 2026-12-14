@@ -86,7 +86,7 @@ pub fn television() -> (SocketAddr, std::sync::mpsc::Receiver<Value>) {
                         url = body["media"]["contentId"].clone();
                         session += 1;
                     }
-                    json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":session,"media":{"contentId":url},"playerState":"PLAYING"}]})
+                    json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":session,"media":{"contentId":url},"playerState":"PLAYING","currentTime":0.5}]})
                 }
                 _ => panic!("unexpected message {body}"),
             };

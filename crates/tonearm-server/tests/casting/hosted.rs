@@ -363,8 +363,7 @@ async fn only_a_successful_new_queue_changes_which_listener_gets_credit() {
     assert_eq!(host.playback().unwrap().user, Some(98));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segments() {
+async fn cast_tv() -> (Server, String, i64, i64, std::sync::mpsc::Receiver<Value>) {
     use tonearm_cast::CastMetadata;
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let s = Server::at_port(socket.local_addr().unwrap().port()).await;
@@ -426,6 +425,14 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
         .json();
     assert_eq!(saved["display"]["mode"], "audioOnly", "{saved}");
     let target = saved["id"].as_i64().unwrap();
+    (s, token.to_owned(), id, target, loads)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segments() {
+    let (s, token, id, target, loads) = cast_tv().await;
+    let token = token.as_str();
+    let devices = "/api/v1/cast/devices";
     let display = format!("{devices}/{target}/display");
     let session = format!("{devices}/{target}/session");
     let settings = json!({"mode":"listeningRoom","quality":"720p30","encoder":"software","bitrate":"standard","glow":"lively"});
@@ -568,6 +575,124 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
         .status,
         StatusCode::OK
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn chromecast_4k_load_delivers_seekable_dash_and_restricts_fragment_urls() {
+    let (s, token, id, target, loads) = cast_tv().await;
+    let device = format!("/api/v1/cast/devices/{target}");
+    let session = format!("{device}/session");
+    let settings = json!({"mode":"listeningRoom","quality":"2160p60","encoder":"software"});
+    let saved = s
+        .call(
+            "PUT",
+            &format!("{device}/display"),
+            Some(&token),
+            Some(settings),
+            &[],
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+    let load = json!({"command":{"type":"load","ids":[id],"index":0}});
+    let playing = s
+        .call("POST", &session, Some(&token), Some(load), &[])
+        .await
+        .json();
+    assert_eq!(playing["videoOutput"]["dash"], true, "{playing}");
+    let media = loads.try_recv().unwrap();
+    assert_eq!(media["contentType"], "application/dash+xml");
+    assert!(media.get("hlsSegmentFormat").is_none());
+    assert!(media.get("hlsVideoSegmentFormat").is_none());
+    let url = media["contentId"].as_str().unwrap();
+    let parsed = url::Url::parse(url).unwrap();
+    let base = parsed.path().strip_suffix("manifest.mpd").unwrap();
+    let manifest = s.call("GET", parsed.path(), None, None, &[]).await;
+    assert_eq!(
+        manifest.headers[header::CONTENT_TYPE],
+        "application/dash+xml"
+    );
+    assert_eq!(manifest.headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let xml = std::str::from_utf8(&manifest.body).unwrap();
+    assert!(xml.contains("hvc1.1."));
+    assert!(xml.contains("mp4a.40.2"));
+    for file in [
+        "index.m3u8",
+        "0.ts",
+        "init-0.mp4",
+        "video-0.m4s",
+        "audio-01.m4s",
+        "video-4.m4s",
+    ] {
+        assert_eq!(
+            s.call("GET", &format!("{base}{file}"), None, None, &[])
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // Let an independent DASH client follow the exact LOAD URL, initialization
+    // files and numbered fragments, including the short last fragment.
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new("ffmpeg")
+            .kill_on_drop(true)
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-xerror",
+                "-i",
+                url,
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0",
+                "-progress",
+                "pipe:1",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let progress = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        progress.lines().any(|line| line.trim() == "frame=240"),
+        "{progress}"
+    );
+    let stopped = s
+        .call(
+            "POST",
+            &session,
+            Some(&token),
+            Some(json!({"command":{"type":"stop"}})),
+            &[],
+        )
+        .await;
+    assert_eq!(stopped.status, StatusCode::OK);
+    for file in [
+        "manifest.mpd",
+        "audio.mp4",
+        "video.mp4",
+        "audio-1.m4s",
+        "video-1.m4s",
+    ] {
+        assert_eq!(
+            s.call("GET", &format!("{base}{file}"), None, None, &[])
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
 }
 
 #[path = "upnp.rs"]

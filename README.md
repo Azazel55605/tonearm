@@ -151,9 +151,10 @@ account, receiver registration or TV installation is needed.
 - **Visualizer** shows the cover and a spectrum driven by the playing audio.
 
 **Both video modes use lossy AAC stereo at 48 kHz, targeting 256 kbps.**
-Signal Path shows the active mode. The server renders H.264 and audio
-together as seekable HLS for the default Cast receiver. It prepares short
-batches on demand. Stopping or replacing the track revokes its temporary
+Signal Path shows the active mode. The server sends seekable H.264 over
+HLS at 720p and 1080p. For 4K60 it sends HEVC and AAC as separate fragmented
+MP4 tracks over MPEG-DASH. It prepares short batches on demand. Stopping
+or replacing the track revokes its temporary
 media URLs. You can close the controller and join from a second app.
 
 ### Video settings for Chromecast and UPnP
@@ -174,18 +175,20 @@ adds light in the colours of the artwork that responds to bass and volume in
 both scenes. Choose **Subtle** (default), **Lively** or **Off**. Changes
 apply on the next track and are independent of glow settings on the controller.
 
-Chromecast 4K uses 3840 × 2160 H.264 High Profile level 5.2.
-The [Google TV Streamer supports this format](https://developers.google.com/cast/docs/media).
-Use 1080p or lower for receivers that only decode 4K60 in another codec.
+Chromecast 4K uses 3840 × 2160 HEVC Main level 5.1. Check Google's
+[Cast media support](https://developers.google.com/cast/docs/media) for
+compatible receivers. If the Chromecast rejects the stream or stays at the
+start for 12 seconds, Tonearm retries the same track at 1080p60. If that
+also fails to start, it tries audio only. The saved quality stays at 4K60.
 
 **Auto** tries NVIDIA NVENC and Linux VA-API before software. If neither
 hardware encoder can start at 4K60, Auto uses 1080p60 software encoding for
-that track and keeps your saved choice. **Software** uses libx264 at the
-selected resolution, including 4K60, which can require a fast CPU.
+that track and keeps your saved choice. **Software** uses libx264 for AVC
+and libx265 for HEVC. Software encoding at 4K60 can require a fast CPU.
 The server admin and Signal Path show the encoder and resolution in use.
 
 Use the full Docker image for software encoding or the NVIDIA override
-below. On a native server, install FFmpeg with HLS, libx264, AAC, libass,
+below. On a native server, install FFmpeg with HLS, DASH, libx264, libx265, AAC, libass,
 showvolume and showfreqs, plus a font such as DejaVu Sans. If video fails
 to start or the TV rejects the stream, Tonearm tries the regular audio stream.
 App-hosted casting and known audio-only Cast receivers use audio only.
@@ -207,8 +210,9 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml exec tonearm n
 
 In **Server admin → Cast receivers**, choose **Listening Room** or
 **Visualizer**, **4K · 60 fps** and **Auto**. Start a new track on the
-saved server receiver. Look for **3840 × 2160 · 60 fps · NVIDIA NVENC**
-under that TV. This reports the stream the server sends. The TV can apply
+saved server receiver. On Chromecast look for
+**3840 × 2160 · 60 fps · HEVC / DASH · NVIDIA NVENC** under that TV.
+This reports the stream the server sends. The TV can apply
 its own display settings. The CPU still draws graphics and processes audio.
 
 If Docker cannot reserve a GPU, check the host toolkit setup or run
@@ -245,7 +249,7 @@ Under **Settings → Playback**, choose what happens at the end of the queue. Wi
 Update the server and apps together. The server analyses existing and newly scanned tracks one at a time, including individual CUE ranges. The first pass can take a while on a large library. Playback and seeking work immediately. Opening a track gives it priority in the queue. The server caches results in its database and leaves the music files untouched. Both server images support analysis.
 
 - Open **⋯ → Info** on a server track or **Now playing → Details**. Audio analysis shows estimated tempo and key, integrated loudness in LUFS, true peak in dBTP, peak-to-loudness ratio (PLR) and loudness range in LU. Tempo and key use up to the first five minutes. A dash means no useful reading. The waveform replaces the seek line when ready. Device files, offline playback and unsupported formats keep the standard seek bar.
-- Use the expand button in **Now playing** to enter the listening room. Switch between the cover and the visualizer. Escape, Android Back or the collapse button returns to the player. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback.
+- On desktop, use the expand button in **Now playing** to enter the listening room. Switch between the cover and the visualizer. Escape or the collapse button returns to the player. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback.
 - On desktop, the window button beside expand opens a separate visualizer with independent fullscreen and play/pause controls. **Settings → Keyboard shortcuts** lets you change, clear or reset shortcuts for the main window. The defaults are Space for play/pause, left/right for ten seconds back/forward, Shift with left/right for previous/next, S for shuffle, R for repeat, F for the listening room, V for the visualizer window and M for the mini player.
 - Under **Settings → Appearance**, choose Dark, Light or Follow system. **Match theme to album artwork** is off by default. When enabled it switches between the two themes according to the current cover and keeps your choice as the fallback.
 - With **Server** selected, open **You → Stats → Annual recap**. Choose a year and select a month to see its listening time. Each recap comes from that account’s counted plays, grouped by calendar year in UTC. Paused history adds no plays. Clearing history removes the source data. The server stores no separate recap.

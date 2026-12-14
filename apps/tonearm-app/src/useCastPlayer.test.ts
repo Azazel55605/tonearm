@@ -142,14 +142,16 @@ describe("casting from the regular player", () => {
     vi.mocked(cast.join).mockResolvedValue({
       ...snap,
       videoMode: "listeningRoom",
-      videoOutput: { width: 3840, height: 2160, fps: 60, encoder: "nvenc" },
+      videoOutput: { width: 3840, height: 2160, fps: 60, encoder: "nvenc", dash: true },
     });
     const { result } = renderHook(() => useCastPlayer(local()));
     await act(() => result.current.route.choose(target));
     expect(result.current.p.signalPath?.stages[0]).toMatchObject({
       status: "modified",
       summary: "Listening Room · AAC stereo · 48 kHz",
-      properties: [{ key: "Server video", reported: "3840 × 2160 · 60 fps · NVIDIA NVENC" }],
+      properties: [
+        { key: "Server video", reported: "3840 × 2160 · 60 fps · HEVC / DASH · NVIDIA NVENC" },
+      ],
     });
     vi.mocked(cast.snapshot).mockResolvedValue({ ...snap, revision: 8 });
     await act(() => vi.advanceTimersByTimeAsync(1001));

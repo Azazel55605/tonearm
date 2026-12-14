@@ -15,6 +15,7 @@ use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 use tokio::sync::Mutex;
 use tonearm_cast::upnp::{AudioOutput, Format, Limits, Policy};
+use tonearm_cast::{SegmentKind, Video};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::ToSchema;
@@ -470,6 +471,8 @@ pub async fn video(
             return Err(ApiError::NotFound("cast video"));
         }
         super::cast_video::dlna::response(&video, delivery, &req)?
+    } else if video.output().dash {
+        dash_response(video.as_ref(), &file).await?
     } else if file == "index.m3u8" {
         (
             [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
@@ -486,6 +489,41 @@ pub async fn video(
         ([(header::CONTENT_TYPE, "video/mp2t")], bytes).into_response()
     };
     Ok(private_display(res))
+}
+
+async fn dash_response(video: &dyn Video, file: &str) -> ApiResult<Response> {
+    if file == "manifest.mpd" {
+        return Ok((
+            [(header::CONTENT_TYPE, "application/dash+xml")],
+            video.playlist(),
+        )
+            .into_response());
+    }
+    let (kind, mime, suffix) = if let Some(suffix) = file.strip_prefix("video") {
+        (SegmentKind::Video, "video/mp4", suffix)
+    } else if let Some(suffix) = file.strip_prefix("audio") {
+        (SegmentKind::Audio, "audio/mp4", suffix)
+    } else {
+        return Err(ApiError::NotFound("cast video"));
+    };
+    let bytes = if suffix == ".mp4" {
+        video
+            .initialization(kind)
+            .ok_or(ApiError::NotFound("DASH initialization"))?
+            .to_vec()
+    } else {
+        let number = suffix
+            .strip_prefix('-')
+            .and_then(|s| s.strip_suffix(".m4s"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&n| (1..=video.segments()).contains(&n) && suffix == format!("-{n}.m4s"))
+            .ok_or(ApiError::NotFound("DASH fragment"))?;
+        video
+            .fragment(number - 1, kind)
+            .await
+            .map_err(ApiError::Internal)?
+    };
+    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
 }
 
 fn cors(res: &mut Response) {

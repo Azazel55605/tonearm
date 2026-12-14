@@ -178,6 +178,29 @@ fn subtitles_cannot_inject_commands_or_dialogue() {
     assert!(text.contains("0:00:00.75,0:00:02.50"));
 }
 
+async fn probe_dash(stream: &dyn Video, index: u64) -> serde_json::Value {
+    let mut tracks = Vec::new();
+    for kind in [SegmentKind::Video, SegmentKind::Audio] {
+        let mut bytes = stream.initialization(kind).unwrap().to_vec();
+        bytes.extend(stream.fragment(index, kind).await.unwrap());
+        let track = probe(&bytes)[0].clone();
+        assert_eq!(track["time_base"], "1/48000");
+        assert_eq!(track["start_pts"], index * 1600 * 48);
+        if kind == SegmentKind::Audio {
+            let file = NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), bytes).unwrap();
+            let pcm = extract(file.path(), &["-map", "0:a", "-f", "s16le"]);
+            assert!(pcm.iter().any(|&b| b != 0), "silent DASH audio at {index}");
+        }
+        tracks.push(track);
+    }
+    assert_eq!(tracks[0]["codec_tag_string"], "hvc1");
+    assert_eq!(tracks[0]["level"], 153);
+    assert_eq!(tracks[1]["codec_name"], "aac");
+    assert_eq!(tracks[1]["channels"], 2);
+    serde_json::Value::Array(tracks)
+}
+
 #[tokio::test]
 async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     let dir = tempfile::tempdir().unwrap();
@@ -189,6 +212,7 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     for (mode, delivery) in [
         (VideoMode::ListeningRoom, None),
         (VideoMode::Visualizer, None),
+        (VideoMode::ListeningRoom, Some(Delivery::Ts)),
         (VideoMode::ListeningRoom, Some(Delivery::HevcTs)),
     ] {
         display.upnp = delivery.map(|d| Options {
@@ -197,16 +221,27 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
         });
         display.mode = mode;
         let uhd = Stream::start(display, &track, scene()).await.unwrap();
-        let actual = probe(&uhd.segment(0).await.unwrap());
+        assert_eq!(uhd.output().dash, delivery.is_none());
+        let actual = if delivery.is_none() {
+            let manifest = uhd.playlist();
+            assert!(manifest.contains("hvc1.1."));
+            assert!(manifest.contains("mp4a.40.2"));
+            assert!(manifest.contains("PT0.400S"));
+            probe_dash(&uhd, 0).await
+        } else {
+            assert!(uhd.initialization(SegmentKind::Video).is_none());
+            assert!(uhd.fallback().is_none());
+            probe(&uhd.segment(0).await.unwrap())
+        };
         assert_eq!(actual[0]["width"], 3840);
         assert_eq!(actual[0]["height"], 2160);
         assert_eq!(actual[0]["r_frame_rate"], "60/1");
-        if delivery.is_some() {
-            assert_eq!(actual[0]["codec_name"], "hevc");
-            assert_eq!(actual[0]["profile"], "Main");
-        } else {
+        if delivery == Some(Delivery::Ts) {
             assert_eq!(actual[0]["level"], 52);
             assert_eq!(actual[0]["profile"], "High");
+        } else {
+            assert_eq!(actual[0]["codec_name"], "hevc");
+            assert_eq!(actual[0]["profile"], "Main");
         }
         assert_eq!(actual[0]["pix_fmt"], "yuv420p");
         assert_eq!(actual[0]["nb_read_packets"], "24");
@@ -227,10 +262,43 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     let actual = probe(&fallback.segment(0).await.unwrap());
     assert_eq!((output.width, output.height, output.fps), (1920, 1080, 60));
     assert_eq!(output.encoder, VideoEncoder::Software);
+    assert!(!output.dash);
     assert_eq!(actual[0]["width"], output.width);
     assert_eq!(actual[0]["height"], output.height);
     assert_eq!(actual[0]["r_frame_rate"], "60/1");
     assert_eq!(display.quality, Quality::UltraHd60);
+}
+
+#[tokio::test]
+async fn dash_seeks_keep_one_timeline_and_can_step_down_without_losing_the_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = source(&dir);
+    track.description.duration_ms = 27_200;
+    let settings = Display {
+        mode: VideoMode::ListeningRoom,
+        quality: Quality::UltraHd60,
+        encoder: Encoder::Software,
+        bitrate: Bitrate::Standard,
+        ..Display::default()
+    };
+    let stream = Stream::start(settings, &track, scene()).await.unwrap();
+    assert!(stream.output().dash);
+    assert_eq!(stream.segments(), 17);
+    for index in [0, 16, 0] {
+        let tracks = probe_dash(&stream, index).await;
+        assert_eq!(tracks[0]["nb_read_packets"], "96");
+        assert_eq!(tracks[1]["nb_read_packets"], "75");
+    }
+    let fallback = stream.fallback().unwrap();
+    drop(stream);
+    assert_eq!(fallback.mode(), VideoMode::ListeningRoom);
+    assert_eq!(fallback.output().width, 1920);
+    assert_eq!(fallback.output().fps, 60);
+    assert!(fallback.fallback().is_none());
+    assert!(fallback.playlist().starts_with("#EXTM3U"));
+    let actual = probe(&fallback.segment(0).await.unwrap());
+    assert_eq!(actual[0]["codec_name"], "h264");
+    assert_eq!(actual[1]["codec_name"], "aac");
 }
 
 #[tokio::test]
@@ -255,17 +323,24 @@ async fn nvenc_encodes_4k60_on_the_host() {
         };
         let stream = Stream::start(display, &track, scene()).await.unwrap();
         assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
-        for index in [0, 1, 8] {
-            let actual = probe(&stream.segment(index).await.unwrap());
+        let dash = delivery.is_none();
+        for index in [0, 1, if dash { 16 } else { 8 }] {
+            let actual = if dash {
+                probe_dash(&stream, index).await
+            } else {
+                probe(&stream.segment(index).await.unwrap())
+            };
             assert_eq!(actual[0]["width"], 3840);
             assert_eq!(actual[0]["height"], 2160);
-            if delivery.is_some() {
-                assert_eq!(actual[0]["codec_name"], "hevc");
-            } else {
-                assert_eq!(actual[0]["level"], 52);
-            }
-            assert_eq!(actual[0]["nb_read_packets"], "192");
-            assert_eq!(actual[1]["nb_read_packets"], "150");
+            assert_eq!(actual[0]["codec_name"], "hevc");
+            assert_eq!(
+                actual[0]["nb_read_packets"],
+                if dash { "96" } else { "192" }
+            );
+            assert_eq!(
+                actual[1]["nb_read_packets"],
+                if dash { "75" } else { "150" }
+            );
             assert_eq!(actual[0]["start_pts"], actual[1]["start_pts"]);
         }
     }

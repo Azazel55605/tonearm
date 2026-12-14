@@ -116,7 +116,7 @@ fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {
                 album: "Album".into(),
                 artwork_id: Some(12),
             },
-            Some(Arc::new(Room)),
+            Some(Arc::new(Room { dash: false })),
         )
         .unwrap();
     Media {
@@ -129,14 +129,17 @@ fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {
 }
 
 #[derive(Debug)]
-struct Room;
+struct Room {
+    dash: bool,
+}
 
 impl crate::Video for Room {
     fn output(&self) -> crate::VideoOutput {
         crate::VideoOutput {
             delivery: None,
-            width: 3840,
-            height: 2160,
+            dash: self.dash,
+            width: if self.dash { 3840 } else { 1920 },
+            height: if self.dash { 2160 } else { 1080 },
             fps: 60,
             encoder: crate::VideoEncoder::Nvenc,
         }
@@ -144,17 +147,124 @@ impl crate::Video for Room {
     fn mode(&self) -> crate::VideoMode {
         crate::VideoMode::ListeningRoom
     }
+    fn fallback(&self) -> Option<Arc<dyn crate::Video>> {
+        self.dash
+            .then(|| Arc::new(Room { dash: false }) as Arc<dyn crate::Video>)
+    }
     fn segments(&self) -> u64 {
         1
     }
     fn playlist(&self) -> String {
         unreachable!()
     }
-    fn segment(
+    fn fragment(
         &self,
         _: u64,
+        _: crate::SegmentKind,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
         unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn stalled_or_rejected_uhd_retries_hls_without_replacing_the_queue() {
+    for rejected in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let receiver = crate::Device {
+            id: "cast:tv".into(),
+            name: "TV".into(),
+            protocol: crate::Protocol::Chromecast,
+            address: listener.local_addr().unwrap().to_string(),
+            audio_only: false,
+        };
+        let fixture = std::thread::spawn(move || {
+            let mut socket = accept_receiver(&listener);
+            let mut loads = 0;
+            let mut polls = 0;
+            let mut url = Value::Null;
+            loop {
+                let (frame, body) = frame(&mut socket);
+                let mut answer = match body["type"].as_str().unwrap() {
+                    "CONNECT" => continue,
+                    "GET_STATUS" if frame.namespace == RECEIVER => {
+                        json!({"type":"RECEIVER_STATUS","status":{"applications":[{"appId":APP,"transportId":"tv"}]}})
+                    }
+                    "LOAD" | "GET_STATUS" => {
+                        if body["type"] == "LOAD" {
+                            loads += 1;
+                            let m = &body["media"];
+                            if loads == 1 {
+                                assert_eq!(m["contentType"], "application/dash+xml");
+                                assert!(m.get("hlsSegmentFormat").is_none());
+                                if rejected {
+                                    reply(
+                                        &mut socket,
+                                        &frame,
+                                        MEDIA,
+                                        &json!({"type":"LOAD_FAILED","requestId":body["requestId"]}),
+                                    );
+                                    continue;
+                                }
+                            } else {
+                                assert_eq!(loads, 2);
+                                assert_eq!(m["contentType"], "application/x-mpegURL");
+                                assert_eq!(m["hlsVideoSegmentFormat"], "mpeg2_ts");
+                            }
+                            url = m["contentId"].clone();
+                        } else {
+                            polls += 1;
+                        }
+                        let state = if loads == 1 && polls < 2 {
+                            "BUFFERING"
+                        } else {
+                            "PLAYING"
+                        };
+                        let time = if loads == 1 { 0 } else { 2 };
+                        json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":loads,"media":{"contentId":url},"playerState":state,"currentTime":time}]})
+                    }
+                    _ => panic!("unexpected message {body}"),
+                };
+                answer["requestId"] = body["requestId"].clone();
+                reply(&mut socket, &frame, &frame.namespace, &answer);
+                if frame.namespace == MEDIA && loads == 2 && body["type"] == "GET_STATUS" {
+                    break;
+                }
+            }
+        });
+        let grants = Arc::new(Grants::default());
+        let host = crate::Host::new(
+            receiver,
+            Arc::new(move |_, _| {
+                let item = tv(&grants, false);
+                *item.grant.video() = Some(Arc::new(Room { dash: true }));
+                Ok(item)
+            }),
+        )
+        .unwrap();
+        let loaded = host
+            .control(crate::Control {
+                session_id: None,
+                revision: None,
+                pause_history: false,
+                command: crate::Command::Load {
+                    ids: vec![7, 8],
+                    index: 0,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(loaded.video_output.unwrap().dash, !rejected);
+        let deadline = Instant::now() + Duration::from_secs(22);
+        while host.snapshot().position_ms != 2000 {
+            assert!(Instant::now() < deadline, "{:?}", host.snapshot());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let recovered = host.snapshot();
+        assert_eq!(recovered.queue, loaded.queue);
+        assert_eq!(recovered.load_id, loaded.load_id);
+        assert_eq!(recovered.video_output.unwrap().width, 1920);
+        assert_eq!(recovered.video_mode, loaded.video_mode);
+        fixture.join().unwrap();
     }
 }
 

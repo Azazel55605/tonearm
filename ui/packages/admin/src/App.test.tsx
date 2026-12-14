@@ -123,7 +123,7 @@ describe("App", () => {
             ...row,
             active: true,
             display,
-            activeVideo: { width: 3840, height: 2160, fps: 60, encoder: "nvenc" },
+            activeVideo: { width: 3840, height: 2160, fps: 60, encoder: "nvenc", dash: true },
           },
           { ...row, id: 2, device: { ...device, name: "Speaker", audioOnly: true }, display },
         ],
@@ -136,7 +136,7 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByText("Cast receivers"));
     const mode = await screen.findByLabelText("TV display");
-    expect(screen.getByText(/3840 × 2160 · 60 fps · NVIDIA NVENC/)).toBeTruthy();
+    expect(screen.getByText(/3840 × 2160 · 60 fps · HEVC \/ DASH · NVIDIA NVENC/)).toBeTruthy();
     expect(screen.queryByLabelText("Video quality")).toBeNull();
     expect(screen.queryByLabelText("Video bitrate")).toBeNull();
     expect(screen.queryByLabelText("Cover glow")).toBeNull();

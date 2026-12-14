@@ -1,5 +1,6 @@
-//! Seekable, server-rendered Cast video. A grant owns its scene and at most
-//! one short batch of segments. A distant seek starts directly at that time.
+//! Seekable, server-rendered Cast video. Each grant owns one scene and one
+//! active encoder. DASH also retains the previous batch for lagging requests.
+mod dash;
 pub(super) mod dlna;
 mod encoder;
 mod scene;
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 use tokio::sync::{Mutex, mpsc};
-use tonearm_cast::{Result, Video, VideoEncoder, VideoMode, VideoOutput};
+use tonearm_cast::{Result, SegmentKind, Video, VideoEncoder, VideoMode, VideoOutput};
 use utoipa::ToSchema;
 
 use super::{cast_media, library};
@@ -36,6 +37,23 @@ pub struct Display {
     pub glow: Glow,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upnp: Option<Options>,
+}
+
+impl Display {
+    // UPnP has its own delivery negotiation. Only change the Chromecast 4K path.
+    fn dash(self) -> bool {
+        self.upnp.is_none() && self.quality == Quality::UltraHd60
+    }
+
+    fn segment_ms(self) -> u64 {
+        // 96 frames and 75 AAC packets at 4K60. Keep the first download
+        // small enough to start quickly even at the higher bitrate.
+        if self.dash() {
+            SEGMENT_MS / 2
+        } else {
+            SEGMENT_MS
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -173,10 +191,19 @@ struct Stream {
     duration_ms: u64,
     input: PathBuf,
     // Keep converted FLACs alive even when evicted from the shared audio cache.
-    _keep: Option<Arc<NamedTempFile>>,
+    keep: Option<Arc<NamedTempFile>>,
     backend: encoder::Backend,
-    current: Mutex<Option<encoder::Batch>>,
-    assets: scene::Assets,
+    batches: Mutex<Batches>,
+    assets: Arc<scene::Assets>,
+    dash: Option<dash::Presentation>,
+}
+
+#[derive(Debug, Default)]
+struct Batches {
+    current: Option<encoder::Batch>,
+    // DASH downloads audio and video independently. A late request for
+    // either track must not restart the encoder on the preceding batch.
+    previous: Option<encoder::Batch>,
 }
 
 impl Stream {
@@ -210,20 +237,21 @@ impl Stream {
         let mut stream = Self {
             settings,
             duration_ms,
-            assets,
+            assets: Arc::new(assets),
             input: tokio::fs::canonicalize(&track.path)
                 .await
                 .map_err(|e| e.to_string())?,
-            _keep: track.keep.clone(),
+            keep: track.keep.clone(),
             backend: encoder::Backend::Software,
-            current: Mutex::default(),
+            batches: Mutex::default(),
+            dash: None,
         };
         // Prove the actual encoder, filters and source work before issuing LOAD.
         // An advertised GPU may be missing drivers or inaccessible in Docker.
         for hw in hardware {
             stream.backend = hw;
-            match stream.fetch(0).await {
-                Ok(_) => return Ok(stream),
+            match stream.prime().await {
+                Ok(()) => return Ok(stream),
                 Err(error) => {
                     tracing::warn!(%error, encoder=?stream.backend, "Cast hardware encoding unavailable");
                 }
@@ -234,28 +262,60 @@ impl Stream {
             stream.settings.quality = Quality::FullHd60;
         }
         stream.backend = encoder::Backend::Software;
-        stream.fetch(0).await?;
+        if let Err(error) = stream.prime().await {
+            if !stream.settings.dash() {
+                return Err(error);
+            }
+            tracing::warn!(%error, "Cannot encode Chromecast HEVC, trying 1080p60");
+            stream.settings.quality = Quality::FullHd60;
+            stream.prime().await?;
+        }
         Ok(stream)
     }
 
-    async fn fetch(&self, index: u64) -> Result<Vec<u8>> {
+    async fn prime(&mut self) -> Result<()> {
+        *self.batches.get_mut() = Batches::default();
+        self.fetch(0, SegmentKind::Video).await?;
+        if self.settings.dash() {
+            self.fetch(0, SegmentKind::Audio).await?;
+            let batch = self
+                .batches
+                .get_mut()
+                .current
+                .as_ref()
+                .ok_or("Missing DASH batch.")?;
+            self.dash = Some(batch.presentation(self.settings, self.duration_ms).await?);
+        }
+        Ok(())
+    }
+
+    async fn fetch(&self, index: u64, kind: SegmentKind) -> Result<Vec<u8>> {
         if index >= self.segments() {
             return Err("Outside the video timeline.".into());
         }
-        let mut current = self.current.lock().await;
+        let mut batches = self.batches.lock().await;
+        let Batches { current, previous } = &mut *batches;
         let can_serve = match current.as_ref() {
-            Some(batch) => batch.contains(index).await,
+            Some(batch) => batch.contains(index, kind).await,
             None => false,
         };
         if !can_serve {
+            if let Some(old) = previous.as_mut()
+                && old.ready(index, kind).await
+            {
+                return old.read(index, kind).await;
+            }
             if let Some(mut old) = current.take() {
                 old.stop().await;
+                if self.settings.dash() {
+                    *previous = Some(old);
+                }
             }
             *current =
                 Some(encoder::Batch::start(self, &self.backend, index).map_err(|e| e.to_string())?);
         }
         let batch = current.as_mut().ok_or("Missing Cast encoder.")?;
-        let result = tokio::time::timeout(TIMEOUT, batch.read(index))
+        let result = tokio::time::timeout(TIMEOUT, batch.read(index, kind))
             .await
             .unwrap_or_else(|_| Err("Timed out encoding Cast video.".into()));
         if result.is_err() {
@@ -275,6 +335,7 @@ impl Video for Stream {
         };
         VideoOutput {
             delivery: self.settings.upnp.and_then(|o| o.delivery),
+            dash: self.settings.dash(),
             width,
             height,
             fps,
@@ -289,10 +350,13 @@ impl Video for Stream {
         self.settings.mode
     }
     fn segments(&self) -> u64 {
-        self.duration_ms.div_ceil(SEGMENT_MS)
+        self.duration_ms.div_ceil(self.settings.segment_ms())
     }
 
     fn playlist(&self) -> String {
+        if let Some(dash) = &self.dash {
+            return dash.manifest.clone();
+        }
         let mut list = String::from(
             "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n",
         );
@@ -304,11 +368,40 @@ impl Video for Stream {
         list
     }
 
-    fn segment(
+    fn initialization(&self, kind: SegmentKind) -> Option<&[u8]> {
+        let dash = self.dash.as_ref()?;
+        Some(match kind {
+            SegmentKind::Video => &dash.video_init,
+            SegmentKind::Audio => &dash.audio_init,
+        })
+    }
+
+    fn fallback(&self) -> Option<Arc<dyn Video>> {
+        if !self.settings.dash() {
+            return None;
+        }
+        tracing::warn!("Chromecast could not start 4K60 DASH, retrying in 1080p60 HLS");
+        Some(Arc::new(Self {
+            settings: Display {
+                quality: Quality::FullHd60,
+                ..self.settings
+            },
+            duration_ms: self.duration_ms,
+            input: self.input.clone(),
+            keep: self.keep.clone(),
+            backend: self.backend.clone(),
+            assets: self.assets.clone(),
+            batches: Mutex::default(),
+            dash: None,
+        }))
+    }
+
+    fn fragment(
         &self,
         index: u64,
+        kind: SegmentKind,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
-        Box::pin(self.fetch(index))
+        Box::pin(self.fetch(index, kind))
     }
 }
 

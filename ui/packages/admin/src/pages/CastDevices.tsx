@@ -118,6 +118,7 @@ export function CastDevices() {
             )}
             {s.device.protocol === "chromecast" && !s.device.audioOnly && s.display && (
               <DisplaySettings
+                chromecast
                 name={s.device.name}
                 settings={s.display}
                 disabled={busy}
@@ -205,11 +206,13 @@ const videoBitrates = {
 } as const;
 
 function DisplaySettings({
+  chromecast = false,
   name,
   settings,
   disabled,
   save,
 }: {
+  chromecast?: boolean;
   name: string;
   settings: CastDisplay;
   disabled: boolean;
@@ -292,6 +295,10 @@ function DisplaySettings({
       </div>
       <p className="ta-secondary">
         Changes apply to the next track.{" "}
+        {chromecast &&
+          video &&
+          settings.quality === "2160p60" &&
+          "Chromecast uses HEVC over DASH for 4K. If playback cannot start, the server retries at 1080p60. "}
         {video &&
           settings.quality === "2160p60" &&
           (settings.encoder === "auto"

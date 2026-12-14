@@ -7,6 +7,7 @@ use super::{Device, Media, MediaSource, Observation, Result, Transport};
 
 const MAX_QUEUE: usize = 10_000;
 const POLL: Duration = Duration::from_secs(1);
+const VIDEO_START_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -374,12 +375,12 @@ impl Session {
         };
         let success = match self.transport.as_mut() {
             Some(Transport::Upnp(r)) => r.retry_audio(item).is_ok(),
-            Some(Transport::Cast(r)) => r.retry_audio(item),
+            Some(Transport::Cast(r)) => r.retry(item).is_ok(),
             None => false,
         };
         if success {
-            self.state.video_mode = None;
-            self.state.video_output = None;
+            self.state.video_mode = item.grant.video_mode();
+            self.state.video_output = item.grant.video().as_ref().map(|video| video.output());
             self.state.revision = self.state.revision.wrapping_add(1);
             self.last_playing = Instant::now();
         }
@@ -665,6 +666,18 @@ impl Session {
         };
         let duration = media.duration_ms;
         let obs = self.observe()?;
+        // A Cast receiver can sit on its launch logo indefinitely, including
+        // reporting PLAYING with a clock stuck at zero. Only retry during
+        // startup. Never restart a paused track or a track that made progress.
+        let obs = if self.device.protocol == crate::Protocol::Chromecast
+            && self.waiting_for_play
+            && self.state.video_mode.is_some()
+            && matches!(obs, Observation::Playing(0))
+        {
+            Observation::Loading
+        } else {
+            obs
+        };
         let before = (self.state.state, self.state.index);
         self.state.error = None;
         match obs {
@@ -695,9 +708,16 @@ impl Session {
                     && self.last_playing.elapsed() < Duration::from_secs(3) => {}
             Observation::TransportStopped(0) | Observation::Failed if self.fallback() => {}
             Observation::Loading
-                if self.device.protocol == crate::Protocol::Upnp
-                    && self.last_playing.elapsed() >= Duration::from_secs(12)
-                    && self.fallback() => {}
+                if self.last_playing.elapsed() >= VIDEO_START_TIMEOUT
+                    && self.waiting_for_play
+                    && self.state.state == State::Playing
+                    && self.state.video_mode.is_some() =>
+            {
+                if !self.fallback() {
+                    self.stop();
+                    self.state.error = Some("The receiver could not start playback.".into());
+                }
+            }
             Observation::Loading => {}
             Observation::TransportStopped(ms) => {
                 let elapsed =

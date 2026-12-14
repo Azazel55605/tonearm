@@ -480,9 +480,15 @@ Record the model, firmware, network setup, FFmpeg build, GPU and quality.
       artwork stays still and each receiver remembers its own choices.
 - [ ] Start the [NVIDIA Compose override](../../README.md#nvidia-acceleration-in-docker).
       On a Google TV Streamer, select 4K at 60 fps with Auto. Check both scenes
-      for smooth movement and synced audio across a seek and the next track.
-      Confirm 3840 × 2160, 60 fps and NVIDIA NVENC in admin and Signal Path.
+      at Standard and High. Check for sound and moving video after the Cast
+      logo, across 25.6 seconds, after seeks in both directions and on Next.
+      Confirm 3840 × 2160, 60 fps, HEVC / DASH and NVIDIA NVENC in admin
+      and Signal Path.
       Check GPU encoder use on the host while the server generates segments.
+- [ ] On a Chromecast that rejects 4K or stays at zero while loading, check
+      for a 1080p60 retry on the same track after rejection or 12 seconds
+      of buffering. Confirm only one history entry and no queue changes.
+      A manual pause or ordinary rebuffer after playback must not restart it.
 - [ ] With GPU access disabled, repeat 4K60 Auto and confirm the stream shows
       1080p60 Software. Ensure the saved preference remains 4K60.
 - [ ] Rescan and restart the server. Confirm settings survive per receiver.
@@ -683,7 +689,7 @@ Desktop:
 
 - [ ] Upgrade a populated server and play a track during the first analysis pass. Check that the normal seek bar works until peaks arrive. Compare Info and Now playing → Details. Try a CUE album, silence, a damaged file and a hi-res FLAC. Replace a file, rescan, and check that its waveform updates.
 - [ ] Seek by mouse, touch and keyboard. Compare the playhead with elapsed time. Check that local files and offline downloads still seek without a network connection.
-- [ ] Open the listening room from Now playing on desktop and Android. Switch between the cover and visualizer, rotate the phone and try Android Back. Verify that system bars return. Check Escape and restoration of the previous desktop window size.
+- [ ] Open the listening room from Now playing in wide and narrow desktop windows. Switch between the cover and visualizer, press Escape and check that the previous window size returns. On Android check that the expand button is absent, local lyrics and visualizer still work, and casting can still start a TV's Listening Room.
 - [ ] Open the desktop visualizer twice. Check for one resizable window and try fullscreen. Run the spectrogram alongside the main window and mini player glow. Minimize and close each in turn. Verify that casting stops local visualization and local playback restores it.
 - [ ] Reassign a shortcut, test a duplicate, clear one, restart and reset. Verify that typing in search, choosing menu items and moving sliders still work normally.
 - [ ] Try bright, dark and missing covers with artwork matching on. Check contrast on glass, in the mini player and on Android system bars. Disable matching and confirm the fallback remains selected.
