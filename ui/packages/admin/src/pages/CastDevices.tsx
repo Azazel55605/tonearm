@@ -100,6 +100,7 @@ export function CastDevices() {
                 {s.activeVideo && (
                   <p className="ta-secondary">Streaming · {castVideoLabel(s.activeVideo)}</p>
                 )}
+                {s.playbackNote && <p className="ta-secondary">{s.playbackNote}</p>}
               </div>
               <Button
                 aria-label={`Remove ${s.device.name}`}
@@ -198,11 +199,12 @@ export function CastDevices() {
   );
 }
 
+const bitrateSteps = ["low", "standard", "high", "ultra", "maximum"] as const;
 const videoBitrates = {
-  "720p30": [2.5, 4],
-  "1080p30": [4.2, 8],
-  "1080p60": [6.5, 12],
-  "2160p60": [16, 24],
+  "720p30": [1.5, 2.5, 4, 6, 8],
+  "1080p30": [3, 4.2, 8, 12, 20],
+  "1080p60": [4.5, 6.5, 12, 18, 30],
+  "2160p60": [12, 16, 24, 32, 40],
 } as const;
 
 function DisplaySettings({
@@ -219,7 +221,7 @@ function DisplaySettings({
   save: (next: CastDisplay) => void;
 }) {
   const video = settings.mode !== "audioOnly";
-  const [standard, high] = videoBitrates[settings.quality];
+  const rates = videoBitrates[settings.quality];
   return (
     <div role="group" aria-label={`Display for ${name}`}>
       <div className="admin-cast-display">
@@ -250,6 +252,20 @@ function DisplaySettings({
                 save({ ...settings, quality: e.target.value as CastDisplay["quality"] })
               }
             />
+            {chromecast && settings.quality === "2160p60" && (
+              <SelectField
+                label="4K streaming format"
+                value={settings.chromecast4k ?? "hls"}
+                disabled={disabled}
+                options={[
+                  { value: "hls", label: "HEVC · HLS" },
+                  { value: "dash", label: "HEVC · DASH" },
+                ]}
+                onChange={(e) =>
+                  save({ ...settings, chromecast4k: e.target.value === "dash" ? "dash" : "hls" })
+                }
+              />
+            )}
             <SelectField
               label="Video encoder"
               value={settings.encoder}
@@ -266,10 +282,10 @@ function DisplaySettings({
               label="Video bitrate"
               value={settings.bitrate ?? "high"}
               disabled={disabled}
-              options={[
-                { value: "standard", label: `Standard · ${standard} Mbps` },
-                { value: "high", label: `High · ${high} Mbps` },
-              ]}
+              options={bitrateSteps.map((value, i) => ({
+                value,
+                label: `${value.charAt(0).toUpperCase()}${value.slice(1)} · ${rates[i]} Mbps`,
+              }))}
               onChange={(e) =>
                 save({
                   ...settings,
@@ -298,7 +314,7 @@ function DisplaySettings({
         {chromecast &&
           video &&
           settings.quality === "2160p60" &&
-          "Chromecast uses HEVC over DASH for 4K. If playback cannot start, the server retries at 1080p60. "}
+          "If 4K cannot start, the server retries at 1080p60. You can try the other 4K streaming format on the next track. "}
         {video &&
           settings.quality === "2160p60" &&
           (settings.encoder === "auto"

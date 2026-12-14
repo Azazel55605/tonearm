@@ -37,13 +37,13 @@ impl Backend {
 
     fn configure(&self, cmd: &mut Command, settings: Display) {
         let uhd = settings.quality == Quality::UltraHd60;
-        let hevc = settings.dash()
+        let hevc = settings.fragmented()
             || settings
                 .upnp
                 .and_then(|o| o.delivery)
                 .is_some_and(tonearm_cast::upnp::Delivery::hevc);
         match self {
-            Self::Software if settings.dash() => cmd.args([
+            Self::Software if settings.fragmented() => cmd.args([
                 "-c:v",
                 "libx265",
                 "-preset",
@@ -89,8 +89,8 @@ impl Backend {
             ]),
             Self::Vaapi(_) => cmd.args(["-c:v", if hevc { "hevc_vaapi" } else { "h264_vaapi" }]),
         };
-        if settings.dash() {
-            cmd.args(["-tag:v", "hvc1", "-profile:v", "main"]);
+        if settings.fragmented() {
+            cmd.args(["-tag:v", "hev1", "-profile:v", "main"]);
             if !matches!(self, Self::Software) {
                 cmd.args(["-level:v", "5.1", "-tier:v", "main"]);
             }
@@ -314,7 +314,7 @@ impl Batch {
             .args(["-map", "[video]", "-map", "[audio]"]);
         backend.configure(&mut cmd, stream.settings);
         let rate = quality.bitrate_kbps(stream.settings.bitrate);
-        let dash = stream.settings.dash();
+        let dash = stream.settings.fragmented();
         // HEVC Main tier level 5.1 has a smaller CPB than the 2s AVC buffer.
         let buffer = if dash {
             (rate * 2).min(40_000)

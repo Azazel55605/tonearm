@@ -432,6 +432,11 @@ firmware, reported formats, active stream and any manual overrides.
       Check artist, album and artwork. Verify history stays unchanged.
       Start the same track from another controller and check that Stop test
       leaves the new session playing.
+- [ ] On SYMFONISK try Auto with FLAC, MP3 and a high-rate source from a
+      saved receiver and a direct sender. Check for audible playback and
+      seeking. On a failed start verify a single 16-bit WAV retry with the
+      same queue, then a useful startup note in admin if it fails. Check
+      that choosing a specific audio format prevents the retry.
 - [ ] Try an original file, 24/192 converted to 16/48 FLAC, PCM WAV, MP3
       and a CUE cut. Compare Signal Path and admin, seek in both directions
       and check settings after a restart. Repeat with direct app casting,
@@ -448,9 +453,10 @@ firmware, reported formats, active stream and any manual overrides.
       then fragmented MP4. Check timed lyrics, pause, resume, time seeks,
       25.6-second encoder boundaries, track changes and automatic audio
       fallback on rejection. Record formats that require a manual override.
-- [ ] On Xbox compare Standard and High with the same dark artwork at
+- [ ] On Xbox compare Low, Standard, High, Ultra and Maximum with the same dark artwork at
       1080p30 and 1080p60. Check for rings in the background, crawling noise
-      and stalls. Confirm the new bitrate applies on the next track.
+      and stalls. Confirm the new bitrate applies on the next track and
+      Maximum targets 20 Mbps at 30 fps and 30 Mbps at 60 fps.
 - [ ] On a compatible 4K screen try experimental HEVC with 4K60 Auto.
       Confirm 3840 × 2160 at 60 fps and NVENC in admin and Signal Path,
       verify GPU activity and watch for dropped frames and audio drift.
@@ -482,12 +488,13 @@ Record the model, firmware, network setup, FFmpeg build, GPU and quality.
       On a Google TV Streamer, select 4K at 60 fps with Auto. Check both scenes
       at Standard and High. Check for sound and moving video after the Cast
       logo, across 25.6 seconds, after seeks in both directions and on Next.
-      Confirm 3840 × 2160, 60 fps, HEVC / DASH and NVIDIA NVENC in admin
-      and Signal Path.
+      Confirm 3840 × 2160, 60 fps, HEVC / HLS and NVIDIA NVENC in admin
+      and Signal Path. Repeat with HEVC / DASH under 4K streaming format.
       Check GPU encoder use on the host while the server generates segments.
 - [ ] On a Chromecast that rejects 4K or stays at zero while loading, check
       for a 1080p60 retry on the same track after rejection or 12 seconds
       of buffering. Confirm only one history entry and no queue changes.
+      Check which files the receiver requested in its startup note.
       A manual pause or ordinary rebuffer after playback must not restart it.
 - [ ] With GPU access disabled, repeat 4K60 Auto and confirm the stream shows
       1080p60 Software. Ensure the saved preference remains 4K60.

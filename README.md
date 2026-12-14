@@ -111,8 +111,17 @@ and mute controls on supported systems. The speakers handle synchronization.
 Selecting a grouped member uses the coordinator's queue. Save the coordinator
 too, or discover it on the same network for a direct cast.
 
-Tonearm defaults to stereo at up to 48 kHz and 24 bits on Sonos. For older
-systems try 16-bit FLAC. Room settings apply on the coordinator during a group
+Tonearm defaults to mono or stereo at up to 48 kHz on Sonos. It allows up to
+24-bit FLAC and ALAC and limits PCM WAV and AIFF to 16 bits, following the
+[Sonos format guide](https://support.sonos.com/en-us/article/supported-audio-formats-for-sonos-music-library).
+For older systems try 16-bit FLAC. Both casting hosts give audio URLs the extension of
+the file the speaker will receive. In **Auto**, if Sonos rejects the command
+or never starts the track, Tonearm retries once with a 16-bit PCM WAV and
+an empty metadata field. This keeps the queue and skips the retry on a
+manually chosen audio format. For a saved receiver, **Cast receivers** shows
+the retry or whether the speaker requested the file before stopping.
+If the speaker never requests audio, check the server's LAN address and
+`TONEARM_CAST_BASE_URL`. Room settings apply on the coordinator during a group
 session. Group changes also affect other Sonos controllers.
 
 ### Listening Room on UPnP
@@ -153,22 +162,24 @@ account, receiver registration or TV installation is needed.
 **Both video modes use lossy AAC stereo at 48 kHz, targeting 256 kbps.**
 Signal Path shows the active mode. The server sends seekable H.264 over
 HLS at 720p and 1080p. For 4K60 it sends HEVC and AAC as separate fragmented
-MP4 tracks over MPEG-DASH. It prepares short batches on demand. Stopping
+MP4 tracks. **4K streaming format** defaults to **HEVC · HLS** and also
+offers **HEVC · DASH**. Both use the same encoder and bitrate settings.
+The server prepares short batches on demand. Stopping
 or replacing the track revokes its temporary
 media URLs. You can close the controller and join from a second app.
 
 ### Video settings for Chromecast and UPnP
 
 In **Server admin → Cast receivers**, choose **Video bitrate** for each TV.
-**High** is the default, including for previously saved TVs. **Standard**
-keeps the original targets for slower connections.
+**High** remains the default. Existing **Standard** and **High** selections
+retain their rates. Try **Ultra** or **Maximum** for more detail at 1080p.
 
-| Video quality | High | Standard |
-| --- | ---: | ---: |
-| 720p · 30 fps | 4 Mbps | 2.5 Mbps |
-| 1080p · 30 fps | 8 Mbps | 4.2 Mbps |
-| 1080p · 60 fps | 12 Mbps | 6.5 Mbps |
-| 4K · 60 fps | 24 Mbps | 16 Mbps |
+| Video quality | Low | Standard | High | Ultra | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 720p · 30 fps | 1.5 Mbps | 2.5 Mbps | 4 Mbps | 6 Mbps | 8 Mbps |
+| 1080p · 30 fps | 3 Mbps | 4.2 Mbps | 8 Mbps | 12 Mbps | 20 Mbps |
+| 1080p · 60 fps | 4.5 Mbps | 6.5 Mbps | 12 Mbps | 18 Mbps | 30 Mbps |
+| 4K · 60 fps | 12 Mbps | 16 Mbps | 24 Mbps | 32 Mbps | 40 Mbps |
 
 These are video targets. Static scenes can use less bandwidth. **Cover glow**
 adds light in the colours of the artwork that responds to bass and volume in
@@ -180,6 +191,8 @@ Chromecast 4K uses 3840 × 2160 HEVC Main level 5.1. Check Google's
 compatible receivers. If the Chromecast rejects the stream or stays at the
 start for 12 seconds, Tonearm retries the same track at 1080p60. If that
 also fails to start, it tries audio only. The saved quality stays at 4K60.
+The receiver's startup note shows how far it got with the first stream,
+including whether it requested the playlist, initialization or media segments.
 
 **Auto** tries NVIDIA NVENC and Linux VA-API before software. If neither
 hardware encoder can start at 4K60, Auto uses 1080p60 software encoding for
@@ -211,7 +224,8 @@ docker compose -f docker-compose.yml -f docker-compose.nvidia.yml exec tonearm n
 In **Server admin → Cast receivers**, choose **Listening Room** or
 **Visualizer**, **4K · 60 fps** and **Auto**. Start a new track on the
 saved server receiver. On Chromecast look for
-**3840 × 2160 · 60 fps · HEVC / DASH · NVIDIA NVENC** under that TV.
+**3840 × 2160 · 60 fps · HEVC / HLS · NVIDIA NVENC** under that TV
+with the default 4K format, or **HEVC / DASH** if you selected DASH.
 This reports the stream the server sends. The TV can apply
 its own display settings. The CPU still draws graphics and processes audio.
 

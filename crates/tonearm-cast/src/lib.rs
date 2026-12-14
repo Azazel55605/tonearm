@@ -10,6 +10,7 @@ pub mod testing;
 pub mod upnp;
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -153,6 +154,9 @@ pub struct Grant {
     video: std::sync::Mutex<Option<Arc<dyn Video>>>,
     store: Weak<Grants>,
     audio: std::sync::OnceLock<upnp::AudioOutput>,
+    policy: std::sync::OnceLock<upnp::Policy>,
+    fetched: AtomicU8,
+    failure: std::sync::OnceLock<String>,
     file: std::sync::OnceLock<Arc<dyn AudioFile>>,
     preload: std::sync::OnceLock<bool>,
 }
@@ -191,9 +195,16 @@ pub enum VideoEncoder {
 pub struct VideoOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<upnp::Delivery>,
-    /// Chromecast HEVC and AAC in separate fragmented MP4 tracks.
+    /// Chromecast HEVC and AAC over MPEG-DASH.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dash: bool,
+    /// HLS with separate fragmented MP4 video and audio renditions.
+    #[serde(
+        default,
+        rename = "hlsFmp4",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub hls_fmp4: bool,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -212,8 +223,17 @@ pub trait AudioFile: std::fmt::Debug + Send + Sync {
 pub enum SegmentKind {
     /// The video track, including audio for MPEG-TS.
     Video,
-    /// Separate AAC track for DASH.
+    /// Separate AAC track for fragmented MP4.
     Audio,
+}
+
+/// Stages observed on the HTTP host, without retaining media URLs.
+#[derive(Clone, Copy, Debug)]
+pub enum Fetch {
+    Playlist = 1,
+    Initialization = 2,
+    Video = 4,
+    Audio = 8,
 }
 
 pub trait Video: std::fmt::Debug + Send + Sync {
@@ -224,6 +244,9 @@ pub trait Video: std::fmt::Debug + Send + Sync {
     }
     fn segments(&self) -> u64;
     fn playlist(&self) -> String;
+    fn rendition(&self, _kind: SegmentKind) -> Option<String> {
+        None
+    }
     fn initialization(&self, _kind: SegmentKind) -> Option<&[u8]> {
         None
     }
@@ -248,7 +271,7 @@ impl Grants {
     /// # Errors
     /// Returns an error if secure randomness is unavailable.
     pub fn issue(self: &Arc<Self>, track: i64) -> Result<Arc<Grant>> {
-        self.create(track, None, None)
+        self.create(track, None, None, "")
     }
 
     /// Scope optional display resources to the same lifetime as the audio.
@@ -258,6 +281,7 @@ impl Grants {
         self: &Arc<Self>,
         track: i64,
         device: &Device,
+        audio_mime: &str,
         mut metadata: CastMetadata,
         video: Option<Arc<dyn Video>>,
     ) -> Result<Arc<Grant>> {
@@ -265,7 +289,16 @@ impl Grants {
         metadata.artwork_id = metadata
             .artwork_id
             .filter(|id| id.signum() == track.signum());
-        self.create(track, Some(metadata), video.filter(|_| !device.audio_only))
+        let suffix = match device.protocol {
+            Protocol::Upnp => upnp::audio_suffix(audio_mime),
+            Protocol::Chromecast => "",
+        };
+        self.create(
+            track,
+            Some(metadata),
+            video.filter(|_| !device.audio_only),
+            suffix,
+        )
     }
 
     fn create(
@@ -273,11 +306,15 @@ impl Grants {
         track: i64,
         display: Option<CastMetadata>,
         video: Option<Arc<dyn Video>>,
+        suffix: &str,
     ) -> Result<Arc<Grant>> {
         use base64::Engine;
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        // Include the allowlisted suffix in the capability itself. The HTTP
+        // hosts still match the whole key and never parse a file path.
+        let mut key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        key.push_str(suffix);
         let grant = Arc::new(Grant {
             key: key.clone(),
             track,
@@ -285,6 +322,9 @@ impl Grants {
             video: std::sync::Mutex::new(video),
             store: Arc::downgrade(self),
             audio: std::sync::OnceLock::new(),
+            policy: std::sync::OnceLock::new(),
+            fetched: AtomicU8::new(0),
+            failure: std::sync::OnceLock::new(),
             file: std::sync::OnceLock::new(),
             preload: std::sync::OnceLock::new(),
         });
@@ -307,6 +347,17 @@ impl Grants {
         Some(self.active(key)?.track)
     }
 
+    pub fn relay_profile(&self, key: &str) -> Option<(i64, upnp::Policy)> {
+        let grant = self.active(key)?;
+        Some((grant.track, grant.policy.get()?.clone()))
+    }
+
+    pub fn fetched(&self, key: &str, part: Fetch) {
+        if let Some(grant) = self.active(key) {
+            grant.fetched.fetch_or(part as u8, Ordering::Relaxed);
+        }
+    }
+
     pub fn file(&self, key: &str) -> Option<Arc<dyn AudioFile>> {
         self.active(key)?.file.get().cloned()
     }
@@ -326,12 +377,19 @@ impl Grant {
         &self.key
     }
 
+    /// Keep the first cause when server preparation already had to step down.
+    pub fn note_startup(&self, note: &'static str) {
+        let _ = self.failure.set(note.into());
+    }
+
     pub fn attach(
         &self,
         audio: Option<upnp::AudioOutput>,
+        policy: upnp::Policy,
         file: Option<Arc<dyn AudioFile>>,
         preload: bool,
     ) {
+        let _ = self.policy.set(policy);
         if let Some(output) = audio {
             let _ = self.audio.set(output);
         }
@@ -339,6 +397,40 @@ impl Grant {
             let _ = self.file.set(source);
         }
         let _ = self.preload.set(preload);
+    }
+
+    fn video_failure(&self, reason: &str) {
+        let Some(output) = self.video().as_ref().map(|v| v.output()) else {
+            return;
+        };
+        let fetched = self.fetched.load(Ordering::Relaxed);
+        let got = |part: Fetch| fetched & part as u8 != 0;
+        let stage = if got(Fetch::Video) && got(Fetch::Audio) {
+            "The receiver requested both video and audio."
+        } else if got(Fetch::Video) {
+            "The receiver requested video segments."
+        } else if got(Fetch::Audio) {
+            "The receiver requested only audio segments."
+        } else if got(Fetch::Initialization) {
+            "The receiver reached MP4 initialization but requested no segments."
+        } else if got(Fetch::Playlist) {
+            "The receiver requested only the playlist."
+        } else {
+            "No video request reached the server."
+        };
+        let format = if output.dash { "DASH" } else { "HLS" };
+        let _ = self.failure.set(format!(
+            "{}p{} {format} {reason}. {stage}",
+            output.height, output.fps
+        ));
+    }
+
+    fn audio_failure(&self) -> &'static str {
+        if self.fetched.load(Ordering::Relaxed) & Fetch::Audio as u8 != 0 {
+            "Sonos requested audio but did not start playback. Check the room and audio format."
+        } else {
+            "Sonos did not request the audio file. Check that the speaker can reach the playback host and port."
+        }
     }
     fn video(&self) -> std::sync::MutexGuard<'_, Option<Arc<dyn Video>>> {
         self.video
@@ -381,6 +473,8 @@ impl Media {
             let output = video.output();
             let file = if output.dash {
                 "manifest.mpd"
+            } else if output.hls_fmp4 {
+                "master.m3u8"
             } else {
                 output.delivery.map_or("index.m3u8", upnp::Delivery::file)
             };
@@ -400,7 +494,9 @@ impl std::fmt::Debug for Media {
     }
 }
 
-pub type MediaSource = Arc<dyn Fn(i64, &Device) -> Result<Media> + Send + Sync>;
+/// The optional override prepares a new file for a failed automatic selection.
+pub type MediaSource =
+    Arc<dyn Fn(i64, &Device, Option<upnp::Policy>) -> Result<Media> + Send + Sync>;
 
 enum Transport {
     Upnp(Box<upnp::Renderer>),

@@ -123,9 +123,15 @@ describe("App", () => {
             ...row,
             active: true,
             display,
-            activeVideo: { width: 3840, height: 2160, fps: 60, encoder: "nvenc", dash: true },
+            activeVideo: { width: 3840, height: 2160, fps: 60, encoder: "nvenc", hlsFmp4: true },
           },
-          { ...row, id: 2, device: { ...device, name: "Speaker", audioOnly: true }, display },
+          {
+            ...row,
+            id: 2,
+            device: { ...device, name: "Speaker", audioOnly: true },
+            display,
+            playbackNote: "Sonos did not request the audio file.",
+          },
         ],
       ],
       "PUT /api/v1/cast/devices/1/display": (init) => {
@@ -136,7 +142,8 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByText("Cast receivers"));
     const mode = await screen.findByLabelText("TV display");
-    expect(screen.getByText(/3840 × 2160 · 60 fps · HEVC \/ DASH · NVIDIA NVENC/)).toBeTruthy();
+    expect(screen.getByText(/3840 × 2160 · 60 fps · HEVC \/ HLS · NVIDIA NVENC/)).toBeTruthy();
+    expect(screen.getByText("Sonos did not request the audio file.")).toBeTruthy();
     expect(screen.queryByLabelText("Video quality")).toBeNull();
     expect(screen.queryByLabelText("Video bitrate")).toBeNull();
     expect(screen.queryByLabelText("Cover glow")).toBeNull();
@@ -151,19 +158,45 @@ describe("App", () => {
     await waitFor(() =>
       expect(display).toEqual({ mode: "listeningRoom", quality: "1080p60", encoder: "auto" }),
     );
+    expect(screen.queryByLabelText("4K streaming format")).toBeNull();
+    const bitrate = screen.getByLabelText("Video bitrate");
+    fireEvent.click(bitrate);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Low · 4.5 Mbps",
+      "Standard · 6.5 Mbps",
+      "High · 12 Mbps",
+      "Ultra · 18 Mbps",
+      "Maximum · 30 Mbps",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: "Maximum · 30 Mbps" }));
+    await waitFor(() => expect(bitrate.textContent).toContain("Maximum · 30 Mbps"));
     fireEvent.click(quality);
     fireEvent.click(screen.getByRole("option", { name: "4K · 60 fps" }));
     await screen.findByText(/Auto uses 1080p at 60 fps/);
-    expect(display).toEqual({ mode: "listeningRoom", quality: "2160p60", encoder: "auto" });
-    const bitrate = screen.getByLabelText("Video bitrate");
-    expect(bitrate.textContent).toContain("High · 24 Mbps");
+    expect(display).toEqual({
+      mode: "listeningRoom",
+      quality: "2160p60",
+      encoder: "auto",
+      bitrate: "maximum",
+    });
+    expect(bitrate.textContent).toContain("Maximum · 40 Mbps");
+    const format = screen.getByLabelText("4K streaming format");
+    expect(format.textContent).toContain("HEVC · HLS");
+    fireEvent.click(format);
+    fireEvent.click(screen.getByRole("option", { name: "HEVC · DASH" }));
+    await waitFor(() => expect(format.textContent).toContain("HEVC · DASH"));
     fireEvent.click(bitrate);
     fireEvent.click(screen.getByRole("option", { name: "Standard · 16 Mbps" }));
     await waitFor(() => expect(bitrate.textContent).toContain("Standard · 16 Mbps"));
     fireEvent.click(screen.getByLabelText("Cover glow"));
     fireEvent.click(screen.getByRole("option", { name: "Lively" }));
     await waitFor(() =>
-      expect(display).toMatchObject({ quality: "2160p60", bitrate: "standard", glow: "lively" }),
+      expect(display).toMatchObject({
+        quality: "2160p60",
+        bitrate: "standard",
+        glow: "lively",
+        chromecast4k: "dash",
+      }),
     );
   });
 

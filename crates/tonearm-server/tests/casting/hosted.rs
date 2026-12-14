@@ -306,7 +306,7 @@ async fn only_a_successful_new_queue_changes_which_listener_gets_credit() {
     let grants = Arc::new(Grants::default());
     let host = Host::new(
         renderer.device.clone(),
-        Arc::new(move |id, _| {
+        Arc::new(move |id, _, _| {
             let grant = grants.issue(id)?;
             Ok(Media {
                 title: "Test".into(),
@@ -579,10 +579,24 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn chromecast_4k_load_delivers_seekable_dash_and_restricts_fragment_urls() {
+    check_4k_stream(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn chromecast_4k_defaults_to_fragmented_hls_with_audio() {
+    check_4k_stream(false).await;
+}
+
+async fn check_4k_stream(dash: bool) {
     let (s, token, id, target, loads) = cast_tv().await;
     let device = format!("/api/v1/cast/devices/{target}");
     let session = format!("{device}/session");
-    let settings = json!({"mode":"listeningRoom","quality":"2160p60","encoder":"software"});
+    let mut settings = json!({"mode":"listeningRoom","quality":"2160p60","encoder":"software"});
+    if dash {
+        settings["chromecast4k"] = json!("dash");
+    } else {
+        settings["bitrate"] = json!("maximum");
+    }
     let saved = s
         .call(
             "PUT",
@@ -598,24 +612,59 @@ async fn chromecast_4k_load_delivers_seekable_dash_and_restricts_fragment_urls()
         .call("POST", &session, Some(&token), Some(load), &[])
         .await
         .json();
-    assert_eq!(playing["videoOutput"]["dash"], true, "{playing}");
     let media = loads.try_recv().unwrap();
-    assert_eq!(media["contentType"], "application/dash+xml");
-    assert!(media.get("hlsSegmentFormat").is_none());
-    assert!(media.get("hlsVideoSegmentFormat").is_none());
+    let (entry, content_type) = if dash {
+        assert_eq!(playing["videoOutput"]["dash"], true, "{playing}");
+        assert_eq!(media["contentType"], "application/dash+xml");
+        assert!(media.get("hlsSegmentFormat").is_none());
+        assert!(media.get("hlsVideoSegmentFormat").is_none());
+        ("manifest.mpd", "application/dash+xml")
+    } else {
+        assert_eq!(playing["videoOutput"]["hlsFmp4"], true, "{playing}");
+        assert_eq!(media["contentType"], "application/x-mpegURL");
+        assert_eq!(media["hlsSegmentFormat"], "fmp4");
+        assert_eq!(media["hlsVideoSegmentFormat"], "fmp4");
+        ("master.m3u8", "application/vnd.apple.mpegurl")
+    };
     let url = media["contentId"].as_str().unwrap();
     let parsed = url::Url::parse(url).unwrap();
-    let base = parsed.path().strip_suffix("manifest.mpd").unwrap();
+    let base = parsed.path().strip_suffix(entry).unwrap();
     let manifest = s.call("GET", parsed.path(), None, None, &[]).await;
-    assert_eq!(
-        manifest.headers[header::CONTENT_TYPE],
-        "application/dash+xml"
-    );
+    assert_eq!(manifest.headers[header::CONTENT_TYPE], content_type);
     assert_eq!(manifest.headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
-    let xml = std::str::from_utf8(&manifest.body).unwrap();
-    assert!(xml.contains("hvc1.1."));
-    assert!(xml.contains("mp4a.40.2"));
+    let text = std::str::from_utf8(&manifest.body).unwrap();
+    assert!(text.contains("hev1.1."));
+    assert!(text.contains("mp4a.40.2"));
+    if !dash {
+        assert!(text.contains("BANDWIDTH=40256000"));
+        assert!(text.contains("RESOLUTION=3840x2160,FRAME-RATE=60.000"));
+    }
+    let probe = s
+        .call(
+            "GET",
+            &format!("{base}video.mp4"),
+            None,
+            None,
+            &[("range", "bytes=4-7")],
+        )
+        .await;
+    assert_eq!(probe.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(probe.body, b"ftyp");
+    assert_eq!(probe.headers[header::ACCEPT_RANGES], "bytes");
+    assert_eq!(
+        s.call(
+            "GET",
+            &format!("{base}audio-1.m4s"),
+            None,
+            None,
+            &[("range", "bytes=99999999-")]
+        )
+        .await
+        .status,
+        StatusCode::RANGE_NOT_SATISFIABLE
+    );
     for file in [
+        if dash { "master.m3u8" } else { "manifest.mpd" },
         "index.m3u8",
         "0.ts",
         "init-0.mp4",
@@ -631,7 +680,7 @@ async fn chromecast_4k_load_delivers_seekable_dash_and_restricts_fragment_urls()
         );
     }
 
-    // Let an independent DASH client follow the exact LOAD URL, initialization
+    // Let an independent client follow the exact LOAD URL, initialization
     // files and numbered fragments, including the short last fragment.
     let output = tokio::time::timeout(
         Duration::from_secs(30),
@@ -680,7 +729,9 @@ async fn chromecast_4k_load_delivers_seekable_dash_and_restricts_fragment_urls()
         .await;
     assert_eq!(stopped.status, StatusCode::OK);
     for file in [
-        "manifest.mpd",
+        entry,
+        "video.m3u8",
+        "audio.m3u8",
         "audio.mp4",
         "video.mp4",
         "audio-1.m4s",

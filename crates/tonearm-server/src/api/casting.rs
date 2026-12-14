@@ -99,16 +99,18 @@ impl Casting {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&id)
             .map(|(_, h)| h.snapshot())
-            .filter(|s| s.state != tonearm_cast::State::Stopped)
     }
 
     fn active(&self, id: i64) -> bool {
-        self.snapshot(id).is_some()
+        self.snapshot(id)
+            .is_some_and(|s| s.state != tonearm_cast::State::Stopped)
     }
 
     fn entry(&self, id: i64, device: Device, display: Display) -> Saved {
         let snapshot = self.snapshot(id);
-        let active = snapshot.is_some();
+        let active = snapshot
+            .as_ref()
+            .is_some_and(|s| s.state != tonearm_cast::State::Stopped);
         let checked = self
             .checks
             .lock()
@@ -131,6 +133,7 @@ impl Casting {
             device,
             display,
             info: checked.info,
+            playback_note: snapshot.as_ref().and_then(|s| s.playback_note.clone()),
             active_video: snapshot.as_ref().and_then(|s| s.video_output),
             active_audio: snapshot
                 .filter(|snap| snap.video_mode.is_none())
@@ -220,6 +223,8 @@ pub struct Saved {
     pub info: Option<UpnpInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_audio: Option<AudioOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback_note: Option<String>,
     pub active: bool,
     pub status: ReceiverStatus,
     /// When the receiver was last checked (Unix ms); null until the first check finishes.
@@ -265,16 +270,21 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
     {
         return Ok(host.clone());
     }
+    let host = Host::new(device.clone(), media_source(s, id)).map_err(ApiError::Internal)?;
+    hosts.insert(id, (device.address.clone(), host.clone()));
+    Ok(host)
+}
+
+fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
     let db = s.db.clone();
     let grants = s.casting.grants.clone();
     let cache = s.casting.cache.clone();
     let config = s.settings.config.server.clone();
     let runtime = tokio::runtime::Handle::current();
-    let target = id;
     let checks = s.casting.checks.clone();
     let artwork = s.artwork.clone();
     let analysis = s.analysis.clone();
-    let source = Arc::new(move |id, receiver: &Device| {
+    Arc::new(move |id, receiver, retry| {
         let base = match &config.cast_base_url {
             Some(base) => base.clone(),
             None => format!(
@@ -310,10 +320,10 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
                 return Err("This room is grouped. Select the Sonos group coordinator.".into());
             }
             let options = settings.upnp.get_or_insert_default();
-            policy = info.policy(options.audio);
-            preload = info.next_uri && options.preload;
+            preload = info.next_uri && options.preload && retry.is_none();
+            policy = retry.unwrap_or_else(|| info.policy(options.audio));
             options.delivery = options.delivery.or_else(|| info.delivery());
-            if info.sonos.is_some() || options.delivery.is_none() {
+            if info.is_sonos() || options.delivery.is_none() {
                 settings.mode = VideoMode::AudioOnly;
             }
         } else {
@@ -330,7 +340,17 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
             None
         };
         let track = &prepared.description;
-        let grant = grants.for_device(id, receiver, track.metadata.clone(), video)?;
+        let output = video.as_ref().map(|stream| stream.output());
+        let grant = grants.for_device(id, receiver, &track.mime, track.metadata.clone(), video)?;
+        if !receiver.audio_only && settings.mode != VideoMode::AudioOnly {
+            if output.is_none() {
+                grant.note_startup("The server could not prepare video for this track. Check FFmpeg and the server logs.");
+            } else if settings.quality == cast_video::Quality::UltraHd60
+                && output.is_some_and(|o| o.height < 2160)
+            {
+                grant.note_startup("The server could not encode 4K60. It prepared 1080p60 before contacting the receiver.");
+            }
+        }
         let item = Media {
             title: track.title.clone(),
             mime: track.mime.clone(),
@@ -342,13 +362,14 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
             },
             grant,
         };
-        item.grant
-            .attach(Some(track.audio.clone()), Some(Arc::new(prepared)), preload);
+        item.grant.attach(
+            Some(track.audio.clone()),
+            policy,
+            Some(Arc::new(prepared)),
+            preload,
+        );
         Ok(item)
-    });
-    let host = Host::new(device.clone(), source).map_err(ApiError::Internal)?;
-    hosts.insert(id, (device.address.clone(), host.clone()));
-    Ok(host)
+    })
 }
 
 /// Saved server outputs visible to all listeners with streaming access.
@@ -496,7 +517,7 @@ pub async fn display(
             let info = s.casting.probe(id, &device).await?.ok_or_else(|| {
                 ApiError::BadRequest("Check the receiver connection first.".into())
             })?;
-            if info.sonos.is_some() || (info.delivery().is_none() && options.delivery.is_none()) {
+            if info.is_sonos() || (info.delivery().is_none() && options.delivery.is_none()) {
                 return Err(ApiError::BadRequest(
                     "This receiver did not advertise compatible video.".into(),
                 ));

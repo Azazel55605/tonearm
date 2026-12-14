@@ -1,12 +1,12 @@
-//! Chromecast 4K. Supply one static timeline over independently generated
-//! batches, with an HEVC video track and a separate AAC track.
+//! The DASH muxer supplies the same timed HEVC and AAC fragments for
+//! Chromecast HLS and DASH. Neither manifest depends on temporary filenames.
 use std::fmt::Write as _;
 use std::path::Path;
 
 use tokio::process::Command;
-use tonearm_cast::Result;
+use tonearm_cast::{Result, SegmentKind};
 
-use super::{Display, SEGMENT_MS};
+use super::{Cast4k, Display, SEGMENT_MS};
 
 pub(super) fn configure(cmd: &mut Command, dir: &Path, first: u64) {
     // Without frag_discont, FFmpeg puts the batch offset into an edit list
@@ -50,11 +50,12 @@ impl Presentation {
         let codec = hevc_codec(&video_init).ok_or("Missing HEVC Main configuration.")?;
         let (width, height, fps) = settings.quality.dimensions();
         let rate = settings.quality.bitrate_kbps(settings.bitrate) * 1000;
-        let timeline = timeline(duration_ms, settings.segment_ms());
-        let seconds = duration_ms / 1000;
-        let ms = duration_ms % 1000;
-        let manifest = format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+        let manifest = if settings.chromecast_4k == Some(Cast4k::Dash) {
+            let timeline = timeline(duration_ms, settings.segment_ms());
+            let seconds = duration_ms / 1000;
+            let ms = duration_ms % 1000;
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011"
  type="static" mediaPresentationDuration="PT{seconds}.{ms:03}S" minBufferTime="PT1.6S">
   <Period id="0" start="PT0S">
@@ -76,13 +77,48 @@ impl Presentation {
   </Period>
 </MPD>
 "#
-        );
+            )
+        } else {
+            let bandwidth = rate + 256_000;
+            format!(
+                r#"#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Stereo",CHANNELS="2",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={width}x{height},FRAME-RATE={fps}.000,CODECS="{codec},mp4a.40.2",AUDIO="audio"
+video.m3u8
+"#
+            )
+        };
         Ok(Self {
             manifest,
             video_init,
             audio_init,
         })
     }
+}
+
+pub(super) fn rendition(kind: SegmentKind, duration: u64, step: u64) -> String {
+    let name = match kind {
+        SegmentKind::Video => "video",
+        SegmentKind::Audio => "audio",
+    };
+    let mut list = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-MAP:URI=\"{name}.mp4\"\n",
+        step.div_ceil(1000)
+    );
+    for i in 0..duration.div_ceil(step) {
+        let ms = (duration - i * step).min(step);
+        let _ = writeln!(
+            list,
+            "#EXTINF:{}.{:03},\n{name}-{}.m4s",
+            ms / 1000,
+            ms % 1000,
+            i + 1
+        );
+    }
+    list.push_str("#EXT-X-ENDLIST\n");
+    list
 }
 
 // Make the exact end explicit, including a partial final fragment. Some
@@ -100,7 +136,7 @@ fn timeline(duration: u64, step: u64) -> String {
     entries
 }
 
-// FFmpeg 7 writes only "hvc1" in its temporary manifest. Use the actual
+// FFmpeg 7 can omit the profile in its temporary manifest. Use the actual
 // profile compatibility and constraint flags emitted by the selected encoder
 // so the receiver can check the complete codec string before downloading.
 fn hevc_codec(init: &[u8]) -> Option<String> {
@@ -110,7 +146,7 @@ fn hevc_codec(init: &[u8]) -> Option<String> {
         return None;
     }
     let compatibility = u32::from_be_bytes(config[2..6].try_into().ok()?).reverse_bits();
-    let mut codec = format!("hvc1.1.{compatibility:X}.L{}", config[12]);
+    let mut codec = format!("hev1.1.{compatibility:X}.L{}", config[12]);
     let constraints = &config[6..12];
     if let Some(last) = constraints.iter().rposition(|&b| b != 0) {
         for byte in &constraints[..=last] {

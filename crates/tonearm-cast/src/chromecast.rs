@@ -44,8 +44,13 @@ fn load_message(item: &Media) -> Value {
             media["contentType"] = json!("application/dash+xml");
         } else {
             media["contentType"] = json!("application/x-mpegURL");
-            media["hlsSegmentFormat"] = json!("ts");
-            media["hlsVideoSegmentFormat"] = json!("mpeg2_ts");
+            let (audio, video) = if output.hls_fmp4 {
+                ("fmp4", "fmp4")
+            } else {
+                ("ts", "mpeg2_ts")
+            };
+            media["hlsSegmentFormat"] = json!(audio);
+            media["hlsVideoSegmentFormat"] = json!(video);
         }
         media["metadata"]["subtitle"] = media["metadata"]["artist"].clone();
     }
@@ -270,6 +275,7 @@ impl Connection {
         }
         self.load_media(item).or_else(|error| {
             if item.grant.video_mode().is_some() {
+                item.grant.video_failure("failed to load");
                 self.retry(item)
             } else {
                 Err(error)

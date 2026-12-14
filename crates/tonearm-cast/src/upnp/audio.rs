@@ -35,15 +35,17 @@ impl Limits {
 pub struct Policy {
     pub limits: Limits,
     pub stereo: bool,
+    pub sonos: bool,
     pub accepts: Vec<String>,
 }
 
 impl UpnpInfo {
+    pub fn is_sonos(&self) -> bool {
+        self.sonos.is_some() || self.model.as_deref().is_some_and(sonos_model)
+    }
+
     pub fn policy(&self, mut limits: Limits) -> Policy {
-        let sonos = self.sonos.is_some()
-            || self.model.as_ref().is_some_and(|s| {
-                s.to_lowercase().contains("sonos") || s.to_lowercase().contains("symfonisk")
-            });
+        let sonos = self.is_sonos();
         if sonos {
             limits.max_rate.get_or_insert(48_000);
             limits.max_depth.get_or_insert(24);
@@ -64,9 +66,15 @@ impl UpnpInfo {
         Policy {
             limits,
             stereo: sonos,
+            sonos,
             accepts,
         }
     }
+}
+
+pub(super) fn sonos_model(model: &str) -> bool {
+    let name = model.to_ascii_lowercase();
+    name.contains("sonos") || name.contains("symfonisk")
 }
 
 fn canonical(mime: &str) -> &str {
@@ -81,7 +89,38 @@ fn canonical(mime: &str) -> &str {
     }
 }
 
+/// Some renderers, including Sonos, inspect the URL before requesting
+/// headers. Name the delivered representation, even for transcoded files.
+pub(crate) fn audio_suffix(mime: &str) -> &'static str {
+    match canonical(mime) {
+        "audio/flac" => ".flac",
+        "audio/wav" => ".wav",
+        "audio/mpeg" => ".mp3",
+        "audio/mp4" => ".m4a",
+        "audio/aac" | "audio/x-aac" => ".aac",
+        "audio/ogg" => ".ogg",
+        "audio/aiff" => ".aiff",
+        "audio/x-ms-wma" => ".wma",
+        _ => "",
+    }
+}
+
 impl Policy {
+    /// One conservative retry for a Sonos auto selection. Keep the user's
+    /// rate limit and bind the new representation to its own media grant.
+    pub(crate) fn sonos_retry(&self) -> Option<Self> {
+        (self.limits.format == Format::Auto).then(|| Self {
+            limits: Limits {
+                format: Format::Wav,
+                max_rate: Some(self.limits.max_rate.unwrap_or(48_000).min(48_000)),
+                max_depth: Some(16),
+            },
+            stereo: true,
+            sonos: true,
+            accepts: vec!["audio/wav".into()],
+        })
+    }
+
     /// For an app-hosted relay the server never receives a LAN address.
     pub fn query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -93,6 +132,9 @@ impl Policy {
         }
         if self.stereo {
             query.append_pair("stereo", "true");
+        }
+        if self.sonos {
+            query.append_pair("sonos", "true");
         }
         if !self.accepts.is_empty() {
             query.append_pair("accepts", &self.accepts.join(","));
@@ -130,6 +172,15 @@ impl Policy {
         mime.to_owned()
     }
 
+    /// Sonos accepts 24-bit lossless compression, but only 16-bit WAV/AIFF.
+    pub fn max_depth_for(&self, mime: &str) -> Option<u8> {
+        if self.sonos && matches!(canonical(mime), "audio/wav" | "audio/aiff") {
+            Some(16)
+        } else {
+            self.limits.max_depth
+        }
+    }
+
     pub fn accepts_original(&self, mime: &str, audio: &AudioOutput) -> bool {
         self.supports(mime)
             && audio
@@ -138,7 +189,7 @@ impl Policy {
                 .is_none_or(|(r, m)| r <= m)
             && audio
                 .bit_depth
-                .zip(self.limits.max_depth)
+                .zip(self.max_depth_for(mime))
                 .is_none_or(|(b, m)| b <= m)
             && (!self.stereo || audio.channels.is_none_or(|c| c <= 2))
     }
@@ -206,7 +257,7 @@ impl Delivery {
 
 impl UpnpInfo {
     pub fn delivery(&self) -> Option<Delivery> {
-        if self.sonos.is_some() {
+        if self.is_sonos() {
             return None;
         }
         if self
@@ -241,6 +292,10 @@ mod tests {
         assert_eq!(policy.mime_for("audio/wav"), "audio/x-wav");
         assert_eq!(policy.limits.max_rate, Some(48000));
         assert_eq!(policy.limits.max_depth, Some(24));
+        assert_eq!(policy.max_depth_for("audio/x-flac"), Some(24));
+        assert_eq!(policy.max_depth_for("audio/x-wav"), Some(16));
+        assert_eq!(policy.max_depth_for("audio/aiff"), Some(16));
+        assert!(policy.query().contains("sonos=true"));
         assert!(policy.stereo);
         let info = UpnpInfo {
             video: vec!["video/mp2t".into()],

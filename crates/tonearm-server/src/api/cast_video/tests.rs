@@ -94,6 +94,11 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         let settings = Display {
             mode,
             quality,
+            bitrate: if quality == Quality::Hd {
+                Bitrate::High
+            } else {
+                Bitrate::Maximum
+            },
             upnp: None,
             encoder: Encoder::Software,
             ..Display::default()
@@ -194,7 +199,7 @@ async fn probe_dash(stream: &dyn Video, index: u64) -> serde_json::Value {
         }
         tracks.push(track);
     }
-    assert_eq!(tracks[0]["codec_tag_string"], "hvc1");
+    assert_eq!(tracks[0]["codec_tag_string"], "hev1");
     assert_eq!(tracks[0]["level"], 153);
     assert_eq!(tracks[1]["codec_name"], "aac");
     assert_eq!(tracks[1]["channels"], 2);
@@ -221,12 +226,16 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
         });
         display.mode = mode;
         let uhd = Stream::start(display, &track, scene()).await.unwrap();
-        assert_eq!(uhd.output().dash, delivery.is_none());
+        assert_eq!(uhd.output().hls_fmp4, delivery.is_none());
         let actual = if delivery.is_none() {
             let manifest = uhd.playlist();
-            assert!(manifest.contains("hvc1.1."));
+            assert!(manifest.contains("hev1.1."));
             assert!(manifest.contains("mp4a.40.2"));
-            assert!(manifest.contains("PT0.400S"));
+            assert!(
+                uhd.rendition(SegmentKind::Audio)
+                    .unwrap()
+                    .contains("#EXTINF:0.400,")
+            );
             probe_dash(&uhd, 0).await
         } else {
             assert!(uhd.initialization(SegmentKind::Video).is_none());
@@ -263,6 +272,7 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     assert_eq!((output.width, output.height, output.fps), (1920, 1080, 60));
     assert_eq!(output.encoder, VideoEncoder::Software);
     assert!(!output.dash);
+    assert!(!output.hls_fmp4);
     assert_eq!(actual[0]["width"], output.width);
     assert_eq!(actual[0]["height"], output.height);
     assert_eq!(actual[0]["r_frame_rate"], "60/1");
@@ -279,6 +289,7 @@ async fn dash_seeks_keep_one_timeline_and_can_step_down_without_losing_the_scene
         quality: Quality::UltraHd60,
         encoder: Encoder::Software,
         bitrate: Bitrate::Standard,
+        chromecast_4k: Some(Cast4k::Dash),
         ..Display::default()
     };
     let stream = Stream::start(settings, &track, scene()).await.unwrap();
@@ -395,14 +406,15 @@ fn older_tv_preferences_use_high_bitrate_and_subtle_glow() {
             .unwrap();
     assert_eq!(display.glow, Glow::Subtle);
     assert_eq!(display.bitrate, Bitrate::High);
-    for (quality, high, standard) in [
-        (Quality::Hd, 4000, 2500),
-        (Quality::FullHd, 8000, 4200),
-        (Quality::FullHd60, 12000, 6500),
-        (Quality::UltraHd60, 24000, 16000),
+    let steps = ["low", "standard", "high", "ultra", "maximum"]
+        .map(|s| serde_json::from_value::<Bitrate>(serde_json::json!(s)).unwrap());
+    for (quality, targets) in [
+        (Quality::Hd, [1500, 2500, 4000, 6000, 8000]),
+        (Quality::FullHd, [3000, 4200, 8000, 12000, 20000]),
+        (Quality::FullHd60, [4500, 6500, 12000, 18000, 30000]),
+        (Quality::UltraHd60, [12000, 16000, 24000, 32000, 40000]),
     ] {
-        assert_eq!(quality.bitrate_kbps(display.bitrate), high);
-        assert_eq!(quality.bitrate_kbps(Bitrate::Standard), standard);
+        assert_eq!(steps.map(|step| quality.bitrate_kbps(step)), targets);
     }
 }
 

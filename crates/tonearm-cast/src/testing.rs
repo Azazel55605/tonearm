@@ -11,6 +11,12 @@ use axum::{
 use roxmltree::Document;
 use std::sync::{Arc, Mutex, PoisonError};
 
+#[derive(Debug, PartialEq)]
+enum Reject {
+    Video,
+    Metadata,
+}
+
 #[derive(Debug, Default)]
 struct Playback {
     uri: String,
@@ -25,7 +31,7 @@ struct Playback {
     group_volume: u8,
     muted: bool,
     group_muted: bool,
-    reject_video: bool,
+    reject: Option<Reject>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,7 +133,10 @@ impl Renderer {
         state.time = "0:00:00".into();
     }
     pub fn reject_video(&self) {
-        self.state().reject_video = true;
+        self.state().reject = Some(Reject::Video);
+    }
+    pub fn reject_metadata(&self) {
+        self.state().reject = Some(Reject::Metadata);
     }
     pub fn set_topology(&self, zone: &str) {
         self.state().zone = zone.into();
@@ -193,7 +202,9 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
         }
         "SnapshotGroupVolume" => String::new(),
         "SetAVTransportURI" => {
-            if s.reject_video && value("CurrentURI").contains("/video/") {
+            if (s.reject == Some(Reject::Video) && value("CurrentURI").contains("/video/"))
+                || (s.reject == Some(Reject::Metadata) && !value("CurrentURIMetaData").is_empty())
+            {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "<Fault><errorCode>714</errorCode></Fault>",

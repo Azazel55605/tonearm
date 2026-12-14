@@ -131,6 +131,7 @@ async fn assert_receiver_audio(instance: &Instance, r: &Renderer, addr: SocketAd
         .unwrap();
     assert_eq!(snap.state, tonearm_cast::State::Playing);
     let url = r.url();
+    assert_eq!(url.rsplit('.').next(), Some("flac"));
     assert!(!url.contains(&addr.to_string()));
     assert!(!url.contains("test-credential"));
     let fetch = url.clone();
@@ -164,6 +165,56 @@ async fn assert_receiver_audio(instance: &Instance, r: &Renderer, addr: SocketAd
             ureq::get(&url).call(),
             Err(ureq::Error::StatusCode(404))
         ));
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn direct_sonos_rejection_retries_with_a_local_pcm_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    std::fs::create_dir(&root).unwrap();
+    let samples = tonearm_engine::testing::signal(96_000, 2, 16, 10);
+    tonearm_engine::testing::write_flac(&root.join("song.flac"), 48_000, 16, 2, &samples);
+    let lib = crate::device::Library::open(&dir.path().join("index"), || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let id = lib
+        .get(&format!("library/folders/tracks?root={root_id}"))
+        .unwrap()[0]["id"]
+        .as_i64()
+        .unwrap();
+    let r = Renderer::sonos("RINCON_SHELF", "").await;
+    r.reject_metadata();
+    let instance = Instance::new(r.device.clone(), None, None, Some(lib))
+        .await
+        .unwrap();
+    let snapshot = instance
+        .host
+        .control(Control {
+            pause_history: false,
+            session_id: None,
+            revision: None,
+            command: Command::Load {
+                ids: vec![id],
+                index: 0,
+            },
+        })
+        .await
+        .unwrap();
+    let output = snapshot.audio_output.unwrap();
+    assert_eq!(output.codec, "PCM");
+    assert_eq!(output.bit_depth, Some(16));
+    assert_eq!(snapshot.load_id, Some(1));
+    let url = r.url();
+    assert_eq!(url.rsplit('.').next(), Some("wav"));
+    assert_eq!(r.metadata(), "");
+    tokio::task::spawn_blocking(move || {
+        let mut res = ureq::get(&url).header("Range", "bytes=0-3").call().unwrap();
+        assert_eq!(res.status(), 206);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "audio/wav");
+        assert_eq!(res.body_mut().read_to_vec().unwrap(), b"RIFF");
     })
     .await
     .unwrap();
@@ -284,12 +335,12 @@ async fn device_cast_serves_only_the_granted_cover_without_a_server() {
         audio_only: false,
     };
     let grants = Arc::new(Grants::default());
-    let grant = grants.for_device(id, &device, desc.metadata, None).unwrap();
+    let grant = grants
+        .for_device(id, &device, &desc.mime, desc.metadata, None)
+        .unwrap();
     local.attach(&grant, asset);
     let key = grant.url("").rsplit('/').next().unwrap().to_string();
     let relay = Relay {
-        profile: String::new(),
-        policy: Policy::default(),
         chromecast: true,
         local: Some(local),
         downloads: None,

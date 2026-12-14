@@ -44,8 +44,6 @@ impl Drop for Instance {
 #[derive(Clone)]
 struct Relay {
     chromecast: bool,
-    profile: String,
-    policy: Policy,
     downloads: Option<Arc<crate::downloads::Downloads>>,
     client: Option<Client>,
     grants: Arc<Grants>,
@@ -134,12 +132,15 @@ async fn audio(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let Some(id) = relay.grants.lookup(&key) else {
+    let Some((id, policy)) = relay.grants.relay_profile(&key) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let Ok(permit) = relay.readers.try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    if method == Method::GET {
+        relay.grants.fetched(&key, tonearm_cast::Fetch::Audio);
+    }
     if id < 0 {
         return match relay.local {
             Some(source) => local_media::serve(source, &key, method, headers, permit),
@@ -149,7 +150,7 @@ async fn audio(
     if let Some((file, media)) = relay
         .downloads
         .as_ref()
-        .and_then(|d| d.cast_media(id, relay.chromecast, &relay.policy))
+        .and_then(|d| d.cast_media(id, relay.chromecast, &policy))
     {
         return downloaded_audio(file, &media.mime, method, headers, permit).await;
     }
@@ -161,8 +162,9 @@ async fn audio(
     let Some(client) = relay.client else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let profile = audio_profile(relay.chromecast, &policy);
     let upstream = tokio::task::spawn_blocking(move || {
-        client.cast_audio(id, head, &relay.profile, range.as_deref())
+        client.cast_audio(id, head, &profile, range.as_deref())
     })
     .await;
     let Ok(Ok(response)) = upstream else {
@@ -257,6 +259,10 @@ pub(super) fn metadata(track: &serde_json::Map<String, Value>) -> CastMetadata {
     }
 }
 
+fn audio_profile(chromecast: bool, policy: &Policy) -> String {
+    format!("chromecast={chromecast}&{}", policy.query())
+}
+
 impl Instance {
     async fn new(
         device: Device,
@@ -291,19 +297,11 @@ impl Instance {
         );
         let grants = Arc::new(Grants::default());
         let local = device_library.map(|lib| Arc::new(local_media::Source::new(lib)));
-        let policy = info.policy(tonearm_cast::upnp::Limits::default());
-        let profile = format!(
-            "chromecast={}&{}",
-            device.protocol == Protocol::Chromecast,
-            policy.query()
-        );
         let router = Router::new()
             .route("/cast/media/{key}", get(audio))
             .route("/cast/media/{key}/cover", get(cover))
             .layer(CorsLayer::permissive())
             .with_state(Relay {
-                profile: profile.clone(),
-                policy: policy.clone(),
                 chromecast: device.protocol == Protocol::Chromecast,
                 local: local.clone(),
                 downloads: downloads.clone(),
@@ -314,7 +312,10 @@ impl Instance {
             });
         let host = Host::new(
             device.clone(),
-            Arc::new(move |id, receiver| {
+            Arc::new(move |id, receiver, retry| {
+                let preload = info.next_uri && retry.is_none();
+                let policy =
+                    retry.unwrap_or_else(|| info.policy(tonearm_cast::upnp::Limits::default()));
                 let chromecast = receiver.protocol == Protocol::Chromecast;
                 let mut device_asset = None;
                 let downloaded = downloads
@@ -328,6 +329,7 @@ impl Instance {
                 } else if let Some((_, media)) = downloaded {
                     media
                 } else {
+                    let profile = audio_profile(chromecast, &policy);
                     let json = client
                         .as_ref()
                         .ok_or("Connect to a server to play this track.")?
@@ -335,8 +337,8 @@ impl Instance {
                         .map_err(|e| e.to_string())?;
                     serde_json::from_value(json).map_err(|e| e.to_string())?
                 };
-                let grant = grants.for_device(id, receiver, item.metadata, None)?;
-                grant.attach(item.audio, None, info.next_uri);
+                let grant = grants.for_device(id, receiver, &item.mime, item.metadata, None)?;
+                grant.attach(item.audio, policy, None, preload);
                 if let Some((source, asset)) = device_asset {
                     source.attach(&grant, asset);
                 }

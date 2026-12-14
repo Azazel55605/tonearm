@@ -354,7 +354,108 @@ async fn sonos_rooms_share_one_queue_and_keep_individual_volume() {
         p["sessionId"]
     );
     assert_eq!(a.loads(), 1);
+    assert_eq!(a.url().rsplit('.').next(), Some("flac"));
+    assert!(a.metadata().contains(&a.url()));
+    let direct = format!(
+        "/api/v1/cast/tracks/{id}?sonos=true&stereo=true&maxRate=48000&maxDepth=24&accepts=audio%2Fwav"
+    );
+    let pcm = s.get(&direct, &token).await.json();
+    assert_eq!(pcm["mime"], "audio/wav");
+    assert_eq!(pcm["audio"]["bitDepth"], 16);
     assert_eq!(b.url(), "x-rincon:RINCON_A");
     send(&s, &token, &room, json!({"type":"leave"})).await;
     assert_eq!(b.url(), "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn silent_sonos_load_retries_once_with_seekable_pcm_and_keeps_queue_ownership() {
+    let (s, token, id) = setup().await;
+    let r = Renderer::sonos("RINCON_TEST", r#"<ZoneGroups><ZoneGroup Coordinator="RINCON_TEST"><ZoneGroupMember UUID="RINCON_TEST" ZoneName="Shelf"/></ZoneGroup></ZoneGroups>"#).await;
+    let (device, _) = register(&s, &token, &r).await;
+    let session = format!("{device}/session");
+    let load = json!({"command":{"type":"load","ids":[id,id],"index":0}});
+    let first = send(&s, &token, &session, load.clone()).await;
+    let flac = url_path(&r.url());
+    assert_eq!(flac.rsplit('.').next(), Some("flac"));
+    assert_eq!(
+        s.call("GET", &flac, None, None, &[("range", "bytes=0-3")])
+            .await
+            .body,
+        b"fLaC"
+    );
+    r.set_state("STOPPED");
+    let pcm = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let snap = s.get(&session, &token).await.json();
+            if snap["audioOutput"]["codec"] == "PCM" {
+                break snap;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.loads(), 2);
+    assert_eq!(r.metadata(), "");
+    assert_eq!(first["loadId"], pcm["loadId"]);
+    assert_eq!(first["queue"], pcm["queue"]);
+    assert_eq!(pcm["trackEnds"], 0);
+    assert_eq!(pcm["audioOutput"]["sampleRate"], 48000);
+    assert_eq!(pcm["audioOutput"]["bitDepth"], 16);
+    assert_eq!(
+        s.call("GET", &flac, None, None, &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let wav = url_path(&r.url());
+    assert_eq!(wav.rsplit('.').next(), Some("wav"));
+    let head = s.call("HEAD", &wav, None, None, &[]).await;
+    assert_eq!(head.headers[header::CONTENT_TYPE], "audio/wav");
+    assert_eq!(head.headers[header::ACCEPT_RANGES], "bytes");
+    let bytes = s
+        .call("GET", &wav, None, None, &[("range", "bytes=0-3")])
+        .await;
+    assert_eq!(bytes.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(bytes.body, b"RIFF");
+    assert_eq!(
+        s.call("GET", &wav.replace(".wav", ".mp3"), None, None, &[])
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    r.set_state("STOPPED");
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while s.get(&session, &token).await.json()["state"] != "stopped" {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(r.loads(), 2);
+    let saved = s.get(TARGETS, &token).await.json();
+    assert_eq!(saved[0]["active"], false);
+    assert!(
+        saved[0]["playbackNote"]
+            .as_str()
+            .unwrap()
+            .contains("requested audio")
+    );
+    assert_eq!(
+        s.call("GET", &wav, None, None, &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Explicit user choices do not trigger the automatic compatibility retry.
+    send(
+        &s,
+        &token,
+        &format!("{device}/display"),
+        json!({"upnp":{"audio":{"format":"flac"}}}),
+    )
+    .await;
+    r.reject_metadata();
+    let failed = s
+        .call("POST", &session, Some(&token), Some(load), &[])
+        .await;
+    assert_eq!(failed.status, StatusCode::CONFLICT);
+    assert_eq!(r.loads(), 2);
 }

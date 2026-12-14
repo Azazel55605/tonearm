@@ -1,5 +1,6 @@
 mod audio;
 mod info;
+pub(crate) use audio::audio_suffix;
 pub use audio::{AudioOutput, Delivery, Format, Limits, Policy};
 pub use info::{Room, RoomAction, UpnpInfo};
 use roxmltree::{Document, Node};
@@ -108,6 +109,10 @@ pub(super) fn fetch_description(location: &Url) -> Result<(ureq::Agent, String)>
 }
 
 impl Renderer {
+    pub(super) fn is_sonos(&self) -> bool {
+        self.uid.starts_with("RINCON_") || self.model.as_deref().is_some_and(audio::sonos_model)
+    }
+
     pub(super) fn probe(address: &str) -> Result<(Device, Self)> {
         let location = http_url(address)?;
         let (http, xml) = fetch_description(&location)?;
@@ -290,7 +295,7 @@ impl Renderer {
     }
 
     pub(super) fn load(&self, media: &Media) -> Result<()> {
-        match self.start(media) {
+        match self.start(media, false) {
             Err(_) if media.grant.video_mode().is_some() => self.retry_audio(media),
             result => result,
         }
@@ -298,11 +303,20 @@ impl Renderer {
 
     pub(super) fn retry_audio(&self, media: &Media) -> Result<()> {
         media.grant.video().take();
-        self.start(media)
+        self.start(media, false)
     }
 
-    fn start(&self, media: &Media) -> Result<()> {
-        let args = Self::metadata(media, false);
+    pub(super) fn start(&self, media: &Media, bare_uri: bool) -> Result<()> {
+        // On the compatibility retry let Sonos inspect the WAV directly,
+        // even if it rejected the original DIDL metadata.
+        let args = if bare_uri {
+            format!(
+                "<CurrentURI>{}</CurrentURI><CurrentURIMetaData/>",
+                escape(&media.cast_url())
+            )
+        } else {
+            Self::metadata(media, false)
+        };
         if let Err(error) = self.call(&self.transport, "SetAVTransportURI", &args) {
             // Some AVTransport state machines require STOPPED before a new URI.
             if !error.contains("(701)") {
@@ -328,10 +342,14 @@ impl Renderer {
     }
 
     pub(super) fn seek(&self, ms: u64) -> Result<()> {
+        let mut target = time(ms);
+        if self.is_sonos() {
+            target.truncate(target.len() - 4);
+        }
         self.call(
             &self.transport,
             "Seek",
-            &format!("<Unit>REL_TIME</Unit><Target>{}</Target>", time(ms)),
+            &format!("<Unit>REL_TIME</Unit><Target>{target}</Target>"),
         )?;
         Ok(())
     }
@@ -361,6 +379,7 @@ impl Renderer {
     pub(super) fn observe(&self, url: &str, next: Option<&str>) -> Result<Observation> {
         let state = self.call(&self.transport, "GetTransportInfo", "")?;
         let state = Document::parse(&state).map_err(|e| e.to_string())?;
+        let failed = value(&state, "CurrentTransportStatus") == Some("ERROR_OCCURRED");
         let state =
             value(&state, "CurrentTransportState").ok_or("Missing receiver playback state.")?;
         if matches!(state, "TRANSITIONING" | "NO_MEDIA_PRESENT") {
@@ -383,6 +402,9 @@ impl Renderer {
             .is_some_and(|uri| !uri.is_empty() && uri != "NOT_IMPLEMENTED" && uri != url)
         {
             return Ok(Observation::Stopped);
+        }
+        if failed {
+            return Ok(Observation::Failed);
         }
         match state {
             "PLAYING" => Ok(Observation::Playing(ms)),

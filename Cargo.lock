@@ -5769,6 +5769,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "http-body-util",
+ "http-range-header",
  "image",
  "mdns-sd",
  "mime_guess",

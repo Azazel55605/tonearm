@@ -111,6 +111,7 @@ fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {
         .for_device(
             7,
             &device,
+            "audio/flac",
             crate::CastMetadata {
                 artist: "Artist".into(),
                 album: "Album".into(),
@@ -138,6 +139,7 @@ impl crate::Video for Room {
         crate::VideoOutput {
             delivery: None,
             dash: self.dash,
+            hls_fmp4: false,
             width: if self.dash { 3840 } else { 1920 },
             height: if self.dash { 2160 } else { 1080 },
             fps: 60,
@@ -234,7 +236,7 @@ async fn stalled_or_rejected_uhd_retries_hls_without_replacing_the_queue() {
         let grants = Arc::new(Grants::default());
         let host = crate::Host::new(
             receiver,
-            Arc::new(move |_, _| {
+            Arc::new(move |_, _, _| {
                 let item = tv(&grants, false);
                 *item.grant.video() = Some(Arc::new(Room { dash: true }));
                 Ok(item)
@@ -259,12 +261,45 @@ async fn stalled_or_rejected_uhd_retries_hls_without_replacing_the_queue() {
             assert!(Instant::now() < deadline, "{:?}", host.snapshot());
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let recovered = host.snapshot();
-        assert_eq!(recovered.queue, loaded.queue);
-        assert_eq!(recovered.load_id, loaded.load_id);
-        assert_eq!(recovered.video_output.unwrap().width, 1920);
-        assert_eq!(recovered.video_mode, loaded.video_mode);
+        assert_recovered(&host.snapshot(), &loaded, rejected);
         fixture.join().unwrap();
+    }
+}
+
+fn assert_recovered(recovered: &crate::Snapshot, loaded: &crate::Snapshot, rejected: bool) {
+    let note = recovered.playback_note.as_deref().unwrap();
+    assert!(note.contains("2160p60 DASH"));
+    assert!(note.contains(if rejected {
+        "failed to load"
+    } else {
+        "stalled during startup"
+    }));
+    assert!(note.contains("No video request"));
+    assert_eq!(recovered.queue, loaded.queue);
+    assert_eq!(recovered.load_id, loaded.load_id);
+    assert_eq!(recovered.video_output.unwrap().width, 1920);
+    assert_eq!(recovered.video_mode, loaded.video_mode);
+}
+
+#[test]
+fn video_failure_reports_the_http_stage_without_the_grant_url() {
+    let grants = Arc::new(Grants::default());
+    for (parts, expected) in [
+        (vec![crate::Fetch::Playlist], "only the playlist"),
+        (vec![crate::Fetch::Initialization], "MP4 initialization"),
+        (
+            vec![crate::Fetch::Audio, crate::Fetch::Video],
+            "both video and audio",
+        ),
+    ] {
+        let item = tv(&grants, false);
+        for part in parts {
+            grants.fetched(item.grant.key(), part);
+        }
+        item.grant.video_failure("failed to load");
+        let note = item.grant.failure.get().unwrap();
+        assert!(note.contains(expected));
+        assert!(!note.contains(item.grant.key()));
     }
 }
 

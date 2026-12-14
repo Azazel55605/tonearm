@@ -56,6 +56,9 @@ pub struct Snapshot {
     pub video_mode: Option<crate::VideoMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_output: Option<crate::VideoOutput>,
+    /// What the previous startup attempt reached, even after a successful retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playback_note: Option<String>,
     pub error: Option<String>,
 }
 
@@ -277,11 +280,24 @@ impl Session {
     }
 
     fn load(&mut self, id: i64) -> Result<()> {
-        let media = (self.source)(id, &self.device)?;
-        match self.transport()? {
+        let mut media = (self.source)(id, &self.device, None)?;
+        let result = match self.transport()? {
             Transport::Upnp(r) => r.load(&media),
             Transport::Cast(r) => r.load(&media),
-        }?;
+        };
+        if let Err(error) = result {
+            if self.is_sonos() && error.starts_with("Receiver rejected ") {
+                self.state.playback_note = Some("Sonos rejected the playback command.".into());
+                if let Some(retry) = self.sonos_pcm(&media) {
+                    media = retry.map_err(|e| format!("{error} PCM retry failed. {e}"))?;
+                } else {
+                    return Err(error);
+                }
+            } else {
+                self.state.playback_note = media.grant.failure.get().cloned();
+                return Err(error);
+            }
+        }
         self.clear_next();
         self.accept(media);
         Ok(())
@@ -292,12 +308,56 @@ impl Session {
         self.state.video_mode = media.grant.video_mode();
         self.state.video_output = media.grant.video().as_ref().map(|video| video.output());
         self.state.audio_output = media.grant.audio.get().cloned();
+        self.state.playback_note = media.grant.failure.get().cloned();
         self.media = Some(media);
         self.waiting_for_play = true;
         self.last_playing = Instant::now();
         self.state.state = State::Playing;
         self.state.position_ms = 0;
         self.next_attempted = false;
+    }
+
+    fn is_sonos(&self) -> bool {
+        matches!(&self.transport, Some(Transport::Upnp(r)) if r.is_sonos())
+    }
+
+    fn sonos_pcm(&self, media: &Media) -> Option<Result<Media>> {
+        let Some(Transport::Upnp(renderer)) = &self.transport else {
+            return None;
+        };
+        let policy = media.grant.policy.get()?.sonos_retry()?;
+        let retry = (self.source)(media.grant.track, &self.device, Some(policy));
+        Some(retry.and_then(|pcm| {
+            renderer.start(&pcm, true)?;
+            pcm.grant.note_startup(
+                "Sonos could not start the first stream. Retried with 16-bit PCM WAV.",
+            );
+            Ok(pcm)
+        }))
+    }
+
+    fn retry_sonos(&mut self) {
+        let Some(media) = &self.media else { return };
+        let failure = media.grant.audio_failure();
+        match self.sonos_pcm(media) {
+            Some(Ok(pcm)) => {
+                // Same track and load ID. Only the representation changes.
+                self.clear_next();
+                self.state.audio_output = pcm.grant.audio.get().cloned();
+                self.state.playback_note = pcm.grant.failure.get().cloned();
+                self.media = Some(pcm);
+                self.last_playing = Instant::now();
+                self.state.revision = self.state.revision.wrapping_add(1);
+            }
+            result => {
+                self.stop();
+                self.state.playback_note = Some(failure.into());
+                self.state.error = Some(match result {
+                    Some(Err(e)) => format!("{failure} PCM retry failed. {e}"),
+                    _ => failure.into(),
+                });
+            }
+        }
     }
 
     fn clear_next(&mut self) {
@@ -355,7 +415,7 @@ impl Session {
         if std::thread::Builder::new()
             .name("tonearm-next".into())
             .spawn(move || {
-                let _ = tx.send(source(next, &device).ok());
+                let _ = tx.send(source(next, &device, None).ok());
             })
             .is_ok()
         {
@@ -363,7 +423,7 @@ impl Session {
         }
     }
 
-    fn fallback(&mut self) -> bool {
+    fn fallback(&mut self, reason: &str) -> bool {
         if self.state.video_mode.is_none()
             || !self.waiting_for_play
             || self.state.state != State::Playing
@@ -375,7 +435,11 @@ impl Session {
         };
         let success = match self.transport.as_mut() {
             Some(Transport::Upnp(r)) => r.retry_audio(item).is_ok(),
-            Some(Transport::Cast(r)) => r.retry(item).is_ok(),
+            Some(Transport::Cast(r)) => {
+                item.grant.video_failure(reason);
+                self.state.playback_note = item.grant.failure.get().cloned();
+                r.retry(item).is_ok()
+            }
             None => false,
         };
         if success {
@@ -669,9 +733,11 @@ impl Session {
         // A Cast receiver can sit on its launch logo indefinitely, including
         // reporting PLAYING with a clock stuck at zero. Only retry during
         // startup. Never restart a paused track or a track that made progress.
-        let obs = if self.device.protocol == crate::Protocol::Chromecast
+        let sonos = self.is_sonos();
+        let obs = if (sonos
+            || (self.device.protocol == crate::Protocol::Chromecast
+                && self.state.video_mode.is_some()))
             && self.waiting_for_play
-            && self.state.video_mode.is_some()
             && matches!(obs, Observation::Playing(0))
         {
             Observation::Loading
@@ -706,14 +772,24 @@ impl Session {
             Observation::TransportStopped(0)
                 if self.waiting_for_play
                     && self.last_playing.elapsed() < Duration::from_secs(3) => {}
-            Observation::TransportStopped(0) | Observation::Failed if self.fallback() => {}
+            Observation::TransportStopped(0) | Observation::Failed | Observation::Loading
+                if sonos
+                    && self.waiting_for_play
+                    && self.state.state == State::Playing
+                    && (!matches!(obs, Observation::Loading)
+                        || self.last_playing.elapsed() >= VIDEO_START_TIMEOUT) =>
+            {
+                self.retry_sonos();
+            }
+            Observation::TransportStopped(0) | Observation::Failed
+                if self.fallback("was rejected") => {}
             Observation::Loading
                 if self.last_playing.elapsed() >= VIDEO_START_TIMEOUT
                     && self.waiting_for_play
                     && self.state.state == State::Playing
                     && self.state.video_mode.is_some() =>
             {
-                if !self.fallback() {
+                if !self.fallback("stalled during startup") {
                     self.stop();
                     self.state.error = Some("The receiver could not start playback.".into());
                 }

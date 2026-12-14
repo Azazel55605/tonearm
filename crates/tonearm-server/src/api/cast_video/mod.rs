@@ -1,5 +1,5 @@
 //! Seekable, server-rendered Cast video. Each grant owns one scene and one
-//! active encoder. DASH also retains the previous batch for lagging requests.
+//! active encoder. Split audio/video also retains a batch for lagging requests.
 mod dash;
 pub(super) mod dlna;
 mod encoder;
@@ -36,24 +36,33 @@ pub struct Display {
     pub bitrate: Bitrate,
     pub glow: Glow,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub chromecast_4k: Option<Cast4k>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub upnp: Option<Options>,
 }
 
 impl Display {
     // UPnP has its own delivery negotiation. Only change the Chromecast 4K path.
-    fn dash(self) -> bool {
+    fn fragmented(self) -> bool {
         self.upnp.is_none() && self.quality == Quality::UltraHd60
     }
 
     fn segment_ms(self) -> u64 {
         // 96 frames and 75 AAC packets at 4K60. Keep the first download
         // small enough to start quickly even at the higher bitrate.
-        if self.dash() {
+        if self.fragmented() {
             SEGMENT_MS / 2
         } else {
             SEGMENT_MS
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Cast4k {
+    Hls,
+    Dash,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -88,25 +97,27 @@ impl Quality {
     }
 
     fn bitrate_kbps(self, bitrate: Bitrate) -> u32 {
-        let (standard, high) = match self {
-            Self::Hd => (2500, 4000),
-            Self::FullHd => (4200, 8000),
-            Self::FullHd60 => (6500, 12000),
-            Self::UltraHd60 => (16000, 24000),
+        // Keep existing Standard and High selections stable. HEVC Main
+        // tier level 5.1 tops out at 40 Mbps.
+        let rates = match self {
+            Self::Hd => [1500, 2500, 4000, 6000, 8000],
+            Self::FullHd => [3000, 4200, 8000, 12000, 20000],
+            Self::FullHd60 => [4500, 6500, 12000, 18000, 30000],
+            Self::UltraHd60 => [12000, 16000, 24000, 32000, 40000],
         };
-        match bitrate {
-            Bitrate::Standard => standard,
-            Bitrate::High => high,
-        }
+        rates[bitrate as usize]
     }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Bitrate {
+    Low,
     Standard,
     #[default]
     High,
+    Ultra,
+    Maximum,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -195,13 +206,13 @@ struct Stream {
     backend: encoder::Backend,
     batches: Mutex<Batches>,
     assets: Arc<scene::Assets>,
-    dash: Option<dash::Presentation>,
+    presentation: Option<dash::Presentation>,
 }
 
 #[derive(Debug, Default)]
 struct Batches {
     current: Option<encoder::Batch>,
-    // DASH downloads audio and video independently. A late request for
+    // Both 4K Cast formats download audio and video independently. A late request for
     // either track must not restart the encoder on the preceding batch.
     previous: Option<encoder::Batch>,
 }
@@ -244,7 +255,7 @@ impl Stream {
             keep: track.keep.clone(),
             backend: encoder::Backend::Software,
             batches: Mutex::default(),
-            dash: None,
+            presentation: None,
         };
         // Prove the actual encoder, filters and source work before issuing LOAD.
         // An advertised GPU may be missing drivers or inaccessible in Docker.
@@ -263,7 +274,7 @@ impl Stream {
         }
         stream.backend = encoder::Backend::Software;
         if let Err(error) = stream.prime().await {
-            if !stream.settings.dash() {
+            if !stream.settings.fragmented() {
                 return Err(error);
             }
             tracing::warn!(%error, "Cannot encode Chromecast HEVC, trying 1080p60");
@@ -276,7 +287,7 @@ impl Stream {
     async fn prime(&mut self) -> Result<()> {
         *self.batches.get_mut() = Batches::default();
         self.fetch(0, SegmentKind::Video).await?;
-        if self.settings.dash() {
+        if self.settings.fragmented() {
             self.fetch(0, SegmentKind::Audio).await?;
             let batch = self
                 .batches
@@ -284,7 +295,7 @@ impl Stream {
                 .current
                 .as_ref()
                 .ok_or("Missing DASH batch.")?;
-            self.dash = Some(batch.presentation(self.settings, self.duration_ms).await?);
+            self.presentation = Some(batch.presentation(self.settings, self.duration_ms).await?);
         }
         Ok(())
     }
@@ -307,7 +318,7 @@ impl Stream {
             }
             if let Some(mut old) = current.take() {
                 old.stop().await;
-                if self.settings.dash() {
+                if self.settings.fragmented() {
                     *previous = Some(old);
                 }
             }
@@ -335,7 +346,9 @@ impl Video for Stream {
         };
         VideoOutput {
             delivery: self.settings.upnp.and_then(|o| o.delivery),
-            dash: self.settings.dash(),
+            dash: self.settings.fragmented() && self.settings.chromecast_4k == Some(Cast4k::Dash),
+            hls_fmp4: self.settings.fragmented()
+                && self.settings.chromecast_4k != Some(Cast4k::Dash),
             width,
             height,
             fps,
@@ -354,8 +367,8 @@ impl Video for Stream {
     }
 
     fn playlist(&self) -> String {
-        if let Some(dash) = &self.dash {
-            return dash.manifest.clone();
+        if let Some(presentation) = &self.presentation {
+            return presentation.manifest.clone();
         }
         let mut list = String::from(
             "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n",
@@ -368,8 +381,14 @@ impl Video for Stream {
         list
     }
 
+    fn rendition(&self, kind: SegmentKind) -> Option<String> {
+        self.output()
+            .hls_fmp4
+            .then(|| dash::rendition(kind, self.duration_ms, self.settings.segment_ms()))
+    }
+
     fn initialization(&self, kind: SegmentKind) -> Option<&[u8]> {
-        let dash = self.dash.as_ref()?;
+        let dash = self.presentation.as_ref()?;
         Some(match kind {
             SegmentKind::Video => &dash.video_init,
             SegmentKind::Audio => &dash.audio_init,
@@ -377,10 +396,10 @@ impl Video for Stream {
     }
 
     fn fallback(&self) -> Option<Arc<dyn Video>> {
-        if !self.settings.dash() {
+        if !self.settings.fragmented() {
             return None;
         }
-        tracing::warn!("Chromecast could not start 4K60 DASH, retrying in 1080p60 HLS");
+        tracing::warn!("Chromecast could not start 4K60, retrying in 1080p60 HLS");
         Some(Arc::new(Self {
             settings: Display {
                 quality: Quality::FullHd60,
@@ -392,7 +411,7 @@ impl Video for Stream {
             backend: self.backend.clone(),
             assets: self.assets.clone(),
             batches: Mutex::default(),
-            dash: None,
+            presentation: None,
         }))
     }
 

@@ -15,7 +15,7 @@ use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 use tokio::sync::Mutex;
 use tonearm_cast::upnp::{AudioOutput, Format, Limits, Policy};
-use tonearm_cast::{SegmentKind, Video};
+use tonearm_cast::{Fetch, SegmentKind, Video};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::ToSchema;
@@ -62,7 +62,9 @@ impl Source {
         let limits = policy.limits;
         let format = policy.fallback();
         let beyond = rate.zip(limits.max_rate).is_some_and(|(r, max)| r > max)
-            || bits.zip(limits.max_depth).is_some_and(|(d, max)| d > max)
+            || bits
+                .zip(policy.max_depth_for(&mime))
+                .is_some_and(|(d, max)| d > max)
             || policy.stereo && channels.is_some_and(|c| c > 2);
         let convert = tonearm_cast::representation::needs_conversion(
             Path::new(&self.path),
@@ -104,7 +106,7 @@ impl Source {
         };
         let bit_depth = (!mp3).then(|| {
             let bits = if dsd { 24 } else { bits.unwrap_or(24) };
-            if bits.min(limits.max_depth.unwrap_or(24)) <= 16 {
+            if bits.min(policy.max_depth_for(mime).unwrap_or(24)) <= 16 {
                 16
             } else {
                 24
@@ -306,6 +308,8 @@ pub struct Profile {
     max_depth: Option<u8>,
     #[serde(default)]
     stereo: bool,
+    #[serde(default)]
+    sonos: bool,
     accepts: Option<String>,
 }
 impl Profile {
@@ -333,6 +337,7 @@ impl Profile {
         Ok(Policy {
             limits,
             stereo: self.stereo,
+            sonos: self.sonos,
             accepts,
         })
     }
@@ -415,6 +420,9 @@ pub async fn granted(
         .grants
         .file(&key)
         .ok_or(ApiError::NotFound("cast stream"))?;
+    if req.method() == axum::http::Method::GET {
+        s.casting.grants.fetched(&key, Fetch::Audio);
+    }
     let mut res = serve_file(file.as_ref(), req).await?;
     cors(&mut res);
     Ok(res)
@@ -471,8 +479,8 @@ pub async fn video(
             return Err(ApiError::NotFound("cast video"));
         }
         super::cast_video::dlna::response(&video, delivery, &req)?
-    } else if video.output().dash {
-        dash_response(video.as_ref(), &file).await?
+    } else if video.output().dash || video.output().hls_fmp4 {
+        fragmented_response(video.as_ref(), &file, req.headers().get(header::RANGE)).await?
     } else if file == "index.m3u8" {
         (
             [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
@@ -488,11 +496,40 @@ pub async fn video(
         let bytes = video.segment(index).await.map_err(ApiError::Internal)?;
         ([(header::CONTENT_TYPE, "video/mp2t")], bytes).into_response()
     };
+    if req.method() == axum::http::Method::GET && res.status().is_success() {
+        let part = match file.as_str() {
+            "manifest.mpd" | "master.m3u8" | "index.m3u8" | "audio.m3u8" | "video.m3u8" => {
+                Fetch::Playlist
+            }
+            "audio.mp4" | "video.mp4" => Fetch::Initialization,
+            name if name.starts_with("audio-") => Fetch::Audio,
+            _ => Fetch::Video,
+        };
+        s.casting.grants.fetched(&key, part);
+    }
     Ok(private_display(res))
 }
 
-async fn dash_response(video: &dyn Video, file: &str) -> ApiResult<Response> {
-    if file == "manifest.mpd" {
+async fn fragmented_response(
+    video: &dyn Video,
+    file: &str,
+    range: Option<&HeaderValue>,
+) -> ApiResult<Response> {
+    if video.output().hls_fmp4
+        && let Some(playlist) = (match file {
+            "master.m3u8" => Some(video.playlist()),
+            "video.m3u8" => video.rendition(SegmentKind::Video),
+            "audio.m3u8" => video.rendition(SegmentKind::Audio),
+            _ => None,
+        })
+    {
+        return Ok((
+            [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+            playlist,
+        )
+            .into_response());
+    }
+    if video.output().dash && file == "manifest.mpd" {
         return Ok((
             [(header::CONTENT_TYPE, "application/dash+xml")],
             video.playlist(),
@@ -509,7 +546,7 @@ async fn dash_response(video: &dyn Video, file: &str) -> ApiResult<Response> {
     let bytes = if suffix == ".mp4" {
         video
             .initialization(kind)
-            .ok_or(ApiError::NotFound("DASH initialization"))?
+            .ok_or(ApiError::NotFound("Cast initialization"))?
             .to_vec()
     } else {
         let number = suffix
@@ -517,13 +554,49 @@ async fn dash_response(video: &dyn Video, file: &str) -> ApiResult<Response> {
             .and_then(|s| s.strip_suffix(".m4s"))
             .and_then(|s| s.parse::<u64>().ok())
             .filter(|&n| (1..=video.segments()).contains(&n) && suffix == format!("-{n}.m4s"))
-            .ok_or(ApiError::NotFound("DASH fragment"))?;
+            .ok_or(ApiError::NotFound("Cast fragment"))?;
         video
             .fragment(number - 1, kind)
             .await
             .map_err(ApiError::Internal)?
     };
-    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+    Ok(fragment_response(range, mime, bytes))
+}
+
+// A receiver can probe the MP4 initialization or resume a single fragment
+// with a byte range. Never apply the offset to the rest of the track.
+fn fragment_response(range: Option<&HeaderValue>, mime: &'static str, bytes: Vec<u8>) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, mime),
+        (header::ACCEPT_RANGES, "bytes"),
+    ];
+    let Some(range) = range else {
+        return (headers, bytes).into_response();
+    };
+    let len = bytes.len() as u64;
+    let ranges = range
+        .to_str()
+        .ok()
+        .and_then(|s| http_range_header::parse_range_header(s).ok())
+        .and_then(|r| r.validate(len).ok());
+    let Some([span]) = ranges.as_deref() else {
+        return (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            headers,
+            [(header::CONTENT_RANGE, format!("bytes */{len}"))],
+        )
+            .into_response();
+    };
+    let start = usize::try_from(*span.start()).expect("validated fragment start");
+    let end = usize::try_from(*span.end()).expect("validated fragment end");
+    let part = axum::body::Bytes::from(bytes).slice(start..=end);
+    (
+        StatusCode::PARTIAL_CONTENT,
+        headers,
+        [(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))],
+        part,
+    )
+        .into_response()
 }
 
 fn cors(res: &mut Response) {

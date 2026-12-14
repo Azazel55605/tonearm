@@ -16,13 +16,15 @@ export interface CastDisplay {
   upnp?: UpnpOptions;
   mode: "audioOnly" | "listeningRoom" | "visualizer";
   quality: "720p30" | "1080p30" | "1080p60" | "2160p60";
+  chromecast4k?: "hls" | "dash";
   encoder: "auto" | "software";
-  bitrate?: "standard" | "high";
+  bitrate?: "low" | "standard" | "high" | "ultra" | "maximum";
   glow?: "off" | "subtle" | "lively";
 }
 export interface CastVideoOutput {
   delivery?: UpnpDelivery;
   dash?: boolean;
+  hlsFmp4?: boolean;
   width: number;
   height: number;
   fps: number;
@@ -31,17 +33,19 @@ export interface CastVideoOutput {
 
 export function castVideoLabel(output: CastVideoOutput) {
   const encoder = { nvenc: "NVIDIA NVENC", vaapi: "VA-API", software: "Software" }[output.encoder];
-  const delivery = output.dash
-    ? "HEVC / DASH"
-    : output.delivery
-      ? {
-          ts: "H.264 / MPEG-TS",
-          mp2t: "H.264 / MPEG-TS",
-          mp4: "H.264 / MP4",
-          hevcTs: "HEVC / MPEG-TS",
-          hevcMp4: "HEVC / MP4",
-        }[output.delivery]
-      : null;
+  const delivery = output.hlsFmp4
+    ? "HEVC / HLS"
+    : output.dash
+      ? "HEVC / DASH"
+      : output.delivery
+        ? {
+            ts: "H.264 / MPEG-TS",
+            mp2t: "H.264 / MPEG-TS",
+            mp4: "H.264 / MP4",
+            hevcTs: "HEVC / MPEG-TS",
+            hevcMp4: "HEVC / MP4",
+          }[output.delivery]
+        : null;
   return [`${output.width} × ${output.height} · ${output.fps} fps`, delivery, encoder]
     .filter(Boolean)
     .join(" · ");
@@ -51,6 +55,7 @@ export interface SavedReceiver {
   info?: UpnpInfo;
   activeAudio?: CastAudioOutput;
   activeVideo?: CastVideoOutput;
+  playbackNote?: string;
   display?: CastDisplay;
   id: number;
   device: Receiver;

@@ -64,7 +64,7 @@ impl Source {
                 cut,
                 cast,
             ) {
-            if !cast && !policy.supports("audio/wav") {
+            if !cast && !policy.sonos && !policy.supports("audio/wav") {
                 return Err(
                     "This receiver cannot play the original or a PCM WAV. Try a server track."
                         .into(),
