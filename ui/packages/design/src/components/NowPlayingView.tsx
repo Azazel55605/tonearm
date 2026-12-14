@@ -38,8 +38,7 @@ interface Shared {
   favourite?: FavouriteState | undefined;
   /** The sleep timer button, when the app has one. */
   sleepTimer?: ReactNode;
-  /** Listening room and detached visualizer buttons: glass in the desktop header, plain in
-   * the phone's action row. */
+  /** Optional desktop window controls for wide and narrow layouts. */
   viewActions?: ReactNode;
   palette?: ArtPalette | null | undefined;
   playing: boolean;

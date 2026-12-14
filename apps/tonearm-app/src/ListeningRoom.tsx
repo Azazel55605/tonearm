@@ -38,20 +38,23 @@ export function useFullscreen(enabled: boolean) {
   }, [enabled]);
 }
 
-/** Glass in the desktop Now playing header; plain in the phone's action row, like its neighbours. */
+/** The narrow desktop layout uses the same plain buttons as the rest of its action row. */
 export function ViewActions({
+  desktop,
+  narrow,
   open,
   detach,
-  plain = false,
 }: {
+  desktop: boolean;
+  narrow: boolean;
   open: () => void;
-  detach: (() => void) | undefined;
-  plain?: boolean;
+  detach: () => void;
 }) {
-  const variant = plain ? "ghost" : "glass";
+  if (!desktop) return null;
+  const variant = narrow ? "ghost" : "glass";
   return (
     <>
-      {detach && (
+      {!narrow && (
         <IconButton
           variant={variant}
           label="Open detached visualizer"

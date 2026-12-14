@@ -5,6 +5,7 @@ import { useAnalysis } from "./analysis";
 import { coverTheme, useCoverTheme } from "./appearance";
 import { defaultBindings, ShortcutSettings, useShortcuts } from "./Shortcuts";
 import { AnnualRecap } from "./AnnualRecap";
+import { ViewActions } from "./ListeningRoom";
 import { server } from "./bridge";
 
 afterEach(() => {
@@ -14,6 +15,19 @@ afterEach(() => {
   imposeTheme(null);
   localStorage.clear();
   initializeMaterials();
+});
+
+it("keeps Listening Room on desktop even in a narrow window and hides it on phones", () => {
+  const actions = { open: vi.fn(), detach: vi.fn() };
+  const { rerender } = render(<ViewActions {...actions} desktop={false} narrow />);
+  expect(screen.queryByRole("button")).toBeNull();
+  rerender(<ViewActions {...actions} desktop narrow />);
+  fireEvent.click(screen.getByRole("button", { name: "Open listening room" }));
+  expect(actions.open).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText("Open detached visualizer")).toBeNull();
+  rerender(<ViewActions {...actions} desktop narrow={false} />);
+  expect(screen.getByLabelText("Open listening room")).toBeTruthy();
+  expect(screen.getByLabelText("Open detached visualizer")).toBeTruthy();
 });
 
 describe("track analysis", () => {

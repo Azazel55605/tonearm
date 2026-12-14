@@ -805,7 +805,9 @@ function Connected({
       notices?.show({ id: "visualizer", tone: "problem", message: errorText(error) }),
     );
   };
-  const views = <ViewActions open={() => setRoom(true)} detach={desktop ? detach : undefined} />;
+  const views = (
+    <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
+  );
   const roomView = room && (
     <ListeningRoom
       p={p}
@@ -1378,7 +1380,7 @@ function Connected({
             <AmbientBackdrop src={track.artUrl} />
             <div className="app-mobile-player">
               <MobileNowPlaying
-                viewActions={<ViewActions open={() => setRoom(true)} detach={undefined} plain />}
+                viewActions={views}
                 sleepTimer={sleepButton}
                 visualizer={room ? undefined : visualizer}
                 open={nowOpen}
