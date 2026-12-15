@@ -333,6 +333,20 @@ outline and the right arrow advanced playback by one second.
 - [X] Queue two tracks with different covers. Drag slowly, reverse, then swipe
       again to skip. Check the cover and title against your finger and watch
       the seek bar for a flash during several quick scrubs.
+- [ ] Turn a phone to landscape. Check that the tab bar and mini player share one
+      row, the library title, browse tabs, source switch and tools share another,
+      and nothing hides under a display cutout on either side. Open Now playing,
+      an item menu and the filters, then rotate back to portrait mid-sheet.
+- [ ] On an Android tablet, check the sidebar layout with the player bar in both
+      orientations: system bars and cutouts stay clear, the back button leaves
+      detail pages and Now playing, and a split-screen window narrower than a
+      phone switches to the tab bar layout and back.
+
+### Server admin on phones and tablets
+- [ ] Open the admin page in a phone browser. Check the tab bar, the More sheet,
+      Sign out, and that user, folder and scan rows read as stacked blocks
+      without scrolling sideways. Repeat in landscape and on a tablet, which
+      gets the sidebar.
 
 ### Desktop app: playback controls and the system
 
@@ -696,7 +710,8 @@ Desktop:
 
 - [ ] Upgrade a populated server and play a track during the first analysis pass. Check that the normal seek bar works until peaks arrive. Compare Info and Now playing → Details. Try a CUE album, silence, a damaged file and a hi-res FLAC. Replace a file, rescan, and check that its waveform updates.
 - [ ] Seek by mouse, touch and keyboard. Compare the playhead with elapsed time. Check that local files and offline downloads still seek without a network connection.
-- [ ] Open the listening room from Now playing in wide and narrow desktop windows. Switch between the cover and visualizer, press Escape and check that the previous window size returns. On Android check that the expand button is absent, local lyrics and visualizer still work, and casting can still start a TV's Listening Room.
+- [ ] Open the listening room from Now playing in wide and narrow desktop windows. Switch between the cover and visualizer, press Escape and check that the previous window size returns.
+- [ ] On an Android phone and tablet, check that the expand button appears only in landscape, including when starting the app in landscape. Open the listening room, switch to the visualizer and rotate to portrait. Check that Now playing and the system bars return, music continues, and rotating back restores the button without reopening the room. Check that local lyrics and visualizer still work and rotation leaves a TV's Listening Room running.
 - [ ] Open the desktop visualizer twice. Check for one resizable window and try fullscreen. Run the spectrogram alongside the main window and mini player glow. Minimize and close each in turn. Verify that casting stops local visualization and local playback restores it.
 - [ ] Reassign a shortcut, test a duplicate, clear one, restart and reset. Verify that typing in search, choosing menu items and moving sliders still work normally.
 - [ ] Try bright, dark and missing covers with artwork matching on. Check contrast on glass, in the mini player and on Android system bars. Disable matching and confirm the fallback remains selected.
