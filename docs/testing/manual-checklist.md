@@ -434,7 +434,37 @@ outline and the right arrow advanced playback by one second.
       once it is back.
 - [X] Server admin → Cast receivers shows the same status badges.
 
+### Player volume
+
+See the [control placement and call contract](../volume-and-tidal-ui.md).
+
+- [ ] With the amplifier turned down, play local PCM on desktop. Check
+      100% unmuted on a bit-perfect path, 50% at about −12 dB, mute and
+      unmute. Listen for clicks while dragging. Check the saved level after
+      switching outputs and restarting. Repeat with EQ, resampling and a sleep fade.
+- [ ] On shared and direct UPnP and Chromecast sessions, change volume from a
+      second controller. Check level and mute on the first. Try a turn of the
+      slider followed immediately by a receiver switch. The new output should
+      keep its level. Check the queue, playback position and history owner.
+- [ ] On Android, try the volume keys while casting to SYMFONISK with Tonearm
+      open, in the background and with the screen locked. Check 2-point steps,
+      volume limits, pause and mute. Check the phone's media level is preserved
+      and that the keys control local audio again after disconnect.
+- [ ] Group two Sonos rooms. Verify keys and the main fader change group
+      volume while room controls stay independent. Leave the group and retest.
+- [ ] On a phone while casting, open the volume sheet from Now playing and
+      from the speaker button in the compact player. Drag, use −/+ and mute;
+      check the percentage follows volume keys and a second controller, and
+      that a Sonos group says "Group volume". Check the button stays out of the
+      action row in landscape and that local playback shows no volume button.
+- [ ] On desktop, check the player bar and Listening Room sliders while casting
+      and playing locally, that the output name stays visible when casting in a
+      narrow window, and that a Tonearm Connect player shows no slider.
+
 ### UPnP and Sonos
+
+Basic Sonos playback was confirmed on SYMFONISK. The group, recovery and
+hardware volume checks below are separate.
 
 Follow the [receiver setup](../../README.md#upnp-receivers). Record the model,
 firmware, reported formats, active stream and any manual overrides.
@@ -726,6 +756,11 @@ Desktop:
       cannot see the first user's profile. Disable TuneIn and try a new stream.
 - [ ] On TrueNAS, set TIDAL credentials and a catalogue country on the running
       container. Check search before linking and verify that playback stays unavailable.
+- [ ] Start TIDAL login and reopen Providers in another tab under the same
+      account. Verify the same code and one-click link. Cancel and check the
+      saved quality. Start again, close both tabs and approve on a phone.
+      Confirm the account linked without an open admin page. Repeat with
+      a server restart before approval and check another user sees no code.
 - [ ] With an approved TIDAL device client, try an expired code and then approve
       a fresh code. Check saved tracks, albums, artists, playlists and pagination.
       Restart the container and verify that the account survives and refreshes.
