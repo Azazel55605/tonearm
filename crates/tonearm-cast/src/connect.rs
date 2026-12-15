@@ -116,7 +116,9 @@ impl Request {
                 Command::Load { ids, index } => valid_tracks(ids) && *index < ids.len(),
                 Command::Insert { ids, .. } => valid_tracks(ids),
                 Command::Seek { position_ms } => u32::try_from(*position_ms).is_ok(),
-                Command::Volume { .. } => false,
+                Command::Volume { .. } | Command::AdjustVolume { .. } | Command::Mute { .. } => {
+                    false
+                }
                 _ => true,
             },
             Action::Transfer { queue, .. } => queue.valid(),

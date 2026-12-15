@@ -512,13 +512,22 @@ export function ReceiverPage({
         <ReceiverControls
           key={entry.target.device.id}
           info={
-            entry.connected
+            entry.connected && route.volumeIsGroup && entry.info.sonos
               ? {
                   ...entry.info,
-                  volume: route.volume ?? entry.info.volume,
-                  muted: route.muted ?? entry.info.muted,
+                  sonos: {
+                    ...entry.info.sonos,
+                    groupVolume: route.volume ?? entry.info.sonos.groupVolume,
+                    groupMuted: route.muted ?? entry.info.sonos.groupMuted,
+                  },
                 }
-              : entry.info
+              : entry.connected && !route.volumeIsGroup
+                ? {
+                    ...entry.info,
+                    volume: route.volume ?? entry.info.volume,
+                    muted: route.muted ?? entry.info.muted,
+                  }
+                : entry.info
           }
           canJoin={!entry.connected && entry.status === "available"}
           rooms={peers.flatMap((e) =>

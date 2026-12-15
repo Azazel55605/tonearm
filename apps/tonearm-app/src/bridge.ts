@@ -459,6 +459,19 @@ export const sleep = {
   onError: (cb: (message: string) => void) => listen<string>("sleep-error", (e) => cb(e.payload)),
 };
 
+/** Local desktop playback only. Receivers use the focused CastRoute. */
+export interface DesktopVolume {
+  level: number;
+  muted: boolean;
+}
+export const volume = {
+  get: () => invoke<DesktopVolume>("volume_get"),
+  set: (change: Partial<DesktopVolume>, save = true) =>
+    invoke<DesktopVolume>("volume_set", { ...change, save }),
+  listen: (cb: (value: DesktopVolume) => void) =>
+    listen<DesktopVolume>("volume-changed", (e) => cb(e.payload)),
+};
+
 export const player = {
   androidSnapshot: () => invoke<AndroidSnapshot | null>("android_player_snapshot"),
   load: (

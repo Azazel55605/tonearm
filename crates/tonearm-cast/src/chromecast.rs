@@ -116,6 +116,20 @@ pub(super) struct Connection {
     destination: String,
     media_id: Option<i64>,
     terminal: Option<Observation>,
+    /// Receiver gain from `RECEIVER_STATUS`, independent of the media stream.
+    pub(super) volume: (Option<u8>, Option<bool>),
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn receiver_volume(value: &Value) -> (Option<u8>, Option<bool>) {
+    if value["controlType"] == "fixed" {
+        return (None, None);
+    }
+    let level = value["level"]
+        .as_f64()
+        .filter(|v| (0.0..=1.0).contains(v))
+        .map(|v| (v * 100.0).round() as u8);
+    (level, value["muted"].as_bool())
 }
 
 impl Connection {
@@ -147,6 +161,7 @@ impl Connection {
             destination: String::new(),
             media_id: None,
             terminal: None,
+            volume: (None, None),
         };
         connection.send(PLATFORM, CHANNEL, &json!({"type":"CONNECT","origin":{}}))?;
         Ok(connection)
@@ -199,6 +214,14 @@ impl Connection {
         let deadline = Instant::now() + self.timeout * 2;
         while Instant::now() < deadline {
             let (frame, body) = self.receive()?;
+            // External changes arrive unsolicited, including while waiting for media status.
+            if frame.source == PLATFORM
+                && frame.namespace == RECEIVER
+                && body["type"] == "RECEIVER_STATUS"
+                && body["status"]["volume"].is_object()
+            {
+                self.volume = receiver_volume(&body["status"]["volume"]);
+            }
             if frame.namespace == HEARTBEAT && body["type"] == "PING" {
                 self.send(&frame.source, HEARTBEAT, &json!({"type":"PONG"}))?;
             }
@@ -327,12 +350,23 @@ impl Connection {
     }
 
     pub(super) fn set_volume(&mut self, level: u8) -> Result<()> {
-        self.request(
+        self.set_receiver_volume(&json!({"level":f64::from(level)/100.0}))
+    }
+
+    pub(super) fn set_mute(&mut self, muted: bool) -> Result<()> {
+        self.set_receiver_volume(&json!({"muted":muted}))
+    }
+
+    fn set_receiver_volume(&mut self, volume: &Value) -> Result<()> {
+        let response = self.request(
             PLATFORM,
             RECEIVER,
-            json!({"type":"SET_VOLUME","volume":{"level":f64::from(level)/100.0}}),
+            json!({"type":"SET_VOLUME","volume":volume}),
             "RECEIVER_STATUS",
         )?;
+        if response["status"]["volume"]["controlType"] == "fixed" {
+            return Err("This Chromecast has fixed volume.".into());
+        }
         Ok(())
     }
 

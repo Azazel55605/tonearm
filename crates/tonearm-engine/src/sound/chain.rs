@@ -1,4 +1,4 @@
-//! What runs between conversion and the device when EQ or crossfeed is on.
+//! Processing at the output rate, before the final quantization.
 
 use tonearm_core::signal_path::{AudioFormat, SampleEncoding};
 use tonearm_core::sound::{Crossfeed, SoundSettings};
@@ -110,7 +110,57 @@ impl SleepFade {
     }
 }
 
-/// The output-format EQ and stereo crossfeed, followed by a single quantizer.
+/// A live change ramps from the actual gain, even when a second edit arrives
+/// mid-ramp. A newly opened device starts directly at the saved level.
+#[derive(Debug)]
+struct Volume {
+    level: u8,
+    gain: f64,
+    target: f64,
+    remaining: u32,
+}
+
+impl Volume {
+    fn new(level: u8) -> Self {
+        let level = level.min(100);
+        let target = (f64::from(level) / 100.0).powi(2);
+        Self {
+            level,
+            gain: target,
+            target,
+            remaining: 0,
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.level < 100 || self.remaining > 0
+    }
+
+    /// Return the first sample of a fully muted tail so even dither is silent.
+    fn apply(&mut self, buf: &mut [f64], channels: usize) -> usize {
+        if !self.active() {
+            return buf.len();
+        }
+        let mut audible = 0;
+        for frame in buf.chunks_exact_mut(channels) {
+            if self.remaining > 0 {
+                self.gain += (self.target - self.gain) / f64::from(self.remaining);
+                self.remaining -= 1;
+            }
+            if self.remaining == 0 && self.level == 0 {
+                break;
+            }
+            for v in frame {
+                *v *= self.gain;
+            }
+            audible += channels;
+        }
+        buf[audible..].fill(0.0);
+        audible
+    }
+}
+
+/// The output-format EQ, stereo crossfeed and gain, followed by a single quantizer.
 #[derive(Debug)]
 pub struct Chain {
     format: AudioFormat,
@@ -120,6 +170,7 @@ pub struct Chain {
     ramp_frame: u32,
     pending: Option<SoundSettings>,
     quantizer: Quantizer,
+    volume: Volume,
     sleep: Option<SleepFade>,
     report_changed: bool,
     reported_clip: bool,
@@ -183,6 +234,7 @@ impl Chain {
             ramp_frame: 0,
             pending: None,
             quantizer: Quantizer::new(format),
+            volume: Volume::new(100),
             sleep: None,
             report_changed: false,
             reported_clip: false,
@@ -192,6 +244,30 @@ impl Chain {
     pub fn set(&mut self, settings: &SoundSettings) {
         self.filters.set(settings, self.format);
         self.clear_clip();
+    }
+
+    pub fn set_volume(&mut self, level: u8, live: bool) {
+        let mut volume = Volume::new(level);
+        if live && (volume.target - self.volume.gain).abs() > f64::EPSILON {
+            volume.gain = self.volume.gain;
+            volume.remaining = (self.format.sample_rate / 200).max(1);
+        }
+        self.volume = volume;
+    }
+
+    pub fn check_volume(&self) -> tonearm_core::Result<()> {
+        if self.volume.active()
+            && matches!(
+                self.format.encoding,
+                SampleEncoding::Dsd | SampleEncoding::Dop
+            )
+        {
+            return Err(tonearm_core::Error::UnsupportedFormat(
+                "DSD requires hardware volume control. Check your amplifier before using 100%."
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn clear_clip(&mut self) {
@@ -214,6 +290,7 @@ impl Chain {
     }
 
     pub fn reset(&mut self) {
+        self.set_volume(self.volume.level, false);
         self.sleep = None;
         self.previous = None;
         self.ramp_frame = 0;
@@ -233,7 +310,10 @@ impl Chain {
 
     #[must_use]
     pub fn active(&self) -> bool {
-        self.filters.active() || self.previous.is_some() || self.sleep.is_some()
+        self.filters.active()
+            || self.previous.is_some()
+            || self.sleep.is_some()
+            || self.volume.active()
     }
 
     fn ramp_samples(&self) -> usize {
@@ -243,10 +323,15 @@ impl Chain {
 
     /// After a bypass edit only this prefix needs DSP. The remainder can use the original PCM.
     pub fn processed_prefix(&self, len: usize) -> usize {
-        if self.filters.active() || self.sleeping() {
+        if self.filters.active() || self.sleeping() || self.volume.level < 100 {
             len
         } else {
-            len.min(self.ramp_samples())
+            let filter = if self.previous.is_some() {
+                self.ramp_samples()
+            } else {
+                0
+            };
+            len.min(filter.max(self.volume.remaining as usize * usize::from(self.format.channels)))
         }
     }
 
@@ -291,7 +376,17 @@ impl Chain {
                 fade.done = (fade.done + 1).min(fade.total);
             }
         }
-        self.quantizer.quantize(buf)
+        let ramping = self.volume.remaining > 0;
+        let end = self.volume.apply(buf, usize::from(self.format.channels));
+        self.report_changed |= ramping && self.volume.remaining == 0 && self.volume.level == 100;
+        let mut out = self.quantizer.quantize(&buf[..end]);
+        if end < buf.len() {
+            match &mut out {
+                Block::Int(v) => v.resize(buf.len(), 0),
+                Block::Float(v) => v.resize(buf.len(), 0.0),
+            }
+        }
+        out
     }
 
     #[must_use]
@@ -309,6 +404,16 @@ impl Chain {
         }
         if self.sleep.is_some() {
             parts.insert(0, "Sleep fade".into());
+        }
+        if self.volume.active() {
+            parts.push(match self.volume.level {
+                0 => "Volume: muted".into(),
+                100 => "Volume: returning to 100%".into(),
+                level => format!(
+                    "Volume: {level}% ({} dB)",
+                    signed(20.0 * self.volume.target.log10())
+                ),
+            });
         }
         if parts.is_empty() {
             return parts;

@@ -97,27 +97,25 @@ export function useCastPlayer(local: Player, desktop = false) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unlisten: (() => void) | undefined;
     const updated = () => {
-      if (live) void refresh(target);
+      if (live && (desktop || !document.hidden)) void refresh(target);
     };
     const poll = async () => {
       if (desktop || !document.hidden) await refresh(target);
       if (live) timer = setTimeout(() => void poll(), 1000);
     };
-    if (desktop) {
-      // The native receiver monitor runs even when the OS throttles hidden webview timers.
-      void cast.onUpdate(updated).then(
-        (off) => {
-          if (!live) return off();
-          unlisten = off;
-          updated();
-        },
-        () => {
-          if (live) void poll();
-        },
-      );
-    } else {
-      timer = setTimeout(() => void poll(), 1000);
-    }
+    // Desktop follows every native update. Android gets immediate volume
+    // changes from hardware keys, and polls the clock only while visible.
+    if (!desktop) timer = setTimeout(() => void poll(), 1000);
+    void cast.onUpdate(updated).then(
+      (off) => {
+        if (!live) return off();
+        unlisten = off;
+        if (desktop) updated();
+      },
+      () => {
+        if (live && desktop) void poll();
+      },
+    );
     const visible = () => {
       if (!document.hidden) void refresh(target);
     };
@@ -255,6 +253,20 @@ export function useCastPlayer(local: Player, desktop = false) {
     }
     await leave();
   };
+  // A debounced gesture belongs to the output and session where it began.
+  const receiverVolume = (command: Command) => {
+    if (
+      !target ||
+      target.kind === "connect" ||
+      target !== selected.current ||
+      switching.current ||
+      !snapshot ||
+      snapshot.sessionId !== snapshotRef.current?.sessionId ||
+      snapshot.volumeIsGroup !== snapshotRef.current.volumeIsGroup
+    )
+      return;
+    send(command);
+  };
   const route = {
     connect: {
       details: snapshot?.connect,
@@ -271,8 +283,11 @@ export function useCastPlayer(local: Player, desktop = false) {
     leave,
     busy,
     muted: snapshot?.muted,
+    volumeIsGroup: snapshot?.volumeIsGroup ?? false,
     volume: snapshot?.volume ?? null,
-    setVolume: (level: number) => send({ type: "volume", level }),
+    setVolume: (level: number) => receiverVolume({ type: "volume", level }),
+    adjustVolume: (delta: number) => receiverVolume({ type: "adjustVolume", delta }),
+    setMuted: (muted: boolean) => receiverVolume({ type: "mute", muted }),
     stop: () => send({ type: "stop" }),
   };
   if (!target) return { p: local, route };

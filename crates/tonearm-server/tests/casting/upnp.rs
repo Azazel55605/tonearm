@@ -144,6 +144,54 @@ async fn format_limits_metadata_and_receiver_driven_next_track() {
         playing["audioOutput"],
         json!({"codec":"FLAC","bitDepth":16,"sampleRate":48000,"channels":2,"converted":true})
     );
+    assert_eq!(playing["volume"], 37);
+    assert_eq!(playing["muted"], true);
+    // A hardware step follows a change another controller made since the last snapshot.
+    send(&s, &token, &room, json!({"type":"volume","level":1})).await;
+    let down = send(
+        &s,
+        &token,
+        &session,
+        json!({"command":{"type":"adjustVolume","delta":-2}}),
+    )
+    .await;
+    assert_eq!(down["volume"], 0);
+    let up = send(
+        &s,
+        &token,
+        &session,
+        json!({"command":{"type":"volume","level":28}}),
+    )
+    .await;
+    assert_eq!(up["volume"], 28);
+    let unmuted = send(
+        &s,
+        &token,
+        &session,
+        json!({"command":{"type":"mute","muted":false}}),
+    )
+    .await;
+    assert_eq!(unmuted["muted"], false);
+    assert_eq!(unmuted["volume"], 28);
+    assert_eq!(unmuted["revision"], playing["revision"]);
+    send(
+        &s,
+        &token,
+        &session,
+        json!({"command":{"type":"mute","muted":true}}),
+    )
+    .await;
+    for bad in [
+        json!({"command":{"type":"volume","level":101}}),
+        json!({"sessionId":"old","command":{"type":"adjustVolume","delta":2}}),
+    ] {
+        assert_eq!(
+            s.call("POST", &session, Some(&token), Some(bad), &[])
+                .await
+                .status,
+            StatusCode::CONFLICT
+        );
+    }
     let tags = r.metadata();
     for tag in [
         "<upnp:artist>Keys &amp; Strings",
@@ -349,6 +397,32 @@ async fn sonos_rooms_share_one_queue_and_keep_individual_volume() {
     .await;
     assert_eq!(p["audioOutput"]["sampleRate"], 48000);
     assert_eq!(p["audioOutput"]["bitDepth"], 24);
+    assert_eq!(p["volumeIsGroup"], true);
+    assert_eq!(p["volume"], 33);
+    assert_eq!(p["muted"], true);
+    let path = format!("{study}/session");
+    let adjusted = send(
+        &s,
+        &token,
+        &path,
+        json!({"command":{"type":"adjustVolume","delta":-2}}),
+    )
+    .await;
+    assert_eq!(adjusted["volume"], 31);
+    assert_eq!(adjusted["revision"], p["revision"]);
+    assert_eq!(adjusted["loadId"], p["loadId"]);
+    let unmuted = send(
+        &s,
+        &token,
+        &path,
+        json!({"command":{"type":"mute","muted":false}}),
+    )
+    .await;
+    assert_eq!(unmuted["muted"], false);
+    assert_eq!(unmuted["volume"], 31);
+    let changed = send(&s, &token, &group, json!({"type":"volume","level":37})).await;
+    assert_eq!(changed["info"]["sonos"]["groupVolume"], 31);
+    assert_eq!(changed["info"]["sonos"]["groupMuted"], false);
     assert_eq!(
         s.get(&format!("{kitchen}/session"), &token).await.json()["sessionId"],
         p["sessionId"]

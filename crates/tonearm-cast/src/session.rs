@@ -46,6 +46,9 @@ pub struct Snapshot {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub volume: Option<u8>,
+    /// The playing Sonos group has one fader. Room controls remain individual.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub volume_is_group: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +85,8 @@ pub enum Command {
     Previous,
     Seek { position_ms: u64 },
     Volume { level: u8 },
+    AdjustVolume { delta: i8 },
+    Mute { muted: bool },
     Shuffle { enabled: bool },
     Repeat { mode: Repeat },
 }
@@ -300,6 +305,7 @@ impl Session {
         }
         self.clear_next();
         self.accept(media);
+        self.refresh_volume();
         Ok(())
     }
 
@@ -452,12 +458,66 @@ impl Session {
     }
 
     fn refresh_volume(&mut self) {
-        if let Some(Transport::Upnp(r)) = &self.transport {
-            if let Some(level) = r.level(false) {
-                self.state.volume = Some(level);
-            }
-            self.state.muted = r.muted(false);
+        self.state.volume_is_group = false;
+        (self.state.volume, self.state.muted) = match &self.transport {
+            Some(Transport::Upnp(r)) => match r.group_output() {
+                Ok(group) => {
+                    self.state.volume_is_group = group;
+                    (r.level(group), r.muted(group))
+                }
+                Err(_) => (None, None),
+            },
+            Some(Transport::Cast(r)) => r.volume,
+            None => (None, None),
+        };
+    }
+
+    /// The host serializes relative changes from different controllers. Read
+    /// from the receiver so a stale phone snapshot cannot jump the volume.
+    fn adjust_volume(&mut self, delta: i8) -> Result<()> {
+        if !(-100..=100).contains(&delta) {
+            return Err("Volume adjustment must be between −100 and 100.".into());
         }
+        if let Transport::Cast(r) = self.transport()? {
+            r.receiver_status()?;
+        }
+        self.refresh_volume();
+        let level = self
+            .state
+            .volume
+            .ok_or("This receiver does not report its volume.")?;
+        self.set_volume(level.saturating_add_signed(delta).min(100))
+    }
+
+    fn set_volume(&mut self, level: u8) -> Result<()> {
+        use crate::upnp::RoomAction;
+        if level > 100 {
+            return Err("Volume must be between 0 and 100.".into());
+        }
+        let group = self.state.volume_is_group;
+        match self.transport()? {
+            Transport::Upnp(r) if group => r.change_room(&RoomAction::GroupVolume { level })?,
+            Transport::Upnp(r) if !r.group_output()? => r.set_volume(level)?,
+            Transport::Upnp(_) => return Err("The Sonos group changed. Try again.".into()),
+            Transport::Cast(r) => r.set_volume(level)?,
+        }
+        self.state.volume = Some(level);
+        Ok(())
+    }
+
+    fn set_mute(&mut self, muted: bool) -> Result<()> {
+        use crate::upnp::RoomAction;
+        let group = self.state.volume_is_group;
+        match self.transport()? {
+            Transport::Upnp(r) if group => r.change_room(&RoomAction::GroupMute { muted })?,
+            Transport::Upnp(r) if !r.group_output()? => {
+                r.change_room(&RoomAction::Mute { muted })?;
+            }
+            Transport::Upnp(_) => return Err("The Sonos group changed. Try again.".into()),
+            Transport::Cast(r) => r.set_mute(muted)?,
+        }
+        self.state.muted = Some(muted);
+        Ok(())
     }
 
     fn jump(&mut self, index: usize) -> Result<()> {
@@ -475,6 +535,8 @@ impl Session {
         self.queued = None;
         self.preparing = None;
         self.state.audio_output = None;
+        self.state.volume = None;
+        self.state.volume_is_group = false;
         self.state.muted = None;
         self.state.video_mode = None;
         self.state.video_output = None;
@@ -545,6 +607,13 @@ impl Session {
             || control.revision.is_some_and(|r| r != self.state.revision)
         {
             return Err("The queue changed on another controller. Try again.".into());
+        }
+        // Gain changes do not replace the queue, invalidate index edits or clear playback errors.
+        if matches!(
+            control.command,
+            Command::Volume { .. } | Command::AdjustVolume { .. } | Command::Mute { .. }
+        ) {
+            return self.command(control.command);
         }
         let replaces = matches!(control.command, Command::Load { .. })
             || (self.state.queue.is_empty() && matches!(control.command, Command::Insert { .. }));
@@ -697,16 +766,9 @@ impl Session {
                 self.state.position_ms = ms;
                 self.last_playing = Instant::now();
             }
-            Command::Volume { level } => {
-                if level > 100 {
-                    return Err("Volume must be between 0 and 100.".into());
-                }
-                match self.transport()? {
-                    Transport::Upnp(r) => r.set_volume(level),
-                    Transport::Cast(r) => r.set_volume(level),
-                }?;
-                self.state.volume = Some(level);
-            }
+            Command::Volume { level } => self.set_volume(level)?,
+            Command::AdjustVolume { delta } => self.adjust_volume(delta)?,
+            Command::Mute { muted } => self.set_mute(muted)?,
             Command::Shuffle { enabled } => {
                 let start = (self.state.index + 1).min(self.state.queue.len());
                 let upcoming = &mut self.state.queue[start..];

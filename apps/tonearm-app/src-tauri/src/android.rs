@@ -4,8 +4,8 @@
 
 mod media;
 pub use media::{
-    cast_state, cast_track, event, has_queue, initialize, output, refresh_heart, remember, reset,
-    restore_local_media, sleep_timer, snapshot,
+    cast_state, cast_track, cast_volume, event, has_queue, initialize, output, refresh_heart,
+    remember, reset, restore_local_media, sleep_timer, snapshot,
 };
 
 use std::sync::OnceLock;

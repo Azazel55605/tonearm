@@ -38,6 +38,23 @@ class PlaybackService : Service() {
         private var instance: PlaybackService? = null
         private var starting = false
         private var castMode: String? = null
+        private var receiver: ReceiverVolume? = null
+        internal fun receiverKey(event: android.view.KeyEvent): Boolean =
+            receiver?.key(event) == true
+
+        private fun remoteOutput(output: JSONObject?) {
+            val id = output?.getString("sessionId")
+            val level = output?.getInt("level") ?: 0
+            val muted = output?.takeUnless { it.isNull("muted") }?.getBoolean("muted")
+            val old = receiver
+            if (old != null && id == old.id) {
+                old.muted = muted
+                old.currentVolume = level
+                return
+            }
+            receiver = id?.let { ReceiverVolume(it, level, muted) }
+            instance?.routeVolume()
+        }
         private var state = "stopped"
         private var title = "Tonearm"
         private var artist = ""
@@ -156,6 +173,7 @@ class PlaybackService : Service() {
                     "state" -> {
                         castMode = if (event.isNull("castMode")) null else event.getString("castMode")
                         state = event.getString("state")
+                        if (castMode == null || state == "stopped") remoteOutput(null)
                         if (state == "stopped") {
                             hasTrack = false
                             heart = null
@@ -165,6 +183,7 @@ class PlaybackService : Service() {
                         instance?.refresh()
                         publishWidget(context)
                     }
+                    "castVolume" -> remoteOutput(event.optJSONObject("output"))
                     "signal" -> {
                         val next = WidgetSignal.read(event.optJSONObject("signal"))
                         if (next == signal) return@post
@@ -197,6 +216,11 @@ class PlaybackService : Service() {
     }
 
     private lateinit var session: MediaSession
+    private fun routeVolume() {
+        val remote = receiver
+        if (remote == null) session.setPlaybackToLocal(AudioBridge.attributes)
+        else session.setPlaybackToRemote(remote)
+    }
     private lateinit var wake: PowerManager.WakeLock
     // On Android 14+ the former high-performance Wi-Fi lock only works with the
     // screen on. The stream's read-ahead and the CPU wake lock serve screen-off playback.
@@ -264,6 +288,7 @@ class PlaybackService : Service() {
             })
             isActive = true
         }
+        routeVolume()
         ContextCompat.registerReceiver(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         metadata()

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
@@ -39,6 +40,11 @@ class MainActivity : TauriActivity() {
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
   }
+
+  // The local music stream is pinned above. Handle a selected speaker first,
+  // exactly once, even on devices which ignore the session's remote provider.
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+    PlaybackService.receiverKey(event) || super.dispatchKeyEvent(event)
 
   override fun onResume() { super.onResume(); AndroidOutputs.foreground(true) }
   override fun onPause() { AndroidOutputs.foreground(false); super.onPause() }

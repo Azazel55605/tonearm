@@ -31,6 +31,7 @@ export interface Snapshot {
   shuffle: boolean;
   repeat: "off" | "all" | "one";
   volume: number | null;
+  volumeIsGroup?: boolean;
   error: string | null;
 }
 export type Command =
@@ -40,6 +41,8 @@ export type Command =
   | { type: "move"; from: number; to: number }
   | { type: "seek"; positionMs: number }
   | { type: "volume"; level: number }
+  | { type: "adjustVolume"; delta: number }
+  | { type: "mute"; muted: boolean }
   | { type: "shuffle"; enabled: boolean }
   | { type: "repeat"; mode: Snapshot["repeat"] }
   | { type: "clearUpcoming" | "play" | "pause" | "stop" | "next" | "previous" };
@@ -69,6 +72,8 @@ export const cast = {
     invoke<undefined>("cast_focus", { focus, snapshot }),
   current: () => invoke<Target | null>("cast_current"),
   onUpdate: (refresh: () => void) => listen("cast-updated", refresh),
+  onVolumeError: (cb: (message: string) => void) =>
+    listen<string>("volume-error", (e) => cb(e.payload)),
   snapshot: (focus: Target) => invoke<Snapshot>("cast_observe", { focus }),
   command: (
     t: Target,

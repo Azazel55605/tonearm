@@ -40,6 +40,7 @@ fn default_receiver_tls_playback_and_finished_event() {
             "SEEK",
             "PLAY",
             "SET_VOLUME",
+            "SET_VOLUME",
             "GET_STATUS",
         ] {
             let (f, body) = frame(&mut stream);
@@ -51,7 +52,18 @@ fn default_receiver_tls_playback_and_finished_event() {
                 app = true;
             }
             let mut answer = if f.namespace == RECEIVER {
-                json!({"type":"RECEIVER_STATUS","status":{"applications":if app{json!([{"appId":APP,"transportId":"receiver-app"}])}else{json!([])}}})
+                let volume = if expected == "SET_VOLUME" {
+                    if body["volume"]["muted"] == true {
+                        assert_eq!(body["volume"], json!({"muted":true}));
+                        json!({"level":0.4,"muted":true})
+                    } else {
+                        assert_eq!(body["volume"], json!({"level":0.4}));
+                        json!({"level":0.4,"muted":false})
+                    }
+                } else {
+                    json!({"level":0.275,"muted":false})
+                };
+                json!({"type":"RECEIVER_STATUS","status":{"volume":volume,"applications":if app{json!([{"appId":APP,"transportId":"receiver-app"}])}else{json!([])}}})
             } else {
                 assert_eq!(f.destination, "receiver-app");
                 if expected == "LOAD" {
@@ -88,15 +100,28 @@ fn default_receiver_tls_playback_and_finished_event() {
     };
     let mut sender = Connection::connect(addr).unwrap();
     sender.load(&item).unwrap();
+    assert_eq!(sender.volume, (Some(28), Some(false)));
     sender.control("PAUSE", None).unwrap();
     sender.control("SEEK", Some(2500)).unwrap();
     sender.control("PLAY", None).unwrap();
     sender.set_volume(40).unwrap();
+    assert_eq!(sender.volume, (Some(40), Some(false)));
+    sender.set_mute(true).unwrap();
+    assert_eq!(sender.volume, (Some(40), Some(true)));
     assert!(matches!(
         sender.observe(&item.url).unwrap(),
         Observation::Finished
     ));
     device.join().unwrap();
+}
+
+#[test]
+fn fixed_or_unknown_cast_volume_has_no_slider() {
+    assert_eq!(
+        receiver_volume(&json!({"controlType":"fixed","level":1.0,"muted":false})),
+        (None, None)
+    );
+    assert_eq!(receiver_volume(&json!({"level":9.0})), (None, None));
 }
 
 fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {

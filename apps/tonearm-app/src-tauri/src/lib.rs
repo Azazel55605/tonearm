@@ -32,6 +32,8 @@ mod server;
 mod sleep;
 mod sound;
 mod visualizer;
+#[cfg(desktop)]
+mod volume;
 #[cfg(any(test, target_os = "android"))]
 mod widget_signal;
 
@@ -124,6 +126,8 @@ struct AppState {
     sleep: Arc<sleep::Sleep>,
     server: server::Server,
     playback: Mutex<playback::Playback>,
+    #[cfg(desktop)]
+    volume: volume::DesktopVolume,
     config_dir: std::path::PathBuf,
     sound_notice: Mutex<Option<String>>,
 }
@@ -722,6 +726,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (sound_store, sound_notice) = sound::load(&config_dir);
     let mut playback = start_playback(app.handle(), output.trim());
     playback.set_sound(sound_store);
+    #[cfg(desktop)]
+    let volume = volume::DesktopVolume::start(&config_dir, &playback);
     #[cfg(any(target_os = "linux", windows))]
     let (desktop, playback) = {
         let desktop = desktop_audio::DesktopAudio::load(&config_dir, output.trim());
@@ -768,6 +774,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         visualizer: visualizer::State::default(),
         server,
         playback: Mutex::new(playback),
+        #[cfg(desktop)]
+        volume,
         sound_notice: Mutex::new(sound_notice),
         config_dir,
     });
@@ -862,6 +870,10 @@ pub fn run() {
             sound::sound_get,
             sound::sound_set,
             sound::sound_export,
+            #[cfg(desktop)]
+            volume::volume_get,
+            #[cfg(desktop)]
+            volume::volume_set,
             #[cfg(any(target_os = "linux", windows))]
             desktop::desktop_prefs,
             #[cfg(any(target_os = "linux", windows))]

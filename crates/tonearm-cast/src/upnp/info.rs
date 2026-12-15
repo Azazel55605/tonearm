@@ -199,10 +199,14 @@ impl Renderer {
             .and_then(|svc| self.read(svc, "GetZoneGroupState", "", "ZoneGroupState"))
             .ok_or_else(|| "This receiver did not report Sonos rooms.".into())
     }
-    pub(super) fn room(&self) -> Result<Room> {
+    fn current_room(&self) -> Result<Room> {
         let xml = self.topology()?;
         let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
-        let mut room = room(&doc, &self.uid).ok_or("This Sonos room is unavailable.")?;
+        room(&doc, &self.uid).ok_or_else(|| "This Sonos room is unavailable.".into())
+    }
+
+    pub(super) fn room(&self) -> Result<Room> {
+        let mut room = self.current_room()?;
         if room.id == room.coordinator && room.members.len() > 1 {
             room.group_volume = self.level(true);
             room.group_muted = self.muted(true);
@@ -210,7 +214,18 @@ impl Renderer {
         Ok(room)
     }
 
-    fn change_room(&self, action: &RoomAction) -> Result<()> {
+    pub(crate) fn group_output(&self) -> Result<bool> {
+        if self.group.is_none() || self.topology.is_none() {
+            return Ok(false);
+        }
+        let room = self.current_room()?;
+        if room.coordinator != room.id {
+            return Err("Choose the current group coordinator.".into());
+        }
+        Ok(room.members.len() > 1)
+    }
+
+    pub(crate) fn change_room(&self, action: &RoomAction) -> Result<()> {
         match *action {
             RoomAction::Volume { level } | RoomAction::GroupVolume { level } if level > 100 => {
                 return Err("Volume must be between 0 and 100.".into());
@@ -228,8 +243,7 @@ impl Renderer {
                 )?;
             }
             RoomAction::GroupVolume { .. } | RoomAction::GroupMute { .. } => {
-                let room = self.room()?;
-                if room.coordinator != room.id || room.members.len() < 2 {
+                if !self.group_output()? {
                     return Err("Choose the current group coordinator.".into());
                 }
                 let svc = self

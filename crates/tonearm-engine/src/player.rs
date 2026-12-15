@@ -89,6 +89,8 @@ pub enum PlaybackState {
 pub enum Command {
     /// EQ and crossfeed for the current output. Applies at the next block.
     SetSound(SoundSettings),
+    /// Player gain in percent. Zero mutes, 100 bypasses volume processing.
+    SetVolume(u8),
     /// Fade length in seconds for automatic track changes, or `None` for no crossfade.
     SetCrossfade(Option<u32>),
 
@@ -367,6 +369,7 @@ struct Sink {
 impl Sink {
     fn write(&mut self, block: &Block, tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
         if self.chain.active() {
+            self.chain.check_volume()?;
             let mut buf = std::mem::take(&mut self.scratch);
             buf.clear();
             let mut dry_tail = None;
@@ -491,6 +494,7 @@ fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
 
 struct Engine {
     sound: SoundSettings,
+    volume: u8,
     crossfade: Option<u32>,
     /// A sleep timer's stop point.
     stop_after: Option<StopPoint>,
@@ -530,6 +534,7 @@ impl Engine {
         Self {
             tap,
             sound: SoundSettings::default(),
+            volume: 100,
             crossfade: None,
             stop_after: None,
             pending_sleep: None,
@@ -742,6 +747,17 @@ impl Engine {
             Command::StopAfter(point) => self.stop_after = point,
             Command::SleepFade => self.sleep_fade(),
             Command::SetSound(settings) => self.set_sound(settings),
+            Command::SetVolume(level) => {
+                let level = level.min(100);
+                if self.volume != level {
+                    self.volume = level;
+                    if let Some(sink) = &mut self.sink {
+                        sink.chain
+                            .set_volume(level, self.state == PlaybackState::Playing);
+                    }
+                    self.report();
+                }
+            }
             Command::SetCrossfade(seconds) => {
                 self.crossfade = seconds.map(|s| s.clamp(1, 15));
                 if self.crossfade.is_none() && self.fade.take().is_some() {
@@ -1286,6 +1302,8 @@ impl Engine {
             .transpose()?;
         let mut chain = Chain::new(accepted);
         chain.set(&self.sound);
+        chain.set_volume(self.volume, false);
+        chain.check_volume()?;
         if let Some(fade) = self.pending_sleep.take() {
             chain.resume_sleep_fade(fade, SLEEP_FADE_SECONDS * u64::from(accepted.sample_rate));
         }
@@ -1643,6 +1661,45 @@ mod output_tests {
         }
         assert_eq!(old.log().int, samples[..boundary]);
         assert_eq!(new.log().int, samples[boundary..]);
+    }
+
+    #[test]
+    fn volume_starts_at_saved_gain_mutes_both_channels_and_returns_to_exact_pcm() {
+        let out = MemoryOutput::new();
+        let (tx, _) = mpsc::channel();
+        let mut engine = Engine::new(Box::new(out.clone()), tx, Arc::default());
+        let format = AudioFormat {
+            sample_rate: 48_000,
+            bit_depth: 16,
+            channels: 2,
+            encoding: tonearm_core::signal_path::SampleEncoding::PcmInt,
+        };
+        engine.handle(Command::SetVolume(50));
+        engine.ensure_session(format).unwrap();
+        let write = |e: &mut Engine, frames| {
+            e.sink
+                .as_mut()
+                .unwrap()
+                .write(&Block::Int([16000, -8000].repeat(frames)), &e.tap)
+                .unwrap();
+        };
+        write(&mut engine, 1);
+        assert!((out.log().int[0] - 4000).abs() <= 1);
+        assert!((out.log().int[1] + 2000).abs() <= 1);
+        let stage = processing_stage(engine.sink.as_ref().unwrap(), false).unwrap();
+        assert_eq!(stage.status, StageStatus::Modified);
+        assert!(stage.summary.contains("50%") && stage.summary.contains("Dither"));
+        engine.state = PlaybackState::Playing;
+        engine.handle(Command::SetVolume(0));
+        write(&mut engine, 100);
+        write(&mut engine, 400);
+        let samples = out.log().int;
+        assert!(samples[200] > 2000 && samples[200] < 2500);
+        assert!(samples[480..].iter().all(|v| *v == 0));
+        engine.handle(Command::SetVolume(100));
+        write(&mut engine, 550);
+        assert_eq!(out.log().int[2 * (501 + 240)..], [16000, -8000].repeat(310));
+        assert!(processing_stage(engine.sink.as_ref().unwrap(), false).is_none());
     }
 
     fn preamp(db: f64) -> SoundSettings {

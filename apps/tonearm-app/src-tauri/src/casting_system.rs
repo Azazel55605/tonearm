@@ -119,6 +119,8 @@ struct Watch {
     remote: Remote,
     latest: Arc<Mutex<Result<Snapshot, String>>>,
     task: tokio::task::JoinHandle<()>,
+    #[cfg(target_os = "android")]
+    volume: tokio::sync::mpsc::Sender<Control>,
 }
 impl Drop for Watch {
     fn drop(&mut self) {
@@ -158,7 +160,29 @@ impl System {
         let previous = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
         if previous.is_some() {
             drop(previous);
+            #[cfg(target_os = "android")]
+            crate::android::cast_volume(None);
             publish_state(Some("stopped"), 0, None);
+        }
+    }
+
+    /// Called from a media-session or activity callback. Do not do network I/O
+    /// on Android's main looper. A previous session's keys cannot follow a handoff.
+    #[cfg(target_os = "android")]
+    pub fn volume(&self, session_id: &str, command: tonearm_cast::Command) {
+        let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(watch) = guard.as_ref() else { return };
+        let latest = watch.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Ok(s) = &*latest
+            && s.session_id == session_id
+            && s.volume.is_some()
+            && s.state != tonearm_cast::State::Stopped
+            && !matches!(watch.remote, Remote::Connect(..))
+        {
+            let _ = watch.volume.try_send(Control {
+                session_id: Some(session_id.to_owned()),
+                ..control(command)
+            });
         }
     }
 
@@ -327,6 +351,7 @@ impl Cursor {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(clippy::unused_async))] // Linux awaits the MPRIS artwork worker.
 async fn publish_track(app: &tauri::AppHandle, track: serde_json::Value) {
     #[cfg(not(target_os = "linux"))]
     let _ = app;
@@ -356,17 +381,20 @@ async fn monitor(
     remote: Remote,
     latest: Arc<Mutex<Result<Snapshot, String>>>,
     mode: &'static str,
+    #[cfg(target_os = "android")] mut volume: tokio::sync::mpsc::Receiver<Control>,
 ) {
     let mut previous = None;
+    #[cfg(target_os = "android")]
+    let mut previous_volume = None;
     let mut cursor = Cursor::default();
-    let mut initial = Some(
+    let mut next = Some(
         latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone(),
     );
     loop {
-        let mut result = if let Some(first) = initial.take() {
+        let mut result = if let Some(first) = next.take() {
             first
         } else {
             remote.request(None).await
@@ -390,10 +418,30 @@ async fn monitor(
             cursor.published = false;
             publish_state(Some("stopped"), 0, None);
         }
+        #[cfg(target_os = "android")]
+        let volume_changed = {
+            let output = result
+                .as_ref()
+                .ok()
+                .filter(|s| mode != "connect" && s.state != tonearm_cast::State::Stopped)
+                .and_then(|s| Some((s.session_id.as_str(), s.volume?, s.muted)));
+            let current = output.map(|(id, level, muted)| (id.to_owned(), level, muted));
+            let changed = previous_volume != current;
+            if changed {
+                crate::android::cast_volume(output);
+                previous_volume = current;
+            }
+            changed
+        };
         {
             let mut cached = latest.lock().unwrap_or_else(PoisonError::into_inner);
             if *cached != result {
                 *cached = result;
+                #[cfg(target_os = "android")]
+                if volume_changed {
+                    drop(cached);
+                    let _ = app.emit("cast-updated", ());
+                }
                 #[cfg(any(target_os = "linux", windows))]
                 {
                     drop(cached);
@@ -402,7 +450,19 @@ async fn monitor(
                 }
             }
         }
+        #[cfg(not(target_os = "android"))]
         tokio::time::sleep(Duration::from_secs(1)).await;
+        #[cfg(target_os = "android")]
+        if let Ok(request) = tokio::time::timeout(Duration::from_secs(1), volume.recv()).await {
+            let Some(request) = request else { break };
+            match remote.request(Some(request)).await {
+                Ok(snapshot) => next = Some(Ok(snapshot)),
+                Err(message) => {
+                    // A volume failure must not stop or detach the playing queue.
+                    let _ = app.emit("volume-error", message);
+                }
+            }
+        }
     }
 }
 
@@ -435,7 +495,16 @@ pub(super) async fn cast_focus(
     };
     let latest = Arc::new(Mutex::new(Ok(initial)));
     s.cast_system.clear();
-    let task = tokio::spawn(monitor(app.clone(), remote.clone(), latest.clone(), mode));
+    #[cfg(target_os = "android")]
+    let (volume, keys) = tokio::sync::mpsc::channel(8);
+    let task = tokio::spawn(monitor(
+        app.clone(),
+        remote.clone(),
+        latest.clone(),
+        mode,
+        #[cfg(target_os = "android")]
+        keys,
+    ));
     *s.cast_system
         .0
         .lock()
@@ -444,6 +513,8 @@ pub(super) async fn cast_focus(
         remote,
         latest,
         task,
+        #[cfg(target_os = "android")]
+        volume,
     });
     crate::sleep::sync_stop_point(&s);
     s.visualizer.stop(None);

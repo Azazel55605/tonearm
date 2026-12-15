@@ -81,6 +81,7 @@ impl AppState {
             connect: Arc::default(),
         };
         state.seed().await?;
+        api::providers::resume_logins(&state).await?;
         tokio::spawn(api::connect::run_schedules(
             state.db.clone(),
             Arc::downgrade(&state.connect),

@@ -260,6 +260,20 @@ pub fn control(command: &str, ms: i64) {
     let Some(state) = APP.get().and_then(Manager::try_state::<AppState>) else {
         return;
     };
+    if let Some((action, session_id)) = command.split_once(':') {
+        use tonearm_cast::Command as Remote;
+        let request = match action {
+            "volume" if (0..=100).contains(&ms) => Remote::Volume {
+                level: u8::try_from(ms).unwrap_or_default(),
+            },
+            "quieter" => Remote::AdjustVolume { delta: -2 },
+            "louder" => Remote::AdjustVolume { delta: 2 },
+            "mute" => Remote::Mute { muted: ms != 0 },
+            _ => return,
+        };
+        state.cast_system.volume(session_id, request);
+        return;
+    }
     let command = match command {
         "play" => Command::Play,
         "pause" => Command::Pause,
@@ -311,6 +325,12 @@ pub fn cast_track(t: &Value) {
         &json!({"type":"track","title":t["title"],"artist":t["artist"]["name"],"album":t["album"]["name"],"durationMs":t["durationMs"],"artworkId":t["artworkId"],"connectionEpoch":epoch,"signal":crate::widget_signal::line(&SignalPath::default())}),
     );
     refresh_heart();
+}
+
+pub fn cast_volume(output: Option<(&str, u8, Option<bool>)>) {
+    let data =
+        output.map(|(id, level, muted)| json!({"sessionId":id, "level":level, "muted":muted}));
+    publish(&json!({"type":"castVolume", "output":data}));
 }
 
 pub fn cast_state(state: Option<&'static str>, position: u64, mode: Option<&str>) {

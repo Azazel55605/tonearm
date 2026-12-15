@@ -69,6 +69,7 @@ describe("casting from the regular player", () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.mocked(cast.current).mockResolvedValue(null);
+    vi.mocked(cast.onUpdate).mockResolvedValue(vi.fn());
     vi.mocked(cast.join).mockResolvedValue(snap);
     vi.mocked(cast.tracks).mockResolvedValue([track]);
   });
@@ -188,6 +189,40 @@ describe("casting from the regular player", () => {
     await act(() => result.current.route.leave());
     expect(cast.leave).not.toHaveBeenCalled();
     expect(cast.command).toHaveBeenCalledTimes(1);
+  });
+
+  it("controls the selected group without changing the queue or local player", async () => {
+    const group = { ...snap, volume: 37, muted: false, volumeIsGroup: true };
+    vi.mocked(cast.join).mockResolvedValue(group);
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(target));
+    expect(result.current.route.volumeIsGroup).toBe(true);
+    vi.mocked(cast.snapshot).mockResolvedValue({ ...group, volume: 39 });
+    await act(async () => vi.mocked(cast.onUpdate).mock.lastCall?.[0]());
+    expect(result.current.route.volume).toBe(39);
+    vi.mocked(cast.command).mockResolvedValue({ ...group, volume: 35 });
+    await act(async () => result.current.route.adjustVolume(-2));
+    expect(cast.command).toHaveBeenLastCalledWith(
+      target,
+      { type: "adjustVolume", delta: -2 },
+      null,
+      "session",
+    );
+    expect(result.current.route.volume).toBe(35);
+    vi.mocked(cast.command).mockResolvedValue({ ...group, volume: 35, muted: true });
+    await act(async () => result.current.route.setMuted(true));
+    expect(cast.command).toHaveBeenLastCalledWith(
+      target,
+      { type: "mute", muted: true },
+      null,
+      "session",
+    );
+    expect(result.current.route.muted).toBe(true);
+    expect(result.current.p.playing).toBe(true);
+    const oldSlider = result.current.route.setVolume;
+    await act(() => result.current.route.choose({ ...target, id: 8 }));
+    oldSlider(99);
+    expect(cast.command).toHaveBeenCalledTimes(2);
   });
 
   it("hands local playback to an idle direct receiver at its current position", async () => {
