@@ -1645,3 +1645,113 @@ body {
   border: 0;
   padding: 0;
 }
+
+/* Phone landscape ----------------------------------------------------------
+   Height is the scarce dimension, so nothing stacks that can sit side by side:
+   the tab bar and mini player share one row, and the library's title, browse
+   tabs, source switch and tools share another. */
+@media (orientation: landscape) and (max-height: 580px) {
+  .app-mobile {
+    --app-dock-height: calc(
+      var(--ta-layout-mini-player) + max(env(safe-area-inset-bottom), var(--ta-space-2))
+    );
+  }
+
+  .app-mobile__dock {
+    grid-template-columns: minmax(0, 22rem) minmax(18rem, 1fr);
+    align-items: stretch;
+    gap: var(--ta-space-2);
+  }
+  .app-mobile__dock > .ta-tab-bar {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .app-mobile__dock > .ta-mini-player {
+    grid-row: 1;
+    grid-column: 2;
+    min-block-size: 0;
+  }
+  .app-mobile .ta-tab-item {
+    grid-auto-flow: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ta-space-2);
+    block-size: 100%;
+    font-size: var(--ta-font-size-caption);
+  }
+  .app-mobile .ta-tab-bar > ul {
+    block-size: 100%;
+  }
+
+  /* Less headroom above content; the status bar is usually hidden in landscape. */
+  .app-mobile__content > .app-scroll,
+  .app-scroll--detail > .app-scroll {
+    padding-block-start: max(env(safe-area-inset-top), var(--ta-space-4));
+  }
+  .app-mobile__content > .app-scroll--library {
+    padding-block-start: max(env(safe-area-inset-top), var(--ta-space-3));
+  }
+
+  .app-library-mobile {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto auto auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: var(--ta-space-3);
+  }
+  .app-library-mobile > * {
+    grid-column: 1 / -1;
+  }
+  .app-library-mobile > .app-library-head {
+    display: contents;
+  }
+  .app-library-mobile > .app-library-head > .app-head {
+    grid-column: 1;
+    grid-row: 1;
+    margin-inline-start: var(--browse-inset-start);
+  }
+  .app-library-mobile > .app-browse-tabs {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: center;
+    inline-size: min(100%, 22rem);
+    margin: 0;
+  }
+  .app-library-mobile > .app-source-row {
+    grid-column: 3;
+    grid-row: 1;
+    margin: 0;
+  }
+  .app-library-mobile > .app-library-head > .app-library-actions {
+    grid-column: 4;
+    grid-row: 1;
+    margin-inline-end: var(--browse-inset-end);
+  }
+  .app-library-mobile > .app-library-head > .app-tool-reveal {
+    grid-row: 2;
+    margin-inline: var(--browse-inset-start) var(--browse-inset-end);
+  }
+  .app-library-mobile > .app-browse-viewport {
+    grid-row: 5;
+    align-self: stretch;
+    margin-block-start: var(--ta-space-2);
+  }
+  /* With a source switch there's no room for the tabs as well; they get a row. */
+  @media (max-width: 799px) {
+    .app-library-mobile:has(> .app-source-row) > .app-browse-tabs {
+      grid-column: 1 / -1;
+      grid-row: 3;
+      inline-size: auto;
+      justify-self: stretch;
+      margin: var(--ta-space-2) var(--browse-inset-end) 0 var(--browse-inset-start);
+    }
+    .app-library-mobile:has(> .app-source-row) > .app-source-row {
+      grid-column: 2 / 4;
+      justify-self: end;
+    }
+  }
+
+  .app-mobile .ta-album-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr));
+  }
+}

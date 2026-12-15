@@ -8,13 +8,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useCoverTheme } from "./appearance";
 import { useAnalysis } from "./analysis";
-import { ListeningRoom, ViewActions } from "./ListeningRoom";
+import { ListeningRoom, useListeningRoom, ViewActions } from "./ListeningRoom";
+import { useMediaQuery } from "./useMediaQuery";
 import { defaultBindings, ShortcutSettings, useShortcuts } from "./Shortcuts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
@@ -265,19 +265,13 @@ function useRemembered<T>(key: string, fallback: T) {
 
 const browseViews = ["albums", "artists", "folders"] as const;
 const narrowQuery = "(max-width: 760px)";
+/** Android uses the phone layout on phones in either orientation, and the
+ * sidebar layout on tablets and unfolded foldables. Split screen on a tablet
+ * can still bring the phone layout back. */
+const androidPhoneQuery = "(max-width: 760px), (max-height: 580px)";
 /** Choices for the smart playlist editor's codec and sample rate rules. */
 const CODECS = ["flac", "alac", "wav", "aiff", "mp3", "aac", "opus", "vorbis", "dsd"];
 const SAMPLE_RATES = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000];
-function useNarrow() {
-  return useSyncExternalStore(
-    (cb) => {
-      const mq = matchMedia(narrowQuery);
-      mq.addEventListener("change", cb);
-      return () => mq.removeEventListener("change", cb);
-    },
-    () => matchMedia(narrowQuery).matches,
-  );
-}
 
 const nothingPlaying: NowPlayingTrack = {
   title: "Nothing playing",
@@ -489,14 +483,14 @@ function Connected({
     [track.artist, track.album],
   );
   const { palette, cover } = useCoverPalette(track.artUrl, undefined, fallbackArt);
-  const [room, setRoom] = useState(false);
+  const desktop = !android;
+  const { room, setRoom, available: roomAvailable } = useListeningRoom(desktop);
   const theme = useCoverTheme(cover, android, room);
   const materials = useMaterials();
   const [savedBindings, setBindings] = useRemembered("tonearm.shortcuts", defaultBindings);
   const bindings = { ...defaultBindings, ...savedBindings };
   useDocumentArtPalette(palette);
-  const smallWindow = useNarrow();
-  const narrow = smallWindow || android;
+  const narrow = useMediaQuery(android ? androidPhoneQuery : narrowQuery);
   const sleepTimer = useSleepTimer();
   const sleepButton = sleepTimer ? (
     <SleepTimer state={sleepTimer.state} onChoose={sleepTimer.choose} sheet={narrow} />
@@ -675,7 +669,6 @@ function Connected({
   };
   // The mini player window mirrors the player and sends its buttons here, so
   // they also work while casting. Phones have no mini player.
-  const desktop = !android;
   const visualizer = engineVisualizer && (route.target ? null : engineVisualizer);
   const nextUp = p.queue[p.index + 1];
   const miniState: MiniState = {
@@ -805,7 +798,7 @@ function Connected({
       notices?.show({ id: "visualizer", tone: "problem", message: errorText(error) }),
     );
   };
-  const views = (
+  const views = roomAvailable && (
     <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
   );
   const roomView = room && (
@@ -1819,7 +1812,7 @@ function Stores({
       void unlisten.then((u) => u());
     };
   }, [favourites]);
-  const sheet = useNarrow() || android;
+  const sheet = useMediaQuery(android ? androidPhoneQuery : narrowQuery);
   useEffect(() => (info ? store.start() : undefined), [store, info]);
   useEffect(() => monitor?.start(), [monitor]);
   useEffect(() => device.start(), [device]);

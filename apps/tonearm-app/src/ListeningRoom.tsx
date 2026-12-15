@@ -15,6 +15,7 @@ import {
 } from "@tonearm/design";
 import type { Player } from "./usePlayer";
 import { inTauri } from "./bridge";
+import { useMediaQuery } from "./useMediaQuery";
 
 /** Return to the original native mode even if the room closed while the
  * platform was still entering fullscreen. Android handles this with its bars. */
@@ -38,7 +39,16 @@ export function useFullscreen(enabled: boolean) {
   }, [enabled]);
 }
 
-/** The narrow desktop layout uses the same plain buttons as the rest of its action row. */
+export function useListeningRoom(desktop: boolean) {
+  const landscape = useMediaQuery("(orientation: landscape)");
+  const available = desktop || landscape;
+  const [room, setRoom] = useState(false);
+  // Leave immersive mode on rotation. Turning back to landscape needs a fresh tap.
+  if (room && !available) setRoom(false);
+  return { room, setRoom, available };
+}
+
+/** The narrow layout uses the same plain buttons as the rest of its action row. */
 export function ViewActions({
   desktop,
   narrow,
@@ -50,11 +60,10 @@ export function ViewActions({
   open: () => void;
   detach: () => void;
 }) {
-  if (!desktop) return null;
   const variant = narrow ? "ghost" : "glass";
   return (
     <>
-      {!narrow && (
+      {desktop && !narrow && (
         <IconButton
           variant={variant}
           label="Open detached visualizer"

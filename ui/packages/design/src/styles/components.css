@@ -1088,6 +1088,14 @@ button.ta-player-bar__output:hover {
   border-radius: var(--ta-radius-pill);
   background: var(--ta-color-line-strong);
 }
+/* Phone landscape: a full-width sheet stretches lines too far; keep it a readable column. */
+@media (orientation: landscape) and (max-height: 580px) {
+  .ta-dialog[data-variant="sheet"] {
+    margin-inline: auto;
+    inline-size: min(36rem, 100%);
+    max-block-size: calc(100dvh - var(--ta-space-4));
+  }
+}
 @media (min-width: 900px) {
   .ta-dialog[data-variant="sheet"] {
     margin: var(--ta-space-4) var(--ta-space-4) var(--ta-space-4) auto;
@@ -1194,6 +1202,12 @@ button.ta-player-bar__output:hover {
   display: inline-flex;
 }
 
+@media (pointer: coarse) {
+  .ta-nav-item {
+    min-block-size: var(--ta-layout-touch-target);
+  }
+}
+
 .ta-nav-item__label {
   flex: 1;
 }
@@ -1296,7 +1310,11 @@ button.ta-player-bar__output:hover {
   grid-template-rows: minmax(0, 1fr);
   gap: var(--ta-space-3);
   block-size: 100dvh;
-  padding: var(--ta-space-3);
+  /* Edge-to-edge on tablets: keep clear of the system bars and display cutouts. */
+  padding: max(env(safe-area-inset-top, 0px), var(--ta-space-3))
+    max(env(safe-area-inset-right, 0px), var(--ta-space-3))
+    max(env(safe-area-inset-bottom, 0px), var(--ta-space-3))
+    max(env(safe-area-inset-left, 0px), var(--ta-space-3));
 }
 
 .ta-shell[data-has-player] {
@@ -2228,21 +2246,29 @@ button.ta-crumbs__item:hover {
 
 @media (orientation: landscape) and (max-height: 580px) {
   .ta-np-mobile {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    /* Let the cover give way when all the player actions need more than half the screen. */
+    grid-template-columns: minmax(0, 1fr) 1fr;
     grid-template-rows: auto minmax(0, 1fr) auto;
-    column-gap: var(--ta-space-4);
+    column-gap: var(--ta-space-6);
+    /* The status bar is usually hidden in landscape; the cover takes the full height. */
+    padding-block-start: max(env(safe-area-inset-top, 0px), var(--ta-space-3));
     overflow-y: auto;
   }
   .ta-np-mobile__grab {
-    grid-column: 1 / -1;
+    grid-column: 2;
+    grid-row: 1;
     min-block-size: var(--ta-space-8);
   }
   .ta-np-mobile__main {
     grid-column: 1;
-    grid-row: 2 / span 2;
+    grid-row: 1 / -1;
   }
   .ta-np-mobile__title {
+    min-inline-size: 0;
     align-self: end;
+  }
+  .ta-np-mobile__actions {
+    min-inline-size: max-content;
   }
   .ta-np-mobile__title,
   .ta-np-mobile__controls {

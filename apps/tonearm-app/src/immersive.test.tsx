@@ -5,23 +5,74 @@ import { useAnalysis } from "./analysis";
 import { coverTheme, useCoverTheme } from "./appearance";
 import { defaultBindings, ShortcutSettings, useShortcuts } from "./Shortcuts";
 import { AnnualRecap } from "./AnnualRecap";
-import { ViewActions } from "./ListeningRoom";
+import { useListeningRoom, ViewActions } from "./ListeningRoom";
 import { server } from "./bridge";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   imposeTheme(null);
   localStorage.clear();
   initializeMaterials();
 });
 
-it("keeps Listening Room on desktop even in a narrow window and hides it on phones", () => {
+function mockOrientation(landscape: boolean) {
+  const media = Object.assign(new EventTarget(), { matches: landscape });
+  vi.stubGlobal("matchMedia", (query: string) => {
+    expect(query).toBe("(orientation: landscape)");
+    return media;
+  });
+  return (matches: boolean) => {
+    act(() => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+  };
+}
+
+it("offers Listening Room in Android landscape and exits on portrait without reopening", () => {
+  const rotate = mockOrientation(false);
+  function MobileViews() {
+    const { available, room, setRoom } = useListeningRoom(false);
+    return (
+      <>
+        {available && (
+          <ViewActions desktop={false} narrow open={() => setRoom(true)} detach={vi.fn()} />
+        )}
+        {room && <div role="dialog" aria-label="Listening room" />}
+      </>
+    );
+  }
+  render(<MobileViews />);
+  expect(screen.queryByLabelText("Open listening room")).toBeNull();
+  rotate(true);
+  expect(screen.queryByLabelText("Open detached visualizer")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Open listening room"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  rotate(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByLabelText("Open listening room")).toBeNull();
+  rotate(true);
+  expect(screen.getByLabelText("Open listening room")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("allows entering from landscape at startup and keeps desktop rooms open in portrait", () => {
+  const rotate = mockOrientation(true);
+  const { result } = renderHook(() => useListeningRoom(false));
+  expect(result.current.available).toBe(true);
+  const desktop = renderHook(() => useListeningRoom(true));
+  act(() => desktop.result.current.setRoom(true));
+  rotate(false);
+  expect(desktop.result.current.available).toBe(true);
+  expect(desktop.result.current.room).toBe(true);
+});
+
+it("keeps Listening Room on desktop even in a narrow window", () => {
   const actions = { open: vi.fn(), detach: vi.fn() };
-  const { rerender } = render(<ViewActions {...actions} desktop={false} narrow />);
-  expect(screen.queryByRole("button")).toBeNull();
-  rerender(<ViewActions {...actions} desktop narrow />);
+  const { rerender } = render(<ViewActions {...actions} desktop narrow />);
   fireEvent.click(screen.getByRole("button", { name: "Open listening room" }));
   expect(actions.open).toHaveBeenCalledOnce();
   expect(screen.queryByLabelText("Open detached visualizer")).toBeNull();
