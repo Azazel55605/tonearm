@@ -5,6 +5,7 @@ import {
   AudioLines,
   AudioWaveform,
   FolderOpen,
+  Ellipsis,
   LogOut,
   Radio,
   Settings,
@@ -14,11 +15,14 @@ import {
   AmbientBackdrop,
   AppShell,
   Button,
+  Dialog,
   EmptyState,
   MaterialSettings,
   NavItem,
   NowStreaming,
   Sidebar,
+  TabBar,
+  TabItem,
   generatedCover,
   type StreamSession,
 } from "@tonearm/design";
@@ -32,6 +36,7 @@ import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 
 import { CastDevices } from "./pages/CastDevices";
+import { useMediaQuery } from "./useMediaQuery";
 
 type Page =
   "receivers" | "overview" | "library" | "providers" | "scans" | "users" | "streaming" | "settings";
@@ -51,6 +56,16 @@ const PAGES: PageInfo[] = [
   { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
   { id: "receivers", label: "Cast receivers", icon: <Cast size={18} /> },
   { id: "settings", label: "Settings", icon: <Settings size={18} /> },
+];
+
+/** Phones in either orientation get the tab bar; tablets and computers the sidebar. */
+const COMPACT = "(max-width: 720px), (max-height: 500px)";
+
+/** On phones these get their own tab; the rest sit under More. */
+const TABS: { id: Page; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "library", label: "Library" },
+  { id: "streaming", label: "Streaming" },
 ];
 
 /** Everyone listening, as apps report it; refreshed every few seconds. */
@@ -123,6 +138,8 @@ type Session =
 export function App() {
   const [session, setSession] = useState<Session>({ kind: "loading" });
   const [page, setPage] = useState<Page>("overview");
+  const [more, setMore] = useState(false);
+  const compact = useMediaQuery(COMPACT);
 
   useEffect(() => {
     let live = true;
@@ -192,6 +209,104 @@ export function App() {
     );
 
   const current = PAGES.find((p) => p.id === page);
+  const head = (
+    <header className="admin-head">
+      <span className="ta-label">Server</span>
+      <h1 className="ta-headline">{current?.label}</h1>
+    </header>
+  );
+  const content = (
+    <div key={page} className="ta-enter admin-page">
+      {page === "overview" && <Overview onGo={setPage} />}
+      {page === "library" && <Library onScan={() => setPage("scans")} />}
+      {page === "providers" && <Providers />}
+      {page === "scans" && (
+        <div className="admin-stack">
+          <LibraryFolders />
+          <Scans />
+        </div>
+      )}
+      {page === "users" && <Users me={me} />}
+      {page === "streaming" && <LiveStreams />}
+      {page === "receivers" && <CastDevices />}
+      {page === "settings" && <MaterialSettings />}
+    </div>
+  );
+
+  if (compact) {
+    const inMore = !TABS.some((t) => t.id === page);
+    const go = (next: Page) => {
+      setMore(false);
+      setPage(next);
+      window.scrollTo({ top: 0 });
+    };
+    return (
+      <>
+        {backdrop}
+        <div className="admin-mobile">
+          <main className="admin-mobile__main">
+            {head}
+            {content}
+          </main>
+          <div className="admin-mobile__dock">
+            <TabBar label="Server">
+              {TABS.map((t) => (
+                <TabItem
+                  key={t.id}
+                  icon={PAGES.find((p) => p.id === t.id)?.icon}
+                  label={t.label}
+                  active={t.id === page}
+                  onSelect={() => go(t.id)}
+                />
+              ))}
+              <TabItem
+                icon={<Ellipsis size={18} />}
+                label="More"
+                active={inMore}
+                onSelect={() => setMore(true)}
+              />
+            </TabBar>
+          </div>
+          <Dialog
+            open={more}
+            onClose={() => setMore(false)}
+            title="More"
+            variant="sheet"
+            swipeToClose
+            className="admin-more"
+          >
+            <nav aria-label="More pages">
+              <ul role="list" className="ta-nav-list">
+                {PAGES.filter((p) => !TABS.some((t) => t.id === p.id)).map((p) => (
+                  <NavItem
+                    key={p.id}
+                    icon={p.icon}
+                    label={p.label}
+                    active={p.id === page}
+                    onSelect={() => go(p.id)}
+                  />
+                ))}
+              </ul>
+            </nav>
+            <div className="admin-more__account">
+              <span className="admin-account ta-secondary">Signed in as {me.username}</span>
+              <ul role="list" className="ta-nav-list">
+                <NavItem
+                  icon={<LogOut size={18} />}
+                  label="Sign out"
+                  onSelect={() => {
+                    setMore(false);
+                    void signOut();
+                  }}
+                />
+              </ul>
+            </div>
+          </Dialog>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       {backdrop}
@@ -225,25 +340,8 @@ export function App() {
           </Sidebar>
         }
       >
-        <header className="admin-head">
-          <span className="ta-label">Server</span>
-          <h1 className="ta-headline">{current?.label}</h1>
-        </header>
-        <div key={page} className="ta-enter admin-page">
-          {page === "overview" && <Overview onGo={setPage} />}
-          {page === "library" && <Library onScan={() => setPage("scans")} />}
-          {page === "providers" && <Providers />}
-          {page === "scans" && (
-            <div className="admin-stack">
-              <LibraryFolders />
-              <Scans />
-            </div>
-          )}
-          {page === "users" && <Users me={me} />}
-          {page === "streaming" && <LiveStreams />}
-          {page === "receivers" && <CastDevices />}
-          {page === "settings" && <MaterialSettings />}
-        </div>
+        {head}
+        {content}
       </AppShell>
     </>
   );

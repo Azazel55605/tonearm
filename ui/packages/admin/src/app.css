@@ -156,19 +156,6 @@ body {
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
-  /* Let row actions stack instead of pushing the table wider than the screen. */
-  .admin-actions {
-    white-space: normal;
-    inline-size: 44px;
-  }
-
-  .ta-table td,
-  .ta-table th {
-    padding-inline: var(--ta-space-2);
-  }
-}
-
 .admin-note {
   color: var(--ta-color-text-tertiary);
   font-size: var(--ta-font-size-small);
@@ -445,53 +432,156 @@ body {
   padding-inline-end: var(--ta-space-2);
 }
 
-/* Keep the server controls reachable without squeezing the browser below them. */
-@media (max-width: 720px) {
-  .ta-shell .ta-sidebar {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto auto;
+/* Phones ------------------------------------------------------------------- */
+
+/* The page scrolls as a whole, so the browser's own bars can collapse, and the
+   tab bar floats over the end of it. */
+.admin-mobile {
+  --admin-dock: calc(var(--ta-space-16) + var(--ta-space-3) + env(safe-area-inset-bottom, 0px));
+  min-block-size: 100dvh;
+}
+
+.admin-mobile__main {
+  padding: max(env(safe-area-inset-top, 0px), var(--ta-space-6))
+    max(env(safe-area-inset-right, 0px), var(--ta-space-4))
+    calc(var(--admin-dock) + var(--ta-space-6))
+    max(env(safe-area-inset-left, 0px), var(--ta-space-4));
+}
+
+.admin-mobile .admin-head {
+  margin-block-end: var(--ta-space-5);
+}
+
+.admin-mobile__dock {
+  position: fixed;
+  z-index: 1;
+  inset: auto max(env(safe-area-inset-right, 0px), var(--ta-space-3))
+    max(env(safe-area-inset-bottom, 0px), var(--ta-space-2))
+    max(env(safe-area-inset-left, 0px), var(--ta-space-3));
+}
+
+.admin-mobile .admin-panel {
+  padding: var(--ta-space-4);
+}
+
+.admin-mobile .admin-panel--flush {
+  padding: 0 var(--ta-space-4);
+}
+
+.admin-more nav,
+.admin-more__account {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+
+.admin-more__account {
+  margin-block-start: var(--ta-space-3);
+  padding-block-start: var(--ta-space-3);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+
+.admin-more .admin-account {
+  padding-block: var(--ta-space-1);
+}
+
+.admin-mobile .admin-provider-browser .admin-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.admin-mobile .admin-provider-browser .admin-inline-form > .ta-button {
+  margin-block-start: calc(var(--ta-font-size-small) * 1.5 + var(--ta-space-1));
+}
+
+/* Tables become one block per row: the first cell is the title, actions sit
+   beside it, and every other cell is a labelled line below. */
+.admin-mobile .admin-table,
+.admin-mobile .admin-table tbody {
+  display: block;
+}
+
+.admin-mobile .admin-table thead {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.admin-mobile .admin-table tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--ta-space-2);
+  row-gap: var(--ta-space-1);
+  padding-block: var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+
+.admin-mobile .admin-table tr:last-child {
+  border-block-end: 0;
+}
+
+.admin-mobile .admin-table td {
+  grid-column: 1 / -1;
+  padding: 0;
+  border: 0;
+  text-align: start;
+}
+
+.admin-mobile .admin-table td:first-child {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: var(--ta-font-size-body);
+}
+
+.admin-mobile .admin-table td.admin-actions {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  inline-size: auto;
+  white-space: nowrap;
+}
+
+.admin-mobile .admin-table td[data-label] {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+
+.admin-mobile .admin-table td[data-label]::before {
+  content: attr(data-label);
+  color: var(--ta-color-text-tertiary);
+}
+
+.admin-mobile .admin-table .admin-cell-select {
+  justify-self: start;
+}
+
+/* Phone landscape: a slimmer, centred tab bar leaves the height to the page. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .admin-mobile {
+    --admin-dock: calc(var(--ta-space-12) + var(--ta-space-3) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .admin-mobile__main {
+    padding-block-start: max(env(safe-area-inset-top, 0px), var(--ta-space-4));
+  }
+
+  .admin-mobile__dock {
+    inset-inline: 0;
+    inline-size: min(32rem, calc(100% - 2 * var(--ta-space-3)));
+    margin-inline: auto;
+  }
+
+  .admin-mobile .ta-tab-item {
+    grid-auto-flow: column;
     align-items: center;
-    gap: var(--ta-space-1);
-    padding: var(--ta-space-2);
-  }
-
-  .ta-sidebar > nav {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    overflow-x: auto;
-  }
-
-  .ta-sidebar > nav .ta-nav-list {
-    display: flex;
-    inline-size: max-content;
-  }
-
-  .ta-sidebar__footer {
-    grid-column: 2;
-    grid-row: 1;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    padding-block-start: 0;
-    border: 0;
-  }
-
-  .admin-account {
-    text-align: end;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .admin-head {
-    margin-block-end: var(--ta-space-4);
-  }
-
-  .admin-provider-browser .admin-inline-form {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .admin-provider-browser .admin-inline-form > .ta-button {
-    margin-block-start: calc(var(--ta-font-size-small) * 1.5 + var(--ta-space-1));
+    justify-content: center;
+    gap: var(--ta-space-2);
+    min-block-size: 40px;
+    padding-block: var(--ta-space-1);
+    font-size: var(--ta-font-size-caption);
   }
 }

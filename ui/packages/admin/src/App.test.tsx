@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "./App";
 
 type Route = (init: RequestInit | undefined) => [number, unknown];
@@ -30,6 +30,15 @@ const unauthorized: Route = () => [
   401,
   { error: { code: "unauthorized", message: "Sign in to continue." } },
 ];
+
+/** Desktop unless a test says otherwise; jsdom has no matchMedia of its own. */
+function screenSize(phone: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) =>
+    Object.assign(new EventTarget(), { media: query, matches: phone }),
+  );
+}
+
+beforeEach(() => screenSize(false));
 
 afterEach(() => {
   cleanup();
@@ -279,6 +288,38 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(await screen.findByText("4 albums · 40 tracks")).toBeTruthy();
     expect(screen.getByText("Signed in as admin")).toBeTruthy();
+  });
+
+  it("uses a tab bar on phones with the other pages under More", async () => {
+    screenSize(true);
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/library/stats": () => [
+        200,
+        { artists: 0, albums: 0, tracks: 0, durationMs: 0, sizeBytes: 0, filesWithErrors: 0 },
+      ],
+      "GET /api/v1/scans": () => [200, []],
+      "GET /api/v1/users": () => [
+        200,
+        [{ ...admin, displayName: null, lastSeenAt: null, sessions: 1, tokens: 0 }],
+      ],
+    });
+    render(<App />);
+    const tabs = await screen.findByRole("navigation", { name: "Server" });
+    expect(Array.from(tabs.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+      "Overview",
+      "Library",
+      "Streaming",
+      "More",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    const more = screen.getByRole("navigation", { name: "More pages", hidden: true });
+    fireEvent.click(within(more).getByRole("button", { name: "Users", hidden: true }));
+    expect(await screen.findByRole("heading", { name: "Users", level: 1 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBe("page");
+    // Table cells carry their column name for the stacked phone rows.
+    expect((await screen.findByText("Never")).getAttribute("data-label")).toBe("Last active");
   });
 
   it("tells listeners the admin is for admins", async () => {

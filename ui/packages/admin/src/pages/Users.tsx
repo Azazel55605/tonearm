@@ -68,7 +68,7 @@ export function Users({ me }: { me: Me }) {
       )}
       {users && (
         <Glass className="admin-panel admin-panel--flush">
-          <table className="ta-table">
+          <table className="ta-table admin-table">
             <thead>
               <tr>
                 <th scope="col">User</th>
@@ -95,7 +95,7 @@ export function Users({ me }: { me: Me }) {
                       {u.displayName && <span className="ta-data ta-tertiary">{u.username}</span>}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Role">
                     <SelectField
                       label={`Role for ${u.username}`}
                       className="admin-cell-select"
@@ -104,8 +104,10 @@ export function Users({ me }: { me: Me }) {
                       onChange={(e) => void changeRole(u, e.target.value as Role)}
                     />
                   </td>
-                  <td>{u.lastSeenAt ? formatDate(u.lastSeenAt) : "Never"}</td>
-                  <td data-numeric>
+                  <td data-label="Last active">
+                    {u.lastSeenAt ? formatDate(u.lastSeenAt) : "Never"}
+                  </td>
+                  <td data-numeric data-label="Signed in">
                     {u.sessions}
                     {u.tokens > 0 && (
                       <span className="admin-note">
@@ -114,7 +116,7 @@ export function Users({ me }: { me: Me }) {
                       </span>
                     )}
                   </td>
-                  <td>{formatDate(u.createdAt)}</td>
+                  <td data-label="Added">{formatDate(u.createdAt)}</td>
                   <td className="admin-actions">
                     <IconButton
                       label={`Edit ${u.username}`}

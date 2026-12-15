@@ -79,7 +79,7 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
           don&apos;t want scanned. Tonearm only reads them; it never changes your files.
         </p>
         {roots && roots.length > 0 && (
-          <table className="ta-table">
+          <table className="ta-table admin-table">
             <thead>
               <tr>
                 <th scope="col">Folder</th>
@@ -122,7 +122,9 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
                       </ul>
                     )}
                   </td>
-                  <td data-numeric>{r.trackCount.toLocaleString()}</td>
+                  <td data-numeric data-label="Tracks">
+                    {r.trackCount.toLocaleString()}
+                  </td>
                   <td className="admin-actions">
                     <IconButton
                       label={`Exclude a subfolder of ${r.path}`}

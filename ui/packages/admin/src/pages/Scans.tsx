@@ -118,7 +118,7 @@ export function Scans() {
         {jobs && jobs.length === 0 && <p className="ta-secondary">No scans yet.</p>}
         {jobs && jobs.length > 0 && (
           <Glass className="admin-panel admin-panel--flush">
-            <table className="ta-table">
+            <table className="ta-table admin-table">
               <thead>
                 <tr>
                   <th scope="col">Started</th>
@@ -141,13 +141,19 @@ export function Scans() {
                       {formatDate(j.startedAt)}
                       {j.fullRescan && <span className="admin-note"> · Full</span>}
                     </td>
-                    <td>
+                    <td data-label="Result">
                       {scanStatusText(j)}
                       {j.message && <div className="admin-note">{j.message}</div>}
                     </td>
-                    <td data-numeric>{j.filesFound.toLocaleString()}</td>
-                    <td data-numeric>{j.errors.toLocaleString()}</td>
-                    <td data-numeric>{duration(j)}</td>
+                    <td data-numeric data-label="Files">
+                      {j.filesFound.toLocaleString()}
+                    </td>
+                    <td data-numeric data-label="Unreadable">
+                      {j.errors.toLocaleString()}
+                    </td>
+                    <td data-numeric data-label="Took">
+                      {duration(j)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
