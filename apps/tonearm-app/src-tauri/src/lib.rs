@@ -701,9 +701,6 @@ fn tune_webview(window: &tauri::WebviewWindow) {
 fn tune_webview(_window: &tauri::WebviewWindow) {}
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(window) = app.get_webview_window("main") {
-        tune_webview(&window);
-    }
     let config_dir = app.path().app_config_dir()?;
     std::fs::create_dir_all(&config_dir)?;
     let output = std::fs::read_to_string(config_dir.join("output.txt"))
@@ -779,6 +776,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sound_notice: Mutex::new(sound_notice),
         config_dir,
     });
+
+    // Tauri auto-creates windows before setup. On Android the webview can
+    // call server_status while the device library is still opening. Keep
+    // create=false in tauri.conf.json and start the UI only after manage.
+    let main = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or("Missing main window configuration")?;
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), main)?.build()?;
+    tune_webview(&window);
+
     tauri::async_runtime::spawn(connect::serve(app.handle().clone()));
     tauri::async_runtime::spawn(connect::save_resume(app.handle().clone()));
     tauri::async_runtime::spawn(history::upload(app.handle().clone()));
@@ -966,6 +977,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_webview_cannot_start_before_setup() {
+        let (context, _) = runtime();
+        let main = context
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|window| window.label == "main")
+            .expect("main window configuration");
+        assert!(
+            !main.create,
+            "automatic window creation lets server_status race AppState registration"
+        );
+    }
 
     #[test]
     fn engine_self_test_reports_bit_perfect_path() {

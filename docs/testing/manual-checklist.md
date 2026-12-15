@@ -60,6 +60,10 @@ features are supported, and the frame rate while scrolling the album grid.
 - [ ] Linux, X11 and Wayland sessions both work.
 - [X] Android phone: the APK installs and opens; Diagnostics shows `android · aarch64`
       and the engine bridge works.
+- [ ] Android: force-stop and reopen Tonearm several times with a saved server,
+      then in device-only mode with a large local library. Each cold start
+      restores the chosen library without a `server_status` error or a flash
+      of the Connect screen. Check a fresh install still opens Connect.
 - [X] Android: content sits clear of the status bar, notch and gesture bar; Now
       Playing's background reaches the screen edges.
 - [X] Android: swipe down on the top of Now Playing closes it. The system back
@@ -72,6 +76,9 @@ Checked so far (development machine, not real hardware): Linux release build
 starts on Wayland; Android 16 emulator (x86_64, WebView Chrome 158) installs and
 runs the app, all five webview features are supported, the engine bridge
 returns a bit-perfect Signal Path, and Now Playing fills the screen edge to edge.
+After deferring the main window until app state is ready, a fresh Android 16
+emulator install opened Connect. Five forced cold starts restored the empty
+device library and five restored a saved test session with its server offline.
 
 Webviews still to check: WebView2 (Windows), WKWebView (macOS, iOS), and Android
 System WebView on older phones.
