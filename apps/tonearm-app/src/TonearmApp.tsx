@@ -193,7 +193,9 @@ import {
   type LibraryView,
 } from "./screens";
 import { useSleepTimer } from "./sleep";
+import { cast } from "./castBridge";
 import { useCastPlayer } from "./useCastPlayer";
+import { useVolume, VolumeSheetButton } from "./useVolume";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
 import { BrowseCache, LibraryCache, folderKey, parentFolders } from "./useLibraryData";
@@ -547,6 +549,24 @@ function Connected({
   const [outputVersion, setOutputVersion] = useState(0);
   const [signalOpen, setSignalOpen] = useState(false);
   const [outputName, setOutputName] = useState("…");
+  const volume = useVolume(route, os === "linux" || os === "windows", outputName);
+  useEffect(() => {
+    let live = true;
+    let off: (() => void) | undefined;
+    void cast
+      .onVolumeError((message) => notices?.show({ id: "volume", tone: "problem", message }))
+      .then(
+        (unlisten) => {
+          if (live) off = unlisten;
+          else unlisten();
+        },
+        () => undefined,
+      );
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, [notices]);
   const [lyrics, setLyrics] = useState<{ id: number; value: Lyrics | null } | null>(null);
   const trackId = p.current?.id;
   const analysis = useAnalysis(info && sources.remote.kind === "server" ? trackId : undefined);
@@ -810,6 +830,7 @@ function Connected({
       desktop={desktop}
       narrow={narrow}
       source={visualizer}
+      volume={volume}
       close={() => setRoom(false)}
     />
   );
@@ -1374,6 +1395,7 @@ function Connected({
             <div className="app-mobile-player">
               <MobileNowPlaying
                 viewActions={views}
+                volume={volume?.kind === "receiver" && <VolumeSheetButton model={volume} />}
                 sleepTimer={sleepButton}
                 visualizer={room ? undefined : visualizer}
                 open={nowOpen}
@@ -1428,6 +1450,9 @@ function Connected({
                   onExpand={() => toggleNow(true)}
                   signalPath={p.signalPath}
                   artTransitionName="now-art"
+                  volume={
+                    volume?.kind === "receiver" && <VolumeSheetButton model={volume} compact />
+                  }
                 />
                 <TabBar label="Main">
                   <TabItem
@@ -1599,6 +1624,13 @@ function Connected({
                 signalPath={p.signalPath}
                 onOpenSignalPath={() => setSignalOpen(true)}
                 outputName={route.target?.device.name ?? outputName}
+                casting={!!route.target}
+                volume={volume?.level}
+                onVolume={volume?.onLevel}
+                muted={volume?.muted}
+                onMuted={volume?.onMuted}
+                volumeLabel={volume?.label}
+                volumeDisabled={volume?.disabled}
                 onOpenOutput={openOutput}
                 onOpenNowPlaying={() => toggleNow(!nowOpen)}
                 onOpenMini={desktop ? () => void windows.showMini() : undefined}

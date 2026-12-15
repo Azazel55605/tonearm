@@ -34,6 +34,7 @@ export * from "./components/SignalPath";
 export * from "./components/Slider";
 export * from "./components/Status";
 export * from "./components/Tabs";
+export * from "./components/Volume";
 export * from "./types/player";
 export * from "./components/ReceiverAddress";
 export * from "./components/ReceiverControls";

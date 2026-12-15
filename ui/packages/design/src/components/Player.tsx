@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Pause,
   PictureInPicture2,
@@ -8,7 +8,6 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  Volume2,
 } from "lucide-react";
 import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
 import { cx, formatDuration } from "../util";
@@ -20,6 +19,7 @@ import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
 import { SignalTrace } from "./SignalPath";
 import { Slider } from "./Slider";
+import { VolumeControl } from "./Volume";
 
 export interface NowPlayingTrack {
   id?: number;
@@ -250,9 +250,17 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   favourite?: FavouriteState | undefined;
   position: number;
   onSeek: (sec: number) => void;
-  /** Software volume. Leave out for bit-perfect playback, where the DAC or amplifier sets the level. */
+  /** Volume, 0–100. Leave out where the output has no adjustable level. */
   volume?: number | undefined;
   onVolume?: ((v: number) => void) | undefined;
+  /** Mute state; leave out when the output can't mute. */
+  muted?: boolean | undefined;
+  onMuted?: ((muted: boolean) => void) | undefined;
+  /** Slider name, e.g. "Group volume" for a Sonos group. Defaults to "Volume". */
+  volumeLabel?: string | undefined;
+  volumeDisabled?: boolean | undefined;
+  /** Playing on a receiver: the output name stays visible in narrow windows. */
+  casting?: boolean | undefined;
   signalPath: SignalPath;
   onOpenSignalPath?: () => void;
   /** Name of the output device, e.g. "USB DAC" or "Living room (UPnP)". */
@@ -281,6 +289,7 @@ export function PlayerBar(props: PlayerBarProps) {
       as="footer"
       level="thick"
       className={cx("ta-player-bar", props.className)}
+      data-casting={props.casting || undefined}
       aria-label="Player"
     >
       {props.glow && (
@@ -349,16 +358,14 @@ export function PlayerBar(props: PlayerBarProps) {
           />
         )}
         {onVolume && volume !== undefined && (
-          <span className="ta-player-bar__volume">
-            <Volume2 size={18} aria-hidden="true" className="ta-tertiary" />
-            <Slider
-              label="Volume"
-              value={volume}
-              max={100}
-              onChange={onVolume}
-              valueText={`${volume} percent`}
-            />
-          </span>
+          <VolumeControl
+            level={volume}
+            onLevel={onVolume}
+            muted={props.muted}
+            onMuted={props.onMuted}
+            label={props.volumeLabel}
+            disabled={props.volumeDisabled}
+          />
         )}
       </div>
     </Glass>
@@ -373,6 +380,8 @@ export interface MiniPlayerProps {
   onExpand: () => void;
   signalPath: SignalPath;
   artTransitionName?: string | undefined;
+  /** A receiver's volume button, beside play/pause. */
+  volume?: ReactNode;
 }
 
 /** Mobile mini player, docked above the tab bar. Tapping the track expands Now Playing. */
@@ -384,6 +393,7 @@ export function MiniPlayer({
   onExpand,
   signalPath,
   artTransitionName,
+  volume,
 }: MiniPlayerProps) {
   const pct = track.durationSec ? (position / track.durationSec) * 100 : 0;
   return (
@@ -403,6 +413,7 @@ export function MiniPlayer({
         <span className="ta-visually-hidden">Open now playing</span>
       </button>
       <SignalTrace path={signalPath} className="ta-mini-player__trace" />
+      {volume}
       <IconButton
         label={playing ? "Pause" : "Play"}
         icon={playing ? <Pause size={22} /> : <Play size={22} />}

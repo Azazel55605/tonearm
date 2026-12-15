@@ -40,6 +40,8 @@ interface Shared {
   sleepTimer?: ReactNode;
   /** Listening room and detached visualizer buttons when available. */
   viewActions?: ReactNode;
+  /** Phones: a receiver's volume button, shown beside the Signal Path. */
+  volume?: ReactNode;
   palette?: ArtPalette | null | undefined;
   playing: boolean;
   position: number;
@@ -474,6 +476,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         />
         <div className="ta-np-mobile__signal">
           <SignalButton path={signalPath} onOpen={() => setSheet("signal")} />
+          {props.volume}
         </div>
         <div className="ta-np-mobile__actions">
           <IconButton

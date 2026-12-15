@@ -9,6 +9,7 @@ import {
   SeekBar,
   Transport,
   Visualizer,
+  VolumeControl,
   useReactiveGlow,
   type NowPlayingTrack,
   type VisualizerSource,
@@ -16,6 +17,7 @@ import {
 import type { Player } from "./usePlayer";
 import { inTauri } from "./bridge";
 import { useMediaQuery } from "./useMediaQuery";
+import type { VolumeModel } from "./useVolume";
 
 /** Return to the original native mode even if the room closed while the
  * platform was still entering fullscreen. Android handles this with its bars. */
@@ -89,6 +91,7 @@ export function ListeningRoom({
   waveform,
   desktop,
   narrow,
+  volume,
   close,
 }: {
   p: Player;
@@ -98,6 +101,7 @@ export function ListeningRoom({
   waveform: number[] | undefined;
   desktop: boolean;
   narrow: boolean;
+  volume?: VolumeModel | null;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -183,6 +187,18 @@ export function ListeningRoom({
           onRepeat={p.cycleRepeat}
           size={narrow ? "md" : "lg"}
         />
+        {volume && (
+          <VolumeControl
+            className="app-room__volume"
+            level={volume.level}
+            onLevel={volume.onLevel}
+            muted={volume.muted}
+            onMuted={volume.onMuted}
+            label={volume.label}
+            disabled={volume.disabled}
+            showValue
+          />
+        )}
       </Glass>
     </dialog>
   );

@@ -755,12 +755,107 @@ button.ta-player-bar__output:hover {
   }
 }
 
-.ta-player-bar__volume {
+/* While casting the output name says where the music is: it stays, truncated, and the
+   volume slider narrows instead. */
+@container (max-width: 1120px) {
+  .ta-player-bar[data-casting] .ta-player-bar__output {
+    display: block;
+    max-inline-size: calc(2 * var(--ta-space-16));
+  }
+  .ta-player-bar .ta-volume .ta-slider {
+    inline-size: var(--ta-space-16);
+  }
+}
+
+/* ---------- Volume ---------- */
+
+.ta-volume {
   display: flex;
   align-items: center;
-  gap: var(--ta-space-2);
-  inline-size: 120px;
+  gap: var(--ta-space-1);
   flex: none;
+  min-inline-size: 0;
+}
+
+.ta-volume .ta-slider {
+  inline-size: calc(var(--ta-space-20) + var(--ta-space-6));
+}
+
+.ta-volume__icon {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+}
+
+.ta-volume__value {
+  min-inline-size: 4ch;
+  font-size: var(--ta-font-size-small);
+  text-align: end;
+}
+
+/* A muted level is kept but no longer heard: the rail says so without hiding the value. */
+.ta-volume[data-muted] .ta-slider,
+.ta-volume-panel[data-muted] .ta-slider {
+  opacity: 0.5;
+}
+
+.ta-volume-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  min-block-size: var(--ta-layout-touch-target);
+  padding-inline: var(--ta-space-2);
+  border-radius: var(--ta-radius-pill);
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+  transition: background-color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+
+.ta-volume-button:hover:not(:disabled),
+.ta-volume-button:active:not(:disabled) {
+  color: var(--ta-color-text-primary);
+  background: var(--ta-color-line-hairline);
+}
+
+.ta-volume-button[data-compact] {
+  justify-content: center;
+  inline-size: var(--ta-layout-touch-target);
+  padding-inline: 0;
+}
+
+.ta-volume-button:disabled {
+  opacity: 0.5;
+}
+
+.ta-volume-panel {
+  display: grid;
+  justify-items: center;
+  gap: var(--ta-space-5);
+  padding-block: var(--ta-space-2) var(--ta-space-4);
+}
+
+.ta-volume-panel__readout {
+  display: grid;
+  justify-items: center;
+  gap: var(--ta-space-1);
+}
+
+.ta-volume-panel__value {
+  font-size: var(--ta-font-size-headline);
+  line-height: var(--ta-font-leading-tight);
+}
+
+.ta-volume-panel__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+}
+
+.ta-volume-panel__row .ta-slider {
+  inline-size: 100%;
 }
 
 .ta-mini-player {
@@ -2235,7 +2330,9 @@ button.ta-crumbs__item:hover {
 
 .ta-np-mobile__signal {
   display: flex;
+  align-items: center;
   justify-content: center;
+  gap: var(--ta-space-3);
 }
 
 .ta-np-mobile__actions {

@@ -81,6 +81,12 @@
   gap: var(--ta-space-2);
   grid-template-columns: minmax(0, 1fr);
 }
+.app-room__volume {
+  justify-self: center;
+}
+.app-room__volume .ta-slider {
+  inline-size: calc(2 * var(--ta-space-20));
+}
 .app-room .ta-seek__control {
   block-size: var(--ta-space-16);
 }

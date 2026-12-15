@@ -15,7 +15,7 @@ export interface SliderProps extends Pick<
   /** Spoken value, e.g. "1:32 of 4:05". */
   valueText?: string;
   className?: string;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
 }
 
 /** A native range input styled as a thin rail that thickens on interaction. */

@@ -329,6 +329,7 @@ export function useDemoPlayer(startIndex = 1) {
   const [playing, setPlaying] = useState(true);
   const [position, setPosition] = useState(96);
   const [volume, setVolume] = useState(72);
+  const [muted, setMuted] = useState(false);
   const [queue, setQueue] = useState<Queue>(demoQueue);
   const track = demoPlaylist[index % demoPlaylist.length] as NowPlayingTrack;
 
@@ -368,13 +369,18 @@ export function useDemoPlayer(startIndex = 1) {
     playing,
     position,
     volume,
+    muted,
     queue,
     lyrics,
     details,
     signalPath,
     onPlayPause: () => setPlaying((p) => !p),
     onSeek: setPosition,
-    onVolume: setVolume,
+    onVolume: (v: number) => {
+      setVolume(v);
+      setMuted(false);
+    },
+    onMuted: setMuted,
     onNext: () => go(1),
     /** Plays an entry of `demoPlaylist` from the start. */
     playIndex: (i: number) => {

@@ -37,6 +37,8 @@ import {
   NowPlayingView,
   NowStreaming,
   PlayerBar,
+  VolumeButton,
+  VolumePanel,
   PlayerFlyout,
   QueueView,
   SignalPathPanel,
@@ -280,6 +282,8 @@ function DesktopFrame() {
           onSeek={p.onSeek}
           volume={p.volume}
           onVolume={p.onVolume}
+          muted={p.muted}
+          onMuted={p.onMuted}
           signalPath={p.signalPath}
           onOpenSignalPath={() => setSignalOpen(true)}
           outputName="USB DAC"
@@ -391,12 +395,58 @@ function MobileFrame() {
   const palette = useArtPalette(p.track.artUrl);
   const [expanded, setExpanded] = useState(false);
   const album = demoAlbums[0];
+  // Phones show the receiver's volume while casting, here to a speaker called Kitchen.
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const volumeSheet = (
+    <Dialog
+      open={volumeOpen}
+      onClose={() => setVolumeOpen(false)}
+      title="Kitchen"
+      variant="sheet"
+      swipeToClose
+    >
+      {volumeOpen && (
+        <VolumePanel
+          label="Group volume"
+          level={p.volume}
+          onLevel={p.onVolume}
+          muted={p.muted}
+          onMuted={p.onMuted}
+          onStep={(d) => p.onVolume(Math.min(100, Math.max(0, p.volume + d)))}
+        />
+      )}
+    </Dialog>
+  );
+  const volumeButton = (
+    <>
+      <VolumeButton
+        level={p.volume}
+        muted={p.muted}
+        name="Kitchen"
+        onOpen={() => setVolumeOpen(true)}
+      />
+      {volumeSheet}
+    </>
+  );
+  const compactVolumeButton = (
+    <>
+      <VolumeButton
+        compact
+        level={p.volume}
+        muted={p.muted}
+        name="Kitchen"
+        onOpen={() => setVolumeOpen(true)}
+      />
+      {volumeSheet}
+    </>
+  );
   return (
     <div className="g-frame g-frame--phone ta-art" style={artStyle(palette)}>
       <AmbientBackdrop src={p.track.artUrl} contained />
       {expanded ? (
         <MobileNowPlaying
           sleepTimer={<SleepDemo sheet />}
+          volume={volumeButton}
           track={p.track}
           previousTrack={p.previousTrack}
           nextTrack={p.nextTrack}
@@ -446,6 +496,7 @@ function MobileFrame() {
               onExpand={() => withViewTransition(() => setExpanded(true))}
               signalPath={p.signalPath}
               artTransitionName="g-phone-art"
+              volume={compactVolumeButton}
             />
             <TabBar label="Main">
               <TabItem icon={<Home size={20} />} label="Home" />
