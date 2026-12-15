@@ -33,10 +33,12 @@ The server needs an application registered with TIDAL. Review the
 [TIDAL developer quick start](https://developer.tidal.com/documentation/api-sdk/api-sdk-quick-start).
 Use ordinary developer credentials for catalogue search. TIDAL's
 [public playback guidance](https://developer.tidal.com/documentation/api-sdk/api-sdk-overview)
-describes previews through its official Player module. The experimental
+describes previews through its official Player module. TIDAL's
+[device login documentation](https://github.com/tidal-music/tidal-sdk-android/blob/main/auth/README.md#device-login)
+currently limits device login to its own applications. The experimental
 device grant and full-track relay here need separate authorisation from
-TIDAL. Use them only with a client approved for that purpose. A subscription
-alone does not grant those permissions. Tonearm ships without credentials.
+TIDAL. A subscription or ordinary developer registration alone cannot
+enable this flow. Tonearm ships without credentials.
 
 Set the following environment variables on the **running container** and
 restart it. On TrueNAS, edit the Custom App environment. Building the
@@ -51,10 +53,12 @@ image needs no account secrets. The Compose example has commented entries.
 1. Enable TIDAL. With a country configured, open **Browse** to check
    catalogue search with client credentials. Results in this mode have
    no playback URL.
-2. With device access, choose **Link TIDAL**. Enter the short code at
-   [link.tidal.com](https://link.tidal.com) and approve the device. Leave
-   the admin page open until it reports the account is linked. A client
-   without device access may be declined at this step.
+2. With device access, choose **Link TIDAL**. Open the approval link or
+   enter the short code on another device at [link.tidal.com](https://link.tidal.com).
+   Approve in TIDAL. The server finishes linking even if the page closes.
+   Reopen Providers to resume a pending sign-in. Cancel discards that code
+   and preserves saved preferences. A client without device access may be
+   declined at this step.
 3. Browse favourite tracks, artists, albums and playlists. The linked
    account determines the country. Choose High, Lossless (default) or Max.
    Quality is a request. The actual format depends on the track, the client
@@ -84,7 +88,9 @@ Use HTTPS when accessing the server over an untrusted connection.
 | `PUT /{provider}` | admin | Send `{"enabled":true}` or `{"enabled":false}` |
 | `PUT /{provider}/account` | read + stream | Send `{"username":"public-name"}` for TuneIn or `{"quality":"lossless"}` for TIDAL |
 | `DELETE /{provider}/account` | read + stream | Forget the account, preferences and pending login |
-| `POST /tidal/login` | read + stream | Get `userCode`, `verificationUri`, Unix `expiresAt` and polling `interval` in seconds |
+| `POST /tidal/login` | read + stream | Get or resume a device login with `loginId`, `userCode`, `verificationUri`, nullable `verificationUriComplete`, Unix `expiresAt` and polling `interval` in seconds |
+| `GET /tidal/login` | read + stream | Read `linked` and the current user's nullable `pending` device login without contacting TIDAL |
+| `DELETE /tidal/login/{loginId}` | read + stream | Cancel just that code, keeping the account and quality preference |
 | `POST /tidal/login/poll` | read + stream | Wait `retryAfter` seconds between attempts until `linked` is true |
 | `GET /{provider}/search?q=…` | read | Search just this provider |
 | `GET /{provider}/browse?kind=…` | read | Open a collection, or add `&id=…` for a category, artist, album or playlist |

@@ -25,7 +25,8 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list))
         .routes(routes!(enable))
         .routes(routes!(configure, disconnect))
-        .routes(routes!(tidal::auth::start))
+        .routes(routes!(tidal::auth::start, tidal::auth::progress))
+        .routes(routes!(tidal::auth::cancel))
         .routes(routes!(tidal::auth::poll))
         .routes(routes!(search))
         .routes(routes!(browse))
@@ -41,6 +42,13 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
                 res
             },
         ))
+}
+
+pub(crate) async fn resume_logins(s: &AppState) -> Result<(), sqlx::Error> {
+    if s.providers.tidal.is_some() {
+        tidal::auth::restore(s).await?;
+    }
+    Ok(())
 }
 
 pub(crate) struct Providers {
@@ -224,11 +232,18 @@ async fn enable(
     if input.enabled && provider == Provider::Tidal {
         s.providers.tidal()?;
     }
+    let mut tx = s.db.begin().await?;
     sqlx::query("UPDATE providers SET enabled=? WHERE provider=?")
         .bind(input.enabled)
         .bind(provider.key())
-        .execute(&s.db)
+        .execute(&mut *tx)
         .await?;
+    if !input.enabled && provider == Provider::Tidal {
+        sqlx::query("UPDATE provider_accounts SET challenge=NULL WHERE provider='tidal'")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

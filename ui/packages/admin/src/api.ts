@@ -25,8 +25,10 @@ export interface ProviderStatus {
   collections: string[];
 }
 export interface DeviceLogin {
+  loginId: string;
   userCode: string;
   verificationUri: string;
+  verificationUriComplete: string | null;
   expiresAt: number;
   interval: number;
 }
@@ -297,6 +299,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<undefined>("PUT", `/providers/${id}/account`, data),
     disconnectProvider: (id: Provider) => request<undefined>("DELETE", `/providers/${id}/account`),
     startTidal: () => request<DeviceLogin>("POST", "/providers/tidal/login"),
+    tidalLogin: () =>
+      request<{ linked: boolean; pending: DeviceLogin | null }>("GET", "/providers/tidal/login"),
+    cancelTidal: (loginId: string) =>
+      request<undefined>("DELETE", `/providers/tidal/login/${encodeURIComponent(loginId)}`),
     pollTidal: () =>
       request<{ linked: boolean; retryAfter: number }>("POST", "/providers/tidal/login/poll"),
     providerItems: (id: Provider, query: ProviderQuery) =>

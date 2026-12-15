@@ -72,12 +72,89 @@ describe("Server providers", () => {
     expect(load).toHaveBeenCalled();
   });
 
+  it("resumes a pending device approval and cancels just that login", async () => {
+    let pending = true;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit) => {
+        calls.push(`${init.method} ${path}`);
+        if (path.endsWith("/providers"))
+          return Response.json([
+            {
+              provider: "tidal",
+              enabled: true,
+              configured: true,
+              access: "login",
+              linked: false,
+              collections: [],
+            },
+          ]);
+        if (path.endsWith("/login/session")) {
+          pending = false;
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({
+          linked: false,
+          pending: pending
+            ? {
+                loginId: "session",
+                userCode: "ABC123",
+                verificationUri: "https://link.tidal.com",
+                verificationUriComplete: "https://link.tidal.com/ABC123",
+                interval: 30,
+              }
+            : null,
+        });
+      }),
+    );
+    render(<Providers />);
+    const open = await screen.findByRole("link", { name: "Open TIDAL to approve" });
+    expect(open.getAttribute("href")).toBe("https://link.tidal.com/ABC123");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("button", { name: "Link TIDAL" });
+    expect(calls).toContain("DELETE /api/v1/providers/tidal/login/session");
+    expect(calls.some((c) => c.endsWith("/account"))).toBe(false);
+  });
+
+  it("stops polling without deleting account settings on servers without a login ID", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit) => {
+        calls.push(`${init.method} ${path}`);
+        if (path.endsWith("/providers"))
+          return Response.json([
+            {
+              provider: "tidal",
+              enabled: true,
+              configured: true,
+              access: "login",
+              linked: false,
+              collections: [],
+            },
+          ]);
+        if (init.method === "GET") return new Response(null, { status: 405 });
+        return Response.json({
+          userCode: "ABC123",
+          verificationUri: "https://link.tidal.com",
+          interval: 30,
+        });
+      }),
+    );
+    render(<Providers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Link TIDAL" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByRole("button", { name: "Link TIDAL" });
+    expect(calls.some((c) => c.startsWith("DELETE "))).toBe(false);
+  });
+
   it("separates catalogue browsing from device approval and private collections", async () => {
     let linked = false;
     const calls: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (path: string) => {
+      vi.fn(async (path: string, init: RequestInit) => {
         calls.push(path);
         if (path.endsWith("/providers"))
           return Response.json([
@@ -91,6 +168,8 @@ describe("Server providers", () => {
               quality: "lossless",
             },
           ]);
+        if (path.endsWith("/login") && init.method === "GET")
+          return Response.json({ linked: false, pending: null });
         if (path.endsWith("/login"))
           return Response.json({
             userCode: "ABC123",
@@ -125,5 +204,48 @@ describe("Server providers", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Tracks" }));
     await waitFor(() => expect(calls).toContain("/api/v1/providers/tidal/browse?kind=tracks"));
     expect(await screen.findByRole("button", { name: "Play Test song" })).toBeTruthy();
+  });
+
+  it("counts down the code and offers a new one once it expires", async () => {
+    let expiresAt = Date.now() / 1000 + 65;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit) => {
+        if (path.endsWith("/providers"))
+          return Response.json([
+            {
+              provider: "tidal",
+              enabled: true,
+              configured: true,
+              access: "login",
+              linked: false,
+              collections: [],
+            },
+          ]);
+        const login = {
+          loginId: "session",
+          userCode: "ABC123",
+          verificationUri: "https://link.tidal.com",
+          verificationUriComplete: null,
+          expiresAt,
+          interval: 600,
+        };
+        if (init.method === "GET") return Response.json({ linked: false, pending: login });
+        return Response.json(login);
+      }),
+    );
+    render(<Providers />);
+    expect(await screen.findByText("Expires in 1:05")).toBeTruthy();
+    // Without a complete link, the code is typed in at TIDAL's page.
+    expect(screen.getByRole("link", { name: "Open link.tidal.com" }).getAttribute("href")).toBe(
+      "https://link.tidal.com",
+    );
+    cleanup();
+    expiresAt = Date.now() / 1000 - 1;
+    render(<Providers />);
+    const restart = await screen.findByRole("button", { name: "Get a new code" });
+    expiresAt = Date.now() / 1000 + 300;
+    fireEvent.click(restart);
+    expect(await screen.findByText("Expires in 5:00")).toBeTruthy();
   });
 });

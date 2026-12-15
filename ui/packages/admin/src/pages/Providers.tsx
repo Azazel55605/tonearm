@@ -91,6 +91,23 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
     }
   };
   useEffect(() => {
+    if (radio || !source.enabled || !source.configured || source.linked || busy || login) return;
+    let active = true;
+    void api
+      .tidalLogin()
+      .then((status) => {
+        if (!active) return;
+        if (status.pending) setLogin(status.pending);
+        else if (status.linked) void refresh();
+      })
+      .catch(() => {
+        // Older servers only understand starting a login.
+      });
+    return () => {
+      active = false;
+    };
+  }, [radio, source.enabled, source.configured, source.linked, busy, login, refresh]);
+  useEffect(() => {
     if (!login || !source.enabled) return;
     let active = true;
     const poll = async () => {
@@ -222,23 +239,19 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
       {source.enabled && source.configured && !radio && (
         <div className="admin-row admin-row--start">
           {login ? (
-            <>
-              <p role="status">
-                Enter <strong className="ta-data">{login.userCode}</strong> at{" "}
-                <a
-                  className="admin-link"
-                  href={login.verificationUri}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  link.tidal.com
-                </a>
-                . Waiting for approval…
-              </p>
-              <Button disabled={busy} onClick={disconnect}>
-                Cancel
-              </Button>
-            </>
+            <TidalLogin
+              login={login}
+              busy={busy}
+              onRestart={() => void change(async () => setLogin(await api.startTidal()))}
+              onCancel={() =>
+                void change(async () => {
+                  // Legacy servers rely on this page to poll. Stop polling
+                  // and let the code expire without unlinking the account.
+                  if (login.loginId) await api.cancelTidal(login.loginId);
+                  setLogin(null);
+                })
+              }
+            />
           ) : source.linked ? (
             <>
               <SelectField
@@ -286,6 +299,91 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
         <Browser key={[source.access, source.username, source.quality].join("-")} source={source} />
       )}
     </Glass>
+  );
+}
+
+function useSecondsLeft(expiresAt: number | undefined) {
+  const known = typeof expiresAt === "number" && Number.isFinite(expiresAt);
+  const left = () => (known ? Math.max(0, Math.round(expiresAt - Date.now() / 1000)) : null);
+  const [seconds, setSeconds] = useState(left);
+  useEffect(() => {
+    if (!known) return;
+    const tick = () => setSeconds(Math.max(0, Math.round(expiresAt - Date.now() / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [known, expiresAt]);
+  return known ? seconds : null;
+}
+
+function clock(seconds: number) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** The device code, where to approve it and how long it lasts. */
+function TidalLogin({
+  login,
+  busy,
+  onRestart,
+  onCancel,
+}: {
+  login: DeviceLogin;
+  busy: boolean;
+  onRestart: () => void;
+  onCancel: () => void;
+}) {
+  // Older servers leave out the expiry; then there's no countdown.
+  const left = useSecondsLeft(login.expiresAt as number | undefined);
+  const expired = left === 0;
+  const direct = !!login.verificationUriComplete;
+  return (
+    <div className="admin-tidal-login" data-expired={expired || undefined}>
+      <div className="admin-tidal-login__code">
+        <span className="ta-label">Code</span>
+        <strong className="ta-data">{login.userCode}</strong>
+        {left !== null && (
+          <span className="ta-secondary">{expired ? "Expired" : `Expires in ${clock(left)}`}</span>
+        )}
+      </div>
+      <div className="admin-tidal-login__steps">
+        {expired ? (
+          <p role="status">This code expired. Get a new one to try again.</p>
+        ) : (
+          <>
+            <p className="ta-secondary">
+              {direct
+                ? "Approve this server in TIDAL. The code is filled in for you."
+                : "Open TIDAL and enter the code to approve this server."}{" "}
+              The server finishes linking on its own, even if you close this page.
+            </p>
+            <p role="status" className="admin-tidal-login__wait">
+              Waiting for approval…
+            </p>
+          </>
+        )}
+        <div className="admin-row admin-row--start">
+          {expired ? (
+            <Button variant="primary" disabled={busy} onClick={onRestart}>
+              Get a new code
+            </Button>
+          ) : (
+            <a
+              className="ta-button"
+              data-variant="primary"
+              data-size="md"
+              href={login.verificationUriComplete ?? login.verificationUri}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {direct ? "Open TIDAL to approve" : "Open link.tidal.com"}
+            </a>
+          )}
+          <Button variant="ghost" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

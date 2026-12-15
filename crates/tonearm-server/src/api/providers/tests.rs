@@ -191,7 +191,8 @@ async fn service(uri: Uri, headers: HeaderMap, body: String) -> Response {
                 && body.contains("scope=r_usr")
                 && !body.contains("w_usr") =>
         {
-            json!({"userCode":"TEST","deviceCode":"private-code","expiresIn":300,"interval":1})
+            json!({"userCode":"TEST","deviceCode":"private-code","expiresIn":300,"interval":1,
+                "verificationUriComplete":"link.tidal.com/TEST"})
         }
         "/token"
             if bearer.starts_with("Basic ") && body.contains("grant_type=client_credentials") =>
@@ -388,6 +389,77 @@ async fn radio_is_opt_in_presets_are_personal_and_streams_are_live() {
         .await;
     f.admin("GET", "/tunein/stream/s42", Value::Null, 409).await;
     f.admin("DELETE", "/tunein/account", Value::Null, 204).await;
+}
+
+#[tokio::test]
+async fn tidal_approval_finishes_without_a_browser_and_is_private_and_resumable() {
+    let f = Fixture::new().await;
+    f.admin("PUT", "/tidal", json!({"enabled":true}), 204).await;
+    let path = "/tidal/login";
+    let login = f.admin("POST", path, Value::Null, 200).await;
+    assert_eq!(
+        login["verificationUriComplete"],
+        "https://link.tidal.com/TEST"
+    );
+    assert_eq!(f.admin("POST", path, Value::Null, 200).await, login);
+    assert_eq!(
+        f.admin("GET", path, Value::Null, 200).await["pending"],
+        login
+    );
+    f.json(&f.reader, "GET", path, Value::Null, 403).await;
+    assert_eq!(
+        f.json(&f.other, "GET", path, Value::Null, 200).await,
+        json!({"linked":false,"pending":null})
+    );
+    let cancel = format!("{path}/{}", login["loginId"].as_str().unwrap());
+    f.json(&f.other, "DELETE", &cancel, Value::Null, 204).await;
+    // Neither GET nor the test client exchanges the token.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !f.admin("GET", path, Value::Null, 200).await["linked"]
+            .as_bool()
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    f.admin("DELETE", &cancel, Value::Null, 204).await;
+    assert_eq!(
+        f.admin("GET", path, Value::Null, 200).await,
+        json!({"linked":true,"pending":null})
+    );
+}
+
+#[tokio::test]
+async fn cancelling_or_disabling_tidal_prevents_late_linking_and_preserves_preferences() {
+    let f = Fixture::new().await;
+    f.admin("PUT", "/tidal", json!({"enabled":true}), 204).await;
+    f.admin("PUT", "/tidal/account", json!({"quality":"max"}), 204)
+        .await;
+    let path = "/tidal/login";
+    let login = f.admin("POST", path, Value::Null, 200).await;
+    let cancel = format!("{path}/{}", login["loginId"].as_str().unwrap());
+    f.admin("DELETE", &cancel, Value::Null, 204).await;
+    let next = f.admin("POST", path, Value::Null, 200).await;
+    assert_ne!(next["loginId"], login["loginId"]);
+    f.admin("DELETE", &cancel, Value::Null, 204).await;
+    assert_eq!(
+        f.admin("GET", path, Value::Null, 200).await["pending"],
+        next
+    );
+    f.admin("PUT", "/tidal", json!({"enabled":false}), 204)
+        .await;
+    f.admin("PUT", "/tidal", json!({"enabled":true}), 204).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        f.admin("GET", path, Value::Null, 200).await,
+        json!({"linked":false,"pending":null})
+    );
+    assert_eq!(
+        f.admin("GET", "", Value::Null, 200).await[1]["quality"],
+        "max"
+    );
 }
 
 #[tokio::test]

@@ -585,3 +585,44 @@ body {
     font-size: var(--ta-font-size-caption);
   }
 }
+
+/* TIDAL device login: the code with its countdown, then where to approve it. */
+.admin-tidal-login {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-3) var(--ta-space-6);
+  padding: var(--ta-space-4);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-lg);
+}
+.admin-tidal-login__code {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-1);
+}
+.admin-tidal-login__code strong {
+  font-size: var(--ta-font-size-title);
+  letter-spacing: var(--ta-font-tracking-label);
+}
+.admin-tidal-login[data-expired] .admin-tidal-login__code strong {
+  color: var(--ta-color-text-tertiary);
+  text-decoration: line-through;
+}
+.admin-tidal-login__steps {
+  display: grid;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.admin-tidal-login__wait {
+  font-size: var(--ta-font-size-small);
+}
+.admin-tidal-login a.ta-button {
+  text-decoration: none;
+}
+@media (max-width: 720px) {
+  .admin-tidal-login {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
