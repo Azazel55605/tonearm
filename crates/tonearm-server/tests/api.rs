@@ -880,12 +880,20 @@ async fn openapi_document_lists_the_api() {
         "/api/v1/auth/login",
         "/api/v1/albums/{id}",
         "/api/v1/tracks/{id}/stream",
+        "/api/v1/providers/ytmusic/login",
         "/api/v1/search",
         "/api/v1/scans/events",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }
     assert!(doc["components"]["securitySchemes"]["bearer"].is_object());
+    // Audio preferences must not inherit the cast video resolution enum.
+    let schemas = &doc["components"]["schemas"];
+    assert_eq!(
+        schemas["ProviderQuality"]["enum"],
+        json!(["normal", "high", "lossless", "max"])
+    );
+    assert_eq!(schemas["Quality"]["enum"][0], "720p30");
 }
 
 #[tokio::test]

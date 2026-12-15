@@ -6,6 +6,9 @@ dist/
 *.db
 *.db-*
 /config/
+ytmusic-*.txt
+ytmusic.key
+__pycache__/
 .DS_Store
 .idea/
 .vscode/

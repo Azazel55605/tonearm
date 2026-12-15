@@ -219,7 +219,7 @@ export function App() {
     <div key={page} className="ta-enter admin-page">
       {page === "overview" && <Overview onGo={setPage} />}
       {page === "library" && <Library onScan={() => setPage("scans")} />}
-      {page === "providers" && <Providers />}
+      {page === "providers" && <Providers userId={me.id} />}
       {page === "scans" && (
         <div className="admin-stack">
           <LibraryFolders />

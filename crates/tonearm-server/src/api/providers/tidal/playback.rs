@@ -11,8 +11,8 @@ use futures_util::stream;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::super::invalid;
-use super::{Access, TidalQuality, get, http};
+use super::super::{ProviderQuality, invalid};
+use super::{Access, get, http};
 use crate::{
     AppState,
     error::{ApiError, ApiResult},
@@ -49,7 +49,11 @@ pub(in crate::api::providers) async fn stream(
         &[
             (
                 "audioquality",
-                TidalQuality::stored(quality.as_deref()).request(),
+                match super::quality(quality.as_deref()) {
+                    ProviderQuality::High => "HIGH",
+                    ProviderQuality::Max => "HI_RES_LOSSLESS",
+                    _ => "LOSSLESS",
+                },
             ),
             ("playbackmode", "STREAM"),
             ("assetpresentation", "FULL"),

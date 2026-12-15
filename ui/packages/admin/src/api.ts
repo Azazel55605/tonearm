@@ -12,8 +12,9 @@ import type {
 export type Role = "admin" | "user";
 export type Scope = "read" | "stream" | "scan" | "admin";
 
-export type Provider = "tunein" | "tidal";
+export type Provider = "tunein" | "tidal" | "ytmusic";
 export type TidalQuality = "high" | "lossless" | "max";
+export type YouTubeQuality = "normal" | "high";
 export interface ProviderStatus {
   provider: Provider;
   enabled: boolean;
@@ -21,7 +22,7 @@ export interface ProviderStatus {
   access: "off" | "login" | "catalog" | "playback";
   linked: boolean;
   username: string | null;
-  quality: TidalQuality | null;
+  quality: TidalQuality | YouTubeQuality | null;
   collections: string[];
 }
 export interface DeviceLogin {
@@ -295,8 +296,47 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     providers: () => request<ProviderStatus[]>("GET", "/providers"),
     enableProvider: (id: Provider, enabled: boolean) =>
       request<undefined>("PUT", `/providers/${id}`, { enabled }),
-    providerAccount: (id: Provider, data: { username: string } | { quality: TidalQuality }) =>
-      request<undefined>("PUT", `/providers/${id}/account`, data),
+    providerAccount: (
+      id: Provider,
+      data: { username: string } | { quality: TidalQuality | YouTubeQuality },
+    ) => request<undefined>("PUT", `/providers/${id}/account`, data),
+    linkYouTube: (data: { cookie: string } | { importAndRemove: true }) =>
+      request<undefined>("POST", "/providers/ytmusic/login", data),
+    async testYouTube(signal: AbortSignal) {
+      // Check real media bytes for Kevin MacLeod's CC BY test track.
+      const res = await fetchImpl("/api/v1/providers/ytmusic/stream/NPdgPZ0u3zQ", {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Range: "bytes=0-4095" },
+        signal,
+      });
+      if (!res.ok) {
+        const detail = (await res.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        throw new ApiError(
+          res.status,
+          "playback",
+          detail?.error?.message ?? "Playback test failed.",
+        );
+      }
+      if (res.status !== 206 || res.headers.get("content-type") !== "audio/mp4") {
+        await res.body?.cancel();
+        throw new ApiError(
+          res.status,
+          "format",
+          "YouTube Music didn't return a seekable AAC stream.",
+        );
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length < 12 || String.fromCharCode(...bytes.slice(4, 8)) !== "ftyp") {
+        throw new ApiError(res.status, "format", "Couldn't read the YouTube Music audio.");
+      }
+      return {
+        kbps: Number(res.headers.get("x-tonearm-bitrate")),
+        rate: Number(res.headers.get("x-tonearm-sample-rate")),
+      };
+    },
     disconnectProvider: (id: Provider) => request<undefined>("DELETE", `/providers/${id}/account`),
     startTidal: () => request<DeviceLogin>("POST", "/providers/tidal/login"),
     tidalLogin: () =>

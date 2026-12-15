@@ -746,5 +746,7 @@ async fn check_4k_stream(dash: bool) {
     }
 }
 
+#[path = "source_aac.rs"]
+mod source_aac;
 #[path = "upnp.rs"]
 mod upnp;

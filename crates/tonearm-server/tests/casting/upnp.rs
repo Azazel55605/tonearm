@@ -77,7 +77,7 @@ async fn send(s: &Server, token: &str, path: &str, action: Value) -> Value {
     result.json()
 }
 
-fn inspect(bytes: &[u8]) -> Value {
+pub(super) fn inspect(bytes: &[u8]) -> Value {
     let temp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(temp.path(), bytes).unwrap();
     let output = std::process::Command::new("ffprobe")

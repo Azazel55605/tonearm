@@ -7,3 +7,6 @@ build/
 .playwright-mcp/
 docs/
 config/
+**/ytmusic-*.txt
+**/ytmusic.key
+**/__pycache__/

@@ -756,7 +756,7 @@ Desktop:
 
 ## Server music providers
 
-- [ ] Start with both providers off. Enable TuneIn in Providers, search for a
+- [ ] Start with all providers off. Enable TuneIn in Providers, search for a
       local station and play it. Check AAC and MP3, including a station with
       redirects. Stop and close the panel and check that traffic stops.
 - [ ] Save a public TuneIn username. Check Presets and verify a second user
@@ -776,3 +776,20 @@ Desktop:
 - [ ] Unlink TIDAL. Verify a new private collection request and playback both fail.
       Check that no client secret, device code, bearer token or signed CDN URL
       appears in normal server logs or the browser's provider responses.
+
+### YouTube Music
+
+- [ ] Upgrade a TrueNAS installation with a persistent config dataset. Confirm
+      YouTube Music starts disabled. Follow [account setup](../providers.md#youtube-music-experimental).
+      Verify the file disappears after a successful import and a failed
+      replacement leaves the existing link intact.
+- [ ] Select High and use Test playback on a Premium account. Compare the
+      reported bitrate with Normal. Keep cookies and upstream URLs private.
+- [ ] Search and browse private playlists, liked songs, albums and artists.
+      Play a full track, seek and stop. Restart the server and play another
+      track. Check that a second user cannot access the linked library.
+- [ ] Try a rejected session, relink, disable the provider and unlink while
+      disabled. Verify that playback and private queries then fail.
+- [ ] Once a provider can supply a queue, try playback, seek, skip and stop
+      on a physical Google TV Streamer and SYMFONISK. Verify the devices
+      receive only temporary Tonearm URLs.

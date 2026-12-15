@@ -28,12 +28,14 @@ files, stream from the server, and send audio to network renderers.
 
 ## Music providers
 
-Open **Providers** in the server admin to enable TuneIn Radio or configure
-TIDAL. Search, browse and test playback there. Both sources start off.
+Open **Providers** in the server admin to enable TuneIn Radio, TIDAL or
+YouTube Music. Search, browse and test playback there. All sources start off.
 Each Tonearm account has its own profile and credentials.
 
 TuneIn works without a login. TIDAL catalogue search uses server credentials.
 Device login and full tracks require additional access from TIDAL.
+Experimental YouTube Music support uses your own session and runs inside
+the full or NVIDIA server container.
 See [provider setup and API](docs/providers.md) for TrueNAS settings,
 supported formats and current limits.
 

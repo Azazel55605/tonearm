@@ -58,9 +58,7 @@ impl Tokens {
     }
 }
 
-fn crypto_error() -> ApiError {
-    ApiError::Internal("Could not protect provider credentials".into())
-}
+use super::super::credentials::{self, crypto_error};
 
 impl Client {
     fn key(&self) -> ApiResult<aead::LessSafeKey> {
@@ -72,36 +70,11 @@ impl Client {
     }
 
     fn seal(&self, user: i64, purpose: &str, data: &impl Serialize) -> ApiResult<Vec<u8>> {
-        let mut nonce = [0; 12];
-        getrandom::fill(&mut nonce).map_err(|_| crypto_error())?;
-        let mut body = serde_json::to_vec(data).map_err(|_| crypto_error())?;
-        self.key()?
-            .seal_in_place_append_tag(
-                aead::Nonce::assume_unique_for_key(nonce),
-                aead::Aad::from(format!("{user}:{purpose}").as_bytes()),
-                &mut body,
-            )
-            .map_err(|_| crypto_error())?;
-        Ok([nonce.as_slice(), body.as_slice()].concat())
+        credentials::seal(&self.key()?, user, purpose, data)
     }
 
-    fn open<T: DeserializeOwned>(
-        &self,
-        user: i64,
-        purpose: &str,
-        mut bytes: Vec<u8>,
-    ) -> ApiResult<T> {
-        let invalid = || ApiError::Conflict(RELINK.into());
-        let (nonce, body) = bytes.split_at_mut_checked(12).ok_or_else(invalid)?;
-        let plain = self
-            .key()?
-            .open_in_place(
-                aead::Nonce::try_assume_unique_for_key(nonce).map_err(|_| invalid())?,
-                aead::Aad::from(format!("{user}:{purpose}").as_bytes()),
-                body,
-            )
-            .map_err(|_| invalid())?;
-        serde_json::from_slice(plain).map_err(|_| invalid())
+    fn open<T: DeserializeOwned>(&self, user: i64, purpose: &str, bytes: Vec<u8>) -> ApiResult<T> {
+        credentials::open(&self.key()?, RELINK, user, purpose, bytes)
     }
 
     fn token_request(&self, s: &AppState) -> reqwest::RequestBuilder {

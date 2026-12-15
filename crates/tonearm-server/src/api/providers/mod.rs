@@ -1,8 +1,10 @@
 //! External catalogues stay separate from the file scanner. An item is addressed
 //! by (provider, kind, id). Playback URLs are resolved only when playing it.
+mod credentials;
 mod http;
 mod tidal;
 mod tunein;
+mod ytmusic;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +27,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(list))
         .routes(routes!(enable))
         .routes(routes!(configure, disconnect))
+        .routes(routes!(ytmusic::login))
         .routes(routes!(tidal::auth::start, tidal::auth::progress))
         .routes(routes!(tidal::auth::cancel))
         .routes(routes!(tidal::auth::poll))
@@ -55,6 +58,7 @@ pub(crate) struct Providers {
     http: http::Http,
     tunein: String,
     tidal: Option<tidal::Client>,
+    ytmusic: Option<ytmusic::Client>,
     // Serialize link, unlink and token rotation without holding a database
     // transaction over a network call. Keep the lock table bounded.
     accounts: [Mutex<()>; 64],
@@ -66,6 +70,7 @@ impl Providers {
             http: http::Http::new()?,
             tunein: "https://opml.radiotime.com".into(),
             tidal: tidal::Client::from_env(),
+            ytmusic: ytmusic::Client::from_env(),
             accounts: std::array::from_fn(|_| Mutex::new(())),
         })
     }
@@ -82,6 +87,12 @@ impl Providers {
             )
         })
     }
+
+    fn ytmusic(&self) -> ApiResult<&ytmusic::Client> {
+        self.ytmusic
+            .as_ref()
+            .ok_or_else(|| ApiError::Conflict(ytmusic::SETUP.into()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
@@ -89,6 +100,7 @@ impl Providers {
 enum Provider {
     Tunein,
     Tidal,
+    Ytmusic,
 }
 
 impl Provider {
@@ -96,6 +108,40 @@ impl Provider {
         match self {
             Self::Tunein => "tunein",
             Self::Tidal => "tidal",
+            Self::Ytmusic => "ytmusic",
+        }
+    }
+
+    fn configured(self, providers: &Providers) -> ApiResult<()> {
+        match self {
+            Self::Tidal => {
+                providers.tidal()?;
+            }
+            Self::Ytmusic => {
+                providers.ytmusic()?;
+            }
+            Self::Tunein => (),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+enum ProviderQuality {
+    Normal,
+    High,
+    Lossless,
+    Max,
+}
+
+impl ProviderQuality {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::High => "high",
+            Self::Lossless => "lossless",
+            Self::Max => "max",
         }
     }
 }
@@ -118,7 +164,7 @@ struct ProviderStatus {
     access: ProviderAccess,
     linked: bool,
     username: Option<String>,
-    quality: Option<tidal::TidalQuality>,
+    quality: Option<ProviderQuality>,
     /// Entry points for the browse endpoint.
     collections: Vec<&'static str>,
 }
@@ -133,10 +179,7 @@ async fn enabled(s: &AppState, provider: Provider) -> ApiResult<()> {
             "This provider is disabled on this server.".into(),
         ));
     }
-    if provider == Provider::Tidal {
-        s.providers.tidal()?;
-    }
-    Ok(())
+    provider.configured(&s.providers)
 }
 
 #[derive(sqlx::FromRow)]
@@ -173,7 +216,17 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
             } else {
                 vec![]
             },
-            Some(tidal::TidalQuality::stored(account.quality.as_deref())),
+            Some(tidal::quality(account.quality.as_deref())),
+        ),
+        Provider::Ytmusic => (
+            s.providers.ytmusic.is_some(),
+            account.linked,
+            if account.linked {
+                vec!["tracks", "liked", "albums", "artists", "playlists"]
+            } else {
+                vec![]
+            },
+            Some(ytmusic::quality(account.quality.as_deref())),
         ),
     };
     Ok(ProviderStatus {
@@ -185,11 +238,11 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
             ProviderAccess::Off
         } else if provider == Provider::Tunein || linked {
             ProviderAccess::Playback
-        } else if s
-            .providers
-            .tidal
-            .as_ref()
-            .is_some_and(tidal::Client::public_catalog)
+        } else if provider == Provider::Tidal
+            && s.providers
+                .tidal
+                .as_ref()
+                .is_some_and(tidal::Client::public_catalog)
         {
             ProviderAccess::Catalog
         } else {
@@ -207,7 +260,7 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
 async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Vec<ProviderStatus>>> {
     p.require(Scope::Read)?;
     let mut items = vec![];
-    for provider in [Provider::Tunein, Provider::Tidal] {
+    for provider in [Provider::Tunein, Provider::Tidal, Provider::Ytmusic] {
         items.push(status(&s, p.user_id, provider).await?);
     }
     Ok(Json(items))
@@ -229,8 +282,8 @@ async fn enable(
     Json(input): Json<Toggle>,
 ) -> ApiResult<StatusCode> {
     p.require(Scope::Admin)?;
-    if input.enabled && provider == Provider::Tidal {
-        s.providers.tidal()?;
+    if input.enabled {
+        provider.configured(&s.providers)?;
     }
     let mut tx = s.db.begin().await?;
     sqlx::query("UPDATE providers SET enabled=? WHERE provider=?")
@@ -252,7 +305,7 @@ async fn enable(
 struct Preferences {
     /// Public `TuneIn` username for saved stations.
     username: Option<String>,
-    quality: Option<tidal::TidalQuality>,
+    quality: Option<ProviderQuality>,
 }
 
 fn manage(p: &Principal) -> ApiResult<()> {
@@ -260,7 +313,7 @@ fn manage(p: &Principal) -> ApiResult<()> {
     p.require(Scope::Stream)
 }
 
-/// Set this user's public radio profile or preferred TIDAL quality.
+/// Set this user's public radio profile or preferred streaming quality.
 #[utoipa::path(put,path="/providers/{provider}/account",tag="providers",request_body=Preferences,
     params(("provider"=Provider,Path)), responses((status=204)),security(("bearer"=["read","stream"]),("cookie"=[])))]
 async fn configure(
@@ -279,22 +332,27 @@ async fn configure(
                 && name.len() <= 100
                 && !name.contains(['@', '/', '?', '#'])
                 && !name.chars().any(char::is_control) => {}
-        (Provider::Tidal, None, Some(_)) => (),
+        (
+            Provider::Tidal,
+            None,
+            Some(ProviderQuality::High | ProviderQuality::Lossless | ProviderQuality::Max),
+        )
+        | (Provider::Ytmusic, None, Some(ProviderQuality::Normal | ProviderQuality::High)) => (),
         _ => {
             return Err(ApiError::Unprocessable(
-                "Enter a public TuneIn username without an email address, or a TIDAL quality."
+                "Enter a public TuneIn username without an email address, or a quality this provider supports."
                     .into(),
             ));
         }
     }
     sqlx::query(
         "INSERT INTO provider_accounts(user_id,provider,username,quality) VALUES(?,?,?,?)
-         ON CONFLICT(user_id,provider) DO UPDATE SET username=excluded.username,quality=excluded.quality"
+         ON CONFLICT(user_id,provider) DO UPDATE SET username=COALESCE(excluded.username,provider_accounts.username),quality=excluded.quality"
     )
     .bind(p.user_id)
     .bind(provider.key())
     .bind(username)
-    .bind(input.quality.map(tidal::TidalQuality::key))
+    .bind(input.quality.map(ProviderQuality::key))
     .execute(&s.db)
     .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -392,6 +450,7 @@ async fn search(
     Ok(Json(match provider {
         Provider::Tunein => tunein::search(&s.providers, q).await?,
         Provider::Tidal => tidal::search(&s, p.user_id, q).await?,
+        Provider::Ytmusic => ytmusic::search(&s, p.user_id, q).await?,
     }))
 }
 
@@ -434,6 +493,7 @@ async fn browse(
     Ok(Json(match provider {
         Provider::Tunein => tunein::browse(&s, p.user_id, &query).await?,
         Provider::Tidal => tidal::browse(&s, p.user_id, &query).await?,
+        Provider::Ytmusic => ytmusic::browse(&s, p.user_id, &query).await?,
     }))
 }
 
@@ -463,5 +523,6 @@ async fn stream(
             tunein::stream(&s.providers, &id, options.prefer.as_deref() == Some("mp3")).await
         }
         Provider::Tidal => tidal::stream(&s, p.user_id, &id, &headers).await,
+        Provider::Ytmusic => ytmusic::stream(&s, p.user_id, &id, &headers).await,
     }
 }

@@ -15,6 +15,9 @@ use tower::ServiceExt;
 use super::*;
 use crate::{auth, config, router};
 
+#[path = "ytmusic/tests.rs"]
+mod youtube;
+
 pub(super) struct Fixture {
     _dir: tempfile::TempDir,
     pub(super) state: AppState,
@@ -104,6 +107,7 @@ impl Fixture {
             "oauth-access",
             "oauth-refresh",
             "cdn.test",
+            "private-session",
         ] {
             assert!(!text.contains(secret), "leaked server-only data");
         }
@@ -594,6 +598,7 @@ async fn provider_registry_requires_read_and_reports_missing_credentials() {
     let mut f = Fixture::new().await;
     let mut providers = Providers::new().unwrap();
     providers.tidal = None;
+    providers.ytmusic = None;
     f.state.providers = Arc::new(providers);
     f.app = router(f.state.clone());
     f.json("invalid", "GET", "", Value::Null, 401).await;
@@ -605,6 +610,10 @@ async fn provider_registry_requires_read_and_reports_missing_credentials() {
     let list = f.admin("GET", "", Value::Null, 200).await;
     assert_eq!(list[0]["access"], "off");
     assert_eq!(list[1]["configured"], false);
+    assert_eq!(list[2]["provider"], "ytmusic");
+    assert_eq!(list[2]["configured"], false);
+    f.admin("PUT", "/ytmusic", json!({"enabled":true}), 409)
+        .await;
     f.admin("PUT", "/tidal", json!({"enabled":true}), 409).await;
     f.admin("POST", "/tidal/login", Value::Null, 409).await;
     f.admin("DELETE", "/tidal/account", Value::Null, 204).await;

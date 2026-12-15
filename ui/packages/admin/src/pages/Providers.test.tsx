@@ -9,6 +9,102 @@ afterEach(() => {
 });
 
 describe("Server providers", () => {
+  it("links YouTube Music privately, reports a lower bitrate and keeps TIDAL login separate", async () => {
+    let linked = false;
+    let quality = "high";
+    const calls: string[] = [];
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit) => {
+        calls.push(path);
+        if (path.endsWith("/providers"))
+          return Response.json([
+            {
+              provider: "ytmusic",
+              configured: true,
+              enabled: true,
+              linked,
+              quality,
+              username: linked ? "Music fan" : null,
+              access: linked ? "playback" : "login",
+              collections: ["tracks", "liked", "albums", "artists", "playlists"],
+            },
+          ]);
+        if (path.endsWith("/ytmusic/login")) {
+          expect(init.method).toBe("POST");
+          expect(JSON.parse(String(init.body))).toEqual({ cookie: "my-private-value" });
+          linked = true;
+        } else if (path.includes("/ytmusic/stream/")) {
+          expect(new Headers(init.headers).get("Range")).toBe("bytes=0-4095");
+          return new Response("0123ftypM4A test", {
+            status: 206,
+            headers: {
+              "Content-Type": "audio/mp4",
+              "X-Tonearm-Bitrate": "130",
+              "X-Tonearm-Sample-Rate": "44100",
+            },
+          });
+        } else if (path.endsWith("/ytmusic/account") && init.method === "PUT") {
+          quality = JSON.parse(String(init.body)).quality;
+        } else if (path.endsWith("/ytmusic/account") && init.method === "DELETE") {
+          linked = false;
+        } else if (path.includes("browse?kind=playlists")) {
+          return Response.json({ items: [{ id: "p1", title: "Test mix", kind: "playlist" }] });
+        }
+        return new Response(null, { status: 204 });
+      }),
+    );
+    render(<Providers userId={1} />);
+    const input = await screen.findByLabelText("YouTube Music session cookie");
+    expect(input.getAttribute("type")).toBe("password");
+    fireEvent.change(input, { target: { value: "my-private-value" } });
+    fireEvent.click(screen.getByRole("button", { name: "Link YouTube Music" }));
+    await screen.findByText("Music fan");
+    expect(screen.queryByDisplayValue("my-private-value")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Test playback" }));
+    await screen.findByText(/130 kbps · 44.1 kHz.*lower bitrate/);
+    fireEvent.click(screen.getByLabelText("YouTube Music quality"));
+    fireEvent.click(screen.getByRole("option", { name: /Normal/ }));
+    await waitFor(() => expect(quality).toBe("normal"));
+    fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Playlists" }));
+    await screen.findByText("Test mix");
+    fireEvent.click(screen.getByRole("button", { name: "Unlink account" }));
+    await screen.findByRole("button", { name: "Link YouTube Music" });
+    expect(calls.some((url) => url.includes("tidal") || url.includes("my-private-value"))).toBe(
+      false,
+    );
+  });
+
+  it("offers a server-side file import over insecure HTTP and shows a rejected session", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit) => {
+        if (path.endsWith("/providers"))
+          return Response.json([
+            {
+              provider: "ytmusic",
+              configured: true,
+              enabled: true,
+              linked: false,
+              access: "login",
+              collections: [],
+            },
+          ]);
+        expect(path).toBe("/api/v1/providers/ytmusic/login");
+        expect(JSON.parse(String(init.body))).toEqual({ importAndRemove: true });
+        return Response.json({ error: { message: "Session expired." } }, { status: 409 });
+      }),
+    );
+    render(<Providers userId={42} />);
+    await screen.findByText("ytmusic-42.txt");
+    expect(screen.queryByLabelText("YouTube Music session cookie")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Link and remove file" }));
+    await screen.findByText("Session expired.");
+  });
+
   it("enables radio, escapes searches and stops the server relay on close", async () => {
     let enabled = false;
     const calls: string[] = [];

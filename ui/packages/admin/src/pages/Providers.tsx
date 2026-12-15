@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, Disc3, Play, Radio, Search } from "lucide-react";
+import { ArrowLeft, ChevronRight, CirclePlay, Disc3, Play, Radio, Search } from "lucide-react";
 import { Button, Glass, SelectField, TextField } from "@tonearm/design";
 import {
   api,
@@ -11,15 +11,16 @@ import {
   type ProviderPage,
   type ProviderQuery,
   type TidalQuality,
+  type YouTubeQuality,
 } from "../api";
 
-const names = { tunein: "TuneIn Radio", tidal: "TIDAL" };
+const names = { tunein: "TuneIn Radio", tidal: "TIDAL", ytmusic: "YouTube Music" };
 
 function message(err: unknown) {
   return err instanceof ApiError ? err.message : "Couldn't reach this provider.";
 }
 
-export function Providers() {
+export function Providers({ userId }: { userId?: number }) {
   const [list, setList] = useState<ProviderStatus[]>([]);
   const [open, setOpen] = useState<Provider | null>(null);
   const [error, setError] = useState("");
@@ -54,6 +55,7 @@ export function Providers() {
       {list.map((source) => (
         <ProviderPanel
           key={source.provider}
+          userId={userId}
           source={source}
           refresh={refresh}
           expanded={source.provider === open}
@@ -65,15 +67,17 @@ export function Providers() {
 }
 
 interface PanelProps {
+  userId: number | undefined;
   source: ProviderStatus;
   refresh: () => Promise<void>;
   expanded: boolean;
   toggle: () => void;
 }
 
-function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
+function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps) {
   const id = source.provider;
   const radio = id === "tunein";
+  const tidal = id === "tidal";
   const [username, setUsername] = useState(source.username ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,7 +95,7 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
     }
   };
   useEffect(() => {
-    if (radio || !source.enabled || !source.configured || source.linked || busy || login) return;
+    if (!tidal || !source.enabled || !source.configured || source.linked || busy || login) return;
     let active = true;
     void api
       .tidalLogin()
@@ -106,7 +110,7 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
     return () => {
       active = false;
     };
-  }, [radio, source.enabled, source.configured, source.linked, busy, login, refresh]);
+  }, [tidal, source.enabled, source.configured, source.linked, busy, login, refresh]);
   useEffect(() => {
     if (!login || !source.enabled) return;
     let active = true;
@@ -143,7 +147,7 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
   const account = radio
     ? (source.username ?? "Public stations")
     : source.linked
-      ? "Account linked"
+      ? (source.username ?? "Account linked")
       : source.access === "catalog"
         ? "Catalogue only"
         : "Link an account to listen";
@@ -151,7 +155,7 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
     <Glass as="section" className="admin-panel" aria-labelledby={id + "-title"}>
       <div className="admin-cast-row">
         <div className="admin-provider-title">
-          {radio ? <Radio size={22} /> : <Disc3 size={22} />}
+          {radio ? <Radio size={22} /> : tidal ? <Disc3 size={22} /> : <CirclePlay size={22} />}
           <div>
             <h2 className="ta-title" id={id + "-title"}>
               {names[id]}
@@ -196,14 +200,36 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
           Search live stations, browse by genre or listen to your public presets.
         </p>
       )}
-      {!radio && !source.configured && (
+      {id === "ytmusic" &&
+        (source.configured ? (
+          source.enabled ? (
+            <YouTubeSettings
+              key={[source.linked, source.quality, source.username].join("-")}
+              userId={userId}
+              source={source}
+              busy={busy}
+              change={change}
+              disconnect={disconnect}
+            />
+          ) : (
+            <p className="ta-secondary">
+              Experimental. Search, browse your library and play music with YouTube Premium or
+              YouTube Music Premium.
+            </p>
+          )
+        ) : (
+          <p className="ta-secondary">
+            Use the full or NVIDIA server image to enable YouTube Music.
+          </p>
+        ))}
+      {tidal && !source.configured && (
         <p className="ta-secondary admin-provider-help">
           Set <code>TONEARM_TIDAL_CLIENT_ID</code> and <code>TONEARM_TIDAL_CLIENT_SECRET</code> in
           the server environment and restart it. Add <code>TONEARM_TIDAL_COUNTRY</code> for
           catalogue search before linking.
         </p>
       )}
-      {!radio && !source.linked && (
+      {tidal && !source.linked && (
         <p className="admin-note">
           Device login and full tracks require a TIDAL client with playback access and an active
           subscription.
@@ -236,7 +262,7 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
           )}
         </form>
       )}
-      {source.enabled && source.configured && !radio && (
+      {source.enabled && source.configured && tidal && (
         <div className="admin-row admin-row--start">
           {login ? (
             <TidalLogin
@@ -299,6 +325,152 @@ function ProviderPanel({ source, refresh, expanded, toggle }: PanelProps) {
         <Browser key={[source.access, source.username, source.quality].join("-")} source={source} />
       )}
     </Glass>
+  );
+}
+
+function YouTubeSettings({
+  userId,
+  source,
+  busy,
+  change,
+  disconnect,
+}: Pick<PanelProps, "userId" | "source"> & {
+  busy: boolean;
+  change: (action: () => Promise<void>) => Promise<void>;
+  disconnect: () => void;
+}) {
+  const [replace, setReplace] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState("");
+  const probe = useRef<AbortController | null>(null);
+  useEffect(() => () => probe.current?.abort(), []);
+
+  const test = async () => {
+    const controller = new AbortController();
+    probe.current = controller;
+    setTesting(true);
+    setResult("");
+    try {
+      const { kbps, rate } = await api.testYouTube(controller.signal);
+      const audio = ["AAC", kbps && `${kbps} kbps`, rate && `${rate / 1000} kHz`]
+        .filter(Boolean)
+        .join(" · ");
+      const fallback = source.quality === "high" && kbps > 0 && kbps < 200;
+      setResult(
+        `Received ${audio}.${fallback ? " High was requested. YouTube returned a lower bitrate." : ""}`,
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) setResult(message(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+  const link = (input: { cookie: string } | { importAndRemove: true }) =>
+    void change(async () => {
+      await api.linkYouTube(input);
+      setReplace(false);
+      setResult("");
+    });
+
+  if (!source.linked || replace) {
+    const secure =
+      window.isSecureContext ?? ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    return (
+      <div className="admin-stack admin-provider-help">
+        <p className="ta-secondary">
+          Experimental. Use your own YouTube Music Premium session. Your cookie grants account
+          access. Tonearm encrypts it on this server. Link again when the session expires.
+        </p>
+        {secure ? (
+          <form
+            className="admin-inline-form"
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const cookie = String(new FormData(form).get("cookie") ?? "").trim();
+              form.reset();
+              if (!busy && cookie) link({ cookie });
+            }}
+          >
+            <TextField
+              name="cookie"
+              type="password"
+              label="YouTube Music session cookie"
+              hint="Use only the Cookie value for music.youtube.com. Keep it private."
+              required
+              maxLength={16400}
+              autoComplete="off"
+              disabled={busy}
+            />
+            <Button type="submit" disabled={busy}>
+              {busy ? "Checking…" : "Link YouTube Music"}
+            </Button>
+          </form>
+        ) : (
+          <>
+            <p className="ta-secondary">
+              Open Tonearm over HTTPS or localhost to enter a session cookie.
+              {userId && (
+                <>
+                  {" "}
+                  You can also save its value in <code>ytmusic-{userId}.txt</code> in the server
+                  config folder. Tonearm removes this file after a successful import.
+                </>
+              )}
+            </p>
+            {userId && (
+              <div>
+                <Button disabled={busy} onClick={() => link({ importAndRemove: true })}>
+                  {busy ? "Checking…" : "Link and remove file"}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+        {replace && (
+          <div>
+            <Button variant="ghost" disabled={busy} onClick={() => setReplace(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="admin-stack admin-provider-help">
+      <div className="admin-row admin-row--start">
+        <SelectField
+          label="YouTube Music quality"
+          value={source.quality ?? "high"}
+          options={[
+            { value: "normal", label: "Normal · 128 kbps" },
+            { value: "high", label: "High · 256 kbps" },
+          ]}
+          disabled={busy || testing}
+          onChange={(e) =>
+            void change(() =>
+              api.providerAccount("ytmusic", { quality: e.target.value as YouTubeQuality }),
+            )
+          }
+        />
+        <Button disabled={busy || testing} onClick={() => void test()}>
+          {testing ? "Testing…" : "Test playback"}
+        </Button>
+        <Button variant="ghost" disabled={busy || testing} onClick={() => setReplace(true)}>
+          Link again
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={disconnect}>
+          Unlink account
+        </Button>
+      </div>
+      <p role="status" className="ta-secondary">
+        {testing
+          ? "Opening a test track…"
+          : result || "Test playback checks the audio and bitrate of a sample track."}
+      </p>
+    </div>
   );
 }
 

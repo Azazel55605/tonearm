@@ -12,6 +12,15 @@
 
 ARG ALPINE_VERSION=3.25
 
+# Only pure Python wheels cross architectures. No package installer, network
+# service or provider credentials are needed in the running container.
+FROM --platform=$BUILDPLATFORM python:3.13-slim AS youtube
+COPY crates/tonearm-server/src/api/providers/ytmusic/requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir --no-compile --disable-pip-version-check \
+      --only-binary=:all: --platform any --require-hashes --target /opt/tonearm-ytmusic \
+      -r /tmp/requirements.txt
+FROM node:24-bookworm-slim AS youtube-node
+
 FROM --platform=$BUILDPLATFORM node:24-alpine AS ui
 RUN npm install -g pnpm@12.26.0
 WORKDIR /src
@@ -73,10 +82,14 @@ LABEL org.opencontainers.image.title="Tonearm server" \
 FROM debian:trixie-slim AS nvidia
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates ffmpeg fonts-dejavu-core gosu wget \
+      ca-certificates ffmpeg fonts-dejavu-core gosu wget python3 \
  && ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw h264_nvenc \
  && rm -rf /var/lib/apt/lists/*
 RUN ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw hevc_nvenc
+COPY --from=youtube-node /usr/local/bin/node /usr/local/bin/node
+COPY --from=youtube /opt/tonearm-ytmusic /opt/tonearm-ytmusic
+ENV TONEARM_YTMUSIC_PYTHON=/usr/bin/python3
+RUN node --version && python3 -I -c 'import sys; sys.path.insert(0,"/opt/tonearm-ytmusic"); import yt_dlp, yt_dlp_ejs, ytmusicapi'
 COPY --from=builder /tonearm-server /usr/local/bin/tonearm-server
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 ENV TONEARM_PORT=8350 \
@@ -96,4 +109,7 @@ LABEL org.opencontainers.image.title="Tonearm server (NVIDIA)" \
 
 # Default target: adds ffmpeg, run as a separate process for transcoding (see docs/adr/0005).
 FROM slim AS full
-RUN apk add --no-cache ffmpeg font-dejavu
+RUN apk add --no-cache ffmpeg font-dejavu python3 nodejs
+COPY --from=youtube /opt/tonearm-ytmusic /opt/tonearm-ytmusic
+ENV TONEARM_YTMUSIC_PYTHON=/usr/bin/python3
+RUN node --version && python3 -I -c 'import sys; sys.path.insert(0,"/opt/tonearm-ytmusic"); import yt_dlp, yt_dlp_ejs, ytmusicapi'

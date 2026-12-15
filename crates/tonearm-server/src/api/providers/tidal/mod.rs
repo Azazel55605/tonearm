@@ -7,45 +7,18 @@ pub(super) use catalog::{browse, search};
 pub(super) use playback::stream;
 
 use axum::http::StatusCode;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
-use utoipa::ToSchema;
 
-use super::http;
+use super::{ProviderQuality, http};
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
 
-#[derive(Deserialize, Serialize, ToSchema, Copy, Clone, Default)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum TidalQuality {
-    High,
-    #[default]
-    Lossless,
-    Max,
-}
-
-impl TidalQuality {
-    pub(super) fn key(self) -> &'static str {
-        match self {
-            Self::High => "high",
-            Self::Lossless => "lossless",
-            Self::Max => "max",
-        }
-    }
-    pub(super) fn stored(key: Option<&str>) -> Self {
-        match key {
-            Some("high") => Self::High,
-            Some("max") => Self::Max,
-            _ => Self::Lossless,
-        }
-    }
-    fn request(self) -> &'static str {
-        match self {
-            Self::High => "HIGH",
-            Self::Lossless => "LOSSLESS",
-            Self::Max => "HI_RES_LOSSLESS",
-        }
+pub(super) fn quality(key: Option<&str>) -> ProviderQuality {
+    match key {
+        Some("high") => ProviderQuality::High,
+        Some("max") => ProviderQuality::Max,
+        _ => ProviderQuality::Lossless,
     }
 }
 

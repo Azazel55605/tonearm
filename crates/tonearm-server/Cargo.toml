@@ -49,6 +49,7 @@ tower.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
+symphonia.workspace = true
 tonearm-cast = { workspace = true, features = ["testing"] }
 ureq.workspace = true
 tonearm-library = { workspace = true, features = ["testing"] }
