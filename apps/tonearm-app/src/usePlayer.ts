@@ -251,6 +251,8 @@ export function usePlayer(android: boolean) {
     playing: s.state === "playing",
     playTracks,
     playPause: () => run(player.command(s.state === "playing" ? "pause" : "play")),
+    /** Stops, e.g. to leave a live station. */
+    stop: () => run(player.command("stop")),
     next: () => run(player.command("next")),
     previous: () => run(player.command("previous")),
     seek: (sec: number) => {

@@ -6,6 +6,7 @@ import {
   Glass,
   IconButton,
   ImmersiveBackdrop,
+  LiveBar,
   SeekBar,
   Transport,
   Visualizer,
@@ -166,17 +167,23 @@ export function ListeningRoom({
       <Glass className="app-room__transport">
         <h1 className="ta-headline">{track.title}</h1>
         <p className="ta-secondary">{[track.artist, track.album].filter(Boolean).join(" · ")}</p>
-        <SeekBar
-          key={track.id}
-          waveform={waveform}
-          position={position}
-          duration={track.durationSec}
-          onSeek={p.seek}
-          buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-          seeking={p.seekTargetMs !== null}
-          scrubOnRelease
-        />
+        {track.live ? (
+          <LiveBar />
+        ) : (
+          <SeekBar
+            key={track.id}
+            waveform={waveform}
+            position={position}
+            duration={track.durationSec}
+            onSeek={p.seek}
+            buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
+            seeking={p.seekTargetMs !== null}
+            scrubOnRelease
+          />
+        )}
         <Transport
+          live={track.live}
+          onStop={p.stop}
           playing={p.playing}
           onPlayPause={p.playPause}
           onPrevious={p.previous}

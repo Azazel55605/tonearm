@@ -53,6 +53,8 @@ export function NavItem({ icon, label, active = false, onSelect, meta }: NavItem
       <button
         type="button"
         className="ta-nav-item"
+        // Narrow windows show only the icon; the name stays as a tooltip.
+        title={label}
         aria-current={active ? "page" : undefined}
         onClick={onSelect}
       >

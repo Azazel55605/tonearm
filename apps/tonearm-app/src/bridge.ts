@@ -132,6 +132,21 @@ export interface Track {
    */
   folder?: TrackFolder;
   artworkId: number | null;
+  /** Streamed from YouTube Music or TuneIn; file and device tracks leave it out. */
+  provider?: ProviderRef;
+}
+
+export type AppProvider = "ytmusic" | "tunein";
+/** Where a streamed track comes from. The strings are opaque provider IDs. */
+export interface ProviderRef {
+  provider: AppProvider;
+  id: string;
+  /** A radio station: no seeking, no end. */
+  live: boolean;
+  artistId: string | null;
+  albumId: string | null;
+  explicit: boolean | null;
+  lyricsAvailable: boolean | null;
 }
 
 /** Where a server track's file is: its library folder and the path inside it. */

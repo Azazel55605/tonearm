@@ -22,7 +22,14 @@ import { Dialog } from "./Dialog";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
 import { LyricsView } from "./Lyrics";
-import { SeekBar, SignalButton, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
+import {
+  LiveBar,
+  SeekBar,
+  SignalButton,
+  Transport,
+  type NowPlayingTrack,
+  type RepeatMode,
+} from "./Player";
 import { SignalPathPanel } from "./SignalPath";
 import { Tabs } from "./Tabs";
 import { TrackDetails } from "./Details";
@@ -42,6 +49,8 @@ interface Shared {
   viewActions?: ReactNode;
   /** Phones: a receiver's volume button, shown beside the Signal Path. */
   volume?: ReactNode;
+  /** Stops a live station; falls back to pausing. */
+  onStop?: (() => void) | undefined;
   palette?: ArtPalette | null | undefined;
   playing: boolean;
   position: number;
@@ -132,33 +141,46 @@ export function NowPlayingView(props: NowPlayingViewProps) {
         </div>
       </header>
       <div className="ta-np-view__stage">
-        <Artwork
-          src={track.artUrl}
-          seed={`${track.artist} — ${track.album}`}
-          alt={`Cover of ${track.album}`}
-          glow
-          className="ta-np-view__art ta-tilt"
-          transitionName={props.artTransitionName}
-        />
+        {/* Sized from the space left beside the panel, so the cover and title
+            always fit the window together. */}
+        <div className="ta-np-view__cover">
+          <Artwork
+            src={track.artUrl}
+            seed={`${track.artist} — ${track.album}`}
+            alt={`Cover of ${track.album}`}
+            glow
+            className="ta-np-view__art ta-tilt"
+            transitionName={props.artTransitionName}
+          />
+        </div>
         <Titles track={track} size="lg" favourite={props.favourite} />
       </div>
       <Glass level="regular" className="ta-np-view__panel">
         <Tabs
           label="Track information"
-          value={!hasVisualizer && tab === "visualizer" ? "queue" : tab}
+          value={
+            (!hasVisualizer && tab === "visualizer") || (track.live && tab === "lyrics")
+              ? "queue"
+              : tab
+          }
           onChange={onTabChange}
           tabs={[
-            {
-              id: "lyrics",
-              label: "Lyrics",
-              content: (
-                <LyricsView
-                  lyrics={lyrics}
-                  positionMs={position * 1000}
-                  onSeek={(ms) => onSeek(ms / 1000)}
-                />
-              ),
-            },
+            // A live station has no lyrics.
+            ...(track.live
+              ? []
+              : [
+                  {
+                    id: "lyrics" as const,
+                    label: "Lyrics",
+                    content: (
+                      <LyricsView
+                        lyrics={lyrics}
+                        positionMs={position * 1000}
+                        onSeek={(ms) => onSeek(ms / 1000)}
+                      />
+                    ),
+                  },
+                ]),
             { id: "queue", label: "Queue", content: queue },
             {
               id: "details",
@@ -262,9 +284,10 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
   const { track, playing, position, signalPath, lyrics, details, queue, onSeek, onClose, onPull } =
     props;
   const [face, setFace] = useState<"cover" | "lyrics" | "visualizer">("cover");
-  const showLyrics = face === "lyrics";
+  // A live station has no lyrics: the cover shows instead.
+  const showLyrics = face === "lyrics" && !track.live;
   const showVisualizer = face === "visualizer";
-  const showCover = face === "cover";
+  const showCover = face === "cover" || (face === "lyrics" && !!track.live);
   const toggle = (next: "lyrics" | "visualizer") => setFace((f) => (f === next ? "cover" : next));
   const [sheet, setSheet] = useState<"queue" | "details" | "signal" | null>(null);
   const coverStrip = useRef<HTMLDivElement>(null);
@@ -453,17 +476,23 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         </div>
       </div>
       <Glass level="thin" className="ta-np-mobile__controls">
-        <SeekBar
-          key={track.id ?? `${track.title}/${track.album}`}
-          position={position}
-          duration={track.durationSec}
-          waveform={details.analysis?.status === "ready" ? details.analysis.waveform : undefined}
-          onSeek={onSeek}
-          scrubOnRelease
-          seeking={props.seeking}
-          buffered={props.buffered}
-        />
+        {track.live ? (
+          <LiveBar />
+        ) : (
+          <SeekBar
+            key={track.id ?? `${track.title}/${track.album}`}
+            position={position}
+            duration={track.durationSec}
+            waveform={details.analysis?.status === "ready" ? details.analysis.waveform : undefined}
+            onSeek={onSeek}
+            scrubOnRelease
+            seeking={props.seeking}
+            buffered={props.buffered}
+          />
+        )}
         <Transport
+          live={track.live}
+          onStop={props.onStop}
           playing={playing}
           onPlayPause={props.onPlayPause}
           onPrevious={props.onPrevious}
@@ -479,12 +508,14 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           {props.volume}
         </div>
         <div className="ta-np-mobile__actions">
-          <IconButton
-            label="Lyrics"
-            icon={<MicVocal size={20} />}
-            pressed={showLyrics}
-            onClick={() => toggle("lyrics")}
-          />
+          {!track.live && (
+            <IconButton
+              label="Lyrics"
+              icon={<MicVocal size={20} />}
+              pressed={showLyrics}
+              onClick={() => toggle("lyrics")}
+            />
+          )}
           {props.visualizer !== undefined && (
             <IconButton
               label="Visualizer"

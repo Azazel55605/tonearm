@@ -8,6 +8,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Square,
 } from "lucide-react";
 import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
 import { cx, formatDuration } from "../util";
@@ -28,6 +29,8 @@ export interface NowPlayingTrack {
   album: string;
   artUrl?: string | undefined;
   durationSec: number;
+  /** A live radio station: no seeking, no end, no lyrics. */
+  live?: boolean | undefined;
 }
 
 export type RepeatMode = "off" | "all" | "one";
@@ -44,6 +47,10 @@ export interface TransportProps {
   repeat?: RepeatMode | undefined;
   /** Cycles off → all → one. */
   onRepeat?: (() => void) | undefined;
+  /** A live station: the main button stops instead of pausing. */
+  live?: boolean | undefined;
+  /** Stops a live station; falls back to `onPlayPause`. */
+  onStop?: (() => void) | undefined;
 }
 
 const REPEAT_LABEL: Record<RepeatMode, string> = {
@@ -62,7 +69,10 @@ export function Transport({
   onShuffle,
   repeat = "off",
   onRepeat,
+  live = false,
+  onStop,
 }: TransportProps) {
+  const stop = live && playing;
   const iconSize = size === "lg" ? 26 : 20;
   const small = size === "lg" ? 22 : 17;
   return (
@@ -78,11 +88,19 @@ export function Transport({
       )}
       <IconButton label="Previous" icon={<SkipBack size={iconSize} />} onClick={onPrevious} />
       <IconButton
-        label={playing ? "Pause" : "Play"}
-        icon={playing ? <Pause size={iconSize} /> : <Play size={iconSize} />}
+        label={stop ? "Stop" : playing ? "Pause" : "Play"}
+        icon={
+          stop ? (
+            <Square size={iconSize - 4} fill="currentColor" />
+          ) : playing ? (
+            <Pause size={iconSize} />
+          ) : (
+            <Play size={iconSize} />
+          )
+        }
         variant="primary"
         size="lg"
-        onClick={onPlayPause}
+        onClick={stop ? (onStop ?? onPlayPause) : onPlayPause}
       />
       <IconButton label="Next" icon={<SkipForward size={iconSize} />} onClick={onNext} />
       {onRepeat && (
@@ -242,6 +260,23 @@ export function SignalButton({
   );
 }
 
+/** In place of the seek bar for a live station: it can't seek and has no end. */
+export function LiveBar({
+  detail,
+  className,
+}: {
+  detail?: string | undefined;
+  className?: string;
+}) {
+  return (
+    <div className={cx("ta-live", className)}>
+      <span className="ta-live__dot" aria-hidden="true" />
+      <span className="ta-label">Live</span>
+      {detail && <span className="ta-live__detail ta-secondary">{detail}</span>}
+    </div>
+  );
+}
+
 export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   waveform?: number[] | undefined;
   buffered?: number | undefined;
@@ -318,18 +353,22 @@ export function PlayerBar(props: PlayerBarProps) {
         </span>
       </button>
       <div className="ta-player-bar__center">
-        <Transport {...props} />
+        <Transport {...props} live={track.live} />
         {/* Seeks on release with or without a waveform, so the bar doesn't change
             behaviour or height when the analysis arrives. */}
-        <SeekBar
-          key={track.id}
-          waveform={props.waveform}
-          position={position}
-          duration={track.durationSec}
-          onSeek={onSeek}
-          buffered={props.buffered}
-          scrubOnRelease
-        />
+        {track.live ? (
+          <LiveBar />
+        ) : (
+          <SeekBar
+            key={track.id}
+            waveform={props.waveform}
+            position={position}
+            duration={track.durationSec}
+            onSeek={onSeek}
+            buffered={props.buffered}
+            scrubOnRelease
+          />
+        )}
       </div>
       <div className="ta-player-bar__end">
         {props.favourite && <FavouriteButton {...props.favourite} />}
@@ -382,6 +421,8 @@ export interface MiniPlayerProps {
   artTransitionName?: string | undefined;
   /** A receiver's volume button, beside play/pause. */
   volume?: ReactNode;
+  /** Stops a live station; falls back to `onPlayPause`. */
+  onStop?: (() => void) | undefined;
 }
 
 /** Mobile mini player, docked above the tab bar. Tapping the track expands Now Playing. */
@@ -394,7 +435,9 @@ export function MiniPlayer({
   signalPath,
   artTransitionName,
   volume,
+  onStop,
 }: MiniPlayerProps) {
+  const stop = !!track.live && playing;
   const pct = track.durationSec ? (position / track.durationSec) * 100 : 0;
   return (
     <Glass level="thick" className="ta-mini-player" aria-label="Player">
@@ -415,12 +458,26 @@ export function MiniPlayer({
       <SignalTrace path={signalPath} className="ta-mini-player__trace" />
       {volume}
       <IconButton
-        label={playing ? "Pause" : "Play"}
-        icon={playing ? <Pause size={22} /> : <Play size={22} />}
+        label={stop ? "Stop" : playing ? "Pause" : "Play"}
+        icon={
+          stop ? (
+            <Square size={18} fill="currentColor" />
+          ) : playing ? (
+            <Pause size={22} />
+          ) : (
+            <Play size={22} />
+          )
+        }
         size="lg"
-        onClick={onPlayPause}
+        onClick={stop ? (onStop ?? onPlayPause) : onPlayPause}
       />
-      <span className="ta-mini-player__progress" style={{ width: `${pct}%` }} aria-hidden="true" />
+      {!track.live && (
+        <span
+          className="ta-mini-player__progress"
+          style={{ width: `${pct}%` }}
+          aria-hidden="true"
+        />
+      )}
     </Glass>
   );
 }

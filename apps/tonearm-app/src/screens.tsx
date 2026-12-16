@@ -34,6 +34,7 @@ import {
   X,
   Server,
   Speaker,
+  Radio,
   Shuffle,
   HardDrive,
 } from "lucide-react";
@@ -122,7 +123,7 @@ export function Head({
   );
 }
 
-function trackRows(
+export function trackRows(
   tracks: Track[],
   currentId: number | null,
   onPlay: (index: number) => void,
@@ -336,6 +337,7 @@ export const LibraryScreen = memo(function LibraryScreen({
   connection,
   notice,
   empty,
+  onSearchStreaming,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -362,6 +364,8 @@ export const LibraryScreen = memo(function LibraryScreen({
   notice?: ReactNode;
   /** Replaces the tabs when the library has nothing to show yet. */
   empty?: ReactNode;
+  /** Repeats the search in the Streaming library; files are never sent to a service. */
+  onSearchStreaming?: (() => void) | undefined;
 }) {
   const [sort, setSort] = useState<AlbumSort>(() => {
     try {
@@ -413,7 +417,24 @@ export const LibraryScreen = memo(function LibraryScreen({
     },
   ];
   const results = query.trim() ? (
-    <SearchResults query={query} onOpenAlbum={onOpenAlbum} onOpenArtist={onOpenArtist} {...play} />
+    <>
+      <SearchResults
+        query={query}
+        onOpenAlbum={onOpenAlbum}
+        onOpenArtist={onOpenArtist}
+        {...play}
+      />
+      {onSearchStreaming && (
+        <Button
+          variant="ghost"
+          icon={<Radio size={16} />}
+          className="app-search-elsewhere"
+          onClick={onSearchStreaming}
+        >
+          Search streaming services for “{query.trim()}”
+        </Button>
+      )}
+    </>
   ) : null;
   if (mobileTools)
     return (

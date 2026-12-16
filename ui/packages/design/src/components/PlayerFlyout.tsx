@@ -5,7 +5,7 @@ import { cx } from "../util";
 import { Artwork, generatedCover } from "./Artwork";
 import { Button, IconButton } from "./Button";
 import { Glass } from "./Glass";
-import { SeekBar, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
+import { LiveBar, SeekBar, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
 import { StatusBadge } from "./Status";
 
 /** Status plus the format that reaches the output, e.g. "Bit-perfect · 24-bit / 96 kHz". */
@@ -138,13 +138,18 @@ export function PlayerFlyout(props: PlayerFlyoutProps) {
               <span className="ta-visually-hidden">. Show signal path</span>
             </button>
           )}
-          <SeekBar
-            position={props.position}
-            duration={track.durationSec}
-            onSeek={props.onSeek}
-            scrubOnRelease
-          />
+          {track.live ? (
+            <LiveBar />
+          ) : (
+            <SeekBar
+              position={props.position}
+              duration={track.durationSec}
+              onSeek={props.onSeek}
+              scrubOnRelease
+            />
+          )}
           <Transport
+            live={track.live}
             playing={props.playing}
             onPlayPause={props.onPlayPause}
             onPrevious={props.onPrevious}

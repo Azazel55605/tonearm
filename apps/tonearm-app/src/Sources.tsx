@@ -7,6 +7,7 @@ import {
   HardDrive,
   LogIn,
   LogOut,
+  Radio,
   RefreshCw,
   Server,
   Settings as SettingsIcon,
@@ -16,18 +17,26 @@ import {
 import type { ServerInfo } from "./bridge";
 import { useConnection, useConnectionMonitor, type ConnectionState } from "./connection";
 import { deviceTrackCount, useDevice, useDeviceStore, type DeviceFolder } from "./device";
+import { useMediaQuery } from "./useMediaQuery";
 
-export type SourceChoice = "server" | "device";
+/** Matches the design system's icon-rail sidebar (components.css, App shell). */
+export const sidebarRailQuery =
+  "(min-width: 721px) and (max-width: 1100px), (min-width: 721px) and (max-height: 560px)";
+
+export type SourceChoice = "server" | "device" | "streaming";
 
 const host = (url: string) => url.replace(/^https?:\/\//, "");
 
-/** Server · This device; the accent marks the selected one. */
+/** Server · This device · Streaming; the accent marks the selected one. */
 export function SourcePicker({
   value,
   onChange,
+  streaming = false,
 }: {
   value: SourceChoice;
   onChange: (next: SourceChoice) => void;
+  /** Offers the Streaming library (YouTube Music and TuneIn); only the library has it. */
+  streaming?: boolean;
 }) {
   return (
     <div className="app-source-picker" role="group" aria-label="Library source">
@@ -49,6 +58,17 @@ export function SourcePicker({
       >
         This device
       </Button>
+      {streaming && (
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Radio size={16} />}
+          aria-pressed={value === "streaming"}
+          onClick={() => onChange("streaming")}
+        >
+          Streaming
+        </Button>
+      )}
     </div>
   );
 }
@@ -113,6 +133,43 @@ export function AccountFooter({
 }) {
   const s = useConnection();
   const now = useNow(s.status === "offline");
+  const monitor = useConnectionMonitor();
+  // Mid-size windows show the sidebar as an icon rail (see the design CSS).
+  const rail = useMediaQuery(sidebarRailQuery);
+  if (rail) {
+    const where = info ? host(info.url) : "";
+    return (
+      <div className="app-account app-account--rail" data-status={s.status}>
+        {!info ? (
+          <NavItem icon={<LogIn size={18} />} label="Connect to a server" onSelect={onConnect} />
+        ) : s.status === "offline" ? (
+          <NavItem
+            icon={<CloudOff size={18} />}
+            label={`Offline · showing downloads. ${retryText(s, now) || "Try now"}`}
+            onSelect={() => void monitor?.tryNow()}
+          />
+        ) : s.status === "signedOut" ? (
+          <NavItem
+            icon={<LogIn size={18} />}
+            label={`Signed out of ${where}. Sign in again`}
+            onSelect={onDisconnect}
+          />
+        ) : null}
+        {info && !info.checkCertificate && (
+          <span className="app-account__warning" title="Certificate not checked">
+            <ShieldAlert size={16} aria-label="Certificate not checked" />
+          </span>
+        )}
+        {info && (
+          <NavItem
+            icon={<LogOut size={18} />}
+            label={`Disconnect from ${where} (${info.username})`}
+            onSelect={onDisconnect}
+          />
+        )}
+      </div>
+    );
+  }
   if (!info)
     return (
       <div className="app-account">

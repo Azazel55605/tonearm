@@ -196,6 +196,8 @@ import { useSleepTimer } from "./sleep";
 import { cast } from "./castBridge";
 import { useCastPlayer } from "./useCastPlayer";
 import { useVolume, VolumeSheetButton } from "./useVolume";
+import { providerOn, useProviderStatuses, type ProviderPlace } from "./providers";
+import { ProviderScreen, StreamingScreen, StreamingSettings } from "./Streaming";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
 import { BrowseCache, LibraryCache, folderKey, parentFolders } from "./useLibraryData";
@@ -221,7 +223,8 @@ type Screen =
   | { kind: "stats" }
   | { kind: "recap" }
   | { kind: "mixes" }
-  | { kind: "mix"; id: string; scope: PlaylistScope };
+  | { kind: "mix"; id: string; scope: PlaylistScope }
+  | { kind: "provider"; place: ProviderPlace };
 
 /** Root pages that show the same page for the other library when the picker changes. */
 type RootKind = "playlists" | "you" | "favourites" | "history" | "stats" | "mixes";
@@ -291,6 +294,7 @@ function nowPlaying(t: Track | null): NowPlayingTrack {
     album: t.album.name,
     artUrl: artUrl(t.artworkId, 768),
     durationSec: t.durationMs / 1000,
+    live: !!t.provider?.live,
   };
 }
 
@@ -439,6 +443,14 @@ function Connected({
   );
   const sources = useLibrarySources();
   const source = !info || choice === "device" ? sources.device : sources.remote;
+  // Streaming needs the server: without a connection the option is hidden, and
+  // the services' status is read again once it's back.
+  const reach = useConnection().status;
+  const reachable = !!info && reach !== "offline" && reach !== "signedOut";
+  const providers = useProviderStatuses(reachable ? account : null);
+  const streamingOn = reachable && !!providers.list?.some(providerOn);
+  // Streaming while the server is reachable; offline, Downloads take its place.
+  const streaming = !!info && choice === "streaming" && source.kind === "server" && streamingOn;
   const trackSource = (id: number) => (onDevice(id) ? sources.device : sources.remote);
   const backOnline = useBackOnline();
   const deviceEmpty = useDeviceEmpty();
@@ -569,11 +581,16 @@ function Connected({
   }, [notices]);
   const [lyrics, setLyrics] = useState<{ id: number; value: Lyrics | null } | null>(null);
   const trackId = p.current?.id;
-  const analysis = useAnalysis(info && sources.remote.kind === "server" ? trackId : undefined);
+  const streamed = p.current?.provider;
+  // Streamed music has no local analysis; a live station has no lyrics.
+  const analysis = useAnalysis(
+    info && sources.remote.kind === "server" && !streamed ? trackId : undefined,
+  );
+  const liveStation = !!streamed?.live;
   const waveform = analysis?.status === "ready" ? analysis.waveform : undefined;
   // Lyrics for the current track, from its tags or a .lrc file on the server.
   useEffect(() => {
-    if (trackId === undefined) return;
+    if (trackId === undefined || liveStation) return;
     let live = true;
     (onDevice(trackId) ? deviceLibrary : library).lyrics(trackId).then(
       (l) => {
@@ -586,7 +603,7 @@ function Connected({
     return () => {
       live = false;
     };
-  }, [trackId]);
+  }, [trackId, liveStation]);
   const currentLyrics = lyrics && lyrics.id === trackId ? lyrics.value : null;
   // The desktop's media controls (MPRIS on Linux) show the current track.
   const current = p.current;
@@ -701,6 +718,7 @@ function Connected({
           album: track.album,
           artUrl: track.artUrl,
           durationSec: track.durationSec,
+          live: track.live,
         }
       : null,
     playing: p.playing,
@@ -938,13 +956,45 @@ function Connected({
     });
   };
   const device = source.kind === "device";
-  const libraryEl = (
+  // Keeps the words: the Streaming library searches them with the services.
+  const searchStreaming = useMemo(
+    () => (streamingOn && source.kind === "server" ? () => setChoice("streaming") : undefined),
+    [streamingOn, source.kind, setChoice],
+  );
+  const openPlace = (place: ProviderPlace) => push({ kind: "provider", place });
+  const libraryPicker = info ? (
+    <SourcePicker
+      value={device ? "device" : streaming ? "streaming" : "server"}
+      onChange={chooseSource}
+      streaming={streamingOn}
+    />
+  ) : null;
+  const libraryEl = streaming ? (
+    <StreamingScreen
+      statuses={providers.list}
+      picker={libraryPicker}
+      connection={
+        info && narrow ? (
+          <ConnectionPill
+            info={info}
+            onDisconnect={onDisconnect}
+            onSettings={() => root({ kind: "settings" })}
+          />
+        ) : null
+      }
+      narrow={narrow}
+      query={query}
+      onQuery={setQuery}
+      onOpen={openPlace}
+      currentId={currentId}
+      onPlay={actions.playTracks}
+      onQueue={actions.enqueue}
+    />
+  ) : (
     <LibraryScreen
       key={source.kind}
       sourceLabel={device ? "This device" : source.kind === "offline" ? "Downloads" : "Server"}
-      sourcePicker={
-        info ? <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} /> : null
-      }
+      sourcePicker={libraryPicker}
       connection={
         info && narrow ? (
           <ConnectionPill
@@ -978,6 +1028,7 @@ function Connected({
         )
       }
       downloadsButton={downloadsButton}
+      onSearchStreaming={searchStreaming}
     />
   );
   const ready = receivers.entries.filter(
@@ -1201,6 +1252,18 @@ function Connected({
         onOpen={(m) => openMix(m.id)}
         onNewSmart={() => setSmartEditing(null)}
       />
+    ) : screen.kind === "provider" ? (
+      withBack(
+        screen,
+        <ProviderScreen
+          key={JSON.stringify(screen.place)}
+          place={screen.place}
+          onOpen={openPlace}
+          currentId={currentId}
+          onPlay={actions.playTracks}
+          onQueue={actions.enqueue}
+        />,
+      )
     ) : screen.kind === "mix" ? (
       withBack(
         screen,
@@ -1255,6 +1318,11 @@ function Connected({
             </CrossfadeSection>
             <ConnectPreferences signedIn={!!info} />
           </>
+        }
+        streaming={
+          info && status !== "offline" ? (
+            <StreamingSettings statuses={providers.list} onSaved={providers.refresh} />
+          ) : null
         }
         artUrl={track.artUrl}
         miniPlayer={desktop}
@@ -1361,6 +1429,7 @@ function Connected({
     }),
     openAlbum: goAlbum,
     openArtist: goArtist,
+    openProvider: openPlace,
     favourite: (kind, id) => favouriteOf(favouriteStore, kind, id),
     showFolder: (at) => {
       root({ kind: "library" });
@@ -1421,6 +1490,7 @@ function Connected({
                 }
                 onSeek={p.seek}
                 onPlayPause={p.playPause}
+                onStop={p.stop}
                 onPrevious={p.previous}
                 onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
                 onNext={p.next}
@@ -1447,6 +1517,7 @@ function Connected({
                   playing={p.playing}
                   position={positionSec}
                   onPlayPause={p.playPause}
+                  onStop={p.stop}
                   onExpand={() => toggleNow(true)}
                   signalPath={p.signalPath}
                   artTransitionName="now-art"
@@ -1617,6 +1688,7 @@ function Connected({
                 repeat={p.repeat}
                 onRepeat={p.cycleRepeat}
                 onPlayPause={p.playPause}
+                onStop={p.stop}
                 onPrevious={p.previous}
                 onNext={p.next}
                 position={positionSec}

@@ -372,6 +372,7 @@ export function useCastPlayer(local: Player, desktop = false) {
           },
     playTracks,
     playPause: () => send({ type: s?.state === "playing" ? "pause" : "play" }),
+    stop: () => send({ type: "stop" }),
     next: () => send({ type: "next" }, true),
     previous: () => send({ type: "previous" }, true),
     seek: (sec) => send({ type: "seek", positionMs: Math.max(0, Math.round(sec * 1000)) }, true),

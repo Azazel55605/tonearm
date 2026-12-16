@@ -49,6 +49,7 @@ function local(playing = false): Player {
     current: track,
     playTracks: vi.fn(),
     playPause: vi.fn(),
+    stop: vi.fn(),
     next: vi.fn(),
     previous: vi.fn(),
     seek: vi.fn(),

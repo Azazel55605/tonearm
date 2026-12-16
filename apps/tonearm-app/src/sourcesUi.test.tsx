@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -21,9 +21,20 @@ const {
   lastSeenText,
 } = await import("./Sources");
 
+/** jsdom has no matchMedia: a full-width window unless a test narrows it. */
+function windowWidth(rail: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: rail && query.includes("max-width: 1100px"),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+beforeEach(() => windowWidth(false));
 afterEach(() => {
   cleanup();
   vi.mocked(invoke).mockReset();
+  vi.unstubAllGlobals();
 });
 
 const info: ServerInfo = {
@@ -60,6 +71,25 @@ describe("connection status", () => {
       await Promise.resolve();
     });
     expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the footer's actions as icons in a mid-size window", async () => {
+    windowWidth(true);
+    const { monitor, check } = await offlineMonitor();
+    const onDisconnect = vi.fn();
+    render(
+      withMonitor(
+        monitor,
+        <AccountFooter info={info} onDisconnect={onDisconnect} onConnect={vi.fn()} />,
+      ),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Offline · showing downloads/ }));
+      await Promise.resolve();
+    });
+    expect(check).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: /^Disconnect from nas\.local:8350/ }));
+    expect(onDisconnect).toHaveBeenCalled();
   });
 
   it("offers to connect when the app is used without a server", () => {

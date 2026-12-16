@@ -99,6 +99,50 @@ function serve(paths: Record<string, unknown>) {
 }
 
 describe("item menu actions", () => {
+  it("gives streamed tracks provider links and no file actions", () => {
+    const streamed: Track = {
+      ...track(9),
+      provider: {
+        provider: "ytmusic",
+        id: "v9",
+        live: false,
+        artistId: "UC1",
+        albumId: null,
+        explicit: null,
+        lyricsAvailable: null,
+      },
+    };
+    const openProvider = vi.fn();
+    const groups = menuActions(
+      { kind: "track", track: streamed },
+      {
+        playTracks: vi.fn(),
+        enqueue: vi.fn(),
+        openAlbum: vi.fn(),
+        openArtist: vi.fn(),
+        showFolder: vi.fn(),
+        download: vi.fn(),
+        addToPlaylist: vi.fn(),
+        openProvider,
+      },
+      vi.fn(),
+      vi.fn(),
+    );
+    // No album link without an album ID; no folder, download or file playlist.
+    expect(groups.map((g) => g.map((a) => a.label))).toEqual([
+      ["Play", "Play next", "Add to queue"],
+      ["Go to artist"],
+      ["Info"],
+    ]);
+    groups[1]?.[0]?.onSelect();
+    expect(openProvider).toHaveBeenCalledWith({
+      provider: "ytmusic",
+      kind: "artist",
+      id: "UC1",
+      title: "Kito & Rhee",
+    });
+  });
+
   it("gives each kind of item its own actions", () => {
     expect(setup({ kind: "track", track: track(1) }).labels).toEqual([
       ["Play", "Play next", "Add to queue"],

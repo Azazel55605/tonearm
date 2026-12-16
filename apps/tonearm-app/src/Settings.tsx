@@ -8,6 +8,7 @@ export function Settings({
   server,
   desktop,
   playback,
+  streaming,
   more,
   miniPlayer = false,
 }: {
@@ -22,6 +23,8 @@ export function Settings({
   desktop?: ReactNode;
   /** Crossfade, the end of the queue and Tonearm Connect. */
   playback?: ReactNode;
+  /** YouTube Music and TuneIn preferences for this account. */
+  streaming?: ReactNode;
   /** Phones: Diagnostics and the server account, which have no tab of their own. */
   more?: ReactNode;
   /** Desktop: offer the cover glow settings for the mini player and the player bar. */
@@ -39,6 +42,7 @@ export function Settings({
           {device}
           {downloads}
           {playback}
+          {streaming}
         </div>
         <div className="app-stack">
           {desktop}

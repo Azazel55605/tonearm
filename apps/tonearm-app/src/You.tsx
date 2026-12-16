@@ -194,9 +194,12 @@ function MixRow({
   const mixes = useLoad(api && (() => api.mixes()), [api]);
   if (!api) return <p className="ta-secondary">Needs the server</p>;
   if (mixes.error) return <Problem message={mixes.error} />;
+  // Render once loaded: the row snaps to its first child, and mixes arriving in
+  // front of New smart playlist would leave the row scrolled to the end.
+  if (!mixes.data) return <div className="app-mixes-loading" aria-busy="true" />;
   return (
     <ScrollRow label="Mixes">
-      {(mixes.data ?? []).map((m) => (
+      {mixes.data.map((m) => (
         <MixCard key={m.id} mix={m} onOpen={() => onOpen(m)} />
       ))}
       <Button variant="ghost" icon={<Plus size={16} />} onClick={onNew}>

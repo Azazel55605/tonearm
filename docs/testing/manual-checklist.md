@@ -790,6 +790,45 @@ Desktop:
       track. Check that a second user cannot access the linked library.
 - [ ] Try a rejected session, relink, disable the provider and unlink while
       disabled. Verify that playback and private queries then fail.
-- [ ] Once a provider can supply a queue, try playback, seek, skip and stop
-      on a physical Google TV Streamer and SYMFONISK. Verify the devices
-      receive only temporary Tonearm URLs.
+
+## Desktop and Android providers
+
+After connecting the [app UI](../providers-app-ui.md), check both builds.
+
+- [ ] On a server with no scanned albums, open a provider collection. Search
+      files only, then include online results. Check that failing one provider
+      leaves file results and the other provider usable.
+- [ ] Open a YouTube Music album, artist, liked songs and a multi-page playlist.
+      Verify cover art on rows, Now Playing and the Android lock screen.
+      Check a song with timed lyrics, one with plain text and one without lyrics.
+- [ ] Play a complete Premium track at High, check the reported AAC bitrate,
+      seek both ways, pause and skip in a mixed queue. Repeat with the screen
+      locked. Verify a TuneIn station opens live with no seek bar.
+- [ ] Heart a song and a station. Confirm the same account on another device
+      can play them from Favourites and History after a server restart.
+      Check another account cannot retrieve their tracks, covers or lyrics.
+- [ ] Try shared and app-managed playback on a Google TV Streamer and
+      SYMFONISK. Seek the song, change volume, skip and stop. Check cover
+      and lyrics on a TV in shared Listening Room mode. Try live radio.
+      Confirm receiver URLs are temporary and contain no upstream credentials.
+- [ ] Disable or unlink a source during testing. Confirm a fresh play fails
+      clearly and no provider item can be downloaded. Relink and retry.
+- [ ] On a phone in portrait and landscape and on desktop, switch the library
+      between Server, This device and Streaming. Check the Streaming option only
+      shows while a service is on, the picker fits on a narrow phone, and the
+      Server search offers "Search streaming services". Press Back on Android
+      from a provider album and from a search.
+- [ ] Play a station and check Live in the player bar, mini player, Now playing
+      and Listening Room, that Stop ends it, and that lyrics stay hidden.
+- [ ] Change YouTube Music quality and the TuneIn username in Settings, then
+      unlink and remove them. Check the change shows on a second device.
+- [ ] Take the server offline and sign out: the Streaming option disappears
+      from the library picker, and comes back once the server is reachable.
+- [ ] Resize the desktop window on Linux and Windows from full width down to
+      the phone layout and back. Between 721 and 1100 px the sidebar is an icon
+      rail with tooltips, and also below 560 px tall; check the account footer
+      when online, offline and signed out, and that nothing scrolls sideways.
+      Repeat on an Android tablet in portrait.
+- [ ] Tile the desktop window to a quarter of the screen (for example in
+      Hyprland or Windows Snap) and open Now playing: the cover shrinks so the
+      title stays visible, and the player bar stays on screen.

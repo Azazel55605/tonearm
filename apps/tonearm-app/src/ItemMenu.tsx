@@ -35,6 +35,7 @@ import {
   type FolderRef,
   type Track,
 } from "./bridge";
+import { providerName, type ProviderPlace } from "./providers";
 import { useAnalysis } from "./analysis";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
@@ -80,6 +81,8 @@ export interface MenuHandlers {
   openAlbum: (album: Album) => void;
   openArtist: (artist: Artist) => void;
   showFolder: (at: FolderRef) => void;
+  /** Opens a YouTube Music album or artist for a streamed track. */
+  openProvider?: (place: ProviderPlace) => void;
   /** Starts downloading; returns why it can't, if it can't. */
   download?: (item: MenuItem, tracks: Track[]) => Promise<void> | void;
   removeDownload?: (key: string) => void;
@@ -121,7 +124,10 @@ export function trackDetails(t: Track | null): TrackDetailsData {
     genre: t?.genre ?? undefined,
     credits: [],
     file: {
-      path: t?.fileName ?? "",
+      // A streamed track's file name is only a decoder hint.
+      path: t?.provider
+        ? `Streamed from ${providerName[t.provider.provider]}`
+        : (t?.fileName ?? ""),
       codec: t?.format.codec.toUpperCase() ?? "",
       container: t?.fileName.split(".").pop()?.toUpperCase() ?? "",
       sizeBytes: t?.fileSize ?? 0,
@@ -267,6 +273,56 @@ export function menuActions(
       onSelect: withTracks(`Couldn't queue ${title}`, (t) => h.enqueue(t, "end")),
     },
   ];
+
+  // Streamed tracks: provider links instead of library pages; no files,
+  // downloads or file playlists.
+  const streamed = item.kind === "track" ? item.track.provider : undefined;
+  if (item.kind === "track" && streamed) {
+    const t = item.track;
+    const go: MenuAction[] = [];
+    if (h.openProvider && streamed.albumId) {
+      const id = streamed.albumId;
+      go.push({
+        label: "Go to album",
+        icon: <Disc3 size={16} />,
+        onSelect: () =>
+          h.openProvider?.({ provider: streamed.provider, kind: "album", id, title: t.album.name }),
+      });
+    }
+    if (h.openProvider && streamed.artistId) {
+      const id = streamed.artistId;
+      go.push({
+        label: "Go to artist",
+        icon: <User size={16} />,
+        onSelect: () =>
+          h.openProvider?.({
+            provider: streamed.provider,
+            kind: "artist",
+            id,
+            title: t.artist.name,
+          }),
+      });
+    }
+    const heart = h.favourite?.("track", t.id);
+    return [
+      // A station plays on; queueing it next makes little sense but is allowed.
+      play,
+      go,
+      [
+        ...(heart
+          ? [
+              {
+                label: heart.on ? "Remove from favourites" : "Add to favourites",
+                icon: <Heart size={16} />,
+                ...(heart.disabled ? { disabled: true, hint: heart.hint ?? NEEDS_SERVER } : {}),
+                onSelect: heart.onToggle,
+              },
+            ]
+          : []),
+        { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
+      ],
+    ];
+  }
 
   const go: MenuAction[] = [];
   if (item.kind === "track") {
@@ -450,7 +506,8 @@ const length = (ms: number) => formatDuration(ms / 1000);
 
 function TrackInfo({ track }: { track: Track }) {
   const source = useLibrarySource();
-  const analysis = useAnalysis(source.kind === "offline" ? undefined : track.id);
+  // Streamed music has no local analysis.
+  const analysis = useAnalysis(source.kind === "offline" || track.provider ? undefined : track.id);
   return <TrackDetails details={{ ...trackDetails(track), analysis }} />;
 }
 
