@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
+use super::library::Context;
 use super::{
     Browse, ItemKind, Provider, ProviderItem, ProviderPage, ProviderQuality, credentials, enabled,
     http, invalid, manage, valid_id,
@@ -38,7 +39,7 @@ pub(super) fn quality(key: Option<&str>) -> ProviderQuality {
 
 // Store the key separately from SQLite. A new key is created only on the
 // first successful link, with owner-only permissions and atomic no-clobber.
-fn key(s: &AppState, create: bool) -> ApiResult<aead::LessSafeKey> {
+fn key(s: &Context, create: bool) -> ApiResult<aead::LessSafeKey> {
     let dir = &s.settings.paths.config_dir;
     let path = dir.join("ytmusic.key");
     if create && !path.try_exists()? {
@@ -149,7 +150,7 @@ pub(super) async fn login(
         .as_str()
         .filter(|n| !n.is_empty() && n.chars().count() <= 128)
         .ok_or_else(http::malformed)?;
-    let sealed = credentials::seal(&key(&s, true)?, p.user_id, PURPOSE, &cookie)?;
+    let sealed = credentials::seal(&key(&Context::from(&s), true)?, p.user_id, PURPOSE, &cookie)?;
     // Disabling the source while the account check ran must cancel linking.
     let mut tx = s.db.begin().await?;
     let result = sqlx::query("INSERT INTO provider_accounts(user_id,provider,username,credentials)
@@ -175,7 +176,7 @@ pub(super) async fn login(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn session(s: &AppState, user: i64) -> ApiResult<(String, ProviderQuality)> {
+async fn session(s: &Context, user: i64) -> ApiResult<(String, ProviderQuality)> {
     let (sealed, preference): (Vec<u8>, Option<String>) = sqlx::query_as(
         "SELECT credentials,quality FROM provider_accounts
          WHERE user_id=? AND provider='ytmusic' AND credentials IS NOT NULL",
@@ -210,6 +211,24 @@ fn item(row: &Value) -> Option<ProviderItem> {
         entry.stream = None;
     }
     entry.subtitle = row["subtitle"].as_str().map(str::to_owned);
+    let remote = |field: &str| {
+        row[field]
+            .as_str()
+            .filter(|s| valid_id(s))
+            .map(str::to_owned)
+    };
+    let integer = |field: &str| {
+        row[field]
+            .as_i64()
+            .or_else(|| row[field].as_str()?.parse().ok())
+    };
+    entry.details.album = row["album"].as_str().map(str::to_owned);
+    entry.details.album_id = remote("albumId");
+    entry.details.artist_id = remote("artistId");
+    entry.details.year = integer("year").filter(|n| (1..=9999).contains(n));
+    entry.details.number = integer("number").filter(|n| *n > 0);
+    entry.details.explicit = row["explicit"].as_bool();
+    entry.details.lyrics_available = row["lyricsAvailable"].as_bool();
     entry.duration_ms = row["seconds"].as_u64().and_then(|n| n.checked_mul(1000));
     entry.artwork = row["artwork"]
         .as_str()
@@ -239,7 +258,7 @@ async fn page(
     mut request: Value,
     offset: usize,
 ) -> ApiResult<ProviderPage> {
-    let (cookie, _) = session(s, user).await?;
+    let (cookie, _) = session(&Context::from(s), user).await?;
     request["cookie"] = Value::String(cookie);
     let response = s.providers.ytmusic()?.request(request).await?;
     let rows = response["items"].as_array().ok_or_else(http::malformed)?;
@@ -255,12 +274,17 @@ pub(super) async fn search(s: &AppState, user: i64, q: &str) -> ApiResult<Provid
 }
 
 pub(super) async fn browse(s: &AppState, user: i64, query: &Browse) -> ApiResult<ProviderPage> {
+    if query.kind == "track"
+        && (query.cursor.is_some() || !query.id.as_deref().is_some_and(track_id))
+    {
+        return Err(invalid());
+    }
     if !matches!(
         (query.kind.as_str(), query.id.is_some()),
         (
             "tracks" | "liked" | "albums" | "artists" | "playlists",
             false
-        ) | ("album" | "artist" | "playlist", true)
+        ) | ("album" | "artist" | "playlist" | "track", true)
     ) {
         return Err(invalid());
     }
@@ -282,8 +306,46 @@ pub(super) async fn browse(s: &AppState, user: i64, query: &Browse) -> ApiResult
     .await
 }
 
+pub(super) async fn lyrics(s: &Context, user: i64, id: &str) -> ApiResult<crate::api::dto::Lyrics> {
+    use crate::api::dto::{LyricLine, Lyrics};
+    let (cookie, _) = session(s, user).await?;
+    let data = s
+        .providers
+        .ytmusic()?
+        .request(json!({"kind":"lyrics","cookie":cookie,"id":id}))
+        .await?;
+    let mut lines: Vec<LyricLine> = data["lines"]
+        .as_array()
+        .ok_or_else(http::malformed)?
+        .iter()
+        .filter_map(|line| {
+            Some(LyricLine {
+                time_ms: line["timeMs"].as_u64(),
+                text: line["text"].as_str()?.to_owned(),
+            })
+        })
+        .collect();
+    if lines.iter().all(|l| l.text.trim().is_empty()) {
+        return Err(ApiError::NotFound("lyrics"));
+    }
+    let synced = lines.iter().all(|l| l.time_ms.is_some());
+    if synced {
+        lines.sort_by_key(|l| l.time_ms);
+    }
+    let mut source = String::from("YouTube Music");
+    if let Some(credit) = data["source"].as_str().filter(|s| !s.trim().is_empty()) {
+        source.push_str(" · ");
+        source.push_str(credit.trim());
+    }
+    Ok(Lyrics {
+        lines,
+        source,
+        synced,
+    })
+}
+
 pub(super) async fn stream(
-    s: &AppState,
+    s: &Context,
     user: i64,
     id: &str,
     headers: &HeaderMap,

@@ -11,14 +11,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 use tokio::sync::{Mutex, mpsc};
 use tonearm_cast::{Result, SegmentKind, Video, VideoEncoder, VideoMode, VideoOutput};
 use utoipa::ToSchema;
 
-use super::{cast_media, library};
-use crate::ArtworkStore;
+use super::{cast_media, library, providers::library as remote};
 use tonearm_cast::upnp::{Delivery, Limits};
 
 // 96 frames at 30 fps, 192 at 60 fps, and exactly 150 AAC packets at 48 kHz.
@@ -138,8 +136,7 @@ pub enum Encoder {
 }
 
 pub(super) async fn prepare(
-    db: &SqlitePool,
-    artwork: &ArtworkStore,
+    sources: &remote::Context,
     analysis: &mpsc::Sender<i64>,
     receiver: i64,
     id: i64,
@@ -152,22 +149,51 @@ pub(super) async fn prepare(
     if settings.mode == VideoMode::AudioOnly || !(1..36_000_000).contains(&desc.duration_ms) {
         return None;
     }
+    let db = &sources.db;
+    let owner = if tonearm_core::is_provider_id(id) {
+        Some(remote::queue_owner(db, id).await.ok()?)
+    } else {
+        None
+    };
     let cover = async {
-        cast_media::artwork(db, artwork, desc.metadata.artwork_id?)
+        if let Some(user) = owner {
+            return tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                remote::artwork(sources, user, desc.metadata.artwork_id?, Some(1024)),
+            )
+            .await
+            .ok()?
+            .ok();
+        }
+        cast_media::artwork(db, &sources.artwork, desc.metadata.artwork_id?)
             .await
             .ok()
     };
     let lyrics = async {
         if settings.mode == VideoMode::ListeningRoom {
+            if let Some(user) = owner {
+                return tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    remote::lyrics(sources, user, id),
+                )
+                .await
+                .ok()?
+                .ok();
+            }
             library::track_lyrics(db, id).await.ok()
         } else {
             None
         }
     };
-    let (cover, lyrics, analysis) =
-        tokio::join!(cover, lyrics, library::track_analysis(db, analysis, id));
+    let analysis = async {
+        if owner.is_some() {
+            None
+        } else {
+            library::track_analysis(db, analysis, id).await.ok()
+        }
+    };
+    let (cover, lyrics, analysis) = tokio::join!(cover, lyrics, analysis);
     let waveform = analysis
-        .ok()
         .and_then(|a| serde_json::from_value(a["waveform"].clone()).ok())
         .unwrap_or_default();
     let scene = scene::Scene {

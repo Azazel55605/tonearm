@@ -11,3 +11,10 @@ pub mod tokens;
 pub use error::{Error, Result};
 
 pub mod sound;
+
+/// Server-assigned catalogue IDs occupy the upper end of the exact JavaScript
+/// integer range. Negative IDs remain exclusive to the device library.
+#[must_use]
+pub const fn is_provider_id(id: i64) -> bool {
+    id >= 1 << 50
+}

@@ -280,7 +280,7 @@ show any conversion in Signal Path.
 
 | Integration | First useful outcome |
 |---|---|
-| [Music providers](providers.md) | Server API and admin browser for TuneIn, TIDAL and experimental YouTube Music. Live TuneIn and public YouTube audio verified. YouTube Music Premium and an approved TIDAL client still need testing. Native app queues and casting remain separate work. |
+| [Music providers](providers.md) | Server API and admin for TuneIn, TIDAL and experimental YouTube Music. Premium playback confirmed in admin. Desktop and Android backends support YouTube Music and TuneIn queues, favourites, history, covers, available lyrics and casting. [App UI wiring](providers-app-ui.md) and hardware checks remain. TIDAL needs an approved client. |
 | MusicBrainz | Enrich sparse metadata using existing IDs when available. Preview uncertain matches and keep original files untouched. |
 | LRCLIB | Retrieve synchronized lyrics when local tags and adjacent `.lrc` files lack them. Preserve local lyrics and cache the selected match. |
 | Android Auto | Browse and resume music in the car using the phone's queue and media controls. |

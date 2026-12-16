@@ -163,6 +163,11 @@ impl Hub {
                 .get_mut(id)
                 .filter(|p| p.visible(user))
                 .ok_or_else(unavailable)?;
+            if p.owner != user && introduces_provider_tracks(&request) {
+                return Err(ApiError::Conflict(
+                    "Choose a player on your account for provider music.".into(),
+                ));
+            }
             if !request.matches(&p.snapshot) {
                 return Err(changed());
             }
@@ -189,6 +194,20 @@ fn access(p: &Principal) -> ApiResult<i64> {
     p.require(Scope::Stream)?;
     p.session_id.ok_or(ApiError::Forbidden)
 }
+
+fn introduces_provider_tracks(request: &Request) -> bool {
+    use tonearm_cast::{Command, connect::Action};
+    let ids = match &request.action {
+        Action::Transfer { queue, .. } => &queue.ids,
+        Action::Transport { control } => match &control.command {
+            Command::Load { ids, .. } | Command::Insert { ids, .. } => ids,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    ids.iter().copied().any(tonearm_core::is_provider_id)
+}
+
 /// Row IDs can be reused after logout. Derive a public opaque player ID
 /// from the login's verifier, so a new session cannot inherit old alarms.
 pub(super) async fn player_id(s: &AppState, p: &Principal) -> ApiResult<String> {

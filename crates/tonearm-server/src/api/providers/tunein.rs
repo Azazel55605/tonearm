@@ -76,6 +76,11 @@ fn items(rows: &[Value], categories: bool) -> ProviderPage {
             .find_map(|k| row[k].as_str().filter(|v| !v.is_empty()))
             .map(str::to_owned);
         item.artwork = row["image"].as_str().and_then(image);
+        item.details.genre = row["genre"].as_str().map(str::to_owned);
+        item.details.bitrate = row["bitrate"]
+            .as_i64()
+            .or_else(|| row["bitrate"].as_str()?.parse().ok())
+            .filter(|n| *n > 0);
         page.items.push(item);
     }
     page

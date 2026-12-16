@@ -309,6 +309,7 @@ async fn only_a_successful_new_queue_changes_which_listener_gets_credit() {
         Arc::new(move |id, _, _| {
             let grant = grants.issue(id)?;
             Ok(Media {
+                live: false,
                 title: "Test".into(),
                 mime: "audio/flac".into(),
                 duration_ms: 60_000,

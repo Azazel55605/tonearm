@@ -191,6 +191,8 @@ pub struct ReplayGain {
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderRef>,
     pub title: String,
     pub artist: NameRef,
     pub album: NameRef,
@@ -220,6 +222,19 @@ pub struct Track {
     pub artwork_id: Option<i64>,
     /// Range-capable URL of the original file.
     pub stream_url: String,
+}
+
+/// Remote catalogue references, distinct from file library names and IDs.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderRef {
+    pub provider: String,
+    pub id: String,
+    pub live: bool,
+    pub album_id: Option<String>,
+    pub artist_id: Option<String>,
+    pub explicit: Option<bool>,
+    pub lyrics_available: Option<bool>,
 }
 
 /// Where a track's file is: its library folder and the path inside it.

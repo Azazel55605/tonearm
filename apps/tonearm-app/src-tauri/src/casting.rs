@@ -226,6 +226,8 @@ async fn audio(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Description {
+    #[serde(default)]
+    pub live: bool,
     pub audio: Option<AudioOutput>,
     pub title: String,
     pub mime: String,
@@ -338,11 +340,12 @@ impl Instance {
                     serde_json::from_value(json).map_err(|e| e.to_string())?
                 };
                 let grant = grants.for_device(id, receiver, &item.mime, item.metadata, None)?;
-                grant.attach(item.audio, policy, None, preload);
+                grant.attach(item.audio, policy, None, preload && !item.live);
                 if let Some((source, asset)) = device_asset {
                     source.attach(&grant, asset);
                 }
                 Ok(Media {
+                    live: item.live,
                     title: item.title,
                     mime: item.mime,
                     duration_ms: item.duration_ms,

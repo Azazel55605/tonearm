@@ -91,13 +91,23 @@ pub(crate) async fn set(
         return Ok(());
     }
     // `kind.view()` is one of three fixed names, never user input.
-    let key: Option<String> = sqlx::QueryBuilder::new("SELECT key FROM ")
-        .push(kind.view())
-        .push(" WHERE id=")
-        .push_bind(id)
-        .build_query_scalar()
-        .fetch_optional(&mut *db)
-        .await?;
+    let key: Option<String> = if matches!((scope, kind), (Scope::Server(_), Kind::Track))
+        && tonearm_core::is_provider_id(id)
+    {
+        sqlx::query_scalar("SELECT key FROM provider_listening_tracks WHERE user_id=? AND id=?")
+            .bind(scope.owner())
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?
+    } else {
+        sqlx::QueryBuilder::new("SELECT key FROM ")
+            .push(kind.view())
+            .push(" WHERE id=")
+            .push_bind(id)
+            .build_query_scalar()
+            .fetch_optional(&mut *db)
+            .await?
+    };
     let key = key.ok_or(Error::NotFound(kind.as_str()))?;
     sqlx::query(
         "INSERT INTO favourites(user_id,kind,item_id,item_key,added_at) VALUES(?,?,?,?,?)

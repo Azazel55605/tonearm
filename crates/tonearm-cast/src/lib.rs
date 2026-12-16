@@ -459,6 +459,7 @@ impl Drop for Grant {
 }
 
 pub struct Media {
+    pub live: bool,
     pub title: String,
     pub mime: String,
     pub url: String,

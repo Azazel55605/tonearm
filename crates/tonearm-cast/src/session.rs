@@ -748,6 +748,9 @@ impl Session {
                 }
             }
             Command::Seek { position_ms } => {
+                if self.media.as_ref().is_some_and(|media| media.live) {
+                    return Err("Live radio cannot seek.".into());
+                }
                 let duration = self
                     .media
                     .as_ref()
@@ -795,7 +798,7 @@ impl Session {
         // A Cast receiver can sit on its launch logo indefinitely, including
         // reporting PLAYING with a clock stuck at zero. Only retry during
         // startup. Never restart a paused track or a track that made progress.
-        let sonos = self.is_sonos();
+        let sonos = self.is_sonos() && !self.media.as_ref().is_some_and(|media| media.live);
         let obs = if (sonos
             || (self.device.protocol == crate::Protocol::Chromecast
                 && self.state.video_mode.is_some()))

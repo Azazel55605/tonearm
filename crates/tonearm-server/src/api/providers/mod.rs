@@ -2,6 +2,8 @@
 //! by (provider, kind, id). Playback URLs are resolved only when playing it.
 mod credentials;
 mod http;
+pub(crate) mod library;
+pub(crate) mod receiver;
 mod tidal;
 mod tunein;
 mod ytmusic;
@@ -32,6 +34,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(tidal::auth::cancel))
         .routes(routes!(tidal::auth::poll))
         .routes(routes!(search))
+        .routes(routes!(search_all))
         .routes(routes!(browse))
         .routes(routes!(stream))
         // Catalogue pages can contain personal collections, even when
@@ -62,6 +65,7 @@ pub(crate) struct Providers {
     // Serialize link, unlink and token rotation without holding a database
     // transaction over a network call. Keep the lock table bounded.
     accounts: [Mutex<()>; 64],
+    covers: [Mutex<()>; 16],
 }
 
 impl Providers {
@@ -72,6 +76,7 @@ impl Providers {
             tidal: tidal::Client::from_env(),
             ytmusic: ytmusic::Client::from_env(),
             accounts: std::array::from_fn(|_| Mutex::new(())),
+            covers: std::array::from_fn(|_| Mutex::new(())),
         })
     }
 
@@ -159,6 +164,8 @@ enum ProviderAccess {
 #[serde(rename_all = "camelCase")]
 struct ProviderStatus {
     provider: Provider,
+    /// Features understood by the app when access is playback.
+    capabilities: Vec<&'static str>,
     enabled: bool,
     configured: bool,
     access: ProviderAccess,
@@ -170,16 +177,24 @@ struct ProviderStatus {
 }
 
 async fn enabled(s: &AppState, provider: Provider) -> ApiResult<()> {
+    check_enabled(&s.db, &s.providers, provider).await
+}
+
+async fn check_enabled(
+    db: &sqlx::SqlitePool,
+    providers: &Providers,
+    provider: Provider,
+) -> ApiResult<()> {
     let on: bool = sqlx::query_scalar("SELECT enabled FROM providers WHERE provider=?")
         .bind(provider.key())
-        .fetch_one(&s.db)
+        .fetch_one(db)
         .await?;
     if !on {
         return Err(ApiError::Conflict(
             "This provider is disabled on this server.".into(),
         ));
     }
-    provider.configured(&s.providers)
+    provider.configured(providers)
 }
 
 #[derive(sqlx::FromRow)]
@@ -231,6 +246,11 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
     };
     Ok(ProviderStatus {
         provider,
+        capabilities: match provider {
+            Provider::Tunein => vec!["queue", "live", "artwork"],
+            Provider::Ytmusic => vec!["queue", "artwork", "lyrics", "trackDetails"],
+            Provider::Tidal => vec![],
+        },
         enabled: account.enabled,
         configured,
         linked,
@@ -400,6 +420,12 @@ struct ProviderItem {
     live: bool,
     /// Relative, authenticated Tonearm URL. Absent for folders and unplayable items.
     stream: Option<String>,
+    /// Use the app's normal authenticated artwork loader.
+    artwork_id: Option<i64>,
+    /// Ready to queue. Null for containers and unavailable items.
+    track: Option<super::dto::Track>,
+    #[serde(skip)]
+    details: library::Details,
 }
 
 impl ProviderItem {
@@ -415,6 +441,9 @@ impl ProviderItem {
             subtitle: None,
             artwork: None,
             duration_ms: None,
+            artwork_id: None,
+            track: None,
+            details: library::Details::default(),
         }
     }
 }
@@ -430,6 +459,68 @@ struct Search {
     q: String,
 }
 
+impl Search {
+    fn term(&self) -> ApiResult<&str> {
+        let q = self.q.trim();
+        if q.is_empty() || q.len() > 256 {
+            return Err(ApiError::BadRequest(
+                "Enter a search term up to 256 bytes.".into(),
+            ));
+        }
+        Ok(q)
+    }
+}
+
+async fn find(s: &AppState, user: i64, provider: Provider, q: &str) -> ApiResult<ProviderPage> {
+    enabled(s, provider).await?;
+    let page = match provider {
+        Provider::Tunein => tunein::search(&s.providers, q).await?,
+        Provider::Tidal => tidal::search(s, user, q).await?,
+        Provider::Ytmusic => ytmusic::search(s, user, q).await?,
+    };
+    library::register(s, user, page).await
+}
+
+#[derive(Serialize, ToSchema)]
+struct SearchGroup {
+    provider: Provider,
+    items: Vec<ProviderItem>,
+    error: Option<String>,
+}
+
+/// Explicit opt-in search of available app sources. Failures are isolated.
+/// The ordinary library search never sends terms outside Tonearm.
+#[utoipa::path(get,path="/providers/search",tag="providers",params(Search),
+    responses((status=200,body=Vec<SearchGroup>)),security(("bearer"=["read"]),("cookie"=[])))]
+async fn search_all(
+    State(s): State<AppState>,
+    p: Principal,
+    Query(query): Query<Search>,
+) -> ApiResult<Json<Vec<SearchGroup>>> {
+    p.require(Scope::Read)?;
+    let term = query.term()?;
+    let s = &s;
+    let group = |provider| async move {
+        let status = status(s, p.user_id, provider).await?;
+        if !matches!(status.access, ProviderAccess::Playback) {
+            return Ok::<_, ApiError>(None);
+        }
+        let (items, error) = match find(s, p.user_id, provider, term).await {
+            Ok(page) => (page.items, None),
+            Err(ApiError::Conflict(message)) => (vec![], Some(message)),
+            Err(ApiError::Provider(message)) => (vec![], Some(message.into())),
+            Err(_) => (vec![], Some("Couldn't search this provider.".into())),
+        };
+        Ok(Some(SearchGroup {
+            provider,
+            items,
+            error,
+        }))
+    };
+    let (music, radio) = tokio::try_join!(group(Provider::Ytmusic), group(Provider::Tunein))?;
+    Ok(Json([music, radio].into_iter().flatten().collect()))
+}
+
 /// Search one source. Only sends the query to the selected provider.
 #[utoipa::path(get,path="/providers/{provider}/search",tag="providers",params(("provider"=Provider,Path),Search),
     responses((status=200,body=ProviderPage)),security(("bearer"=["read"]),("cookie"=[])))]
@@ -440,18 +531,7 @@ async fn search(
     Query(query): Query<Search>,
 ) -> ApiResult<Json<ProviderPage>> {
     p.require(Scope::Read)?;
-    let q = query.q.trim();
-    if q.is_empty() || q.len() > 256 {
-        return Err(ApiError::BadRequest(
-            "Enter a search term up to 256 bytes.".into(),
-        ));
-    }
-    enabled(&s, provider).await?;
-    Ok(Json(match provider {
-        Provider::Tunein => tunein::search(&s.providers, q).await?,
-        Provider::Tidal => tidal::search(&s, p.user_id, q).await?,
-        Provider::Ytmusic => ytmusic::search(&s, p.user_id, q).await?,
-    }))
+    find(&s, p.user_id, provider, query.term()?).await.map(Json)
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -490,11 +570,12 @@ async fn browse(
         return Err(invalid());
     }
     enabled(&s, provider).await?;
-    Ok(Json(match provider {
+    let page = match provider {
         Provider::Tunein => tunein::browse(&s, p.user_id, &query).await?,
         Provider::Tidal => tidal::browse(&s, p.user_id, &query).await?,
         Provider::Ytmusic => ytmusic::browse(&s, p.user_id, &query).await?,
-    }))
+    };
+    library::register(&s, p.user_id, page).await.map(Json)
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -523,6 +604,8 @@ async fn stream(
             tunein::stream(&s.providers, &id, options.prefer.as_deref() == Some("mp3")).await
         }
         Provider::Tidal => tidal::stream(&s, p.user_id, &id, &headers).await,
-        Provider::Ytmusic => ytmusic::stream(&s, p.user_id, &id, &headers).await,
+        Provider::Ytmusic => {
+            ytmusic::stream(&library::Context::from(&s), p.user_id, &id, &headers).await
+        }
     }
 }

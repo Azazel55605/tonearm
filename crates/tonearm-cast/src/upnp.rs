@@ -230,6 +230,8 @@ impl Renderer {
             .and_then(|v| v.output().delivery);
         let class = if video.is_some() {
             "object.item.videoItem"
+        } else if media.live {
+            "object.item.audioItem.audioBroadcast"
         } else {
             "object.item.audioItem.musicTrack"
         };
@@ -272,11 +274,15 @@ impl Renderer {
                 let _ = write!(attributes, r#" nrAudioChannels="{channels}""#);
             }
         }
+        let duration = if media.live {
+            String::new()
+        } else {
+            format!(r#" duration="{}""#, time(media.duration_ms))
+        };
         let metadata = format!(
-            r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title>{tags}<upnp:class>{class}</upnp:class><res protocolInfo="http-get:*:{}:*" duration="{}"{attributes}>{url}</res></item></DIDL-Lite>"#,
+            r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>{}</dc:title>{tags}<upnp:class>{class}</upnp:class><res protocolInfo="http-get:*:{}:*"{duration}{attributes}>{url}</res></item></DIDL-Lite>"#,
             escape(&media.title),
-            escape(mime),
-            time(media.duration_ms)
+            escape(mime)
         );
         let which = if next { "Next" } else { "Current" };
         format!(

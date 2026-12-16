@@ -640,6 +640,11 @@ impl Engine {
         let spec = queue
             .get(index)
             .ok_or_else(|| Error::InvalidInput("Missing queue entry".into()))?;
+        let ms = if matches!(&spec.source, TrackSource::Stream(s) if s.live()) {
+            0
+        } else {
+            ms
+        };
         let mut current = open_track(spec)?;
         let format = current.decoder.info().format;
         if ms > 0 {
@@ -713,11 +718,26 @@ impl Engine {
         }
         self.emit_queue();
         self.open_current();
+        if self.current.is_none() {
+            return;
+        }
         self.set_state(if play {
             PlaybackState::Playing
         } else {
             PlaybackState::Paused
         });
+    }
+
+    fn play_current(&mut self) {
+        if self.queue.is_empty() {
+            return;
+        }
+        if self.current.is_none() {
+            self.open_current();
+        }
+        if self.current.is_some() {
+            self.set_state(PlaybackState::Playing);
+        }
     }
 
     fn handle(&mut self, command: Command) {
@@ -765,15 +785,7 @@ impl Engine {
                 }
             }
             Command::Load { queue, start, play } => self.load(queue, start, play),
-            Command::Play => {
-                if self.queue.is_empty() {
-                    return;
-                }
-                if self.current.is_none() {
-                    self.open_current();
-                }
-                self.set_state(PlaybackState::Playing);
-            }
+            Command::Play => self.play_current(),
             Command::Pause => {
                 if self.state == PlaybackState::Playing {
                     self.set_state(PlaybackState::Paused);
@@ -811,7 +823,9 @@ impl Engine {
             | Command::SetShuffle(_)
             | Command::SetRepeat(_)) => self.handle_edit(edit),
             Command::Previous => {
-                if self.position_ms() > RESTART_AFTER_MS || self.index == 0 {
+                if self.index == 0
+                    || (self.position_ms() > RESTART_AFTER_MS && !self.current_live())
+                {
                     self.seek(0);
                 } else {
                     self.flush();
@@ -866,7 +880,7 @@ impl Engine {
                     self.index = i;
                     self.prepared = None;
                     self.open_current();
-                    if self.state != PlaybackState::Playing {
+                    if self.current.is_some() && self.state != PlaybackState::Playing {
                         self.set_state(PlaybackState::Playing);
                     }
                 }
@@ -1048,7 +1062,16 @@ impl Engine {
         }
     }
 
+    fn current_live(&self) -> bool {
+        self.queue
+            .get(self.index)
+            .is_some_and(|t| matches!(&t.source,TrackSource::Stream(s) if s.live()))
+    }
+
     fn seek(&mut self, ms: u64) {
+        if self.current_live() {
+            return;
+        }
         let Some(cur) = self.current.as_mut() else {
             return;
         };
@@ -1154,9 +1177,10 @@ impl Engine {
             // Streams get one more try: a busy server or a dropped connection
             // shouldn't skip the track.
             let opened = match opened {
-                Err(tonearm_core::Error::UnavailableOffline) => {
-                    Err(tonearm_core::Error::UnavailableOffline)
-                }
+                Err(
+                    error @ (tonearm_core::Error::ProviderUnavailable(_)
+                    | tonearm_core::Error::UnavailableOffline),
+                ) => Err(error),
                 Err(_) if matches!(spec.source, TrackSource::Stream(_)) => {
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     open_track(&spec)
@@ -1166,6 +1190,17 @@ impl Engine {
             match opened {
                 Ok(cur) => {
                     self.became_current(cur);
+                    return;
+                }
+                Err(tonearm_core::Error::ProviderUnavailable(message)) => {
+                    // A disabled source, expired account or throttling applies
+                    // to the queue. Leave it intact for retry after relinking.
+                    self.current = None;
+                    self.emit(Event::Error {
+                        index: Some(self.index),
+                        message,
+                    });
+                    self.set_state(PlaybackState::Stopped);
                     return;
                 }
                 Err(tonearm_core::Error::UnavailableOffline) => self.skip_offline(),
@@ -1214,12 +1249,18 @@ impl Engine {
 
     /// Starts opening the track after the current one.
     fn prepare_next(&mut self) {
+        if self.current_live() {
+            return;
+        }
         let Some(next) = self.next_index() else {
             return;
         };
         let Some(spec) = self.queue.get(next).cloned() else {
             return;
         };
+        if matches!(&spec.source, TrackSource::Stream(s) if s.live()) {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let started = std::thread::Builder::new()
             .name("tonearm-prepare".into())
@@ -1536,7 +1577,7 @@ impl Engine {
         let Ok(mut fresh) = open_track(&spec) else {
             return false;
         };
-        if fresh.decoder.seek(at).is_err() {
+        if !self.current_live() && fresh.decoder.seek(at).is_err() {
             return false;
         }
         fresh.decoder.set_end(end);

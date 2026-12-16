@@ -92,6 +92,7 @@ fn default_receiver_tls_playback_and_finished_event() {
     });
     let grant = Arc::new(Grants::default()).issue(7).unwrap();
     let item = Media {
+        live: false,
         url: grant.url("http://127.0.0.1"),
         grant,
         title: "Cast test".into(),
@@ -146,6 +147,7 @@ fn tv(grants: &Arc<Grants>, audio_only: bool) -> Media {
         )
         .unwrap();
     Media {
+        live: false,
         url: format!("{}?chromecast=true", grant.url("http://nas/music")),
         grant,
         title: "Cast test".into(),

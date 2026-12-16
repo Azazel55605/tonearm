@@ -79,7 +79,11 @@ impl Fixture {
     ) -> Response {
         let mut req = Request::builder()
             .method(method)
-            .uri(format!("/api/v1/providers{path}"))
+            .uri(if path.starts_with("/api/v1/") {
+                path.to_owned()
+            } else {
+                format!("/api/v1/providers{path}")
+            })
             .header(header::AUTHORIZATION, format!("Bearer {user}"))
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(value) = range {
@@ -181,7 +185,7 @@ async fn service(uri: Uri, headers: HeaderMap, body: String) -> Response {
     let reply = match uri.path() {
         "/Search.ashx" if query.contains("query=indie%26rock") => {
             json!({"head":{"status":"200"},"body":[{"children":[
-            {"type":"audio","text":"Station","guide_id":"s42","current_track":"Artist","URL":"http://127.0.0.1/private"},
+            {"type":"audio","text":"Station","guide_id":"s42","current_track":"Artist","image":"http://cdn.tunein.com/station.png","bitrate":"128","genre":"Jazz","URL":"http://127.0.0.1/private"},
             {"type":"audio","text":"Duplicate","guide_id":"s42"},{"type":"audio","text":"Program","guide_id":"p42"}]}]})
         }
         "/Browse.ashx" if query.contains("username=public") => {
@@ -617,4 +621,85 @@ async fn provider_registry_requires_read_and_reports_missing_credentials() {
     f.admin("PUT", "/tidal", json!({"enabled":true}), 409).await;
     f.admin("POST", "/tidal/login", Value::Null, 409).await;
     f.admin("DELETE", "/tidal/account", Value::Null, 204).await;
+}
+
+#[tokio::test]
+async fn radio_queues_live_audio_and_reuses_authenticated_cover_thumbnails() {
+    let mut f = Fixture::new().await;
+    let cdn = cdn(
+        &mut f,
+        vec![
+            (
+                "/cover",
+                "200 OK\r\nContent-Type: image/png",
+                tonearm_library::testing::png(384, 384, [123, 4, 5]),
+            ),
+            (
+                "/radio",
+                "200 OK\r\nContent-Type: audio/mpeg",
+                vec![4, 5, 6],
+            ),
+            (
+                "/radio",
+                "200 OK\r\nContent-Type: audio/mpeg",
+                vec![4, 5, 6],
+            ),
+        ],
+    );
+    f.admin("PUT", "/tunein", json!({"enabled":true}), 204)
+        .await;
+    let rows = f
+        .admin("GET", "/search?q=indie%26rock", Value::Null, 200)
+        .await;
+    let t = &rows[0]["items"][0]["track"];
+    let id = t["id"].as_i64().unwrap();
+    let art = t["artworkId"].as_i64().unwrap();
+    assert_eq!(t["provider"]["live"], true);
+    assert_eq!(t["durationMs"], 0);
+    assert_eq!(t["genre"], "Jazz");
+    assert_eq!(t["format"]["bitrateKbps"], 128);
+    sqlx::query("UPDATE provider_artwork SET url='https://cdn.test/cover' WHERE id=?")
+        .bind(art)
+        .execute(&f.state.db)
+        .await
+        .unwrap();
+    for size in [64, 128] {
+        let path = format!("/api/v1/artwork/{art}?size={size}");
+        f.json(&f.other, "GET", &path, Value::Null, 404).await;
+        let res = f.call(&f.admin, "GET", &path, Value::Null, None).await;
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "image/jpeg");
+        let jpg = to_bytes(res.into_body(), 65536).await.unwrap();
+        assert_eq!(tonearm_library::artwork::inspect(&jpg).unwrap().width, size);
+    }
+    f.admin(
+        "GET",
+        &format!("/api/v1/tracks/{id}/lyrics"),
+        Value::Null,
+        404,
+    )
+    .await;
+    let desc = f
+        .admin(
+            "GET",
+            &format!("/api/v1/cast/tracks/{id}"),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert_eq!(desc["live"], true);
+    let audio = f
+        .call(
+            &f.admin,
+            "GET",
+            t["streamUrl"].as_str().unwrap(),
+            Value::Null,
+            Some("bytes=1-2"),
+        )
+        .await;
+    assert_eq!(audio.headers()["accept-ranges"], "none");
+    assert_eq!(
+        to_bytes(audio.into_body(), 128).await.unwrap().as_ref(),
+        [4, 5, 6]
+    );
+    cdn.join().unwrap();
 }

@@ -87,7 +87,9 @@ impl Catalog {
         let mut seen = BTreeSet::new();
         tracks.retain(|t| seen.insert(t.id));
         if (existing.is_none() && tracks.is_empty())
-            || tracks.iter().any(|t| t.id <= 0 || t.file_size == 0)
+            || tracks
+                .iter()
+                .any(|t| t.id <= 0 || tonearm_core::is_provider_id(t.id) || t.file_size == 0)
         {
             return Err("No downloadable tracks in this item.".into());
         }
@@ -388,6 +390,7 @@ impl Downloads {
         Some((
             file,
             crate::casting::Description {
+                live: false,
                 audio: Some(audio),
                 title: m.get("title")?.as_str()?.into(),
                 metadata: crate::casting::metadata(m),

@@ -153,6 +153,7 @@ pub(crate) fn track_dto(r: TrackRow, admin: bool) -> Track {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     Track {
+        provider: None,
         id: r.id,
         title: r.title,
         artist: NameRef {
@@ -430,6 +431,11 @@ pub async fn get_track(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Track>> {
     p.require(Scope::Read)?;
+    if tonearm_core::is_provider_id(id) {
+        return super::providers::library::track(&state.db, p.user_id, id)
+            .await
+            .map(Json);
+    }
     Ok(Json(track_dto(
         track_row(&state, id).await?,
         p.role == Role::Admin,
@@ -482,6 +488,15 @@ pub async fn get_lyrics(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Lyrics>> {
     p.require(Scope::Read)?;
+    if tonearm_core::is_provider_id(id) {
+        return super::providers::library::lyrics(
+            &super::providers::library::Context::from(&state),
+            p.user_id,
+            id,
+        )
+        .await
+        .map(Json);
+    }
     track_lyrics(&state.db, id).await.map(Json)
 }
 

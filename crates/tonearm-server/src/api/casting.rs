@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 
 use super::cast_media::MediaCache;
 use super::cast_video::{self, Display};
+use super::providers::library as remote;
 use crate::{
     AppState,
     auth::{Principal, Scope},
@@ -275,6 +276,43 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
     Ok(host)
 }
 
+fn receiver_policy(
+    checks: &Mutex<HashMap<i64, Checked>>,
+    target: i64,
+    receiver: &Device,
+    retry: Option<Policy>,
+    settings: &mut Display,
+) -> Result<(Policy, bool), String> {
+    let mut policy = Policy::default();
+    let mut preload = false;
+    if receiver.protocol == Protocol::Upnp {
+        let info = checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&target)
+            .and_then(|c| c.info.clone())
+            .or_else(|| receiver.upnp_info().ok())
+            .unwrap_or_default();
+        if info
+            .sonos
+            .as_ref()
+            .is_some_and(|room| room.id != room.coordinator)
+        {
+            return Err("This room is grouped. Select the Sonos group coordinator.".into());
+        }
+        let options = settings.upnp.get_or_insert_default();
+        preload = info.next_uri && options.preload && retry.is_none();
+        policy = retry.unwrap_or_else(|| info.policy(options.audio));
+        options.delivery = options.delivery.or_else(|| info.delivery());
+        if info.is_sonos() || options.delivery.is_none() {
+            settings.mode = VideoMode::AudioOnly;
+        }
+    } else {
+        settings.upnp = None;
+    }
+    Ok((policy, preload))
+}
+
 fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
     let db = s.db.clone();
     let grants = s.casting.grants.clone();
@@ -282,7 +320,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
     let config = s.settings.config.server.clone();
     let runtime = tokio::runtime::Handle::current();
     let checks = s.casting.checks.clone();
-    let artwork = s.artwork.clone();
+    let sources = remote::Context::from(s);
     let analysis = s.analysis.clone();
     Arc::new(move |id, receiver, retry| {
         let base = match &config.cast_base_url {
@@ -302,44 +340,36 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
             )
             .map_err(|e| e.to_string())?
             .0;
-        let mut policy = Policy::default();
-        let mut preload = false;
-        if receiver.protocol == Protocol::Upnp {
-            let info = checks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&target)
-                .and_then(|c| c.info.clone())
-                .or_else(|| receiver.upnp_info().ok())
-                .unwrap_or_default();
-            if info
-                .sonos
-                .as_ref()
-                .is_some_and(|room| room.id != room.coordinator)
-            {
-                return Err("This room is grouped. Select the Sonos group coordinator.".into());
-            }
-            let options = settings.upnp.get_or_insert_default();
-            preload = info.next_uri && options.preload && retry.is_none();
-            policy = retry.unwrap_or_else(|| info.policy(options.audio));
-            options.delivery = options.delivery.or_else(|| info.delivery());
-            if info.is_sonos() || options.delivery.is_none() {
-                settings.mode = VideoMode::AudioOnly;
-            }
-        } else {
-            settings.upnp = None;
-        }
-        let prepared = runtime
-            .block_on(cache.prepare(&db, id, receiver.protocol == Protocol::Chromecast, &policy))
+        let (policy, mut preload) =
+            receiver_policy(&checks, target, receiver, retry, &mut settings)?;
+        let ready = runtime
+            .block_on(cache.prepare(
+                &sources,
+                None,
+                id,
+                receiver.protocol == Protocol::Chromecast,
+                &policy,
+            ))
             .map_err(|e| e.to_string())?;
-        let video = if !receiver.audio_only && settings.mode != VideoMode::AudioOnly {
+        let track = match &ready {
+            super::cast_media::Ready::File(prepared) => &prepared.description,
+            super::cast_media::Ready::Live(track) => {
+                settings.mode = VideoMode::AudioOnly;
+                preload = false;
+                track
+            }
+        };
+        let video = if !receiver.audio_only
+            && settings.mode != VideoMode::AudioOnly
+            && let super::cast_media::Ready::File(prepared) = &ready
+        {
             runtime.block_on(cast_video::prepare(
-                &db, &artwork, &analysis, target, id, &prepared, settings,
+                &sources, &analysis, target, id, prepared, settings,
             ))
         } else {
             None
         };
-        let track = &prepared.description;
+
         let output = video.as_ref().map(|stream| stream.output());
         let grant = grants.for_device(id, receiver, &track.mime, track.metadata.clone(), video)?;
         if !receiver.audio_only && settings.mode != VideoMode::AudioOnly {
@@ -352,6 +382,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
             }
         }
         let item = Media {
+            live: track.live,
             title: track.title.clone(),
             mime: track.mime.clone(),
             duration_ms: track.duration_ms,
@@ -365,7 +396,10 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
         item.grant.attach(
             Some(track.audio.clone()),
             policy,
-            Some(Arc::new(prepared)),
+            match ready {
+                super::cast_media::Ready::File(file) => Some(Arc::new(file)),
+                super::cast_media::Ready::Live(_) => None,
+            },
             preload,
         );
         Ok(item)
@@ -600,7 +634,7 @@ pub async fn tracks(
     let mut query =
         sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT * FROM track_details WHERE id IN (");
     let mut params = query.separated(",");
-    for id in ids {
+    for &id in &ids {
         params.push_bind(id);
     }
     query.push(")");
@@ -608,11 +642,14 @@ pub async fn tracks(
         .build_query_as::<super::library::TrackRow>()
         .fetch_all(&s.db)
         .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| super::library::track_dto(r, false))
-            .collect(),
-    ))
+    let mut tracks: Vec<_> = rows
+        .into_iter()
+        .map(|r| super::library::track_dto(r, false))
+        .collect();
+    if ids.iter().copied().any(tonearm_core::is_provider_id) {
+        tracks.extend(remote::tracks(&mut *s.db.acquire().await?, p.user_id, &ids).await?);
+    }
+    Ok(Json(tracks))
 }
 
 // Use one queue and one history recorder for a Sonos group. Never connect to
@@ -720,6 +757,30 @@ pub async fn control(
     Json(c): Json<Control>,
 ) -> ApiResult<Json<Snapshot>> {
     p.require(Scope::Stream)?;
+    // Only the owner can introduce provider IDs. Other controllers can
+    // operate an existing shared queue without gaining catalogue access.
+    if let tonearm_cast::Command::Load { ids, .. } | tonearm_cast::Command::Insert { ids, .. } =
+        &c.command
+    {
+        let remote: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| tonearm_core::is_provider_id(*id))
+            .collect();
+        if !remote.is_empty() {
+            let missing: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(
+                SELECT 1 FROM provider_tracks t WHERE t.id=j.value AND t.user_id=?))",
+            )
+            .bind(DbJson(&remote))
+            .bind(p.user_id)
+            .fetch_one(&s.db)
+            .await?;
+            if missing {
+                return Err(ApiError::NotFound("track"));
+            }
+        }
+    }
     if c.command.has_device_tracks() {
         return Err(ApiError::BadRequest(
             "Choose a receiver on this network.".into(),

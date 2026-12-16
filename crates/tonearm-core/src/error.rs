@@ -19,6 +19,9 @@ pub enum Error {
     /// A file or stream could not be read or decoded.
     #[error("couldn't read the audio: {0}")]
     Decode(String),
+    /// Resolving more tracks would repeat the same account or provider error.
+    #[error("{0}")]
+    ProviderUnavailable(String),
     /// The server is unreachable and this queue entry has no completed download.
     #[error("Track is not downloaded and the server is offline.")]
     UnavailableOffline,

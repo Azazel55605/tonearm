@@ -52,6 +52,7 @@ pub struct PlaybackReport {
 
 #[derive(Debug, Clone)]
 struct Entry {
+    user_id: i64,
     user: String,
     app: String,
     device: String,
@@ -194,7 +195,11 @@ pub async fn report(
 ) -> ApiResult<Json<ReportReply>> {
     p.require(Scope::Stream)?;
     // Unknown tracks are refused so the list only shows real music.
-    track_row(&state, body.track_id).await?;
+    if tonearm_core::is_provider_id(body.track_id) {
+        super::providers::library::track(&state.db, p.user_id, body.track_id).await?;
+    } else {
+        track_row(&state, body.track_id).await?;
+    }
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -213,6 +218,7 @@ pub async fn report(
         map.insert(
             key,
             Entry {
+                user_id: p.user_id,
                 user: p.username.clone(),
                 app: clip(body.app, 80)
                     .or_else(|| clip(user_agent, 80))
@@ -270,12 +276,17 @@ pub async fn list(
     let admin = p.role == Role::Admin;
     let mut out = Vec::new();
     for (id, e) in state.streams.live() {
-        let row = match track_row(&state, e.track_id).await {
+        let track = match if tonearm_core::is_provider_id(e.track_id) {
+            super::providers::library::track(&state.db, e.user_id, e.track_id).await
+        } else {
+            track_row(&state, e.track_id)
+                .await
+                .map(|row| track_dto(row, admin))
+        } {
             Ok(r) => r,
             Err(ApiError::NotFound(_)) => continue,
             Err(err) => return Err(err),
         };
-        let track = track_dto(row, admin);
         let elapsed = if e.state == PlayState::Playing {
             u64::try_from(e.at.elapsed().as_millis()).unwrap_or(0)
         } else {
@@ -317,6 +328,7 @@ pub async fn list(
                 album: track.album.name,
                 art_url: track
                     .artwork_id
+                    .filter(|id| !tonearm_core::is_provider_id(*id) || p.user_id == e.user_id)
                     .map(|a| format!("/api/v1/artwork/{a}?size=256")),
                 duration_sec,
             },
@@ -326,7 +338,12 @@ pub async fn list(
                 format,
                 bitrate_kbps,
             },
-            transport: "bitPerfect".into(),
+            transport: if track.provider.is_some() {
+                "stream"
+            } else {
+                "bitPerfect"
+            }
+            .into(),
             output: e.output,
             signal_path: e.signal_path,
         });

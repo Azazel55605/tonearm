@@ -36,7 +36,9 @@ fn load_message(item: &Media) -> Value {
         }
     }
     let mut media = json!({"contentId":item.cast_url(),"contentType":item.mime,"streamType":"BUFFERED","metadata":metadata});
-    if item.duration_ms > 0 {
+    if item.live {
+        media["streamType"] = json!("LIVE");
+    } else if item.duration_ms > 0 {
         media["duration"] = Duration::from_millis(item.duration_ms).as_secs_f64().into();
     }
     if let Some(output) = output {

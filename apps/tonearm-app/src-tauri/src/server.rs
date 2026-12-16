@@ -266,7 +266,16 @@ impl Server {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if tonearm_listening::is_listening_path(path) {
+        if matches!(
+            (method, path),
+            (
+                "PUT" | "DELETE",
+                "providers/ytmusic/account" | "providers/tunein/account"
+            )
+        ) {
+            // Only account preferences belong to the app. Linking a session
+            // or changing global provider availability stays in server admin.
+        } else if tonearm_listening::is_listening_path(path) {
             tonearm_listening::request(method, path, body.cloned()).map_err(|e| e.to_string())?;
         } else {
             tonearm_playlists::Route::parse(method, path).map_err(|e| e.to_string())?;
@@ -329,6 +338,7 @@ impl Server {
             offline: conn.offline,
             downloads: conn.downloads,
             local: AtomicBool::new(false),
+            bitrate: std::sync::atomic::AtomicU32::new(0),
             host: host_of(client.base_url()).to_owned(),
             client,
             id,
@@ -380,6 +390,7 @@ pub struct ServerTrack {
     offline: Arc<AtomicBool>,
     downloads: Arc<Downloads>,
     local: AtomicBool,
+    bitrate: std::sync::atomic::AtomicU32,
     client: Client,
     host: String,
     id: i64,
@@ -387,6 +398,30 @@ pub struct ServerTrack {
 }
 
 struct ServerStream(RangeReader);
+
+struct LiveStream(std::sync::Mutex<Box<dyn Read + Send>>);
+
+impl Read for LiveStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .read(buf)
+    }
+}
+impl Seek for LiveStream {
+    fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+impl StreamReader for LiveStream {
+    fn byte_len(&self) -> Option<u64> {
+        None
+    }
+    fn is_seekable(&self) -> bool {
+        false
+    }
+}
 
 impl Read for ServerStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -448,6 +483,30 @@ impl StreamOpener for ServerTrack {
         if self.offline.load(Ordering::Acquire) {
             return Err(tonearm_core::Error::UnavailableOffline);
         }
+        if tonearm_core::is_provider_id(self.id) {
+            let stream = self.client.provider_stream(self.id).map_err(|e| match e {
+                tonearm_client::ClientError::Unauthorized
+                | tonearm_client::ClientError::Server {
+                    status: 403 | 409 | 429,
+                    ..
+                } => tonearm_core::Error::ProviderUnavailable(e.to_string()),
+                tonearm_client::ClientError::Network(_) => {
+                    self.offline.store(true, Ordering::Release);
+                    tonearm_core::Error::UnavailableOffline
+                }
+                _ => tonearm_core::Error::Decode(e.to_string()),
+            })?;
+            return Ok(match stream {
+                tonearm_client::ProviderStream::Live(reader) => {
+                    Box::new(LiveStream(std::sync::Mutex::new(reader)))
+                }
+                tonearm_client::ProviderStream::Track(reader, bitrate) => {
+                    self.bitrate
+                        .store(bitrate.unwrap_or_default(), Ordering::Relaxed);
+                    Box::new(ServerStream(reader))
+                }
+            });
+        }
         self.client
             .stream(self.id)
             .map(|r| Box::new(ServerStream(r)) as Box<dyn StreamReader>)
@@ -465,7 +524,15 @@ impl StreamOpener for ServerTrack {
     }
 
     fn extension(&self) -> Option<String> {
-        self.extension.clone()
+        if self.live() {
+            None
+        } else {
+            self.extension.clone()
+        }
+    }
+
+    fn live(&self) -> bool {
+        tonearm_core::is_provider_id(self.id) && self.extension.as_deref() == Some("radio")
     }
 
     fn local_original(&self) -> bool {
@@ -473,13 +540,27 @@ impl StreamOpener for ServerTrack {
     }
 
     fn describe(&self) -> String {
-        if self.local_original() {
+        if self.live() {
+            format!("TuneIn Radio · live via {}", self.host)
+        } else if tonearm_core::is_provider_id(self.id) {
+            let bitrate = self.bitrate.load(Ordering::Relaxed);
+            let rate = if bitrate == 0 {
+                String::new()
+            } else {
+                format!(" {bitrate} kbps")
+            };
+            format!("YouTube Music · AAC{rate} via {}", self.host)
+        } else if self.local_original() {
             "Downloaded original on this device".into()
         } else {
             format!("Streamed from {} · original file", self.host)
         }
     }
 }
+
+#[cfg(test)]
+#[path = "provider_tests.rs"]
+mod provider_tests;
 
 #[cfg(test)]
 mod tests {

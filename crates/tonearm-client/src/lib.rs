@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
+mod provider;
+pub use provider::ProviderStream;
+
 /// Cache and seek granularity. Playback can consume each piece as it arrives.
 const CHUNK: u64 = 256 * 1024;
 
@@ -267,6 +270,15 @@ impl Client {
     /// Fails on network errors, error responses or invalid JSON.
     pub fn get_json(&self, path: &str) -> Result<serde_json::Value> {
         let mut req = self.agent.get(self.url(path));
+        if path.starts_with("providers/")
+            || path.ends_with("/lyrics")
+            || path.starts_with("cast/tracks/")
+        {
+            req = req
+                .config()
+                .timeout_per_read(Some(Duration::from_secs(75)))
+                .build();
+        }
         if let Some(a) = self.auth() {
             req = req.header("Authorization", a);
         }
@@ -359,7 +371,11 @@ impl Client {
         if let Some(range) = range {
             req = req.header("Range", range);
         }
-        req.call().map_err(|e| network(&e))
+        req.config()
+            .timeout_per_read(Some(Duration::from_secs(75)))
+            .build()
+            .call()
+            .map_err(|e| network(&e))
     }
 
     /// GETs an API path as bytes, with its content type (e.g. artwork).

@@ -483,6 +483,7 @@ fn buffered_stream_time_is_relative_to_the_cue_track() {
 
 /// Opens a stream after a delay, recording when it was asked to.
 struct SlowOpener {
+    live: bool,
     bytes: Vec<u8>,
     delay: Duration,
     opened: std::sync::Mutex<Vec<std::time::Instant>>,
@@ -502,6 +503,9 @@ impl tonearm_engine::StreamOpener for SlowOpener {
     fn describe(&self) -> String {
         "Slow stream".into()
     }
+    fn live(&self) -> bool {
+        self.live
+    }
 }
 
 #[test]
@@ -512,6 +516,7 @@ fn next_track_opens_while_the_current_one_plays() {
     write_flac(&pa, 48_000, 16, 2, &a);
     write_flac(&pb, 48_000, 16, 2, &b);
     let slow = std::sync::Arc::new(SlowOpener {
+        live: false,
         bytes: std::fs::read(&pb).unwrap(),
         delay: Duration::from_millis(300),
         opened: std::sync::Mutex::new(Vec::new()),
@@ -1017,5 +1022,93 @@ fn offline_queue_skips_once_and_keeps_available_samples_in_order() {
         }
         assert_eq!(notices, [count]);
         assert_eq!(out.log().int, samples.repeat(plays));
+    }
+}
+
+#[test]
+fn stations_open_only_when_selected_and_ignore_seek() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("signal.flac");
+    write_flac(&path, 48_000, 16, 2, &signal(48_000, 2, 16, 1));
+    let live = std::sync::Arc::new(SlowOpener {
+        live: true,
+        bytes: std::fs::read(&path).unwrap(),
+        delay: Duration::ZERO,
+        opened: std::sync::Mutex::new(vec![]),
+    });
+    let out = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(out.clone()));
+    let station = TrackSpec {
+        id: "radio".into(),
+        source: TrackSource::Stream(live.clone()),
+        start_ms: 0,
+        end_ms: None,
+        album_id: None,
+    };
+    player.send(Command::Load {
+        queue: vec![spec("file", path), station],
+        start: 0,
+        play: false,
+    });
+    // A seek on the file is a barrier after the preparer would have started.
+    player.send(Command::Seek(500));
+    while !matches!(
+        events.recv_timeout(Duration::from_secs(2)).unwrap(),
+        Event::Position { ms: 500 }
+    ) {}
+    assert!(live.opened.lock().unwrap().is_empty());
+    player.send(Command::Jump(1));
+    player.send(Command::Seek(500));
+    player.send(Command::Play);
+    let seen = until_ended(&events);
+    assert_eq!(out.log().int, signal(48_000, 2, 16, 1));
+    assert!(!seen.iter().any(|e| matches!(e, Event::Error { .. })));
+    assert_eq!(live.opened.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_expired_provider_link_stops_once_and_leaves_the_queue_for_retry() {
+    struct Expired;
+    impl tonearm_engine::StreamOpener for Expired {
+        fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+            Err(tonearm_core::Error::ProviderUnavailable(
+                "Link expired".into(),
+            ))
+        }
+        fn extension(&self) -> Option<String> {
+            None
+        }
+        fn describe(&self) -> String {
+            "Provider".into()
+        }
+    }
+    let spec = TrackSpec {
+        id: "song".into(),
+        source: TrackSource::Stream(std::sync::Arc::new(Expired)),
+        start_ms: 0,
+        end_ms: None,
+        album_id: None,
+    };
+    let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::Load {
+        queue: vec![spec; 10],
+        start: 0,
+        play: true,
+    });
+    for i in 0..2 {
+        if i == 1 {
+            player.send(Command::Play);
+        }
+        player.send(Command::Fence(i));
+        let mut errors = vec![];
+        loop {
+            match events.recv_timeout(Duration::from_secs(2)).unwrap() {
+                Event::Fence(_) => break,
+                Event::Error { index, message } => errors.push((index, message)),
+                Event::QueueEnded | Event::State(PlaybackState::Playing) => panic!("queue lost"),
+                _ => {}
+            }
+        }
+        assert_eq!(errors, vec![(Some(0), "Link expired".to_owned())]);
     }
 }

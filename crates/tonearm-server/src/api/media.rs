@@ -31,6 +31,15 @@ pub async fn stream(
     req: Request,
 ) -> ApiResult<Response> {
     p.require(Scope::Stream)?;
+    if tonearm_core::is_provider_id(id) {
+        return super::providers::library::stream(
+            &super::providers::library::Context::from(&state),
+            p.user_id,
+            id,
+            req.headers(),
+        )
+        .await;
+    }
     let row = track_row(&state, id).await?;
     if tokio::fs::metadata(&row.path).await.is_err() {
         return Err(ApiError::NotFound("file"));
@@ -68,6 +77,23 @@ pub async fn artwork(
     req: Request,
 ) -> ApiResult<Response> {
     p.require(Scope::Read)?;
+    if tonearm_core::is_provider_id(id) {
+        let bytes = super::providers::library::artwork(
+            &super::providers::library::Context::from(&state),
+            p.user_id,
+            id,
+            q.size,
+        )
+        .await?;
+        return Ok((
+            [
+                (CONTENT_TYPE, "image/jpeg"),
+                (CACHE_CONTROL, "private, no-store"),
+            ],
+            bytes,
+        )
+            .into_response());
+    }
     let r = sqlx::query!("SELECT hash, mime FROM artwork WHERE id = ?", id)
         .fetch_optional(&state.db)
         .await?

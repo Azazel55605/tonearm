@@ -8,9 +8,25 @@ current user's stored account, even while the source is disabled.
 
 Use **Browse** to test a source. Play sends audio through the server into
 your browser. Stop or close the browser panel to release the stream.
-The provider API is separate from the file library. Provider items do not
-yet appear in desktop or mobile queues, shared receivers, listening history,
-playlists or downloads. No Music Assistant installation is required.
+YouTube Music and TuneIn have a shared desktop and Android playback backend.
+See the [app UI handoff](providers-app-ui.md) for search, browsing, metadata,
+artwork, lyrics and queue actions. The app screens still need wiring.
+No Music Assistant installation is required.
+
+The server stores per-user provider IDs and metadata separately from scanned
+files. It caches cover thumbnails and retrieves lyrics on demand. A track
+can appear in a mixed queue, Tonearm favourites and listening history. It
+cannot be downloaded or added to a file playlist. Unlinking removes the
+credentials and preferences. It leaves the user's metadata and listening
+records in place for a later relink.
+
+Local app playback uses one progressive request for a song and a live
+reader for radio. Casting a YouTube Music track needs a seekable input for
+receiver requests, conversion and video rendering. The server stages up to
+128 MiB per track in a temporary file. Up to four inputs are reused for
+five minutes to cover repeated requests. Active receivers retain their
+files, and converted versions use the existing bounded receiver cache.
+Allow temporary space on the server. TuneIn stays live and audio-only.
 
 ## TuneIn Radio
 
@@ -186,6 +202,7 @@ Use HTTPS when accessing the server over an untrusted connection.
 | `DELETE /tidal/login/{loginId}` | read + stream | Cancel just that code, keeping the account and quality preference |
 | `POST /tidal/login/poll` | read + stream | Wait `retryAfter` seconds between attempts until `linked` is true |
 | `GET /{provider}/search?q=…` | read | Search just this provider |
+| `GET /search?q=…` | read | Explicitly search available app providers concurrently and return groups with individual errors |
 | `GET /{provider}/browse?kind=…` | read | Open a collection, or add `&id=…` for a category, artist, album or playlist |
 | `GET /{provider}/stream/{id}` | stream | Play an item. TuneIn accepts `?prefer=mp3` for browsers without AAC |
 
@@ -193,7 +210,10 @@ Use the tuple `provider`, `kind`, `id` as the identity of a result.
 Search and browse return `items` and a nullable `next` cursor. Pass that
 cursor back as `cursor` on the same browse request. Use the authenticated
 relative `stream` path for playback. It is null for containers and
-unavailable tracks. A `live` item has no duration. A TIDAL response can
+unavailable tracks. Apps use the embedded `track` object instead. Use
+`GET /ytmusic/browse?kind=track&id=…` for additional song and album details.
+The [app contract](providers-app-ui.md) covers numeric IDs, queue hydration,
+artwork, lyrics and the account boundary. A `live` item has no duration. A TIDAL response can
 include `X-Tonearm-Quality`, `X-Tonearm-Sample-Rate` and
 `X-Tonearm-Bit-Depth` when TIDAL supplies them.
 YouTube Music uses provider ID `ytmusic`. Its stream can report

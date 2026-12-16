@@ -97,6 +97,7 @@ impl Source {
         };
         let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
         let desc = Description {
+            live: false,
             audio: Some(audio),
             title: t["title"].as_str().unwrap_or_default().into(),
             mime: mime.clone(),

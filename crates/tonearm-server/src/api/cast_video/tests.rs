@@ -64,6 +64,7 @@ fn generated_source(dir: &TempDir, audio: &str) -> cast_media::Prepared {
     assert!(status.success());
     cast_media::Prepared {
         description: cast_media::Description {
+            live: false,
             audio: tonearm_cast::upnp::AudioOutput {
                 codec: "PCM".into(),
                 sample_rate: Some(44100),

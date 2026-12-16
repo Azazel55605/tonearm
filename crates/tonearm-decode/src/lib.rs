@@ -33,6 +33,11 @@ pub trait StreamReader: Read + Seek + Send + Sync {
     /// metadata and for seeking in some containers.
     fn byte_len(&self) -> Option<u64>;
 
+    /// Live inputs cannot seek or probe the tail of the stream.
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
     /// Optional observation of contiguous downloaded bytes (end offset, total size).
     fn buffer_monitor(&self) -> Option<BufferMonitor> {
         None
@@ -52,6 +57,10 @@ pub trait StreamOpener: Send + Sync {
     fn extension(&self) -> Option<String>;
     /// Transport stage summary, e.g. `Streamed from nas.local · original file`.
     fn describe(&self) -> String;
+    /// Never pre-open a live station while the preceding song is playing.
+    fn live(&self) -> bool {
+        false
+    }
     /// Can an outage skip this unopened entry? Device files and completed downloads remain playable.
     fn unavailable_offline(&self) -> bool {
         false
@@ -78,7 +87,7 @@ impl Seek for StreamSource {
 
 impl MediaSource for StreamSource {
     fn is_seekable(&self) -> bool {
-        true
+        self.0.is_seekable()
     }
 
     fn byte_len(&self) -> Option<u64> {

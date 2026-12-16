@@ -37,6 +37,10 @@ pub(crate) async fn record(
     for p in plays {
         let track = scope.private(p.track_id);
         let known: Option<(i64, String, String, String, String)> = match track {
+            Some(id) if matches!(scope, Scope::Server(_)) && tonearm_core::is_provider_id(id) => {
+                sqlx::query_as("SELECT id,key,title,artist,album FROM provider_listening_tracks WHERE user_id=? AND id=?")
+                    .bind(scope.owner()).bind(id).fetch_optional(&mut *db).await?
+            }
             Some(id) => {
                 sqlx::query_as("SELECT id,key,title,artist,album FROM listening_tracks WHERE id=?")
                     .bind(id)

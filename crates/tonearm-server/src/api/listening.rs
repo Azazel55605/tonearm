@@ -16,7 +16,7 @@ use crate::auth::{Principal, Role, Scope};
 use crate::error::{ApiError, ApiResult, ErrorBody};
 
 /// Library objects as the library endpoints return them.
-struct ServerItems(Role);
+struct ServerItems(Role, i64);
 
 impl Catalog for ServerItems {
     type Track = Track;
@@ -31,11 +31,13 @@ impl Catalog for ServerItems {
             "SELECT * FROM track_details WHERE id IN (SELECT value FROM json_each(?))",
         )
         .bind(sqlx::types::Json(ids))
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
+        let remote = super::providers::library::tracks(db, self.1, ids).await?;
         Ok(rows
             .into_iter()
             .map(|t| (t.id, track_dto(t, self.0 == Role::Admin)))
+            .chain(remote.into_iter().map(|t| (t.id, t)))
             .collect())
     }
     async fn albums(
@@ -109,7 +111,7 @@ async fn call(
     let reply = execute(
         &s.db,
         ListeningScope::Server(p.user_id),
-        &ServerItems(p.role),
+        &ServerItems(p.role, p.user_id),
         req,
         now_ms(),
     )

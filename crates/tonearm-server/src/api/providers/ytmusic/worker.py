@@ -44,7 +44,7 @@ def account(client):
         raise Failure("session") from None
 
 
-def item(row, kind):
+def item(row, kind, parent=None):
     if kind == "search":
         kind = {"song": "track", "video": "track", "album": "album",
                 "artist": "artist", "playlist": "playlist"}.get(row.get("resultType"))
@@ -58,17 +58,57 @@ def item(row, kind):
     title = row.get("title") or row.get("artist") or row.get("name")
     if not key or not title:
         return None
-    artists = ", ".join(a["name"] for a in row.get("artists") or [] if a.get("name"))
-    thumb = (row.get("thumbnails") or [{}])[-1].get("url")
+    parent = parent or {}
+    credits = row.get("artists") or parent.get("artists") or []
+    artists = ", ".join(a["name"] for a in credits if a.get("name"))
+    album = row.get("album") if isinstance(row.get("album"), dict) else {}
+    images = parent.get("thumbnails") or row.get("thumbnails") or row.get("thumbnail") or []
+    if not isinstance(images, list):
+        images = []
+    thumb = max(images, key=lambda x: x.get("width") or 0, default={}).get("url")
+    seconds = row.get("duration_seconds")
+    length = row.get("length") or row.get("duration")
+    if seconds is None and isinstance(length, str) and re.fullmatch(r"(?:\d{1,3}:){1,2}\d{2}", length):
+        seconds = sum(int(n) * 60**i for i, n in enumerate(reversed(length.split(":"))))
     return {"id": key, "kind": kind, "title": title, "subtitle": artists or None,
-            "seconds": row.get("duration_seconds"), "artwork": thumb,
+            "artistId": next((a["id"] for a in credits if a.get("id")), None),
+            "album": parent.get("title") or album.get("name"),
+            "albumId": parent.get("browseId") or album.get("id"),
+            "year": parent.get("year") or row.get("year"),
+            "number": row.get("trackNumber"), "explicit": row.get("isExplicit"),
+            "seconds": seconds, "artwork": thumb,
             "available": row.get("isAvailable") is not False}
+
+
+def details(client, key):
+    watch = client.get_watch_playlist(videoId=key, limit=1)
+    row = next((r for r in watch.get("tracks") or [] if r.get("videoId") == key), None)
+    if not row:
+        return {"items": []}
+    parent = None
+    album_id = row["album"].get("id") if isinstance(row.get("album"), dict) else None
+    if album_id:
+        try:
+            album = client.get_album(album_id)
+        except Exception:
+            album = None
+        if album:
+            parent = dict(album, browseId=album_id)
+            match = next((r for r in album.get("tracks") or [] if r.get("videoId") == key), {})
+            row = {**row, **{k: v for k, v in match.items() if v is not None}}
+    result = item(row, "track", parent)
+    if result:
+        result["lyricsAvailable"] = bool(watch.get("lyrics"))
+    return {"items": [result] if result else []}
 
 
 def catalogue(client, req):
     kind, offset = req["kind"], req.get("offset", 0)
     end = offset + PAGE
     key = req.get("id")
+    if kind == "track":
+        return details(client, key)
+    parent = None
     if kind == "search":
         rows = client.search(req["q"], limit=PAGE)
     elif kind == "artist":
@@ -79,7 +119,8 @@ def catalogue(client, req):
                 rows.append(dict(row, resultType=category))
         kind = "search"
     elif kind == "album":
-        rows, kind = client.get_album(key)["tracks"], "track"
+        parent = dict(client.get_album(key), browseId=key)
+        rows, kind = parent["tracks"], "track"
     elif kind == "playlist":
         rows, kind = client.get_playlist(key, limit=end + 1)["tracks"], "track"
     elif kind == "liked":
@@ -92,8 +133,29 @@ def catalogue(client, req):
             "artists": (client.get_library_artists, "artist"),
         }[kind]
         rows = fetch(limit=end + 1)
-    return {"items": [x for row in rows[offset:end] if (x := item(row, kind))],
+    return {"items": [x for row in rows[offset:end] if (x := item(row, kind, parent))],
             "more": req["kind"] != "search" and len(rows) > end}
+
+
+def lyrics(client, key):
+    watch = client.get_watch_playlist(videoId=key, limit=1)
+    browse_id = watch.get("lyrics")
+    if not browse_id:
+        return {"lines": []}
+    # Some accounts can access the web lyrics but not the timed mobile view.
+    try:
+        data = client.get_lyrics(browse_id, timestamps=True)
+    except Exception:
+        data = None
+    if not data or not data.get("lyrics"):
+        data = client.get_lyrics(browse_id)
+    if not data or not data.get("lyrics"):
+        return {"lines": []}
+    if data.get("hasTimestamps"):
+        lines = [{"timeMs": line.start_time, "text": line.text} for line in data["lyrics"]]
+    else:
+        lines = [{"timeMs": None, "text": line} for line in data["lyrics"].splitlines()]
+    return {"lines": lines, "source": data.get("source")}
 
 
 def session_jar(cookie):
@@ -187,6 +249,8 @@ def run(req, out):
         client = music(req["cookie"])
         if req["kind"] == "login":
             send(account(client))
+        elif req["kind"] == "lyrics":
+            send(lyrics(client, req["id"]))
         elif req["kind"] == "stream":
             # Never silently downgrade an expired login to public access.
             account(client)

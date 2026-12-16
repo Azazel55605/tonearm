@@ -20,6 +20,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::ToSchema;
 
+use super::providers::{library as remote, receiver};
 use crate::{
     AppState,
     auth::{Principal, Scope},
@@ -174,11 +175,16 @@ impl Source {
 
 type CacheEntry = (Source, AudioOutput, Arc<NamedTempFile>);
 #[derive(Debug, Default)]
-pub struct MediaCache(Mutex<VecDeque<CacheEntry>>);
+pub struct MediaCache(Mutex<VecDeque<CacheEntry>>, receiver::Inputs);
+pub(super) enum Ready {
+    File(Prepared),
+    Live(Description),
+}
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Description {
+    pub live: bool,
     pub audio: AudioOutput,
     pub title: String,
     pub mime: String,
@@ -209,11 +215,70 @@ impl tonearm_cast::AudioFile for Prepared {
 impl MediaCache {
     pub(super) async fn prepare(
         &self,
-        db: &SqlitePool,
+        ctx: &remote::Context,
+        user: Option<i64>,
         id: i64,
         chromecast: bool,
         policy: &Policy,
-    ) -> ApiResult<Prepared> {
+    ) -> ApiResult<Ready> {
+        let db = &ctx.db;
+        if tonearm_core::is_provider_id(id) {
+            // None only on the shared receiver host, after queue admission.
+            let user = match user {
+                Some(u) => u,
+                None => remote::queue_owner(db, id).await?,
+            };
+            let t = remote::track(db, user, id).await?;
+            if t.provider.as_ref().is_some_and(|r| r.live) {
+                let res = remote::stream(ctx, user, id, &axum::http::HeaderMap::new()).await?;
+                let mime = res.headers()[header::CONTENT_TYPE]
+                    .to_str()
+                    .unwrap_or("audio/mpeg")
+                    .to_owned();
+                return Ok(Ready::Live(Description {
+                    live: true,
+                    title: t.title,
+                    duration_ms: 0,
+                    audio: AudioOutput {
+                        codec: if mime == "audio/mpeg" { "MP3" } else { "AAC" }.into(),
+                        sample_rate: None,
+                        bit_depth: None,
+                        channels: None,
+                        converted: false,
+                    },
+                    metadata: tonearm_cast::CastMetadata {
+                        artist: t.artist.name,
+                        album: t.album.name,
+                        artwork_id: t.artwork_id,
+                    },
+                    mime,
+                }));
+            }
+            let input = self.1.get(ctx, user, id).await?;
+            let row = Source {
+                id,
+                title: t.title,
+                artist: t.artist.name,
+                album: t.album.name,
+                artwork_id: t.artwork_id,
+                path: input.temp.path().to_string_lossy().into_owned(),
+                mtime: 0,
+                size: input.size,
+                duration_ms: t.duration_ms,
+                start_ms: 0,
+                end_ms: None,
+                cut: false,
+                codec: "AAC".into(),
+                chromecast,
+                sample_rate: input.rate,
+                bit_depth: None,
+                channels: Some(2),
+            };
+            return self
+                .prepare_file(row, policy, Some(input.temp.clone()))
+                .await
+                .map(Ready::File);
+        }
         let row:Source=sqlx::query_as(
             "SELECT t.id,t.title,ar.name AS artist,al.title AS album,al.artwork_id,
                     f.path,f.mtime,f.size,t.duration_ms,t.start_ms,t.end_ms,
@@ -227,8 +292,18 @@ impl MediaCache {
         {
             return Err(ApiError::NotFound("audio file"));
         }
+        self.prepare_file(row, policy, None).await.map(Ready::File)
+    }
+
+    async fn prepare_file(
+        &self,
+        row: Source,
+        policy: &Policy,
+        keep: Option<Arc<NamedTempFile>>,
+    ) -> ApiResult<Prepared> {
         let (mime, audio) = row.plan(policy);
         let description = Description {
+            live: false,
             audio,
             title: row.title.clone(),
             mime,
@@ -243,7 +318,7 @@ impl MediaCache {
             return Ok(Prepared {
                 description,
                 path: row.path.into(),
-                keep: None,
+                keep,
             });
         }
         // Serialize preparation so simultaneous HEAD/Range requests share the same cut.
@@ -352,21 +427,47 @@ pub async fn description(
     axum::extract::Query(profile): axum::extract::Query<Profile>,
 ) -> ApiResult<Json<Description>> {
     p.require(Scope::Stream)?;
-    Ok(Json(
-        s.casting
-            .cache
-            .prepare(&s.db, id, profile.chromecast, &profile.policy()?)
-            .await?
-            .description,
-    ))
+    let ready = s
+        .casting
+        .cache
+        .prepare(
+            &remote::Context::from(&s),
+            Some(p.user_id),
+            id,
+            profile.chromecast,
+            &profile.policy()?,
+        )
+        .await?;
+    Ok(Json(match ready {
+        Ready::File(file) => file.description,
+        Ready::Live(desc) => desc,
+    }))
 }
 
-async fn serve(s: &AppState, id: i64, profile: Profile, req: Request) -> ApiResult<Response> {
+async fn serve(
+    s: &AppState,
+    user: i64,
+    id: i64,
+    profile: Profile,
+    req: Request,
+) -> ApiResult<Response> {
+    let ctx = remote::Context::from(s);
+    if tonearm_core::is_provider_id(id)
+        && remote::track(&s.db, user, id)
+            .await?
+            .provider
+            .is_some_and(|r| r.live)
+    {
+        return remote::stream(&ctx, user, id, req.headers()).await;
+    }
     let file = s
         .casting
         .cache
-        .prepare(&s.db, id, profile.chromecast, &profile.policy()?)
+        .prepare(&ctx, Some(user), id, profile.chromecast, &profile.policy()?)
         .await?;
+    let Ready::File(file) = file else {
+        return Err(ApiError::NotFound("track"));
+    };
     serve_file(&file, req).await
 }
 
@@ -407,7 +508,7 @@ pub async fn direct(
     req: Request,
 ) -> ApiResult<Response> {
     p.require(Scope::Stream)?;
-    serve(&s, id, profile, req).await
+    serve(&s, p.user_id, id, profile, req).await
 }
 
 pub async fn granted(
@@ -415,15 +516,26 @@ pub async fn granted(
     Param(key): Param<String>,
     req: Request,
 ) -> ApiResult<Response> {
-    let file = s
-        .casting
-        .grants
-        .file(&key)
-        .ok_or(ApiError::NotFound("cast stream"))?;
+    let grants = &s.casting.grants;
+    if let Some(id) = grants
+        .lookup(&key)
+        .filter(|id| tonearm_core::is_provider_id(*id))
+    {
+        remote::queue_owner(&s.db, id).await?;
+    }
     if req.method() == axum::http::Method::GET {
         s.casting.grants.fetched(&key, Fetch::Audio);
     }
-    let mut res = serve_file(file.as_ref(), req).await?;
+    let mut res = if let Some(file) = grants.file(&key) {
+        serve_file(file.as_ref(), req).await?
+    } else {
+        let id = grants
+            .lookup(&key)
+            .filter(|id| tonearm_core::is_provider_id(*id))
+            .ok_or(ApiError::NotFound("cast stream"))?;
+        let user = remote::queue_owner(&s.db, id).await?;
+        remote::stream(&remote::Context::from(&s), user, id, req.headers()).await?
+    };
     cors(&mut res);
     Ok(res)
 }
@@ -443,7 +555,17 @@ pub async fn cover(State(s): State<AppState>, Param(key): Param<String>) -> ApiR
         .grants
         .cover(&key)
         .ok_or(ApiError::NotFound("cast artwork"))?;
-    let jpeg = artwork(&s.db, &s.artwork, id).await?;
+    let jpeg = if tonearm_core::is_provider_id(id) {
+        let track = s
+            .casting
+            .grants
+            .lookup(&key)
+            .ok_or(ApiError::NotFound("cast stream"))?;
+        let user = remote::queue_owner(&s.db, track).await?;
+        remote::artwork(&remote::Context::from(&s), user, id, Some(1024)).await?
+    } else {
+        artwork(&s.db, &s.artwork, id).await?
+    };
     Ok(private_display(
         ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response(),
     ))
@@ -469,6 +591,14 @@ pub async fn video(
     Param((key, file)): Param<(String, String)>,
     req: Request,
 ) -> ApiResult<Response> {
+    if let Some(id) = s
+        .casting
+        .grants
+        .lookup(&key)
+        .filter(|id| tonearm_core::is_provider_id(*id))
+    {
+        remote::queue_owner(&s.db, id).await?;
+    }
     let video = s
         .casting
         .grants
