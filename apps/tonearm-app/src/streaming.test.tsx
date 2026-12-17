@@ -185,8 +185,11 @@ describe("Streaming library", () => {
     expect(invoke).toHaveBeenLastCalledWith("api_get", {
       path: "providers/ytmusic/browse?kind=album&id=MPRE&cursor=p2",
     });
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
-    expect(onPlay).toHaveBeenCalledWith([song(1), song(2)], 0);
+    // The Play button's track list catches up just after the rows render.
+    await vi.waitFor(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(onPlay).toHaveBeenLastCalledWith([song(1), song(2)], 0);
+    });
   });
 
   it("keeps search terms within the server's limit", () => {
