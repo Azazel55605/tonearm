@@ -762,14 +762,14 @@ body {
   scroll-padding-block-end: var(--app-dock-height);
 }
 .app-library-mobile .app-search-results {
-  translate: var(--browse-back, 0px) 0;
   transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
 
 /*
- * Going up a folder shifts focus. The open folder softens and fades as it is swiped
- * aside, while its parent, behind it, sharpens and grows into place. --browse-progress
- * runs from 0 to 1 over the swipe; on release the layers change role and ease on from there.
+ * Going up a folder shifts focus. The open folder fades as it is swiped aside, while its
+ * parent, behind it, fades in and sharpens. The swipe sets opacity and translate on the layers;
+ * on release they change role and ease on from there. One blur the size of the screen sits
+ * between them and fades, because blurring or scaling a long list redraws all of it.
  */
 .app-folder-layers {
   display: grid;
@@ -781,14 +781,9 @@ body {
   min-inline-size: 0;
 }
 .app-library-mobile .app-folder-contents {
-  --focus: 1;
-  --folder-blur: calc(var(--ta-glass-blur-thin) * (1 - var(--focus)));
-  transform-origin: 50% 40vh;
   transition:
     translate var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
-    scale var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
-    opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
-    filter var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+    opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
   animation: app-browse-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
 .app-library-mobile .app-folder-contents[data-enter="focus"] {
@@ -797,39 +792,58 @@ body {
 .app-library-mobile .app-folder-contents:is([data-enter="revealed"], [data-role="behind"]) {
   animation: none;
 }
-.app-library-mobile[data-pulling-back] .app-folder-contents[data-role="current"] {
-  --focus: calc(1 - 0.75 * var(--browse-progress, 0));
-  translate: var(--browse-back, 0px) 0;
-  opacity: var(--focus);
-  filter: blur(var(--folder-blur));
-}
 .app-library-mobile .app-folder-contents:is([data-role="behind"], [data-role="leaving"]) {
   position: absolute;
   inset: 0 0 auto;
   pointer-events: none;
-  opacity: var(--focus);
-  filter: blur(var(--folder-blur));
-}
-.app-library-mobile .app-folder-contents[data-role="behind"] {
-  --focus: var(--browse-progress, 0);
-  translate: 0 var(--folder-behind-y, 0px);
-  scale: calc(0.94 + 0.06 * var(--focus));
+  opacity: 0;
 }
 .app-library-mobile .app-folder-contents[data-role="leaving"] {
-  --focus: 0;
-  translate: 40% var(--folder-left-y, 0px);
+  translate: 40% 0;
+}
+.app-folder-focus {
+  grid-area: 1 / 1;
+  position: sticky;
+  inset-block-start: 0;
+  align-self: start;
+  block-size: 100vh;
+  /* The list below decides how far the page scrolls, not this. */
+  margin-block-end: -100vh;
+  margin-inline: calc(-1 * var(--browse-inset-start)) calc(-1 * var(--browse-inset-end));
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(var(--ta-glass-blur-thin));
+  backdrop-filter: blur(var(--ta-glass-blur-thin));
+  /* Only drawn while a folder change moves: at rest a transparent blur can still show the
+     layers under it on Android. Hiding waits for the fade to end. The fade is short and has
+     no long tail: a blur that lingers half transparent looks like a smear. */
+  visibility: hidden;
+  transition:
+    opacity var(--ta-motion-duration-base) var(--ta-motion-easing-exit),
+    visibility 0s linear var(--ta-motion-duration-base);
+}
+.app-folder-focus[data-open="true"] {
+  opacity: 0;
+}
+/* Without a swipe there is nothing to ease on from. */
+.app-folder-focus[data-enter="focus"] {
+  animation: app-focus-out var(--ta-motion-duration-base) var(--ta-motion-easing-exit);
+}
+.app-library-mobile[data-pulling-back] .app-folder-focus {
+  visibility: visible;
+  transition: none;
 }
 @keyframes app-focus-in {
   from {
     opacity: 0;
-    scale: 0.94;
-    filter: blur(var(--ta-glass-blur-thin));
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .app-library-mobile .app-folder-contents {
-    --folder-blur: 0px;
-    scale: none !important;
+@keyframes app-focus-out {
+  from {
+    opacity: 1;
+    visibility: visible;
+  }
+  to {
+    visibility: visible;
   }
 }
 .app-mobile__content > .app-scroll--detail {

@@ -408,6 +408,15 @@ describe("Library albums and search", () => {
     expect(roles()).toEqual(["behind", "current"]);
     const behind = container.querySelector(".app-folder-contents");
     expect(behind?.getAttribute("aria-hidden")).toBe("true");
+    // The swipe moves layers only: a variable on the library would restyle every row.
+    fireEvent.pointerMove(viewport, { ...touch, clientX: 167 });
+    const opacity = (selector: string) =>
+      container.querySelector<HTMLElement>(selector)?.style.opacity;
+    expect(opacity('[data-role="current"]')).toBe("0.625");
+    expect(opacity('[data-role="behind"]')).toBe("0.5");
+    expect(opacity(".app-folder-focus")).toBe("0.75");
+    const root = container.querySelector(".app-library-mobile");
+    expect(root?.getAttribute("style")).not.toContain("--browse-progress");
     fireEvent.pointerUp(viewport, { ...touch, clientX: 200 });
     expect(onFolders).toHaveBeenCalledWith(expect.objectContaining({ at: parent }));
 

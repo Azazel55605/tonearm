@@ -429,6 +429,13 @@ outline and the right arrow advanced playback by one second.
       parent sharpens behind it at its old scroll position. Try cancelling,
       the system back gesture and the breadcrumb, also in a folder with
       hundreds of items, and check that it stays smooth on a slower phone.
+- [ ] Phone: drag Now Playing down slowly and quickly over a long album list,
+      and swipe up out of a folder with hundreds of tracks. No grey or black
+      blocks appear and nothing flickers, also on an older phone.
+- [ ] Phone: flick Now Playing closed quickly, then straight away tap a library
+      tab and the mini player. Each reacts to the first tap.
+- [ ] Phone: open folders several levels deep, swipe back part way and all the
+      way, and wait. No blur stays over a folder once it has settled.
 - [ ] Repeat both with reduced motion and with reduced transparency.
 - [ ] Open and close Now Playing ten times with a long album list and a long
       queue, on a phone and in the Linux app. It never hitches, and the

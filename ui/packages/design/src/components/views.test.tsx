@@ -1,4 +1,4 @@
-import { createRef, useState } from "react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -192,35 +192,32 @@ describe("Touch navigation", () => {
     expect(next).toHaveBeenCalledOnce();
   });
 
-  it("brings the screen behind into focus as the player is pulled", () => {
+  it("fades and slides only its layers as the player is pulled", () => {
     const track = { id: 1, title: "Opening", artist: "A", album: "B", durationSec: 90 };
-    const behind = createRef<HTMLDivElement>();
     const player = (open: boolean) => (
-      <>
-        <MobileNowPlaying
-          behind={behind}
-          open={open}
-          track={track}
-          playing
-          position={1}
-          signalPath={demoBitPerfectPath}
-          lyrics={null}
-          details={demoDetails(track)}
-          queue={null}
-          onSeek={() => {}}
-          onPlayPause={() => {}}
-          onClose={() => {}}
-        />
-        <div ref={behind} className="ta-np-behind" />
-      </>
+      <MobileNowPlaying
+        open={open}
+        track={track}
+        playing
+        position={1}
+        signalPath={demoBitPerfectPath}
+        lyrics={null}
+        details={demoDetails(track)}
+        queue={null}
+        onSeek={() => {}}
+        onPlayPause={() => {}}
+        onClose={() => {}}
+      />
     );
     const { container, rerender } = render(player(true));
     const section = container.querySelector<HTMLElement>(".ta-np-mobile");
-    const screenBehind = behind.current;
-    if (!section || !screenBehind) throw new Error("Missing player");
+    if (!section) throw new Error("Missing player");
     Object.defineProperty(section, "clientHeight", { value: 500 });
-    const progress = () => screenBehind.style.getPropertyValue("--player-progress");
-    expect(screenBehind.hasAttribute("data-covered")).toBe(true);
+    const opacity = () =>
+      [".ta-np-focus", ".ta-np-mobile__ground", ".ta-np-mobile__body"].map(
+        (layer) => container.querySelector<HTMLElement>(layer)?.style.opacity,
+      );
+    const body = section.querySelector<HTMLElement>(".ta-np-mobile__body");
 
     const handle = screen.getByRole("button", { name: "Close now playing" });
     const at = (clientY: number) => ({
@@ -231,14 +228,25 @@ describe("Touch navigation", () => {
       clientX: 100,
       clientY,
     });
+    const own = section.getAttribute("style");
     fireEvent.pointerDown(handle, at(10));
+    // Even before the swipe locks a direction, so a fast flick can't end in a fling.
+    expect(fireEvent.touchMove(handle, { touches: [{ clientX: 100, clientY: 14 }] })).toBe(false);
     fireEvent.pointerMove(handle, at(160));
-    expect(progress()).toBe("0.500");
+    expect(opacity()).toEqual(["0.75", "0.2", ""]);
+    expect(body?.style.transform).toBe("translateY(150px)");
+    // Anything set on the section is inherited and restyles the whole player every frame.
+    expect(section.getAttribute("style")).toBe(own);
+    expect(body?.getAttribute("style")).not.toContain("--");
+    // A cancelled move keeps Android from ending the pull in a fling that eats the next tap.
+    expect(fireEvent.touchMove(handle, { touches: [{ clientX: 100, clientY: 170 }] })).toBe(false);
     fireEvent.pointerCancel(handle, at(160));
-    expect(progress()).toBe("");
-    expect(screenBehind.hasAttribute("data-dragging")).toBe(false);
+    expect(opacity()).toEqual(["", "", ""]);
+    expect(section.hasAttribute("data-dragging")).toBe(false);
+    // The blur shows until the player has settled.
+    expect(container.querySelector(".ta-np-focus")?.hasAttribute("data-moving")).toBe(true);
     rerender(player(false));
-    expect(screenBehind.hasAttribute("data-covered")).toBe(false);
+    expect(section.dataset.open).toBe("false");
   });
 
   it("recognises a flick on release and leaves cancelled drags and nested scrollers alone", () => {

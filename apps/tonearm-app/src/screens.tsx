@@ -623,7 +623,8 @@ function MobileLibrary({
     panel.scrollTop = scrollPositions.current.get(location) ?? 0;
     // The folder being left stays where it was on screen while it fades.
     const left = scrollPositions.current.get(shown.current) ?? 0;
-    panel.style.setProperty("--folder-left-y", `${panel.scrollTop - left}px`);
+    const leaving = panel.querySelector<HTMLElement>('.app-folder-contents[data-role="leaving"]');
+    if (leaving) leaving.style.top = `${panel.scrollTop - left}px`;
     shown.current = location;
   }, [location, view]);
   useLayoutEffect(() => {
@@ -669,18 +670,29 @@ function MobileLibrary({
           onSlide: (dx: number, width: number) => {
             const pull = Math.max(0, dx);
             root.current?.toggleAttribute("data-pulling-back", width > 0);
-            root.current?.style.setProperty("--browse-back", `${pull}px`);
-            root.current?.style.setProperty(
-              "--browse-progress",
-              (width ? Math.min(1, pull / (width * 0.6)) : 0).toFixed(3),
-            );
-            if (searchOpen) return;
+            const progress = width ? Math.min(1, pull / (width * 0.6)) : 0;
+            // Only a few layers move. A CSS variable on the library would restyle every row.
+            const layer = (selector: string) =>
+              root.current?.querySelector<HTMLElement>(selector) ?? null;
+            const set = (el: HTMLElement | null, opacity?: number, slide = false) => {
+              if (!el) return;
+              el.style.opacity = width && opacity !== undefined ? opacity.toFixed(3) : "";
+              el.style.translate = width && slide ? `${pull}px 0` : "";
+            };
+            if (searchOpen) {
+              set(layer(".app-search-results"), undefined, true);
+              return;
+            }
+            const behind = layer('.app-folder-contents[data-role="behind"]');
+            set(layer('.app-folder-contents[data-role="current"]'), 1 - 0.75 * progress, true);
+            set(behind, progress);
+            set(layer(".app-folder-focus"), 1 - progress * progress);
             clearTimeout(peekTimer.current);
             if (width > 0) {
               const panel = folderPanel.current;
               const parent = parentFolders(folders.at, cache).at(-1) ?? null;
               const rest = scrollPositions.current.get(folderKey(parent)) ?? 0;
-              panel?.style.setProperty("--folder-behind-y", `${panel.scrollTop - rest}px`);
+              if (panel && behind) behind.style.top = `${panel.scrollTop - rest}px`;
               setPeek(location);
             } else peekTimer.current = setTimeout(() => setPeek(null), FOLDER_SETTLE_MS);
           },
@@ -1229,17 +1241,28 @@ function FoldersView({
       </div>
 
       <div className="app-folder-layers">
-        {layers.map(({ at, role, enter }) => (
+        {layers.flatMap(({ at, role, enter }, i) => [
+          // Between the parent and the folder in front of it: blurs the parent until it is open.
+          i > 0 && (
+            <div
+              key="focus"
+              className="app-folder-focus"
+              data-open={role === "leaving"}
+              data-enter={layers[0]?.enter}
+              aria-hidden="true"
+            />
+          ),
           <FolderContents
             key={folderKey(at)}
-            place={{ ...place, at }}
+            at={at}
+            view={place}
             onPlace={onPlace}
             role={role}
             enter={enter}
             mobile={!!mobileTools}
             {...play}
-          />
-        ))}
+          />,
+        ])}
       </div>
     </div>
   );
@@ -1291,8 +1314,10 @@ function useFolderLayers(at: FolderRef | null, parent: FolderRef | null, mobile:
   return layers;
 }
 
-function FolderContents({
-  place,
+/** Memoised: starting a swipe adds the parent without rendering a long open folder again. */
+const FolderContents = memo(function FolderContents({
+  at,
+  view,
   onPlace,
   role,
   enter,
@@ -1301,12 +1326,15 @@ function FolderContents({
   onPlay,
   onQueue,
 }: PlayProps & {
-  place: FolderPlace;
+  at: FolderRef | null;
+  /** The layout and order to show it in. */
+  view: FolderPlace;
   onPlace: (p: FolderPlace) => void;
   role: FolderLayer["role"];
   enter: FolderLayer["enter"];
   mobile: boolean;
 }) {
+  const place = { ...view, at };
   const menu = useItemMenu();
   const marks = useDownloadMarks();
   const favourites = useFavourites();
@@ -1425,7 +1453,7 @@ function FolderContents({
       )}
     </div>
   );
-}
+});
 
 export const AlbumScreen = memo(function AlbumScreen({
   album,

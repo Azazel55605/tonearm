@@ -567,7 +567,6 @@ function Connected({
   const [query, setQuery] = useState("");
   const [tool, setTool] = useState<LibraryTool>(null);
   const dock = useRef<HTMLDivElement>(null);
-  const behindPlayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = dock.current;
     if (!narrow || !el) return;
@@ -1503,7 +1502,6 @@ function Connected({
             <AmbientBackdrop src={track.artUrl} />
             <div className="app-mobile-player">
               <MobileNowPlaying
-                behind={behindPlayer}
                 viewActions={views}
                 volume={volume?.kind === "receiver" && <VolumeSheetButton model={volume} />}
                 sleepTimer={sleepButton}
@@ -1540,8 +1538,7 @@ function Connected({
               />
             </div>
             <div
-              ref={behindPlayer}
-              className="app-mobile ta-np-behind"
+              className="app-mobile"
               inert={nowOpen}
               aria-hidden={nowOpen}
               data-direction={direction}

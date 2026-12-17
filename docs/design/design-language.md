@@ -189,11 +189,16 @@ Path. A summary line totals streams, transcodes and bandwidth.
   tint and rim ease to the new colours.
 - Opening Now Playing morphs the cover from the player into place.
 - Focus shift: on phones, leaving Now Playing or going up a folder brings the
-  screen behind from blurred and slightly smaller into focus, while the one
-  in front fades. It follows the finger, then eases on (420 ms).
-- Keep long lists out of transitions: a view that covers one moves it away with
-  `translate`. WebKitGTK restyles every row when an ancestor's opacity,
-  visibility, display or `inert` changes, or when `:has()` depends on it.
+  screen behind from blurred and dim into focus, while the one in front fades.
+  It follows the finger, then eases on (420 ms). The blur keeps one radius and
+  fades out; only opacity and transform change while a finger moves.
+- Keep long lists out of transitions. Never set a CSS variable on an element
+  above a list while something moves: every row inherits it and is restyled
+  each frame, and Android's WebView then leaves blocks of the screen undrawn.
+  Set opacity or transform on the moving layers instead. A view that covers a
+  list moves it away with `translate`: WebKitGTK restyles every row when an
+  ancestor's opacity, visibility, display or `inert` changes, or when `:has()`
+  depends on it.
 - The immersive background drifts on 38 s and 52 s cycles, only while
   music plays.
 - A Signal Path stage that changes status pulses twice, so a change (for
