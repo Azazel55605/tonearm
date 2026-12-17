@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -18,6 +19,13 @@ interface SwipeActions {
   onSlide?: ((pixels: number, width: number) => void) | undefined;
   /** Links in a moving pane that should activate on a stationary finger release. */
   tapSelector?: string;
+  /**
+   * Cancel every touch move of a gesture this hook tracks, through the returned `ref`, from the
+   * first one: a quick flick otherwise ends in a fling even where nothing scrolls, and Android
+   * spends the next tap on stopping that fling, so it never clicks. Waiting until the swipe
+   * locks a direction is too late for a fast flick. Only for areas that don't scroll.
+   */
+  holdTouch?: boolean;
 }
 
 /** A deliberate move back towards the starting point cancels even a long drag. */
@@ -71,6 +79,17 @@ export function useSwipe(actions: SwipeActions) {
   useLayoutEffect(() => {
     invalidate();
   }, [actions.scope]);
+  // React's touch listeners are passive, so the cancel needs a native one.
+  const hold = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const cancel = (e: globalThis.TouchEvent) => {
+      if (start.current && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchmove", cancel, { passive: false });
+    return () => {
+      el.removeEventListener("touchmove", cancel);
+    };
+  }, []);
   function movement(e: PointerEvent<HTMLElement>) {
     const from = start.current;
     if (!from || e.pointerId !== from.id) return;
@@ -89,6 +108,7 @@ export function useSwipe(actions: SwipeActions) {
     return { direction, distance, width: from.width };
   }
   return {
+    ...(actions.holdTouch ? { ref: hold } : {}),
     onTouchStart(e: TouchEvent<HTMLElement>) {
       touching.current = e.touches.length === 1;
       pending.current = null;
