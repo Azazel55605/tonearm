@@ -362,6 +362,61 @@ describe("Library albums and search", () => {
     expect(onFolders).toHaveBeenCalledWith({ ...base.folders, at: root });
   });
 
+  it("shows the parent behind a swipe and keeps it mounted when going up", async () => {
+    const cache = new LibraryCache();
+    const parent = { rootId: 8, path: "", name: "Records" };
+    const child = { rootId: 8, path: "Live", name: "Live" };
+    const inside = { rootId: 8, path: "Live/Set", name: "Set", trackCount: 1, artworkId: null };
+    await cache.load("folder/8/", async () => ({
+      folder: parent,
+      parents: [],
+      tracks: [],
+      folders: [{ ...child, trackCount: 1, artworkId: null }],
+    }));
+    await cache.load("folder/8/Live", async () => ({
+      folder: child,
+      parents: [parent],
+      tracks: [],
+      folders: [inside],
+    }));
+    const onFolders = vi.fn();
+    const library = (at: typeof child) => (
+      <BrowseCache.Provider value={cache}>
+        <LibraryScreen
+          {...base}
+          view="folders"
+          query=""
+          onFolders={onFolders}
+          mobileTools={{ open: null, select: () => {} }}
+          folders={{ at, layout: "tiles", order: "number" }}
+        />
+      </BrowseCache.Provider>
+    );
+    const { container, rerender } = render(library(child));
+    const roles = () =>
+      [...container.querySelectorAll<HTMLElement>(".app-folder-contents")].map(
+        (layer) => layer.dataset.role,
+      );
+    const viewport = container.querySelector<HTMLElement>(".app-browse-viewport");
+    if (!viewport) throw new Error("Missing folders");
+    Object.defineProperty(viewport, "clientWidth", { value: 390 });
+    expect(roles()).toEqual(["current"]);
+
+    const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientY: 300 };
+    fireEvent.pointerDown(viewport, { ...touch, clientX: 50 });
+    fireEvent.pointerMove(viewport, { ...touch, clientX: 200 });
+    expect(roles()).toEqual(["behind", "current"]);
+    const behind = container.querySelector(".app-folder-contents");
+    expect(behind?.getAttribute("aria-hidden")).toBe("true");
+    fireEvent.pointerUp(viewport, { ...touch, clientX: 200 });
+    expect(onFolders).toHaveBeenCalledWith(expect.objectContaining({ at: parent }));
+
+    rerender(library(parent));
+    expect(roles()).toEqual(["current", "leaving"]);
+    expect(container.querySelector(".app-folder-contents")).toBe(behind);
+    await vi.waitFor(() => expect(roles()).toEqual(["current"]), { timeout: 2000 });
+  });
+
   it("keeps the mobile breadcrumb mounted while a child loads and across browse tabs", async () => {
     const cache = new LibraryCache();
     const parent = { rootId: 8, path: "", name: "Records" };

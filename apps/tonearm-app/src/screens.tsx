@@ -5,6 +5,7 @@ import type { CastRoute } from "./useCastPlayer";
 import { useItemMenu, type MenuApi } from "./ItemMenu";
 import { downloadKey, useDownloadMarks, useOpenDownloads, type DownloadMarks } from "./downloads";
 import {
+  createContext,
   memo,
   useCallback,
   useContext,
@@ -557,6 +558,11 @@ export const LibraryScreen = memo(function LibraryScreen({
   );
 });
 
+/** The folder being swiped away (its key), so its parent can be drawn behind it. */
+const FolderPeek = createContext<string | null>(null);
+/** Comfortably longer than the folder layers' transitions. */
+const FOLDER_SETTLE_MS = 500;
+
 function MobileLibrary({
   tabs,
   view,
@@ -596,6 +602,10 @@ function MobileLibrary({
   const folderPanel = useRef<HTMLDivElement>(null);
   const cache = useContext(BrowseCache);
   const scrollPositions = useRef(new Map<string, number>());
+  // While swiping back, the key of the folder whose parent shows behind it.
+  const [peek, setPeek] = useState<string | null>(null);
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(peekTimer.current), []);
   const [visited, setVisited] = useState<LibraryView[]>([view]);
   if (!visited.includes(view)) setVisited([...visited, view]);
   const index = tabs.findIndex((t) => t.id === view);
@@ -606,9 +616,15 @@ function MobileLibrary({
   const filtersOpen = tools.open === "filters";
 
   const location = folderKey(folders.at);
+  const shown = useRef(location);
   useLayoutEffect(() => {
     const panel = folderPanel.current;
-    if (panel && view === "folders") panel.scrollTop = scrollPositions.current.get(location) ?? 0;
+    if (!panel || view !== "folders") return;
+    panel.scrollTop = scrollPositions.current.get(location) ?? 0;
+    // The folder being left stays where it was on screen while it fades.
+    const left = scrollPositions.current.get(shown.current) ?? 0;
+    panel.style.setProperty("--folder-left-y", `${panel.scrollTop - left}px`);
+    shown.current = location;
   }, [location, view]);
   useLayoutEffect(() => {
     if (searchOpen) searchField.current?.querySelector("input")?.focus({ preventScroll: true });
@@ -651,8 +667,22 @@ function MobileLibrary({
             else onFolders({ ...folders, at: parentFolders(folders.at, cache).at(-1) ?? null });
           },
           onSlide: (dx: number, width: number) => {
+            const pull = Math.max(0, dx);
             root.current?.toggleAttribute("data-pulling-back", width > 0);
-            root.current?.style.setProperty("--browse-back", `${Math.max(0, dx)}px`);
+            root.current?.style.setProperty("--browse-back", `${pull}px`);
+            root.current?.style.setProperty(
+              "--browse-progress",
+              (width ? Math.min(1, pull / (width * 0.6)) : 0).toFixed(3),
+            );
+            if (searchOpen) return;
+            clearTimeout(peekTimer.current);
+            if (width > 0) {
+              const panel = folderPanel.current;
+              const parent = parentFolders(folders.at, cache).at(-1) ?? null;
+              const rest = scrollPositions.current.get(folderKey(parent)) ?? 0;
+              panel?.style.setProperty("--folder-behind-y", `${panel.scrollTop - rest}px`);
+              setPeek(location);
+            } else peekTimer.current = setTimeout(() => setPeek(null), FOLDER_SETTLE_MS);
           },
         }
       : {}),
@@ -722,7 +752,9 @@ function MobileLibrary({
               inert={t.id !== view}
               tabIndex={t.id === view ? 0 : -1}
             >
-              {visited.includes(t.id) && t.content}
+              {visited.includes(t.id) && (
+                <FolderPeek.Provider value={peek}>{t.content}</FolderPeek.Provider>
+              )}
             </div>
           ))}
         </div>
@@ -1141,41 +1173,29 @@ function FolderRow({ folder: f, onOpen }: { folder: FolderEntry; onOpen: () => v
 function FoldersView({
   place,
   onPlace,
-  currentId,
-  onPlay,
-  onQueue,
   mobileTools,
+  ...play
 }: PlayProps & {
   place: FolderPlace;
   onPlace: (p: FolderPlace) => void;
   mobileTools?: MobileLibraryTools | undefined;
 }) {
-  const menu = useItemMenu();
-  const marks = useDownloadMarks();
-  const favourites = useFavourites();
   const library = useLibrarySource();
-  const { data, error } = useLibraryData(folderKey(place.at), () =>
+  const { data } = useLibraryData(folderKey(place.at), () =>
     library.folders(place.at ?? undefined),
   );
   const cache = useContext(BrowseCache);
   const go = (at: FolderRef | null) => onPlace({ ...place, at });
-  const problem = error ? (
-    <Problem message={error} />
-  ) : !data ? (
-    <p role="status" className="ta-secondary">
-      Loading folder…
-    </p>
-  ) : null;
   const tracks = data ? orderTracks(data.tracks, place.order) : [];
-  const trackTiles = !!mobileTools && place.layout === "tiles";
-  const open = (f: FolderEntry) => go({ rootId: f.rootId, path: f.path, name: f.name });
+  const parents = data?.parents ?? parentFolders(place.at, cache);
+  const layers = useFolderLayers(place.at, parents.at(-1) ?? null, !!mobileTools);
 
   return (
     <div className="app-folders-view">
       <div className="app-toolbar">
         <FolderPath
           folder={data?.folder ?? place.at}
-          parents={data?.parents ?? parentFolders(place.at, cache)}
+          parents={parents}
           go={go}
           mobile={!!mobileTools}
         />
@@ -1208,102 +1228,201 @@ function FoldersView({
         )}
       </div>
 
-      <div className="app-folder-contents" key={folderKey(place.at)}>
-        {problem}
-        {data && (
-          <>
-            {data.folders.length === 0 && tracks.length === 0 && (
-              <EmptyState
-                title="No music here"
-                body="Nothing in this folder has been indexed yet."
-              />
-            )}
-
-            {data.folders.length > 0 &&
-              (place.layout === "tiles" ? (
-                <AlbumGrid label="Folders">
-                  {data.folders.map((f) => (
-                    <AlbumCard
-                      key={`${f.rootId}:${f.path}`}
-                      title={f.name}
-                      artist={tracksLabel(f.trackCount)}
-                      artUrl={artUrl(f.artworkId, 384)}
-                      onOpen={() => open(f)}
-                      onMenu={
-                        menu ? (at) => menu.open({ kind: "folder", folder: f }, at) : undefined
-                      }
-                      downloaded={marks.done.has(downloadKey({ kind: "folder", folder: f }))}
-                    />
-                  ))}
-                </AlbumGrid>
-              ) : (
-                <ul className="app-folders" aria-label="Folders">
-                  {data.folders.map((f) => (
-                    <FolderRow key={`${f.rootId}:${f.path}`} folder={f} onOpen={() => open(f)} />
-                  ))}
-                </ul>
-              ))}
-
-            {tracks.length > 0 && (
-              <section className="app-section" aria-label="Tracks in this folder">
-                {data.folder && (
-                  <header className="app-album app-album--folder">
-                    {data.folder.artworkId != null ? (
-                      <img
-                        className="app-album__art"
-                        src={artUrl(data.folder.artworkId, 384)}
-                        alt=""
-                      />
-                    ) : (
-                      <div className="app-album__art" aria-hidden="true" />
-                    )}
-                    <div className="app-album__text">
-                      <span className="ta-label">Folder</span>
-                      <h2 className="ta-headline">{data.folder.name}</h2>
-                      <p className="ta-secondary">
-                        {tracksLabel(tracks.length)} · {lengthLabel(tracks)}
-                      </p>
-                      <div>
-                        <Button
-                          variant="primary"
-                          icon={<Play size={16} />}
-                          onClick={() => onPlay(tracks, 0)}
-                        >
-                          Play folder
-                        </Button>
-                        {menu && (
-                          <MenuButton
-                            label={`More for ${data.folder.name}`}
-                            onMenu={(at) =>
-                              data.folder && menu.open({ kind: "folder", folder: data.folder }, at)
-                            }
-                          />
-                        )}
-                      </div>
-                    </div>
-                  </header>
-                )}
-                <TrackList
-                  label="Tracks in this folder"
-                  className={trackTiles ? "app-track-tiles" : undefined}
-                >
-                  {trackRows(
-                    tracks,
-                    currentId,
-                    (i) => onPlay(tracks, i),
-                    (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
-                    onQueue,
-                    trackTiles,
-                    menu,
-                    marks,
-                    favourites,
-                  )}
-                </TrackList>
-              </section>
-            )}
-          </>
-        )}
+      <div className="app-folder-layers">
+        {layers.map(({ at, role, enter }) => (
+          <FolderContents
+            key={folderKey(at)}
+            place={{ ...place, at }}
+            onPlace={onPlace}
+            role={role}
+            enter={enter}
+            mobile={!!mobileTools}
+            {...play}
+          />
+        ))}
       </div>
+    </div>
+  );
+}
+
+interface FolderLayer {
+  at: FolderRef | null;
+  /** The parent waiting behind a swipe, the open folder, or the one just left. */
+  role: "behind" | "current" | "leaving";
+  /** How the open folder arrived: from behind a swipe it is already in place. */
+  enter?: "focus" | "revealed" | undefined;
+}
+
+const isParent = (at: FolderRef | null, of: FolderRef | null) =>
+  !!of &&
+  (!at ||
+    (at.rootId === of.rootId && (at.path === "" ? !!of.path : of.path.startsWith(`${at.path}/`))));
+
+/**
+ * On phones, going up a folder shifts focus: the parent sharpens behind the
+ * folder while that one blurs away. Layers keep their key as they change role,
+ * so a parent revealed by a swipe becomes the open folder without remounting.
+ */
+function useFolderLayers(at: FolderRef | null, parent: FolderRef | null, mobile: boolean) {
+  const peek = useContext(FolderPeek);
+  const key = folderKey(at);
+  const [last, setLast] = useState<{
+    at: FolderRef | null;
+    left?: FolderRef | null;
+    enter?: FolderLayer["enter"];
+  }>({ at });
+  if (folderKey(last.at) !== key) {
+    setLast(
+      mobile && isParent(at, last.at)
+        ? { at, left: last.at, enter: peek === folderKey(last.at) ? "revealed" : "focus" }
+        : { at },
+    );
+  }
+  const left = last.left;
+  useEffect(() => {
+    if (!left) return;
+    const timer = setTimeout(() => setLast(({ at, enter }) => ({ at, enter })), FOLDER_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [left]);
+
+  const layers: FolderLayer[] = [{ at, role: "current", enter: last.enter }];
+  if (mobile && at && peek === key) layers.unshift({ at: parent, role: "behind" });
+  if (left) layers.push({ at: left, role: "leaving" });
+  return layers;
+}
+
+function FolderContents({
+  place,
+  onPlace,
+  role,
+  enter,
+  mobile,
+  currentId,
+  onPlay,
+  onQueue,
+}: PlayProps & {
+  place: FolderPlace;
+  onPlace: (p: FolderPlace) => void;
+  role: FolderLayer["role"];
+  enter: FolderLayer["enter"];
+  mobile: boolean;
+}) {
+  const menu = useItemMenu();
+  const marks = useDownloadMarks();
+  const favourites = useFavourites();
+  const library = useLibrarySource();
+  const { data, error } = useLibraryData(folderKey(place.at), () =>
+    library.folders(place.at ?? undefined),
+  );
+  const problem = error ? (
+    <Problem message={error} />
+  ) : !data && role === "current" ? (
+    <p role="status" className="ta-secondary">
+      Loading folder…
+    </p>
+  ) : null;
+  const tracks = data ? orderTracks(data.tracks, place.order) : [];
+  const trackTiles = mobile && place.layout === "tiles";
+  const open = (f: FolderEntry) =>
+    onPlace({ ...place, at: { rootId: f.rootId, path: f.path, name: f.name } });
+
+  return (
+    <div
+      className="app-folder-contents"
+      data-role={role}
+      data-enter={enter}
+      inert={role !== "current"}
+      aria-hidden={role !== "current"}
+    >
+      {problem}
+      {data && (
+        <>
+          {data.folders.length === 0 && tracks.length === 0 && (
+            <EmptyState title="No music here" body="Nothing in this folder has been indexed yet." />
+          )}
+
+          {data.folders.length > 0 &&
+            (place.layout === "tiles" ? (
+              <AlbumGrid label="Folders">
+                {data.folders.map((f) => (
+                  <AlbumCard
+                    key={`${f.rootId}:${f.path}`}
+                    title={f.name}
+                    artist={tracksLabel(f.trackCount)}
+                    artUrl={artUrl(f.artworkId, 384)}
+                    onOpen={() => open(f)}
+                    onMenu={menu ? (at) => menu.open({ kind: "folder", folder: f }, at) : undefined}
+                    downloaded={marks.done.has(downloadKey({ kind: "folder", folder: f }))}
+                  />
+                ))}
+              </AlbumGrid>
+            ) : (
+              <ul className="app-folders" aria-label="Folders">
+                {data.folders.map((f) => (
+                  <FolderRow key={`${f.rootId}:${f.path}`} folder={f} onOpen={() => open(f)} />
+                ))}
+              </ul>
+            ))}
+
+          {tracks.length > 0 && (
+            <section className="app-section" aria-label="Tracks in this folder">
+              {data.folder && (
+                <header className="app-album app-album--folder">
+                  {data.folder.artworkId != null ? (
+                    <img
+                      className="app-album__art"
+                      src={artUrl(data.folder.artworkId, 384)}
+                      alt=""
+                    />
+                  ) : (
+                    <div className="app-album__art" aria-hidden="true" />
+                  )}
+                  <div className="app-album__text">
+                    <span className="ta-label">Folder</span>
+                    <h2 className="ta-headline">{data.folder.name}</h2>
+                    <p className="ta-secondary">
+                      {tracksLabel(tracks.length)} · {lengthLabel(tracks)}
+                    </p>
+                    <div>
+                      <Button
+                        variant="primary"
+                        icon={<Play size={16} />}
+                        onClick={() => onPlay(tracks, 0)}
+                      >
+                        Play folder
+                      </Button>
+                      {menu && (
+                        <MenuButton
+                          label={`More for ${data.folder.name}`}
+                          onMenu={(at) =>
+                            data.folder && menu.open({ kind: "folder", folder: data.folder }, at)
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
+                </header>
+              )}
+              <TrackList
+                label="Tracks in this folder"
+                className={trackTiles ? "app-track-tiles" : undefined}
+              >
+                {trackRows(
+                  tracks,
+                  currentId,
+                  (i) => onPlay(tracks, i),
+                  (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
+                  onQueue,
+                  trackTiles,
+                  menu,
+                  marks,
+                  favourites,
+                )}
+              </TrackList>
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 }

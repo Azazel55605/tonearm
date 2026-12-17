@@ -1,10 +1,12 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { AudioLines, ChevronDown, ListMusic, Info, MicVocal } from "lucide-react";
 import type { ArtPalette } from "../art/palette";
@@ -215,6 +217,11 @@ export function NowPlayingView(props: NowPlayingViewProps) {
 }
 
 export type MobileNowPlayingProps = Shared & {
+  /**
+   * The screen underneath. It sits out of focus while the player covers it and
+   * sharpens as the player is pulled or sent away. Give it the class `ta-np-behind`.
+   */
+  behind?: RefObject<HTMLElement | null> | undefined;
   open?: boolean;
   queueIndex?: number;
   previousTrack?: NowPlayingTrack | null | undefined;
@@ -231,6 +238,9 @@ export type MobileNowPlayingProps = Shared & {
   onRepeat?: (() => void) | undefined;
 };
 
+/** Comfortably longer than the slowest transition (motion.duration.slow). */
+const SETTLE_MS = 600;
+
 /**
  * Mobile: full-screen Now Playing. Swipe down on the top area (or use the
  * close button) to dismiss. Lyrics take the place of the cover; queue and
@@ -240,7 +250,47 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
   const open = props.open ?? true;
   const [present, setPresent] = useState(open);
   const section = useRef<HTMLElement>(null);
+  const focus = useRef<HTMLDivElement>(null);
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const wasOpen = useRef(open);
+  const { behind } = props;
   if (open && !present) setPresent(true);
+  // The blur is only drawn while something moves, never behind a settled player.
+  const move = (pull: number | null) => {
+    clearTimeout(settle.current);
+    const height = section.current?.clientHeight ?? 0;
+    for (const el of [section.current, focus.current, behind?.current]) {
+      if (!el) continue;
+      el.toggleAttribute("data-moving", true);
+      el.toggleAttribute("data-dragging", pull !== null);
+      if (pull === null) el.style.removeProperty("--player-progress");
+      else
+        el.style.setProperty(
+          "--player-progress",
+          (height ? Math.min(1, pull / (height * 0.6)) : 0).toFixed(3),
+        );
+    }
+    section.current?.style.setProperty("--player-pull", `${pull ?? 0}px`);
+    if (pull === null)
+      settle.current = setTimeout(() => {
+        for (const el of [section.current, focus.current, behind?.current])
+          el?.removeAttribute("data-moving");
+      }, SETTLE_MS);
+  };
+  const changed = useEffectEvent(() => {
+    behind?.current?.toggleAttribute("data-covered", open);
+    if (wasOpen.current === open) return;
+    wasOpen.current = open;
+    move(null);
+  });
+  useLayoutEffect(() => {
+    changed();
+  }, [open]);
+  // On the first render the screen behind may only be attached after the layout effect.
+  useEffect(() => {
+    behind?.current?.toggleAttribute("data-covered", open);
+  }, [behind, open]);
+  useEffect(() => () => clearTimeout(settle.current), []);
   useReactiveGlow(section, open ? props.visualizer : undefined, 30);
   useLayoutEffect(() => {
     if (!props.open) return;
@@ -253,7 +303,7 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
         previous.focus({ preventScroll: true });
     };
   }, [props.open]);
-  return (
+  const player = (
     <section
       ref={section}
       className="ta-np-mobile ta-art"
@@ -271,12 +321,19 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
         <MobilePlayerContent
           {...props}
           onPull={(dy) => {
-            section.current?.toggleAttribute("data-dragging", dy > 0);
-            section.current?.style.setProperty("--player-pull", `${dy}px`);
+            if (dy > 0) move(dy);
+            else if (section.current?.hasAttribute("data-dragging")) move(null);
           }}
         />
       )}
     </section>
+  );
+  if (!behind) return player;
+  return (
+    <>
+      <div ref={focus} className="ta-np-focus" data-open={open} aria-hidden="true" />
+      {player}
+    </>
   );
 }
 

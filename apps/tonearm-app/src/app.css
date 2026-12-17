@@ -739,12 +739,76 @@ body {
     calc(var(--app-dock-height) + var(--ta-space-4)) var(--browse-inset-start);
   scroll-padding-block-end: var(--app-dock-height);
 }
-.app-library-mobile :is(.app-folder-contents, .app-search-results) {
+.app-library-mobile .app-search-results {
   translate: var(--browse-back, 0px) 0;
   transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
+
+/*
+ * Going up a folder shifts focus. The open folder softens and fades as it is swiped
+ * aside, while its parent, behind it, sharpens and grows into place. --browse-progress
+ * runs from 0 to 1 over the swipe; on release the layers change role and ease on from there.
+ */
+.app-folder-layers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+}
+.app-folder-contents {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+}
 .app-library-mobile .app-folder-contents {
+  --focus: 1;
+  --folder-blur: calc(var(--ta-glass-blur-thin) * (1 - var(--focus)));
+  transform-origin: 50% 40vh;
+  transition:
+    translate var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
+    scale var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
+    opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard),
+    filter var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
   animation: app-browse-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+.app-library-mobile .app-folder-contents[data-enter="focus"] {
+  animation: app-focus-in var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+.app-library-mobile .app-folder-contents:is([data-enter="revealed"], [data-role="behind"]) {
+  animation: none;
+}
+.app-library-mobile[data-pulling-back] .app-folder-contents[data-role="current"] {
+  --focus: calc(1 - 0.75 * var(--browse-progress, 0));
+  translate: var(--browse-back, 0px) 0;
+  opacity: var(--focus);
+  filter: blur(var(--folder-blur));
+}
+.app-library-mobile .app-folder-contents:is([data-role="behind"], [data-role="leaving"]) {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  opacity: var(--focus);
+  filter: blur(var(--folder-blur));
+}
+.app-library-mobile .app-folder-contents[data-role="behind"] {
+  --focus: var(--browse-progress, 0);
+  translate: 0 var(--folder-behind-y, 0px);
+  scale: calc(0.94 + 0.06 * var(--focus));
+}
+.app-library-mobile .app-folder-contents[data-role="leaving"] {
+  --focus: 0;
+  translate: 40% var(--folder-left-y, 0px);
+}
+@keyframes app-focus-in {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    filter: blur(var(--ta-glass-blur-thin));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-library-mobile .app-folder-contents {
+    --folder-blur: 0px;
+    scale: none !important;
+  }
 }
 .app-mobile__content > .app-scroll--detail {
   position: absolute;

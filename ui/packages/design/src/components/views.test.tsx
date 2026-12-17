@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -169,6 +169,55 @@ describe("Touch navigation", () => {
     fireEvent.pointerDown(cover, pos(260));
     fireEvent.pointerUp(cover, pos(90));
     expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("brings the screen behind into focus as the player is pulled", () => {
+    const track = { id: 1, title: "Opening", artist: "A", album: "B", durationSec: 90 };
+    const behind = createRef<HTMLDivElement>();
+    const player = (open: boolean) => (
+      <>
+        <MobileNowPlaying
+          behind={behind}
+          open={open}
+          track={track}
+          playing
+          position={1}
+          signalPath={demoBitPerfectPath}
+          lyrics={null}
+          details={demoDetails(track)}
+          queue={null}
+          onSeek={() => {}}
+          onPlayPause={() => {}}
+          onClose={() => {}}
+        />
+        <div ref={behind} className="ta-np-behind" />
+      </>
+    );
+    const { container, rerender } = render(player(true));
+    const section = container.querySelector<HTMLElement>(".ta-np-mobile");
+    const screenBehind = behind.current;
+    if (!section || !screenBehind) throw new Error("Missing player");
+    Object.defineProperty(section, "clientHeight", { value: 500 });
+    const progress = () => screenBehind.style.getPropertyValue("--player-progress");
+    expect(screenBehind.hasAttribute("data-covered")).toBe(true);
+
+    const handle = screen.getByRole("button", { name: "Close now playing" });
+    const at = (clientY: number) => ({
+      pointerId: 3,
+      isPrimary: true,
+      pointerType: "touch",
+      button: 0,
+      clientX: 100,
+      clientY,
+    });
+    fireEvent.pointerDown(handle, at(10));
+    fireEvent.pointerMove(handle, at(160));
+    expect(progress()).toBe("0.500");
+    fireEvent.pointerCancel(handle, at(160));
+    expect(progress()).toBe("");
+    expect(screenBehind.hasAttribute("data-dragging")).toBe(false);
+    rerender(player(false));
+    expect(screenBehind.hasAttribute("data-covered")).toBe(false);
   });
 
   it("recognises a flick on release and leaves cancelled drags and nested scrollers alone", () => {
