@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { skipFocus } from "./skipFocus";
 import { useCoverTheme } from "./appearance";
 import { useAnalysis } from "./analysis";
 import { ListeningRoom, useListeningRoom, ViewActions } from "./ListeningRoom";
@@ -270,8 +271,6 @@ function useRemembered<T>(key: string, fallback: T) {
 
 const browseViews = ["albums", "artists", "folders"] as const;
 const narrowQuery = "(max-width: 760px)";
-/** Just after the slowest part of opening or closing Now playing (motion token `slow`). */
-const INERT_DELAY_MS = 450;
 /** Android uses the phone layout on phones in either orientation, and the
  * sidebar layout on tablets and unfolded foldables. Split screen on a tablet
  * can still bring the phone layout back. */
@@ -569,15 +568,6 @@ function Connected({
   const [tool, setTool] = useState<LibraryTool>(null);
   const dock = useRef<HTMLDivElement>(null);
   const behindPlayer = useRef<HTMLDivElement>(null);
-  // The covered desktop library can't be focused. WebKitGTK restyles every row when `inert`
-  // changes, so that waits until the view has finished opening or closing.
-  const libraryPane = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const settled = setTimeout(() => {
-      if (libraryPane.current) libraryPane.current.inert = nowOpen;
-    }, INERT_DELAY_MS);
-    return () => clearTimeout(settled);
-  }, [nowOpen, narrow]);
   useLayoutEffect(() => {
     const el = dock.current;
     if (!narrow || !el) return;
@@ -1790,10 +1780,11 @@ function Connected({
               level="thin"
               flat
               as="section"
-              ref={libraryPane}
               className="app-pane app-pane--panes"
               data-covered={nowOpen || undefined}
               aria-hidden={nowOpen}
+              // Not `inert`: in WebKitGTK that restyles every card, half a second for a long list.
+              onFocus={nowOpen ? (e) => skipFocus(e.currentTarget, e.nativeEvent) : undefined}
             >
               <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
               {toasts}
