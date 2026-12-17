@@ -188,6 +188,12 @@ Path. A summary line totals streams, transcodes and bandwidth.
 - Track change: the new cover's light fades in over the old one, and glass
   tint and rim ease to the new colours.
 - Opening Now Playing morphs the cover from the player into place.
+- Focus shift: on phones, leaving Now Playing or going up a folder brings the
+  screen behind from blurred and slightly smaller into focus, while the one
+  in front fades. It follows the finger, then eases on (420 ms).
+- Keep long lists out of transitions: a view that covers one moves it away with
+  `translate`. WebKitGTK restyles every row when an ancestor's opacity,
+  visibility, display or `inert` changes, or when `:has()` depends on it.
 - The immersive background drifts on 38 s and 52 s cycles, only while
   music plays.
 - A Signal Path stage that changes status pulses twice, so a change (for

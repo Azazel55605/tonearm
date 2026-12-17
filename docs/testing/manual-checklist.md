@@ -419,6 +419,27 @@ outline and the right arrow advanced playback by one second.
 - [X] Theme → Light (cream) in the app and the server admin: text readable
       everywhere, including Now playing with a dark cover and menus over a
       black cover. Match system follows the OS setting while open.
+- [ ] Phone: tilt in every direction with a light and a dark cover. The cover
+      and its shadow are never cut off, and no dark rectangle shows at its
+      corners. Repeat in landscape.
+- [ ] Phone: pull Now Playing down slowly, let it go back, then dismiss it. The
+      library sharpens as the player fades, with no hard edge. Do the same
+      with the system back gesture and the handle.
+- [ ] Phone: scroll a folder list, open a folder, then swipe right slowly. The
+      parent sharpens behind it at its old scroll position. Try cancelling,
+      the system back gesture and the breadcrumb, also in a folder with
+      hundreds of items, and check that it stays smooth on a slower phone.
+- [ ] Repeat both with reduced motion and with reduced transparency.
+- [ ] Open and close Now Playing ten times with a long album list and a long
+      queue, on a phone and in the Linux app. It never hitches, and the
+      library is at its old scroll position afterwards.
+- [ ] Desktop: close Now Playing. The player bar's cover stays put while the
+      large one shrinks onto it, with no gap or flash when it lands.
+- [ ] Linux app: drag along the seek bar with and without a waveform. The time
+      and playhead follow the pointer, also past the bar's edge, and playback
+      jumps once on release.
+- [ ] Narrow phone: both times and the repeat button stay well inside the
+      controls panel, also for a track over an hour long.
 
 ### Receivers
 
