@@ -1,4 +1,4 @@
-import { useRef, type HTMLAttributes, type PointerEvent, type ReactNode } from "react";
+import type { HTMLAttributes, PointerEvent, ReactNode, Ref } from "react";
 import { cx } from "../util";
 
 export type GlassLevel = "thin" | "regular" | "thick";
@@ -12,6 +12,7 @@ export interface GlassProps extends HTMLAttributes<HTMLElement> {
   flat?: boolean;
   as?: "div" | "section" | "aside" | "nav" | "header" | "footer" | "article";
   children?: ReactNode;
+  ref?: Ref<HTMLElement> | undefined;
 }
 
 /** A smoked-acrylic surface. Every raised surface in Tonearm is one of these. */
@@ -23,15 +24,16 @@ export function Glass({
   className,
   onPointerMove,
   children,
+  ref,
   ...rest
 }: GlassProps) {
-  const ref = useRef<HTMLElement>(null);
   const handleMove = (e: PointerEvent<HTMLElement>) => {
     onPointerMove?.(e);
-    if (!interactive || !ref.current) return;
-    const r = ref.current.getBoundingClientRect();
-    ref.current.style.setProperty("--ta-pointer-x", `${e.clientX - r.left}px`);
-    ref.current.style.setProperty("--ta-pointer-y", `${e.clientY - r.top}px`);
+    if (!interactive) return;
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty("--ta-pointer-x", `${e.clientX - r.left}px`);
+    el.style.setProperty("--ta-pointer-y", `${e.clientY - r.top}px`);
   };
   return (
     <Tag

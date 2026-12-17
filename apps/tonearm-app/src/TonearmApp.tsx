@@ -270,6 +270,8 @@ function useRemembered<T>(key: string, fallback: T) {
 
 const browseViews = ["albums", "artists", "folders"] as const;
 const narrowQuery = "(max-width: 760px)";
+/** Just after the slowest part of opening or closing Now playing (motion token `slow`). */
+const INERT_DELAY_MS = 450;
 /** Android uses the phone layout on phones in either orientation, and the
  * sidebar layout on tablets and unfolded foldables. Split screen on a tablet
  * can still bring the phone layout back. */
@@ -297,6 +299,28 @@ function nowPlaying(t: Track | null): NowPlayingTrack {
     live: !!t.provider?.live,
   };
 }
+
+/** A callback that keeps its identity across renders and always runs the latest version. */
+function useStable<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const latest = useRef(fn);
+  useLayoutEffect(() => {
+    latest.current = fn;
+  });
+  return useCallback((...args: A) => latest.current(...args), []);
+}
+
+// Pages with long lists. The app shell renders with every position update and whenever Now
+// playing opens or closes; these skip that, so give them props that keep their identity.
+const StreamingPage = memo(StreamingScreen);
+const ProviderPage = memo(ProviderScreen);
+const FavouritesPage = memo(FavouritesScreen);
+const HistoryPage = memo(HistoryScreen);
+const StatsPage = memo(StatsScreen);
+const MixesPage = memo(MixesScreen);
+const MixPage = memo(MixScreen);
+const PlaylistsPage = memo(PlaylistsScreen);
+const PlaylistPage = memo(PlaylistScreen);
+const DownloadsPage = memo(DownloadsScreen);
 
 /** Player actions that keep their identity across renders, so memoised screens
  * and lists skip the re-render that every position update (4× a second) causes. */
@@ -545,6 +569,15 @@ function Connected({
   const [tool, setTool] = useState<LibraryTool>(null);
   const dock = useRef<HTMLDivElement>(null);
   const behindPlayer = useRef<HTMLDivElement>(null);
+  // The covered desktop library can't be focused. WebKitGTK restyles every row when `inert`
+  // changes, so that waits until the view has finished opening or closing.
+  const libraryPane = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const settled = setTimeout(() => {
+      if (libraryPane.current) libraryPane.current.inert = nowOpen;
+    }, INERT_DELAY_MS);
+    return () => clearTimeout(settled);
+  }, [nowOpen, narrow]);
   useLayoutEffect(() => {
     const el = dock.current;
     if (!narrow || !el) return;
@@ -798,38 +831,41 @@ function Connected({
       () => undefined,
     );
   }, [stack]);
-  const resumeHistory = () =>
-    void history.setPaused(false).then(
-      () => setHistoryPaused(false),
-      () => undefined,
-    );
+  const resumeHistory = useCallback(
+    () =>
+      void history.setPaused(false).then(
+        () => setHistoryPaused(false),
+        () => undefined,
+      ),
+    [],
+  );
   // Undefined: closed; null: a new smart playlist.
   const [smartEditing, setSmartEditing] = useState<SmartPlaylist | null | undefined>(undefined);
   const [smartDeleting, setSmartDeleting] = useState<{ id: string; name: string } | null>(null);
-  const saveMix = (name: string, tracks: Track[]) => {
+  const saveMix = useStable((name: string, tracks: Track[]) => {
     const date = new Date().toLocaleDateString("en-GB", {
       day: "numeric",
       month: "short",
       year: "numeric",
     });
     playlistActions?.create(playlistScope, tracks, `${name} ${date}`);
-  };
+  });
   const openMix = (id: string) => push({ kind: "mix", id, scope: playlistScope });
   // Albums and artists from the other library switch the picker first.
-  const goAlbum = (album: Album) => {
+  const goAlbum = useStable((album: Album) => {
     if (trackSource(album.id) === source) openAlbum(album);
     else {
       setChoice(onDevice(album.id) ? "device" : "server");
       push({ kind: "album", album });
     }
-  };
-  const goArtist = (artist: Artist) => {
+  });
+  const goArtist = useStable((artist: Artist) => {
     if (trackSource(artist.id) === source) openArtist(artist);
     else {
       setChoice(onDevice(artist.id) ? "device" : "server");
       push({ kind: "artist", artist });
     }
-  };
+  });
 
   const positionSec = (p.seekTargetMs ?? p.positionMs) / 1000;
   const detach = () => {
@@ -946,8 +982,9 @@ function Connected({
     },
   });
   const openDownloads = () => (narrow ? push({ kind: "downloads" }) : root({ kind: "downloads" }));
-  const downloadsButton = info ? <DownloadsButton /> : undefined;
-  const chooseSource = (next: SourceChoice) => {
+  const signedIn = !!info;
+  const downloadsButton = useMemo(() => (signedIn ? <DownloadsButton /> : undefined), [signedIn]);
+  const chooseSource = useStable((next: SourceChoice) => {
     setChoice(next);
     setQuery("");
     // Pages that follow the picker stay open with the other library's data.
@@ -955,34 +992,56 @@ function Connected({
       const kind = st[0]?.kind;
       return [{ kind: kind && FOLLOWS_SOURCE.has(kind) ? (kind as RootKind) : "library" }];
     });
-  };
+  });
   const device = source.kind === "device";
   // Keeps the words: the Streaming library searches them with the services.
   const searchStreaming = useMemo(
     () => (streamingOn && source.kind === "server" ? () => setChoice("streaming") : undefined),
     [streamingOn, source.kind, setChoice],
   );
-  const openPlace = (place: ProviderPlace) => push({ kind: "provider", place });
-  const libraryPicker = info ? (
-    <SourcePicker
-      value={device ? "device" : streaming ? "streaming" : "server"}
-      onChange={chooseSource}
-      streaming={streamingOn}
-    />
-  ) : null;
+  const openPlace = useCallback(
+    (place: ProviderPlace) => push({ kind: "provider", place }),
+    [push],
+  );
+  const openSettings = useStable(() => root({ kind: "settings" }));
+  const disconnect = useStable(onDisconnect);
+  const libraryPicker = useMemo(
+    () =>
+      signedIn ? (
+        <SourcePicker
+          value={device ? "device" : streaming ? "streaming" : "server"}
+          onChange={chooseSource}
+          streaming={streamingOn}
+        />
+      ) : null,
+    [signedIn, device, streaming, streamingOn, chooseSource],
+  );
+  const connectionPill = useMemo(
+    () =>
+      info && narrow ? (
+        <ConnectionPill info={info} onDisconnect={disconnect} onSettings={openSettings} />
+      ) : null,
+    [info, narrow, disconnect, openSettings],
+  );
+  const libraryNotice = useMemo(
+    () => backOnline ?? (device ? <ScanNotice /> : null),
+    [backOnline, device],
+  );
+  const shuffleLibrary = useCallback(
+    () =>
+      void source.random().then(
+        (tracks) => {
+          if (tracks.length) actions.playTracks(tracks, 0);
+        },
+        () => {},
+      ),
+    [source, actions],
+  );
   const libraryEl = streaming ? (
-    <StreamingScreen
+    <StreamingPage
       statuses={providers.list}
       picker={libraryPicker}
-      connection={
-        info && narrow ? (
-          <ConnectionPill
-            info={info}
-            onDisconnect={onDisconnect}
-            onSettings={() => root({ kind: "settings" })}
-          />
-        ) : null
-      }
+      connection={connectionPill}
       narrow={narrow}
       query={query}
       onQuery={setQuery}
@@ -996,16 +1055,8 @@ function Connected({
       key={source.kind}
       sourceLabel={device ? "This device" : source.kind === "offline" ? "Downloads" : "Server"}
       sourcePicker={libraryPicker}
-      connection={
-        info && narrow ? (
-          <ConnectionPill
-            info={info}
-            onDisconnect={onDisconnect}
-            onSettings={() => root({ kind: "settings" })}
-          />
-        ) : null
-      }
-      notice={backOnline ?? (device ? <ScanNotice /> : null)}
+      connection={connectionPill}
+      notice={libraryNotice}
       empty={device ? deviceEmpty : null}
       shuffleLabel={source.kind === "offline" ? "Shuffle downloads" : "Shuffle library"}
       view={view}
@@ -1020,14 +1071,7 @@ function Connected({
       currentId={currentId}
       onPlay={actions.playTracks}
       onQueue={actions.enqueue}
-      onShuffleLibrary={() =>
-        void source.random().then(
-          (tracks) => {
-            if (tracks.length) actions.playTracks(tracks, 0);
-          },
-          () => {},
-        )
-      }
+      onShuffleLibrary={shuffleLibrary}
       downloadsButton={downloadsButton}
       onSearchStreaming={searchStreaming}
     />
@@ -1066,9 +1110,28 @@ function Connected({
   };
   const dsd = isDsd(p.signalPath);
   const soundFormat = processingFormat(local.signalPath);
-  const picker = info ? (
-    <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} />
-  ) : null;
+  const picker = useMemo(
+    () =>
+      signedIn ? (
+        <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} />
+      ) : null,
+    [signedIn, device, chooseSource],
+  );
+  const openPlaylist = useStable((playlist: PlaylistSummary) =>
+    push({ kind: "playlist", scope: playlistScope, playlist }),
+  );
+  const openRecap = useStable(() => push({ kind: "recap" }));
+  const openMixOf = useStable((m: { id: string }) => openMix(m.id));
+  const newSmart = useStable(() => setSmartEditing(null));
+  const editSmart = useStable(
+    (id: string) =>
+      void listening
+        ?.smart(id)
+        .then(setSmartEditing, (e: unknown) =>
+          notices?.show({ id: "smart", message: errorText(e), tone: "problem" }),
+        ),
+  );
+  const deleteSmart = useStable((id: string, name: string) => setSmartDeleting({ id, name }));
   // Pages opened from another page get a Back button; tab and sidebar roots don't.
   const withBack = (entry: Screen, node: ReactNode) =>
     entry === stack[0] ? (
@@ -1193,19 +1256,19 @@ function Connected({
         onMix={(m) => openMix(m.id)}
         onNewSmart={() => setSmartEditing(null)}
         playlists={
-          <PlaylistsScreen
+          <PlaylistsPage
             key={playlistScope}
             scope={playlistScope}
             editable={playlistsEditable}
             mobile
-            onOpen={(playlist) => push({ kind: "playlist", scope: playlistScope, playlist })}
+            onOpen={openPlaylist}
           />
         }
       />
     ) : screen.kind === "favourites" ? (
       withBack(
         screen,
-        <FavouritesScreen
+        <FavouritesPage
           key={playlistScope}
           api={listening}
           picker={narrow ? null : picker}
@@ -1217,7 +1280,7 @@ function Connected({
     ) : screen.kind === "history" ? (
       withBack(
         screen,
-        <HistoryScreen
+        <HistoryPage
           key={playlistScope}
           api={listening}
           picker={narrow ? null : picker}
@@ -1229,12 +1292,8 @@ function Connected({
     ) : screen.kind === "stats" ? (
       withBack(
         screen,
-        <StatsScreen
-          onRecap={
-            playlistScope === "server" && status !== "offline"
-              ? () => push({ kind: "recap" })
-              : undefined
-          }
+        <StatsPage
+          onRecap={playlistScope === "server" && status !== "offline" ? openRecap : undefined}
           key={playlistScope}
           api={listening}
           picker={narrow ? null : picker}
@@ -1246,17 +1305,17 @@ function Connected({
     ) : screen.kind === "recap" ? (
       withBack(screen, <RecapScreen />)
     ) : screen.kind === "mixes" ? (
-      <MixesScreen
+      <MixesPage
         key={playlistScope}
         api={listening}
         picker={narrow ? null : picker}
-        onOpen={(m) => openMix(m.id)}
-        onNewSmart={() => setSmartEditing(null)}
+        onOpen={openMixOf}
+        onNewSmart={newSmart}
       />
     ) : screen.kind === "provider" ? (
       withBack(
         screen,
-        <ProviderScreen
+        <ProviderPage
           key={JSON.stringify(screen.place)}
           place={screen.place}
           onOpen={openPlace}
@@ -1268,37 +1327,27 @@ function Connected({
     ) : screen.kind === "mix" ? (
       withBack(
         screen,
-        <MixScreen
+        <MixPage
           key={`${screen.scope}:${screen.id}`}
           api={listening}
           id={screen.id}
           onPlay={actions.playTracks}
           onSave={saveMix}
-          onEdit={(id) =>
-            void listening
-              ?.smart(id)
-              .then(setSmartEditing, (e: unknown) =>
-                notices?.show({ id: "smart", message: errorText(e), tone: "problem" }),
-              )
-          }
-          onDelete={(id, name) => setSmartDeleting({ id, name })}
+          onEdit={editSmart}
+          onDelete={deleteSmart}
         />,
       )
     ) : screen.kind === "playlists" ? (
-      <PlaylistsScreen
+      <PlaylistsPage
         key={playlistScope}
         scope={playlistScope}
         editable={playlistsEditable}
         mobile={narrow}
-        picker={
-          info ? (
-            <SourcePicker value={device ? "device" : "server"} onChange={chooseSource} />
-          ) : null
-        }
-        onOpen={(playlist) => push({ kind: "playlist", scope: playlistScope, playlist })}
+        picker={picker}
+        onOpen={openPlaylist}
       />
     ) : screen.kind === "playlist" ? (
-      <PlaylistScreen
+      <PlaylistPage
         key={`${screen.scope}:${screen.playlist.id}`}
         scope={screen.scope}
         summary={screen.playlist}
@@ -1309,7 +1358,7 @@ function Connected({
         onBack={back}
       />
     ) : screen.kind === "downloads" ? (
-      <DownloadsScreen onPlay={actions.playTracks} />
+      <DownloadsPage onPlay={actions.playTracks} />
     ) : screen.kind === "settings" ? (
       <Settings
         playback={
@@ -1569,6 +1618,7 @@ function Connected({
         <ItemMenuHost narrow={false} handlers={menuHandlers} trackSource={trackSource}>
           <AmbientBackdrop src={track.artUrl} />
           <AppShell
+            flush={!nowOpen}
             sidebar={
               <Sidebar
                 label="Main"
@@ -1740,8 +1790,10 @@ function Connected({
               level="thin"
               flat
               as="section"
+              ref={libraryPane}
               className="app-pane app-pane--panes"
-              hidden={nowOpen}
+              data-covered={nowOpen || undefined}
+              aria-hidden={nowOpen}
             >
               <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
               {toasts}

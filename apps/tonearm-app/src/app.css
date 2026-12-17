@@ -36,11 +36,6 @@ body {
   margin-block-end: var(--ta-space-5);
 }
 
-/* The pane is the main area's surface, so the area itself needs no padding. */
-.ta-shell__main:has(> .app-pane:not([hidden])) {
-  padding: 0;
-}
-
 .app-pane {
   block-size: 100%;
   overflow: auto;
@@ -452,10 +447,37 @@ body {
   display: none !important;
 }
 
+/* Under Now playing the library keeps its size, layout and scroll position, so closing it has
+   little to do. It only moves out of view: WebKitGTK restyles every row when an ancestor's
+   display, visibility, opacity, pointer-events or content-visibility changes, or when :has()
+   on an ancestor does. For the same reason a cover over it fades, not the library itself. */
 .app-pane.app-pane--panes {
+  position: absolute;
+  inset: 0;
   display: grid;
   overflow: hidden;
   padding: 0;
+}
+.app-pane.app-pane--panes[data-covered] {
+  translate: 0 -200vh;
+}
+.app-pane--panes::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background: var(--ta-color-base-plinth);
+  opacity: 0;
+  pointer-events: none;
+}
+.app-pane--panes:not([data-covered])::after {
+  animation: app-uncover var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+@keyframes app-uncover {
+  from {
+    opacity: 1;
+  }
 }
 
 .app-scroll {

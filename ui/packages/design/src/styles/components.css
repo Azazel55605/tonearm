@@ -1417,6 +1417,7 @@ button.ta-player-bar__output:hover {
 }
 
 .ta-shell__main {
+  position: relative;
   overflow: auto;
   /* Breathes with the window rather than stepping at breakpoints. */
   padding: clamp(var(--ta-space-4), 4vh, var(--ta-space-8))
@@ -1442,6 +1443,10 @@ button.ta-player-bar__output:hover {
   .ta-shell__main {
     padding: var(--ta-space-4);
   }
+}
+
+.ta-shell__main[data-flush] {
+  padding: 0;
 }
 
 /* Mid-size or short windows and tablets: the sidebar becomes an icon rail so

@@ -197,6 +197,7 @@ export function DemoApp() {
     <>
       <AmbientBackdrop src={p.track.artUrl} />
       <AppShell
+        flush
         sidebar={
           <Sidebar label="Library" header={<span className="app-wordmark">Tonearm</span>}>
             <NavItem
