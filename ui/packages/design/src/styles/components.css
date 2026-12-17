@@ -679,6 +679,16 @@
   min-inline-size: 0;
 }
 
+.ta-player-bar__art {
+  position: relative;
+  flex: none;
+}
+
+.ta-player-bar__art-rest {
+  position: absolute;
+  inset: 0;
+}
+
 .ta-player-bar__titles {
   display: grid;
   min-inline-size: 0;

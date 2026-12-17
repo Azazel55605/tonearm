@@ -138,7 +138,7 @@ describe("playlist pieces", () => {
 
 describe("PlayerBar", () => {
   beforeEach(cleanup);
-  it("lights the bar with the cover only when asked", () => {
+  it("lights the bar only when asked and keeps a cover in place during transitions", () => {
     const props = {
       track: { title: "Blue Room", artist: "Ada", album: "Rooms", durationSec: 245 },
       playing: true,
@@ -156,6 +156,13 @@ describe("PlayerBar", () => {
     };
     const { container, rerender } = render(<PlayerBar {...props} />);
     expect(container.querySelector(".ta-player-bar__glow")).toBeNull();
+    // Only one cover is lifted out by a view transition; the other keeps its place in the bar.
+    rerender(<PlayerBar {...props} artTransitionName="now-art" />);
+    const covers = [...container.querySelectorAll<HTMLElement>(".ta-player-bar__art > *")];
+    expect(covers.map((c) => c.getAttribute("style")?.includes("now-art") ?? false)).toEqual([
+      false,
+      true,
+    ]);
     rerender(<PlayerBar {...props} glow />);
     expect(container.querySelector(".ta-player-bar__glow")?.getAttribute("aria-hidden")).toBe(
       "true",

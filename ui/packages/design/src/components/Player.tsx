@@ -349,13 +349,24 @@ export function PlayerBar(props: PlayerBarProps) {
         disabled={!props.onOpenNowPlaying}
         aria-label={`${track.title} by ${track.artist}. Open now playing`}
       >
-        <Artwork
-          src={track.artUrl}
-          seed={`${track.artist} — ${track.album}`}
-          alt=""
-          size={56}
-          transitionName={props.artTransitionName}
-        />
+        {/* A view transition lifts the named cover out of the bar until it lands, so a copy
+            underneath keeps the bar's place filled while Now playing closes. */}
+        <span className="ta-player-bar__art">
+          <Artwork
+            className="ta-player-bar__art-rest"
+            src={track.artUrl}
+            seed={`${track.artist} — ${track.album}`}
+            alt=""
+            size={56}
+          />
+          <Artwork
+            src={track.artUrl}
+            seed={`${track.artist} — ${track.album}`}
+            alt=""
+            size={56}
+            transitionName={props.artTransitionName}
+          />
+        </span>
         <span className="ta-player-bar__titles">
           <span className="ta-player-bar__title">{track.title}</span>
           <span className="ta-secondary">{track.artist}</span>
