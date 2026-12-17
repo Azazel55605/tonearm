@@ -178,7 +178,6 @@ export function ListeningRoom({
             onSeek={p.seek}
             buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
             seeking={p.seekTargetMs !== null}
-            scrubOnRelease
           />
         )}
         <Transport

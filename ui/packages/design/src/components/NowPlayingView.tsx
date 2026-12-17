@@ -542,7 +542,6 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             duration={track.durationSec}
             waveform={details.analysis?.status === "ready" ? details.analysis.waveform : undefined}
             onSeek={onSeek}
-            scrubOnRelease
             seeking={props.seeking}
             buffered={props.buffered}
           />

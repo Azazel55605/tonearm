@@ -141,12 +141,7 @@ export function PlayerFlyout(props: PlayerFlyoutProps) {
           {track.live ? (
             <LiveBar />
           ) : (
-            <SeekBar
-              position={props.position}
-              duration={track.durationSec}
-              onSeek={props.onSeek}
-              scrubOnRelease
-            />
+            <SeekBar position={props.position} duration={track.durationSec} onSeek={props.onSeek} />
           )}
           <Transport
             live={track.live}

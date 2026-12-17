@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import {
   Pause,
   PictureInPicture2,
@@ -147,20 +154,17 @@ export interface SeekBarProps {
   position: number;
   duration: number;
   onSeek: (sec: number) => void;
-  scrubOnRelease?: boolean;
   seeking?: boolean | undefined;
   buffered?: number | undefined;
 }
 
-export function SeekBar({
-  position,
-  duration,
-  onSeek,
-  waveform,
-  scrubOnRelease = !!waveform?.length,
-  seeking,
-  buffered,
-}: SeekBarProps) {
+/** Half the native thumb: the painted rail and waveform are inset by it, like the thumb's travel. */
+const SEEK_INSET = 7;
+
+/** Dragging previews the position and seeks once, on release. The position comes from the pointer,
+ * not from the native slider: capturing the pointer stops WebKitGTK's own thumb drag, and the
+ * native steps are whole seconds. The range input stays for the keyboard and screen readers. */
+export function SeekBar({ position, duration, onSeek, waveform, seeking, buffered }: SeekBarProps) {
   const pointer = useRef<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const shown = preview ?? position;
@@ -168,22 +172,33 @@ export function SeekBar({
     pointer.current = null;
     setPreview(null);
   };
+  const at = (e: PointerEvent<HTMLInputElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const travel = box.width - 2 * SEEK_INSET;
+    if (travel <= 0) return position;
+    return duration * Math.max(0, Math.min(1, (e.clientX - box.left - SEEK_INSET) / travel));
+  };
   const input = (
     <Slider
       label="Seek"
       value={shown}
       max={duration}
       disabled={duration <= 0}
-      onChange={(value) => (pointer.current === null ? onSeek(value) : setPreview(value))}
+      onChange={(value) => {
+        if (pointer.current === null) onSeek(value);
+      }}
       onPointerDown={(e) => {
-        if (!scrubOnRelease || !e.isPrimary || e.button !== 0) return;
+        if (!e.isPrimary || e.button !== 0) return;
         pointer.current = e.pointerId;
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        setPreview(Number(e.currentTarget.value));
+        setPreview(at(e));
+      }}
+      onPointerMove={(e) => {
+        if (pointer.current === e.pointerId) setPreview(at(e));
       }}
       onPointerUp={(e) => {
         if (pointer.current !== e.pointerId) return;
-        const value = Number(e.currentTarget.value);
+        const value = at(e);
         cancel();
         onSeek(value);
       }}
@@ -202,29 +217,23 @@ export function SeekBar({
       aria-busy={seeking || undefined}
       data-scrubbing={preview !== null || undefined}
       style={
-        scrubOnRelease
-          ? ({
-              "--seek-fill": `${duration > 0 ? Math.max(0, Math.min(100, (100 * shown) / duration)) : 0}%`,
-              "--buffer-end": `${buffered !== undefined && duration > 0 ? Math.max(0, Math.min(100, (100 * buffered) / duration)) : 0}%`,
-            } as CSSProperties)
-          : undefined
+        {
+          "--seek-fill": `${duration > 0 ? Math.max(0, Math.min(100, (100 * shown) / duration)) : 0}%`,
+          "--buffer-end": `${buffered !== undefined && duration > 0 ? Math.max(0, Math.min(100, (100 * buffered) / duration)) : 0}%`,
+        } as CSSProperties
       }
     >
       <span className="ta-data ta-secondary">{formatDuration(shown)}</span>
-      {scrubOnRelease ? (
-        <span className="ta-seek__control">
-          {input}
-          {waveform?.length ? (
-            <Waveform peaks={waveform} />
-          ) : (
-            <span className="ta-seek__rail" aria-hidden="true">
-              <span className="ta-seek__thumb" />
-            </span>
-          )}
-        </span>
-      ) : (
-        input
-      )}
+      <span className="ta-seek__control">
+        {input}
+        {waveform?.length ? (
+          <Waveform peaks={waveform} />
+        ) : (
+          <span className="ta-seek__rail" aria-hidden="true">
+            <span className="ta-seek__thumb" />
+          </span>
+        )}
+      </span>
       <span className="ta-data ta-secondary">{formatDuration(duration)}</span>
     </div>
   );
@@ -354,8 +363,6 @@ export function PlayerBar(props: PlayerBarProps) {
       </button>
       <div className="ta-player-bar__center">
         <Transport {...props} live={track.live} />
-        {/* Seeks on release with or without a waveform, so the bar doesn't change
-            behaviour or height when the analysis arrives. */}
         {track.live ? (
           <LiveBar />
         ) : (
@@ -366,7 +373,6 @@ export function PlayerBar(props: PlayerBarProps) {
             duration={track.durationSec}
             onSeek={onSeek}
             buffered={props.buffered}
-            scrubOnRelease
           />
         )}
       </div>

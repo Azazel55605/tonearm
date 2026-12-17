@@ -3,7 +3,7 @@ import { cx } from "../util";
 
 export interface SliderProps extends Pick<
   InputHTMLAttributes<HTMLInputElement>,
-  "onPointerDown" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture"
+  "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture"
 > {
   /** Accessible name, e.g. "Seek" or "Volume". */
   label: string;

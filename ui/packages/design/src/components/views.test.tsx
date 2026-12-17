@@ -15,26 +15,47 @@ import { initializeMaterials } from "../materials";
 
 afterEach(cleanup);
 
-describe("Mobile seek bar", () => {
-  it("previews a touch drag through playback ticks and seeks once on release", () => {
+describe("Seek bar", () => {
+  // The native slider's value never changes here, as in WebKitGTK while the pointer is captured.
+  it.each([
+    ["touch", undefined],
+    ["mouse", undefined],
+    ["mouse", [10, 45, 87]],
+  ])("previews a %s drag through playback ticks and seeks once on release", (type, waveform) => {
     const seek = vi.fn();
     const bar = (position: number) => (
-      <SeekBar position={position} duration={120} onSeek={seek} scrubOnRelease />
+      <SeekBar position={position} duration={120} onSeek={seek} waveform={waveform} />
     );
     const { rerender } = render(bar(12));
     const input = screen.getByRole("slider", { name: "Seek" });
-    const touch = { pointerId: 7, isPrimary: true, pointerType: "touch", button: 0 };
-    fireEvent.pointerDown(input, touch);
-    fireEvent.change(input, { target: { value: "68" } });
+    // 240px of travel between the 7px insets: 2px a second.
+    input.getBoundingClientRect = () => new DOMRect(100, 0, 254, 24);
+    const pointer = (sec: number) => ({
+      pointerId: 7,
+      isPrimary: true,
+      pointerType: type,
+      button: 0,
+      clientX: 107 + sec * 2,
+    });
+    fireEvent.pointerDown(input, pointer(20));
+    fireEvent.pointerMove(input, pointer(68));
     rerender(bar(13));
     expect(input.getAttribute("aria-valuetext")).toBe("1:08 of 2:00");
+    // Positions between the slider's whole-second steps, so the fill follows the pointer.
+    fireEvent.pointerMove(input, pointer(68.5));
+    expect(input.closest<HTMLElement>(".ta-seek")?.style.getPropertyValue("--seek-fill")).toBe(
+      `${(100 * 68.5) / 120}%`,
+    );
     expect(seek).not.toHaveBeenCalled();
-    fireEvent.pointerUp(input, touch);
-    expect(seek.mock.calls).toEqual([[68]]);
-    fireEvent.pointerDown(input, touch);
-    fireEvent.change(input, { target: { value: "22" } });
-    fireEvent.pointerCancel(input, touch);
+    fireEvent.pointerUp(input, pointer(68.5));
+    expect(seek.mock.calls).toEqual([[68.5]]);
+    // Past the end stops at the end, and a cancelled drag doesn't seek.
+    fireEvent.pointerDown(input, pointer(22));
+    fireEvent.pointerMove(input, pointer(500));
+    expect(input.getAttribute("aria-valuetext")).toBe("2:00 of 2:00");
+    fireEvent.pointerCancel(input, pointer(500));
     expect(seek).toHaveBeenCalledTimes(1);
+    // The keyboard changes the native slider and seeks at once.
     fireEvent.change(input, { target: { value: "14" } });
     expect(seek).toHaveBeenLastCalledWith(14);
   });

@@ -2347,8 +2347,16 @@ button.ta-crumbs__item:hover {
   outline-offset: var(--ta-space-1);
 }
 .ta-np-mobile .ta-seek {
+  /* The panel's corners are very round, so the times need more room at the sides than buttons do.
+     Columns fit the times (wider past an hour); the waveform gets the rest. */
+  grid-template-columns: minmax(2.5rem, max-content) 1fr minmax(2.5rem, max-content);
+  gap: var(--ta-space-1);
+  padding: var(--ta-space-2) var(--ta-space-3) var(--ta-space-1);
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+.ta-np-mobile .ta-waveform {
+  block-size: var(--ta-space-12);
 }
 
 .ta-np-mobile__grabber {
@@ -2480,9 +2488,16 @@ button.ta-crumbs__item:hover {
 
 .ta-np-mobile__controls {
   display: grid;
+  /* Never wider than the panel: the transport tightens its gaps instead of pushing the times out. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-1);
   padding: var(--ta-space-2) var(--ta-space-3);
   border-radius: var(--ta-radius-xl);
+}
+
+.ta-np-mobile__controls .ta-transport {
+  justify-content: space-evenly;
+  gap: 0;
 }
 
 .ta-np-mobile__signal {
@@ -2527,6 +2542,12 @@ button.ta-crumbs__item:hover {
   }
   .ta-np-mobile__actions {
     min-inline-size: max-content;
+  }
+  .ta-np-mobile .ta-seek {
+    padding-block: 0;
+  }
+  .ta-np-mobile .ta-waveform {
+    block-size: var(--ta-space-8);
   }
   .ta-np-mobile__title,
   .ta-np-mobile__controls {
