@@ -1,6 +1,6 @@
 # Website
 
-The website is `apps/site`: one page, pre-rendered to static HTML at build time and hydrated in the
+The website is `apps/site`: a few pages, pre-rendered to static HTML at build time and hydrated in the
 browser. It uses `@tonearm/design`, so it changes with the apps.
 
 ## Develop
@@ -29,6 +29,10 @@ dashboard:
    `npx wrangler deploy --config apps/site/wrangler.jsonc`.
 3. Set build watch paths to `apps/site/*` and `ui/packages/design/*`, so changes elsewhere in the
    repository don't rebuild the site.
+
+The privacy page says the site sets no cookies and loads nothing from other sites. Keep Cloudflare
+features that inject scripts or set cookies (for example Web Analytics auto-injection, Bot Fight
+Mode and challenge pages) turned off for this site, or update the privacy page if you turn one on.
 
 ### Alternative: root directory `apps/site`
 
