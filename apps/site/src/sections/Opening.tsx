@@ -7,7 +7,9 @@ export function Opening({ player }: { player: DemoPlayer }) {
   return (
     <header className="site-opening">
       <div className="site-opening__text">
-        <h1 className="ta-display">Tonearm</h1>
+        <h1 className="ta-display" tabIndex={-1}>
+          Tonearm
+        </h1>
         <p className="site-opening__promise">A bit-perfect music player for your own library.</p>
         <p className="ta-secondary">
           Your files play exactly as they were recorded, on your computer, your phone and the

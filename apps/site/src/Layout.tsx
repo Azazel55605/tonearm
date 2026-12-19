@@ -18,8 +18,13 @@ export function Layout() {
     } catch {
       // A malformed escape such as #%E0 has no target; start at the top.
     }
-    if (target) target.scrollIntoView();
-    else window.scrollTo(0, 0);
+    if (target) {
+      target.scrollIntoView();
+    } else {
+      window.scrollTo(0, 0);
+      // Move focus to the new page, so keyboard and screen reader users start at its heading.
+      document.querySelector("h1")?.focus({ preventScroll: true });
+    }
   }, [pathname, hash, navigation]);
 
   useEffect(() => {
