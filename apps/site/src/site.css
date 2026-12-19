@@ -63,3 +63,22 @@
   display: grid;
   gap: var(--ta-space-1);
 }
+
+.site-paths {
+  display: grid;
+  gap: var(--ta-space-6);
+}
+@media (min-width: 900px) {
+  .site-paths {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.site-path {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+}
+.site-path__panel {
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}

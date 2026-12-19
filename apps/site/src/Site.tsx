@@ -1,6 +1,7 @@
 import { AmbientBackdrop } from "@tonearm/design";
 import { useDemoPlayer } from "@tonearm/design/demo";
 import { Opening } from "./sections/Opening";
+import { BitPerfect } from "./sections/BitPerfect";
 
 export type DemoPlayer = ReturnType<typeof useDemoPlayer>;
 
@@ -12,6 +13,7 @@ export function Site() {
       <AmbientBackdrop src={player.track.artUrl} />
       <main className="site">
         <Opening player={player} />
+        <BitPerfect />
       </main>
     </>
   );
