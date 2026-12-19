@@ -3,6 +3,7 @@ import { useDemoPlayer } from "@tonearm/design/demo";
 import { Opening } from "./sections/Opening";
 import { BitPerfect } from "./sections/BitPerfect";
 import { Apps } from "./sections/Apps";
+import { Receivers } from "./sections/Receivers";
 
 export type DemoPlayer = ReturnType<typeof useDemoPlayer>;
 
@@ -16,6 +17,7 @@ export function Site() {
         <Opening player={player} />
         <BitPerfect />
         <Apps player={player} />
+        <Receivers />
       </main>
     </>
   );

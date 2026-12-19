@@ -155,3 +155,33 @@
     padding: var(--ta-space-3);
   }
 }
+
+/* Play to anything: the receiver list. */
+.site-receivers {
+  max-inline-size: 36rem;
+  padding: var(--ta-space-2) var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+.site-receivers ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+}
+.site-receiver {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ta-space-4);
+  padding-block: var(--ta-space-3);
+}
+.site-receiver + .site-receiver {
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.site-receiver > span:first-child {
+  display: grid;
+  min-inline-size: 0;
+}
+.site-receiver__name {
+  font-weight: var(--ta-font-weight-semibold);
+}

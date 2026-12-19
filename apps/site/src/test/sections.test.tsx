@@ -4,6 +4,7 @@ import { useDemoPlayer } from "@tonearm/design/demo";
 import { Opening } from "../sections/Opening";
 import { BitPerfect } from "../sections/BitPerfect";
 import { Apps } from "../sections/Apps";
+import { Receivers } from "../sections/Receivers";
 import type { DemoPlayer } from "../Site";
 
 function WithPlayer({
@@ -46,5 +47,17 @@ describe("Apps", () => {
     expect(screen.getByRole("figure", { name: "The desktop app" })).toBeTruthy();
     expect(screen.getByRole("figure", { name: "The phone app" })).toBeTruthy();
     expect(screen.getAllByText("Quiet Machinery").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("Receivers", () => {
+  it("lists each kind of receiver with a text status", () => {
+    const { container } = render(<Receivers />);
+    expect(screen.getByRole("heading", { level: 2, name: "Play to anything" })).toBeTruthy();
+    for (const kind of ["UPnP/DLNA", "Chromecast", "Tonearm Connect"])
+      expect(screen.getAllByText(kind).length).toBeGreaterThan(0);
+    const badges = container.querySelectorAll("[data-receiver-status]");
+    expect(badges.length).toBe(3);
+    badges.forEach((b) => expect(b.textContent?.trim()).not.toBe(""));
   });
 });
