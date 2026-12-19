@@ -12,7 +12,12 @@ export function Layout() {
   // browser's own scroll restoration.
   useEffect(() => {
     if (navigation === "POP") return;
-    const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    let target: HTMLElement | null = null;
+    try {
+      target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    } catch {
+      // A malformed escape such as #%E0 has no target; start at the top.
+    }
     if (target) target.scrollIntoView();
     else window.scrollTo(0, 0);
   }, [pathname, hash, navigation]);
