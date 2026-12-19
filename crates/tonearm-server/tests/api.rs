@@ -75,7 +75,9 @@ impl Server {
             },
             initial_admin: None,
         };
-        let state = AppState::start(settings).await.unwrap();
+        let mut state = AppState::start(settings).await.unwrap();
+        // Check the actual 4K streams, even when a shared runner encodes slower than real time.
+        state.cast_segment_timeout = Duration::from_secs(90);
         Self {
             app: router(state),
             dir,

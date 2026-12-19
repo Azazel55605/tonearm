@@ -23,9 +23,6 @@ use tonearm_cast::upnp::{Delivery, Limits};
 // This keeps fresh encoders aligned on both sides of a batch boundary.
 const SEGMENT_MS: u64 = 3200;
 const BATCH_SIZE: u64 = 8;
-// The integration tests encode real 4K HEVC on shared CPU runners. Keep the
-// receiver's 12-second fallback deadline independent of test machine speed.
-const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 90 } else { 12 });
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -144,6 +141,7 @@ pub(super) async fn prepare(
     id: i64,
     track: &cast_media::Prepared,
     settings: Display,
+    segment_timeout: Duration,
 ) -> Option<Arc<dyn Video>> {
     let desc = &track.description;
     // The subtitle clock has one hour digit. Unknown or excessive durations
@@ -206,7 +204,7 @@ pub(super) async fn prepare(
         waveform,
         lines: lyrics.map(|l| l.lines).unwrap_or_default(),
     };
-    match Stream::start(settings, track, scene).await {
+    match Stream::start(settings, track, scene, segment_timeout).await {
         Ok(stream) => {
             let output = stream.output();
             tracing::info!(
@@ -227,6 +225,7 @@ pub(super) async fn prepare(
 #[derive(Debug)]
 struct Stream {
     settings: Display,
+    segment_timeout: Duration,
     duration_ms: u64,
     input: PathBuf,
     // Keep converted FLACs alive even when evicted from the shared audio cache.
@@ -250,12 +249,13 @@ impl Stream {
         settings: Display,
         track: &cast_media::Prepared,
         scene: scene::Scene,
+        segment_timeout: Duration,
     ) -> Result<Self> {
         let hardware = match settings.encoder {
             Encoder::Auto => encoder::Backend::hardware(),
             Encoder::Software => Vec::new(),
         };
-        Self::start_with(settings, track, scene, hardware).await
+        Self::start_with(settings, track, scene, hardware, segment_timeout).await
     }
 
     async fn start_with(
@@ -263,6 +263,7 @@ impl Stream {
         track: &cast_media::Prepared,
         scene: scene::Scene,
         hardware: Vec<encoder::Backend>,
+        segment_timeout: Duration,
     ) -> Result<Self> {
         let duration_ms = track.description.duration_ms;
         let auto_uhd = settings.quality == Quality::UltraHd60 && settings.encoder == Encoder::Auto;
@@ -275,6 +276,7 @@ impl Stream {
             .map_err(|e| e.to_string())?;
         let mut stream = Self {
             settings,
+            segment_timeout,
             duration_ms,
             assets: Arc::new(assets),
             input: tokio::fs::canonicalize(&track.path)
@@ -354,7 +356,7 @@ impl Stream {
                 Some(encoder::Batch::start(self, &self.backend, index).map_err(|e| e.to_string())?);
         }
         let batch = current.as_mut().ok_or("Missing Cast encoder.")?;
-        let result = tokio::time::timeout(TIMEOUT, batch.read(index, kind))
+        let result = tokio::time::timeout(self.segment_timeout, batch.read(index, kind))
             .await
             .unwrap_or_else(|_| Err("Timed out encoding Cast video.".into()));
         if result.is_err() {
@@ -429,6 +431,7 @@ impl Video for Stream {
         }
         tracing::warn!("Chromecast could not start 4K60, retrying in 1080p60 HLS");
         Some(Arc::new(Self {
+            segment_timeout: self.segment_timeout,
             settings: Display {
                 quality: Quality::FullHd60,
                 ..self.settings

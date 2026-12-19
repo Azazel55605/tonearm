@@ -40,6 +40,8 @@ pub struct AppState {
     pub streams: Arc<api::playback::Streams>,
     pub connect: Arc<api::connect::Hub>,
     pub casting: Arc<api::casting::Casting>,
+    /// Time to wait for an encoded segment before trying a lower quality.
+    pub cast_segment_timeout: std::time::Duration,
     pub(crate) providers: Arc<api::providers::Providers>,
 }
 
@@ -79,6 +81,7 @@ impl AppState {
             dummy_hash,
             streams: Arc::default(),
             casting: Arc::default(),
+            cast_segment_timeout: std::time::Duration::from_secs(12),
             providers: Arc::new(api::providers::Providers::new()?),
             connect: Arc::default(),
         };

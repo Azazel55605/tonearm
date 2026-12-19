@@ -322,6 +322,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
     let checks = s.casting.checks.clone();
     let sources = remote::Context::from(s);
     let analysis = s.analysis.clone();
+    let segment_timeout = s.cast_segment_timeout;
     Arc::new(move |id, receiver, retry| {
         let base = match &config.cast_base_url {
             Some(base) => base.clone(),
@@ -364,7 +365,13 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
             && let super::cast_media::Ready::File(prepared) = &ready
         {
             runtime.block_on(cast_video::prepare(
-                &sources, &analysis, target, id, prepared, settings,
+                &sources,
+                &analysis,
+                target,
+                id,
+                prepared,
+                settings,
+                segment_timeout,
             ))
         } else {
             None

@@ -3,6 +3,9 @@ use super::*;
 use std::process::Command;
 use tempfile::TempDir;
 
+// Shared runners encode real HEVC on the CPU, often with several tests in parallel.
+const SEGMENT_TIMEOUT: Duration = Duration::from_secs(90);
+
 fn scene() -> scene::Scene {
     scene::Scene {
         title: "Across the Inlet".into(),
@@ -108,7 +111,9 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         if mode == VideoMode::Visualizer {
             scene.lines.clear();
         }
-        let stream = Stream::start(settings, &track, scene).await.unwrap();
+        let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+            .await
+            .unwrap();
         assert_eq!(stream.segments(), 10);
         assert!(
             stream
@@ -165,6 +170,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         },
         &track,
         scene(),
+        SEGMENT_TIMEOUT,
     )
     .await
     .unwrap();
@@ -226,7 +232,9 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
             ..Options::default()
         });
         display.mode = mode;
-        let uhd = Stream::start(display, &track, scene()).await.unwrap();
+        let uhd = Stream::start(display, &track, scene(), SEGMENT_TIMEOUT)
+            .await
+            .unwrap();
         assert_eq!(uhd.output().hls_fmp4, delivery.is_none());
         let actual = if delivery.is_none() {
             let manifest = uhd.playlist();
@@ -265,7 +273,7 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     let hw = vec![encoder::Backend::Vaapi(
         dir.path().join("missing-render-node"),
     )];
-    let fallback = Stream::start_with(display, &track, scene(), hw)
+    let fallback = Stream::start_with(display, &track, scene(), hw, SEGMENT_TIMEOUT)
         .await
         .unwrap();
     let output = fallback.output();
@@ -293,7 +301,9 @@ async fn dash_seeks_keep_one_timeline_and_can_step_down_without_losing_the_scene
         chromecast_4k: Some(Cast4k::Dash),
         ..Display::default()
     };
-    let stream = Stream::start(settings, &track, scene()).await.unwrap();
+    let stream = Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT)
+        .await
+        .unwrap();
     assert!(stream.output().dash);
     assert_eq!(stream.segments(), 17);
     for index in [0, 16, 0] {
@@ -333,7 +343,9 @@ async fn nvenc_encodes_4k60_on_the_host() {
             encoder: Encoder::Auto,
             ..Display::default()
         };
-        let stream = Stream::start(display, &track, scene()).await.unwrap();
+        let stream = Stream::start(display, &track, scene(), SEGMENT_TIMEOUT)
+            .await
+            .unwrap();
         assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
         let dash = delivery.is_none();
         for index in [0, 1, if dash { 16 } else { 8 }] {
@@ -373,7 +385,11 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
         encoder: Encoder::Software,
         ..Display::default()
     };
-    let stream: Arc<dyn Video> = Arc::new(Stream::start(settings, &track, scene()).await.unwrap());
+    let stream: Arc<dyn Video> = Arc::new(
+        Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT)
+            .await
+            .unwrap(),
+    );
     let req = axum::extract::Request::new(axum::body::Body::empty());
     let body = dlna::response(&stream, Delivery::Ts, &req)
         .unwrap()
@@ -460,7 +476,9 @@ async fn glow_follows_bass_without_changing_the_cover_or_aac() {
             encoder: Encoder::Software,
             ..Display::default()
         };
-        let stream = Stream::start(display, &track, scene).await.unwrap();
+        let stream = Stream::start(display, &track, scene, SEGMENT_TIMEOUT)
+            .await
+            .unwrap();
         assert_eq!(
             stream.assets.path().join("glow.ppm").exists(),
             glow != Glow::Off

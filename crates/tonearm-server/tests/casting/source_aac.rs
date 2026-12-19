@@ -244,9 +244,10 @@ async fn stereo_aac_plays_and_seeks_on_cast_and_sonos() {
             "-f",
             "lavfi",
             "-i",
-            "anoisesrc=seed=17:sample_rate=44100:duration=6",
-            "-ac",
-            "2",
+            // Independent channels keep the stereo encoder near 256 kbps.
+            // Duplicating mono can undershoot by 14% on FFmpeg 7 and 8.
+            "anoisesrc=seed=17:sample_rate=44100:duration=6[l];\
+             anoisesrc=seed=18:sample_rate=44100:duration=6[r];[l][r]amerge=inputs=2",
             "-c:a",
             "aac",
             "-b:a",

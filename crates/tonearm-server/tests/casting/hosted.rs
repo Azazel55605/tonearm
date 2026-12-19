@@ -684,7 +684,7 @@ async fn check_4k_stream(dash: bool) {
     // Let an independent client follow the exact LOAD URL, initialization
     // files and numbered fragments, including the short last fragment.
     let output = tokio::time::timeout(
-        Duration::from_secs(30),
+        Duration::from_secs(90),
         tokio::process::Command::new("ffmpeg")
             .kill_on_drop(true)
             .args([
