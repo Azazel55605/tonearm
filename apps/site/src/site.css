@@ -5,9 +5,11 @@
   padding: var(--ta-space-8) var(--ta-space-4) var(--ta-space-12);
   max-inline-size: var(--ta-layout-content-max);
   margin-inline: auto;
+  grid-template-columns: minmax(0, 1fr);
 }
 .site-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-6);
 }
 .site-section__intro {
@@ -21,6 +23,7 @@
 }
 .site-opening {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-10);
   align-items: center;
   min-block-size: 80vh;
@@ -66,6 +69,7 @@
 
 .site-paths {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-6);
 }
 @media (min-width: 900px) {
@@ -75,16 +79,19 @@
 }
 .site-path {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-2);
   margin: 0;
 }
 .site-path__panel {
   padding: var(--ta-space-5);
   border-radius: var(--ta-radius-lg);
+  overflow-x: auto;
 }
 
 .site-apps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-8);
   align-items: end;
 }
@@ -136,5 +143,15 @@
 @media (max-width: 899px) {
   .site-frame--desktop {
     display: none;
+  }
+}
+
+/* Narrow phones: a little less padding so the Signal Path fits without scrolling. */
+@media (max-width: 479px) {
+  .site {
+    padding-inline: var(--ta-space-3);
+  }
+  .site-path__panel {
+    padding: var(--ta-space-3);
   }
 }
