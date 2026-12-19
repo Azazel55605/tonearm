@@ -225,13 +225,39 @@
   padding: var(--ta-space-6);
   border-radius: var(--ta-radius-lg);
 }
-.site-get__card .ta-segmented {
-  justify-self: start;
-}
-.site-get__card .ta-segmented__item {
+/* Server image: a full-width, touch-sized toggle with the chosen tag spelled out below. */
+.site-images.ta-segmented {
   display: grid;
-  align-items: center;
-  min-block-size: var(--ta-space-12);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: var(--ta-space-1);
+}
+.site-images .ta-segmented__item {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--ta-layout-touch-target);
+  font-size: var(--ta-font-size-body);
+  font-weight: var(--ta-font-weight-medium);
+  text-align: center;
+}
+.site-image {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.site-image__tag {
+  justify-self: start;
+  padding: var(--ta-space-1) var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-caption);
+}
+.site-code__wrap {
+  position: relative;
+}
+.site-code__copy {
+  position: absolute;
+  inset-block-start: var(--ta-space-2);
+  inset-inline-end: var(--ta-space-2);
 }
 .site-download {
   display: flex;
@@ -301,6 +327,121 @@
   gap: var(--ta-space-2);
   margin: 0;
   padding-inline-start: var(--ta-space-5);
+}
+
+/* ---------- Motion ----------
+   Only for visitors who have not asked for less motion. Scroll reveals use scroll-driven
+   animations, so browsers without them simply show everything in place. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes site-rise {
+    from {
+      opacity: 0;
+      translate: 0 var(--ta-space-6);
+    }
+  }
+  @keyframes site-settle {
+    from {
+      opacity: 0;
+      scale: 0.96;
+      translate: 0 var(--ta-space-4);
+    }
+  }
+  @keyframes site-fade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* The opening arrives line by line, then the player settles in. */
+  .site-opening__text > * {
+    animation: site-rise var(--ta-motion-duration-art) var(--ta-motion-easing-standard) both;
+  }
+  .site-opening__text > :nth-child(2) {
+    animation-delay: 80ms;
+  }
+  .site-opening__text > :nth-child(3) {
+    animation-delay: 160ms;
+  }
+  .site-opening__text > :nth-child(4) {
+    animation-delay: 240ms;
+  }
+  .site-player {
+    animation: site-settle var(--ta-motion-duration-art) var(--ta-motion-easing-liquid) 200ms both;
+  }
+
+  /* While the demo plays, its cover light breathes slowly. */
+  @keyframes site-breathe {
+    50% {
+      opacity: 0.8;
+      scale: 1.04;
+    }
+  }
+  .site-player[data-playing] .ta-artwork__glow {
+    animation: site-breathe 4.8s ease-in-out infinite;
+  }
+
+  /* Switching server image fades the new Compose file in. */
+  .site-code {
+    animation: site-fade var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+  }
+
+  /* A pulse runs from the server through the apps to the receivers. */
+  @keyframes site-flow {
+    to {
+      stroke-dashoffset: -84;
+    }
+  }
+  .site-diagram__flow path {
+    stroke: var(--ta-color-text-secondary);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-dasharray: 12 72;
+    animation: site-flow 1.6s linear infinite;
+  }
+  .site-diagram__flow path + path {
+    animation-delay: 0.8s;
+  }
+
+  @supports (animation-timeline: view()) {
+    .site-section__intro,
+    .site-path,
+    .site-apps > *,
+    .site-receivers,
+    .site-diagram,
+    .site-part,
+    .site-get__card {
+      animation: site-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 60%;
+    }
+
+    /* Each Signal Path stage lights up as it comes into view, from source to output. */
+    @keyframes site-stage {
+      from {
+        opacity: 0.25;
+      }
+    }
+    @keyframes site-node {
+      from {
+        scale: 0.4;
+        box-shadow: 0 0 0 transparent;
+      }
+      60% {
+        scale: 1.5;
+        box-shadow: 0 0 20px 4px color-mix(in srgb, var(--_c) 70%, transparent);
+      }
+    }
+    .site-path .ta-signal-stage {
+      animation: site-stage linear both;
+      animation-timeline: view();
+      animation-range: entry 40% cover 35%;
+    }
+    .site-path .ta-signal-stage__node {
+      animation: site-node linear both;
+      animation-timeline: view();
+      animation-range: entry 40% cover 35%;
+    }
+  }
 }
 
 /* Narrow phones: a little less padding so the Signal Path fits without scrolling.

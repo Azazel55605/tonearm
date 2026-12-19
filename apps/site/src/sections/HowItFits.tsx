@@ -52,6 +52,10 @@ export const HowItFits = memo(function HowItFits() {
           <path d="M168 80 H240" />
           <path d="M400 80 H472" />
         </g>
+        <g className="site-diagram__flow" fill="none">
+          <path d="M168 80 H240" />
+          <path d="M400 80 H472" />
+        </g>
         <g className="site-diagram__text">
           <text x="88" y="86">
             Your server

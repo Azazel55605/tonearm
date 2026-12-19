@@ -27,6 +27,7 @@ export function Opening({ player }: { player: DemoPlayer }) {
       <Glass
         level="regular"
         className="site-player"
+        data-playing={player.playing || undefined}
         role="group"
         aria-label="A track playing in Tonearm"
       >
