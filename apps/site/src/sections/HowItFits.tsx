@@ -12,11 +12,11 @@ const parts = [
   },
   {
     name: "Apps",
-    text: "Desktop and phone apps built on the same engine. They play local files, stream from your server, and control playback anywhere in the house.",
+    text: "Desktop and phone apps built on the same engine. They play local files, stream from your server, and send playback to other speakers and players.",
   },
   {
     name: "Casting",
-    text: "Finds UPnP/DLNA and Chromecast devices and other Tonearm players on your network, and hands them the music.",
+    text: "Plays to UPnP/DLNA speakers and Chromecast devices on your network, and hands your queue to another Tonearm player with Tonearm Connect.",
   },
   {
     name: "Design system",

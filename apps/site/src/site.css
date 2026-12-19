@@ -154,6 +154,10 @@
   .site-path__panel {
     padding: var(--ta-space-3);
   }
+  /* The diagram shrinks with the screen; larger label units keep the text readable. */
+  .site-diagram__text text {
+    font-size: 26px;
+  }
 }
 
 /* Play to anything: the receiver list. */
@@ -203,7 +207,7 @@
 .site-diagram__text text {
   fill: currentColor;
   font-family: var(--ta-font-family-body);
-  /* Viewbox units, not page type: this scales with the diagram, which a font-size token would not. */
+  /* viewBox units, not page type: this scales with the diagram, which a font-size token would not. */
   font-size: 16px;
   text-anchor: middle;
 }
