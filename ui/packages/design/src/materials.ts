@@ -136,7 +136,7 @@ export function useMaterials() {
   return useSyncExternalStore(
     subscribe,
     () => current,
-    () => current,
+    () => defaults,
   );
 }
 
