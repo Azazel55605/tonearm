@@ -13,6 +13,8 @@ files, stream from the server, and send audio to network renderers.
 > through a shared server receiver or directly from the app's network.
 > See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
 
+The project website lives in [`apps/site`](apps/site); see [`docs/site.md`](docs/site.md).
+
 ![Desktop app concept: glass sidebar, album grid and player bar](docs/design/images/desktop.png)
 
 ## Highlights (planned)
