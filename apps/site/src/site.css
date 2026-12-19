@@ -210,6 +210,43 @@
   border-radius: var(--ta-radius-lg);
 }
 
+.site-get {
+  display: grid;
+  gap: var(--ta-space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+}
+.site-get__card {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  padding: var(--ta-space-6);
+  border-radius: var(--ta-radius-lg);
+}
+.site-code {
+  margin: 0;
+  padding: var(--ta-space-4);
+  overflow-x: auto;
+  border-radius: var(--ta-radius-md);
+  border: 1px solid var(--ta-color-line-hairline);
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-caption);
+}
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--ta-space-4);
+  max-inline-size: var(--ta-layout-content-max);
+  margin: 0 auto;
+  padding: var(--ta-space-8) var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.site-footer nav {
+  display: flex;
+  gap: var(--ta-space-4);
+}
+
 /* Narrow phones: a little less padding so the Signal Path fits without scrolling.
    Keep this block last so it overrides the section rules above. */
 @media (max-width: 479px) {

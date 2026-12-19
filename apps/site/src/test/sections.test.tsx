@@ -6,6 +6,8 @@ import { BitPerfect } from "../sections/BitPerfect";
 import { Apps } from "../sections/Apps";
 import { Receivers } from "../sections/Receivers";
 import { HowItFits } from "../sections/HowItFits";
+import { GetIt } from "../sections/GetIt";
+import { Footer } from "../sections/Footer";
 import type { DemoPlayer } from "../Site";
 
 function WithPlayer({
@@ -72,6 +74,28 @@ describe("HowItFits", () => {
     expect(screen.getByRole("img", { name: /server.*apps.*receivers/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Read the project plan" }).getAttribute("href")).toBe(
       "https://github.com/Azazel55605/tonearm/blob/main/docs/PLAN.md",
+    );
+  });
+});
+
+describe("GetIt", () => {
+  it("gives the server setup and where to get the apps", () => {
+    const { container } = render(<GetIt />);
+    expect(container.querySelector("section#get-it")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Get Tonearm" })).toBeTruthy();
+    expect(container.querySelector("pre code")?.textContent).toContain(
+      "ghcr.io/azazel55605/tonearm",
+    );
+    expect(screen.getByRole("link", { name: "Build the apps from source" })).toBeTruthy();
+  });
+});
+
+describe("Footer", () => {
+  it("names the licence and links to the code", () => {
+    render(<Footer />);
+    expect(screen.getByText(/MIT licence/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe(
+      "https://github.com/Azazel55605/tonearm",
     );
   });
 });

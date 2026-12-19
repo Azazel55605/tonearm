@@ -5,6 +5,8 @@ import { BitPerfect } from "./sections/BitPerfect";
 import { Apps } from "./sections/Apps";
 import { Receivers } from "./sections/Receivers";
 import { HowItFits } from "./sections/HowItFits";
+import { GetIt } from "./sections/GetIt";
+import { Footer } from "./sections/Footer";
 
 export type DemoPlayer = ReturnType<typeof useDemoPlayer>;
 
@@ -20,7 +22,9 @@ export function Site() {
         <Apps player={player} />
         <Receivers />
         <HowItFits />
+        <GetIt />
       </main>
+      <Footer />
     </>
   );
 }
