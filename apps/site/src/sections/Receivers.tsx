@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Glass, ReceiverStatusBadge, type ReceiverStatus } from "@tonearm/design";
 
 const receivers: { name: string; kind: string; status: ReceiverStatus }[] = [
@@ -6,7 +7,7 @@ const receivers: { name: string; kind: string; status: ReceiverStatus }[] = [
   { name: "Study computer", kind: "Tonearm Connect", status: "available" },
 ];
 
-export function Receivers() {
+export const Receivers = memo(function Receivers() {
   return (
     <section id="receivers" className="site-section" aria-labelledby="receivers-title">
       <div className="site-section__intro">
@@ -15,8 +16,8 @@ export function Receivers() {
         </h2>
         <p className="ta-secondary">
           Send music to UPnP/DLNA speakers and Chromecast devices on your network, or to another
-          computer or phone running Tonearm with Tonearm Connect. Anyone at home can pick up the
-          same queue and control it.
+          computer or phone running Tonearm with Tonearm Connect. Anyone with access to your server
+          can join a receiver's queue and control it.
         </p>
       </div>
       <Glass level="regular" className="site-receivers">
@@ -34,4 +35,4 @@ export function Receivers() {
       </Glass>
     </section>
   );
-}
+});

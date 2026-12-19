@@ -26,6 +26,7 @@ describe("Opening", () => {
     expect(screen.getByRole("link", { name: "Get Tonearm" }).getAttribute("href")).toBe("#get-it");
     expect(container.querySelectorAll('a[data-variant="primary"]')).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: /pause|play/i }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("group", { name: "A track playing in Tonearm" })).toBeTruthy();
   });
 });
 

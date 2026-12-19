@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Glass } from "@tonearm/design";
 import { repo, repoFile } from "../links";
 
@@ -8,7 +9,7 @@ const parts = [
   },
   {
     name: "Engine",
-    text: "The player inside every app, written in Rust. It decodes the music without changing it and reports every step it takes as the Signal Path.",
+    text: "The player inside every app, written in Rust. It decodes the music without changing it unless it has to, and reports every step it takes as the Signal Path.",
   },
   {
     name: "Apps",
@@ -24,7 +25,7 @@ const parts = [
   },
 ];
 
-export function HowItFits() {
+export const HowItFits = memo(function HowItFits() {
   return (
     <section id="how-it-works" className="site-section" aria-labelledby="how-title">
       <div className="site-section__intro">
@@ -77,4 +78,4 @@ export function HowItFits() {
       </p>
     </section>
   );
-}
+});

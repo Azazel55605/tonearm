@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Glass } from "@tonearm/design";
 import { repoFile } from "../links";
 
@@ -11,7 +12,7 @@ const compose = `services:
       - ./config:/config
       - /path/to/music:/music:ro`;
 
-export function GetIt() {
+export const GetIt = memo(function GetIt() {
   return (
     <section id="get-it" className="site-section" aria-labelledby="get-it-title">
       <div className="site-section__intro">
@@ -19,8 +20,8 @@ export function GetIt() {
           Get Tonearm
         </h2>
         <p className="ta-secondary">
-          Start the server with Docker Compose, add your music folders in its admin page, then
-          connect an app.
+          Start the server with Docker Compose, open its admin page on port 8350 to scan your
+          library, then connect an app.
         </p>
       </div>
       <div className="site-get">
@@ -42,4 +43,4 @@ export function GetIt() {
       </div>
     </section>
   );
-}
+});

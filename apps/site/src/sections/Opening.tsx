@@ -22,7 +22,12 @@ export function Opening({ player }: { player: DemoPlayer }) {
           </a>
         </div>
       </div>
-      <Glass level="regular" className="site-player" aria-label="A track playing in Tonearm">
+      <Glass
+        level="regular"
+        className="site-player"
+        role="group"
+        aria-label="A track playing in Tonearm"
+      >
         <Artwork src={track.artUrl} seed={`${track.artist} — ${track.album}`} alt="" glow />
         <div className="site-player__info">
           <p className="ta-title">{track.title}</p>
