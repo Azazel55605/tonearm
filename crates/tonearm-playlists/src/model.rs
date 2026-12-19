@@ -54,6 +54,16 @@ pub struct Summary {
     #[sqlx(json)]
     pub artwork_ids: Vec<i64>,
     pub updated_at: i64,
+    /// Only server playlists have account membership.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_count: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]

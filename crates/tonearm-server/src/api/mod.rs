@@ -20,6 +20,8 @@ pub mod playback;
 pub mod playlists;
 pub(crate) mod providers;
 pub mod recap;
+mod rooms;
+pub(crate) use rooms::Rooms;
 pub mod scans;
 pub mod users;
 
@@ -47,9 +49,10 @@ use crate::AppState;
         (name = "users", description = "Accounts (admins)"),
         (name = "library", description = "Browsing, search and library folders"),
         (name = "listening", description = "Favourites, listening history, stats and mixes"),
-        (name = "playlists", description = "The signed-in user's playlists"),
+        (name = "playlists", description = "Personal and collaborative playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
         (name = "connect",description = "Native players, resume and playback schedules"),
+        (name = "rooms", description = "Shared listening, requests, voting and synchronized outputs"),
         (name = "media", description = "Streaming and artwork"),
         (name = "providers", description = "External music and live radio"),
         (name = "scans", description = "Library scans"),
@@ -133,6 +136,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(playlists::add))
         .routes(routes!(playlists::remove))
         .routes(routes!(playlists::reorder))
+        .routes(routes!(playlists::members::list, playlists::members::share))
+        .routes(routes!(playlists::members::remove))
         .routes(routes!(listening::favourite_ids))
         .routes(routes!(listening::favourites))
         .routes(routes!(
@@ -160,6 +165,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
             listening::smart_update,
             listening::smart_delete
         ))
+        .merge(room_routes())
         .merge(casting_routes())
         .routes(routes!(media::stream))
         .routes(routes!(media::rendition))
@@ -199,4 +205,23 @@ fn casting_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(casting::session, casting::control))
         .routes(routes!(cast_media::description))
         .routes(routes!(cast_media::direct))
+}
+
+fn room_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(rooms::clock))
+        .routes(routes!(rooms::list, rooms::create))
+        .routes(routes!(rooms::get, rooms::act, rooms::end))
+        .routes(routes!(rooms::requests::join))
+        .routes(routes!(rooms::requests::status, rooms::requests::act))
+        .layer(axum::extract::DefaultBodyLimit::max(4096))
+        .layer(axum::middleware::map_response(
+            |mut response: axum::response::Response| async move {
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                response
+            },
+        ))
 }

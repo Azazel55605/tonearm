@@ -40,6 +40,7 @@ pub struct AppState {
     /// What apps report they are playing.
     pub streams: Arc<api::playback::Streams>,
     pub connect: Arc<api::connect::Hub>,
+    pub(crate) rooms: Arc<api::Rooms>,
     pub casting: Arc<api::casting::Casting>,
     /// Time to wait for an encoded segment before trying a lower quality.
     pub cast_segment_timeout: std::time::Duration,
@@ -88,6 +89,7 @@ impl AppState {
             cast_segment_timeout: std::time::Duration::from_secs(12),
             providers,
             connect: Arc::default(),
+            rooms: Arc::default(),
         };
         state.seed().await?;
         api::providers::resume_logins(&state).await?;

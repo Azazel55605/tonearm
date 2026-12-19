@@ -32,6 +32,9 @@ pub struct Sound {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Details {
+    /// Can estimate the server clock and schedule a prepared playhead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed_play: bool,
     pub outputs: Vec<Choice>,
     pub output: String,
     pub presets: Vec<Choice>,
@@ -74,6 +77,12 @@ pub fn valid_tracks(ids: &[i64]) -> bool {
 pub enum Action {
     /// A handoff asks for a fresh playhead before starting the destination.
     Observe,
+    /// At this server time the current track should be playing at positionMs.
+    #[serde(rename_all = "camelCase")]
+    Align {
+        at_ms: i64,
+        position_ms: u64,
+    },
     Transport {
         control: Control,
     },
@@ -112,6 +121,12 @@ impl Request {
     pub fn valid(&self) -> bool {
         use crate::Command;
         match &self.action {
+            Action::Align { at_ms, position_ms } => {
+                *at_ms > 0
+                    && u32::try_from(*position_ms).is_ok()
+                    && self.session_id.is_some()
+                    && self.revision.is_some()
+            }
             Action::Transport { control } => match &control.command {
                 Command::Load { ids, index } => valid_tracks(ids) && *index < ids.len(),
                 Command::Insert { ids, .. } => valid_tracks(ids),
@@ -131,6 +146,9 @@ impl Request {
 pub struct Job {
     pub id: u64,
     pub guest: bool,
+    /// Internal follower command. Only the leader records plays and resume.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirror: bool,
     pub request: Request,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

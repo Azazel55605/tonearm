@@ -73,6 +73,29 @@ pub struct Server {
     conn: RwLock<Option<Connection>>,
 }
 
+// Guest browsers use separate, limited credentials directly against the
+// server. Keep the saved login scoped to host and membership requests.
+fn sharing_request(method: &str, path: &str) -> bool {
+    let segments = path.split('/').collect::<Vec<_>>();
+    let playlist = |id: &str| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit());
+    match (method, segments.as_slice()) {
+        ("GET" | "PUT", ["playlists", id, "members"]) => playlist(id),
+        ("DELETE", ["playlists", id, "members", user]) => {
+            playlist(id)
+                && user.bytes().all(|c| c.is_ascii_digit())
+                && user.parse::<i64>().is_ok_and(|n| n > 0)
+        }
+        ("GET" | "POST", ["rooms"]) => true,
+        ("GET" | "POST" | "DELETE", ["rooms", id]) => id.strip_prefix("room_").is_some_and(|key| {
+            key.len() == 43
+                && key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        }),
+        _ => false,
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(c) = self
@@ -269,15 +292,16 @@ impl Server {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if matches!(
-            (method, path),
-            (
-                "PUT" | "DELETE",
-                "providers/ytmusic/account" | "providers/tunein/account"
+        if sharing_request(method, path)
+            || matches!(
+                (method, path),
+                (
+                    "PUT" | "DELETE",
+                    "providers/ytmusic/account" | "providers/tunein/account"
+                )
             )
-        ) {
-            // Only account preferences belong to the app. Linking a session
-            // or changing global provider availability stays in server admin.
+        {
+            // Provider linking and global configuration stay in server admin.
         } else if tonearm_listening::is_listening_path(path) {
             tonearm_listening::request(method, path, body.cloned()).map_err(|e| e.to_string())?;
         } else {
@@ -636,6 +660,37 @@ mod provider_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharing_requests_only_accept_host_and_membership_paths() {
+        let playlist = format!("playlists/{}/members", "e".repeat(32));
+        let room = format!("rooms/room_{}", "_".repeat(43));
+        assert!(sharing_request("GET", &playlist));
+        assert!(sharing_request("GET", "rooms"));
+        assert!(sharing_request("GET", &room));
+        assert!(sharing_request("PUT", &playlist));
+        assert!(sharing_request("DELETE", &format!("{playlist}/23")));
+        assert!(sharing_request("POST", "rooms"));
+        assert!(sharing_request("DELETE", &room));
+        assert!(sharing_request("POST", &room));
+        for path in [
+            "rooms/clock",
+            "rooms/../users",
+            "rooms/room_..",
+            &format!("{room}/guest"),
+            &format!("{room}?secret"),
+            &format!("{playlist}/-1"),
+            &format!("{playlist}/12%2F.."),
+            "playlists/../members",
+        ] {
+            assert!(
+                !sharing_request("GET", path)
+                    && !sharing_request("POST", path)
+                    && !sharing_request("DELETE", path)
+                    && !sharing_request("PUT", path)
+            );
+        }
+    }
 
     #[test]
     fn hosts_are_shown_without_scheme() {

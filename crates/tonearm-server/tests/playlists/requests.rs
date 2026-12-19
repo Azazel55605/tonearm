@@ -462,3 +462,90 @@ async fn playlist_limit_counts_unique_entries_and_rolls_back_excess_additions() 
     assert_eq!(moved["entries"][0]["trackId"], ids[9999]);
     assert_eq!(moved["entries"][9999]["trackId"], ids[0]);
 }
+
+#[tokio::test]
+async fn sharing_respects_roles_versions_downloads_and_revocation() {
+    use StatusCode as Code;
+    let s = Server::new().await;
+    let owner = session(&s, "/api/v1/setup", "owner").await;
+    let listener = s
+        .call(
+            "POST",
+            "/api/v1/users",
+            Some(&owner.token),
+            Some(json!({"username":"Listener","password":"playlist fixture","role":"user"})),
+            &[],
+        )
+        .await
+        .json();
+    let member = session(&s, "/api/v1/auth/login", "listener").await;
+    let song = tags("Together", "T", "Record", 1);
+    testing::write_wav(&s.music.join("t.wav"), &song, 44100, 16, 44100, None);
+    index(&s, &owner).await;
+    let id = s
+        .get("/api/v1/tracks/random?limit=1", &owner.token)
+        .await
+        .json()[0]["id"]
+        .clone();
+    let created = owner
+        .call("POST", "", Some(json!({"name":"Together"})), Code::CREATED)
+        .await;
+    assert_eq!(created["role"], "owner");
+    let path = format!("/{}", created["id"].as_str().unwrap());
+    let acl = format!("{path}/members");
+    let remove = format!("{acl}/{}", listener["id"]);
+    let add = format!("{path}/tracks");
+    let invite = |role: &str| Some(json!({"username":"listener","role":role}));
+    member.call("GET", &path, None, Code::NOT_FOUND).await;
+    let roster = owner.call("PUT", &acl, invite("viewer"), Code::OK).await;
+    assert_eq!(roster[1]["userId"], listener["id"]);
+    assert_eq!(
+        roster[1]["username"].as_str().unwrap().to_lowercase(),
+        "listener"
+    );
+    assert_eq!(owner.call("GET", &acl, None, Code::OK).await, roster);
+    let list = member.call("GET", "", None, Code::OK).await;
+    assert_eq!(list[0]["role"], "viewer");
+    assert_eq!(list[0]["ownerName"], "owner");
+    member
+        .call(
+            "POST",
+            &add,
+            Some(json!({"trackIds":[id]})),
+            Code::FORBIDDEN,
+        )
+        .await;
+    member
+        .call("PUT", &acl, invite("editor"), Code::NOT_FOUND)
+        .await;
+    owner.call("PUT", &acl, invite("editor"), Code::OK).await;
+    let changes = "/api/v1/library/changes";
+    let before = s.get(changes, &member.token).await.json();
+    let details = member
+        .call("POST", &add, Some(json!({"trackIds":[id,id]})), Code::OK)
+        .await;
+    assert_eq!(details["playlist"]["role"], "editor");
+    assert_eq!(details["added"], 1);
+    let after = s.get(changes, &member.token).await.json();
+    assert!(after["playlists"].as_i64() > before["playlists"].as_i64());
+    owner
+        .call(
+            "PUT",
+            &format!("{path}/order"),
+            Some(json!({
+                "entryIds": [details["playlist"]["entries"][0]["entryId"]],
+                "expectedUpdatedAt": created["updatedAt"]
+            })),
+            Code::CONFLICT,
+        )
+        .await;
+    member.call("DELETE", &path, None, Code::FORBIDDEN).await;
+    owner.call("DELETE", &remove, None, Code::NO_CONTENT).await;
+    member.call("GET", &path, None, Code::NOT_FOUND).await;
+    member
+        .call("PATCH", &path, Some(json!({"name":"No"})), Code::NOT_FOUND)
+        .await;
+    owner.call("PUT", &acl, invite("editor"), Code::OK).await;
+    member.call("DELETE", &remove, None, Code::NO_CONTENT).await;
+    assert_eq!(member.call("GET", "", None, Code::OK).await, json!([]));
+}

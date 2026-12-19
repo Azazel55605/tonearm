@@ -26,6 +26,8 @@ mod connect;
 mod listening;
 #[path = "playlists/requests.rs"]
 mod playlists;
+#[path = "rooms/requests.rs"]
+mod rooms;
 
 struct Server {
     app: Router,
@@ -929,6 +931,8 @@ async fn openapi_document_lists_the_api() {
         "/api/v1/providers/ytmusic/login",
         "/api/v1/search",
         "/api/v1/scans/events",
+        "/api/v1/playlists/{id}/members",
+        "/api/v1/rooms/{id}/guest",
     ] {
         assert!(paths.contains_key(p), "missing {p}");
     }

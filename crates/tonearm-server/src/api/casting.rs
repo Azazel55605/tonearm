@@ -755,6 +755,15 @@ pub async fn session(
     Ok(Json(host(&s, id, &device)?.snapshot()))
 }
 
+/// Rooms use the same registry and group coordinator as ordinary cast controls.
+/// Return the canonical id so a Sonos group cannot follow itself.
+pub(super) async fn room_host(s: &AppState, id: i64) -> ApiResult<(i64, String, Host)> {
+    let _registry = s.casting.registry.read().await;
+    let (id, device) = playback_device(s, id).await?;
+    let host = host(s, id, &device)?;
+    Ok((id, device.name, host))
+}
+
 /// Apply one ordered command to the shared session.
 #[utoipa::path(post,path="/cast/devices/{id}/session",tag="casting",params(("id"=i64,Path)),request_body=Control,responses((status=200,body=Snapshot),(status=409)),security(("bearer"=["stream"]),("cookie"=[])))]
 pub async fn control(

@@ -17,6 +17,8 @@ const LIMIT: usize = 10_000;
 pub enum Error {
     #[error("That playlist doesn't exist.")]
     NotFound,
+    #[error("You cannot make that change to this playlist.")]
+    Forbidden,
     #[error("This playlist changed on another device. Open it again to see the changes.")]
     Conflict,
     #[error("Some of these tracks are no longer in the library.")]
@@ -82,7 +84,7 @@ impl Summary {
     }
 }
 
-/// Execute a request against one owner's playlists. Edits take the write lock before
+/// Execute a request against the caller's visible playlists. Edits take the write lock before
 /// reading the version or membership. The returned detail uses the same snapshot.
 ///
 /// # Errors
@@ -101,9 +103,14 @@ pub async fn execute<C: Catalog>(
     };
     let reply = match request {
         Request::List => {
-            let rows: Vec<Summary> = sqlx::query_as(
-                "SELECT * FROM playlist_summaries WHERE user_id=? ORDER BY updated_at DESC,id",
-            )
+            let rows: Vec<Summary> = sqlx::query_as(match scope {
+                Scope::Device => {
+                    "SELECT * FROM playlist_summaries WHERE user_id=? ORDER BY updated_at DESC,id"
+                }
+                Scope::Server(_) => {
+                    "SELECT * FROM visible_playlists WHERE viewer_id=? ORDER BY updated_at DESC,id"
+                }
+            })
             .bind(owner)
             .fetch_all(&mut *tx)
             .await?;
@@ -141,13 +148,25 @@ async fn change_playlist<C: Catalog>(
     id: &str,
     change: Change,
 ) -> Result<Reply<C::Track>, Error> {
-    let owner = scope.owner();
-    let old: i64 = sqlx::query_scalar("SELECT updated_at FROM playlists WHERE id=? AND user_id=?")
-        .bind(id)
-        .bind(owner)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or(Error::NotFound)?;
+    // Permission and version are read under the same write lock as the mutation.
+    // Use the real owner for version allocation, even for an editor's changes.
+    let (owner, old, role): (i64, i64, String) = sqlx::query_as(match scope {
+        Scope::Device => {
+            "SELECT user_id, updated_at, 'owner' FROM playlists WHERE id=? AND user_id=?"
+        }
+        Scope::Server(_) => {
+            "SELECT p.user_id,p.updated_at,a.role FROM playlists p JOIN playlist_access a
+            ON a.playlist_id=p.id WHERE p.id=? AND a.user_id=?"
+        }
+    })
+    .bind(id)
+    .bind(scope.owner())
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(Error::NotFound)?;
+    if role != "owner" && (role != "editor" || matches!(change, Change::Delete)) {
+        return Err(Error::Forbidden);
+    }
     let version = next_version(db, owner).await?;
     let mut counts = None;
     let changed = match change {
@@ -329,13 +348,15 @@ async fn detail<C: Catalog>(
     catalog: &C,
     id: &str,
 ) -> Result<Playlist<C::Track>, Error> {
-    let summary: Summary =
-        sqlx::query_as("SELECT * FROM playlist_summaries WHERE user_id=? AND id=?")
-            .bind(scope.owner())
-            .bind(id)
-            .fetch_optional(&mut *db)
-            .await?
-            .ok_or(Error::NotFound)?;
+    let summary: Summary = sqlx::query_as(match scope {
+        Scope::Device => "SELECT * FROM playlist_summaries WHERE user_id=? AND id=?",
+        Scope::Server(_) => "SELECT * FROM visible_playlists WHERE viewer_id=? AND id=?",
+    })
+    .bind(scope.owner())
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or(Error::NotFound)?;
     let refs: Vec<(String, Option<i64>, i64)> = sqlx::query_as("SELECT id,track_id,last_track_id FROM playlist_entries WHERE playlist_id=? ORDER BY position")
         .bind(id).fetch_all(&mut *db).await?;
     let mut tracks = catalog.tracks(db, id).await?;

@@ -341,9 +341,18 @@ async fn api_send(
     app: tauri::AppHandle,
     method: String,
     path: String,
-    body: Option<serde_json::Value>,
+    mut body: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    blocking(app, move |s| s.server.send(&method, &path, body.as_ref())).await
+    blocking(app, move |s| {
+        if path == "rooms"
+            && method == "POST"
+            && let Some(serde_json::Value::Object(create)) = &mut body
+        {
+            create.insert("pauseHistory".into(), s.history.paused().into());
+        }
+        s.server.send(&method, &path, body.as_ref())
+    })
+    .await
 }
 
 /// Reports playback to the server (best effort; failures are only logged).

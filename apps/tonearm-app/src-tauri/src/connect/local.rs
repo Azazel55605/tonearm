@@ -29,6 +29,7 @@ fn details(app: &AppHandle) -> Details {
         .cloned()
         .unwrap_or_default();
     Details {
+        timed_play: true,
         output: list.selected,
         outputs: list
             .devices
@@ -87,6 +88,7 @@ impl OutputCache {
         }
         d.signal_path.clone_from(&live.path);
         let mut snapshot = live.snapshot.clone();
+        snapshot.position_ms = live.audible_position();
         snapshot.connect = Some(Box::new(d));
         Ok(snapshot)
     }
@@ -237,7 +239,12 @@ fn transport(c: Transport, s: &Snapshot) -> Result<Command, String> {
     })
 }
 
-fn check(s: &AppState, client: &Client, req: &Request, remote: bool) -> Result<Snapshot, String> {
+pub(super) fn check(
+    s: &AppState,
+    client: &Client,
+    req: &Request,
+    remote: bool,
+) -> Result<Snapshot, String> {
     if s.server.client()?.token() != client.token() {
         return Err("The account changed.".into());
     }
@@ -347,6 +354,7 @@ pub(super) async fn execute(
     client: &Client,
     r: Request,
     limit: Option<Instant>,
+    mirror: bool,
 ) -> Result<(), String> {
     if !r.valid() {
         return Err("Choose tracks from the server library.".into());
@@ -357,6 +365,9 @@ pub(super) async fn execute(
     let before = s.connect.lock().failures;
     let command = match &r.action {
         Action::Observe => None,
+        Action::Align { at_ms, position_ms } => {
+            Some(super::clock::align(&s, client, &r, limit.is_some(), *at_ms, *position_ms).await?)
+        }
         Action::Output { id } => {
             select(app, id.clone()).await?;
             None
@@ -386,6 +397,31 @@ pub(super) async fn execute(
         {
             return Err("The alarm output changed.".into());
         }
+        if mirror {
+            let mut live = s.connect.lock();
+            let expected = match &r.action {
+                Action::Transfer { queue, .. } => Some(queue.ids.clone()),
+                Action::Transport { control } => match &control.command {
+                    Transport::Insert { ids, next: true } => {
+                        let mut queue = live.snapshot.queue.clone();
+                        let at = queue.len().min(live.snapshot.index + 1);
+                        queue.splice(at..at, ids.iter().copied());
+                        Some(queue)
+                    }
+                    Transport::ClearUpcoming => Some(
+                        live.snapshot
+                            .queue
+                            .iter()
+                            .take(live.snapshot.index + 1)
+                            .copied()
+                            .collect(),
+                    ),
+                    _ => None,
+                },
+                _ => None,
+            };
+            live.mirror.pending = expected.map(|ids| (id, ids));
+        }
         player.send(c);
         player.send(Command::Fence(id));
     } else {
@@ -399,8 +435,10 @@ pub(super) async fn execute(
     if live.failures != before {
         return Err(live.last_error.clone());
     }
-    if matches!(r.action, Action::Transfer { play: true, .. })
-        && live.snapshot.state != State::Playing
+    if matches!(
+        r.action,
+        Action::Transfer { play: true, .. } | Action::Align { .. }
+    ) && live.snapshot.state != State::Playing
     {
         return Err("The destination couldn't start playback.".into());
     }

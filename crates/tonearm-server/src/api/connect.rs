@@ -37,6 +37,7 @@ type Reply = oneshot::Sender<ApiResult<Snapshot>>;
 struct Pending {
     id: u64,
     user: i64,
+    mirror: bool,
     request: Option<Request>,
     reply: Reply,
 }
@@ -70,6 +71,7 @@ impl Player {
         Some(Job {
             id: p.id,
             guest: p.user != self.owner,
+            mirror: p.mirror,
             request,
         })
     }
@@ -150,7 +152,39 @@ impl Hub {
         }
         Ok(Some(p.wake.clone()))
     }
-    async fn dispatch(&self, user: i64, id: &str, request: Request) -> ApiResult<Snapshot> {
+    /// Position reports arrive about a second apart. Project a playing
+    /// snapshot to the instant the room samples it, without changing its revision.
+    pub(super) fn observe(&self, user: i64, id: &str) -> ApiResult<(String, Snapshot)> {
+        let players = self.lock();
+        let player = players
+            .get(id)
+            .filter(|p| p.visible(user))
+            .ok_or_else(unavailable)?;
+        let mut snapshot = player.snapshot.clone();
+        if snapshot.state == tonearm_cast::State::Playing {
+            snapshot.position_ms = snapshot.position_ms.saturating_add(
+                u64::try_from(player.seen.elapsed().as_millis()).unwrap_or_default(),
+            );
+        }
+        Ok((player.name.clone(), snapshot))
+    }
+
+    pub(super) async fn dispatch(
+        &self,
+        user: i64,
+        id: &str,
+        request: Request,
+    ) -> ApiResult<Snapshot> {
+        self.deliver(user, id, request, false).await
+    }
+
+    pub(super) async fn deliver(
+        &self,
+        user: i64,
+        id: &str,
+        request: Request,
+        mirror: bool,
+    ) -> ApiResult<Snapshot> {
         if !request.valid() {
             return Err(ApiError::BadRequest(
                 "Choose tracks from the server library.".into(),
@@ -168,6 +202,13 @@ impl Hub {
                     "Choose a player on your account for provider music.".into(),
                 ));
             }
+            if matches!(request.action, tonearm_cast::connect::Action::Align { .. })
+                && !p.snapshot.connect.as_ref().is_some_and(|d| d.timed_play)
+            {
+                return Err(ApiError::Conflict(
+                    "Update the player to use timed playback.".into(),
+                ));
+            }
             if !request.matches(&p.snapshot) {
                 return Err(changed());
             }
@@ -177,6 +218,7 @@ impl Hub {
             p.pending = Some(Pending {
                 id: self.counter.fetch_add(1, Ordering::Relaxed),
                 user,
+                mirror,
                 request: Some(request),
                 reply,
             });

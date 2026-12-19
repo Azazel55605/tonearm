@@ -293,6 +293,12 @@ impl History {
 }
 
 pub(super) fn engine_event(s: &AppState, event: &PlayerEvent) {
+    if s.connect.mirroring() {
+        if matches!(event, PlayerEvent::Queue { .. }) {
+            lock(&s.history.recorder).engine = EngineState::default();
+        }
+        return;
+    }
     s.history.record(&s.device, |r| {
         r.engine_event(event, tonearm_listening::now_ms())
     });

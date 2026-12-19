@@ -1,4 +1,5 @@
-//! Playlists owned by the authenticated account.
+//! Playlists visible to the authenticated account.
+pub mod members;
 use std::collections::HashMap;
 
 use axum::Json;
@@ -39,6 +40,7 @@ impl From<Error> for ApiError {
     fn from(e: Error) -> Self {
         match e {
             Error::NotFound => Self::NotFound("playlist"),
+            Error::Forbidden => Self::Forbidden,
             Error::Conflict => Self::Conflict(e.to_string()),
             Error::MissingTracks | Error::Limit | Error::Invalid(_) => {
                 Self::Unprocessable(e.to_string())
@@ -75,7 +77,7 @@ async fn run(state: &AppState, p: &Principal, req: Request<'_>) -> ApiResult<Jso
     ))
 }
 
-/// Lists this account's playlists, most recently changed first.
+/// Lists owned and shared playlists, most recently changed first.
 #[utoipa::path(get, path="/playlists", tag="playlists",
     responses((status=200,body=Vec<Summary>)), security(("bearer"=["read"]),("cookie"=[])))]
 pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Reply<Track>>> {

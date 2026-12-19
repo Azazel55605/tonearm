@@ -188,7 +188,7 @@ pub fn hash_token(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-fn new_token(prefix: &str) -> Result<(String, Vec<u8>), ApiError> {
+pub(crate) fn new_token(prefix: &str) -> Result<(String, Vec<u8>), ApiError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| ApiError::Internal(format!("random: {e}")))?;
     let token = format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes));

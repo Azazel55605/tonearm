@@ -1,5 +1,6 @@
 //! Native Connect runs while the webview sleeps. The server routes commands,
 //! the local engine remains the only source of playback events and history.
+mod clock;
 mod local;
 use crate::{AppState, playback::PlayerEvent, server::Server};
 #[cfg(target_os = "android")]
@@ -55,8 +56,33 @@ fn settings(file: &Path, account: Option<&str>) -> Settings {
     }
 }
 
+#[derive(Default)]
+struct Mirror {
+    active: bool,
+    // Apply only to the engine queue confirmed before this command's fence.
+    pending: Option<(u64, Vec<i64>)>,
+}
+
+impl Mirror {
+    fn queue(&mut self, ids: &[i64]) {
+        self.active = self
+            .pending
+            .take()
+            .is_some_and(|(_, expected)| expected == ids);
+    }
+
+    fn fence(&mut self, id: u64) {
+        if self.pending.as_ref().is_some_and(|(fence, _)| *fence == id) {
+            self.pending = None;
+        }
+    }
+}
+
 struct Live {
     snapshot: Snapshot,
+    mirror: Mirror,
+    position_at: Instant,
+    output_depth_ms: u64,
     path: Option<Value>,
     account: Option<String>,
     settings: Settings,
@@ -72,6 +98,9 @@ impl Live {
         Self {
             settings: settings(file, account.as_deref()),
             account,
+            mirror: Mirror::default(),
+            position_at: Instant::now(),
+            output_depth_ms: 0,
             snapshot: Snapshot {
                 session_id,
                 track_ends: Some(0),
@@ -92,6 +121,21 @@ impl Live {
             && (self.snapshot.queue.is_empty() || valid_tracks(&self.snapshot.queue))
     }
 
+    fn audible_position(&self) -> u64 {
+        if self.snapshot.state != State::Playing {
+            return self.snapshot.position_ms;
+        }
+        // Project only one reporting interval. A stalled stream must not run
+        // ahead indefinitely just because the audio thread is waiting on data.
+        let age = u64::try_from(self.position_at.elapsed().as_millis())
+            .unwrap_or_default()
+            .min(250);
+        self.snapshot
+            .position_ms
+            .saturating_add(age)
+            .saturating_sub(self.output_depth_ms)
+    }
+
     fn event(&mut self, event: &PlayerEvent) -> bool {
         let s = &mut self.snapshot;
         match event {
@@ -103,10 +147,17 @@ impl Live {
                     _ => State::Stopped,
                 };
                 self.played |= s.state == State::Playing;
+                if s.state == State::Playing {
+                    self.position_at = Instant::now();
+                    if old == State::Stopped {
+                        self.mirror.active = false;
+                    }
+                }
                 self.resume_dirty |= s.state == State::Playing || old == State::Playing;
             }
             PlayerEvent::Queue { ids, index } => {
                 s.queue = ids.iter().map(|id| id.parse().unwrap_or(0)).collect();
+                self.mirror.queue(&s.queue);
                 s.index = *index;
                 self.natural = false;
                 if ids.is_empty() {
@@ -116,6 +167,8 @@ impl Live {
             }
             PlayerEvent::Track { index, .. } => {
                 s.index = *index;
+                self.output_depth_ms = 0;
+                self.position_at = Instant::now();
                 s.position_ms = 0;
                 s.error = None;
                 self.path = None;
@@ -123,8 +176,13 @@ impl Live {
             }
             PlayerEvent::Position { ms } => {
                 s.position_ms = *ms;
+                self.position_at = Instant::now();
                 self.resume_dirty |=
                     s.state == State::Playing || (self.played && s.state == State::Paused);
+                return false;
+            }
+            PlayerEvent::OutputBuffer { queued, .. } => {
+                self.output_depth_ms = queued.unwrap_or_default();
                 return false;
             }
             PlayerEvent::Modes { shuffle, repeat } => {
@@ -158,7 +216,7 @@ impl Live {
                 if self.natural {
                     s.track_ends = Some(s.track_ends.unwrap_or(0) + 1);
                 }
-                return std::mem::take(&mut self.natural);
+                return std::mem::take(&mut self.natural) && !self.mirror.active;
             }
             _ => return false,
         }
@@ -195,6 +253,9 @@ impl Connect {
     fn lock(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
+    pub fn mirroring(&self) -> bool {
+        self.lock().mirror.active
+    }
     pub fn reset(&self, server: &Server) {
         *self.lock() = Live::new(&self.file, server, incarnation().unwrap_or_default());
         self.wake.notify_one();
@@ -203,6 +264,7 @@ impl Connect {
 
 pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
     if let PlayerEvent::Fence(id) = e {
+        s.connect.lock().mirror.fence(*id);
         s.connect.applied.send_replace(*id);
         return;
     }
@@ -212,6 +274,9 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
             live.snapshot.track_ends = Some(live.snapshot.track_ends.unwrap_or(0) + 1);
         }
         let ended = live.event(e);
+        if live.mirror.active {
+            live.resume_dirty = false;
+        }
         if live.resume_dirty {
             s.connect.progress.notify_one();
         }
@@ -347,7 +412,7 @@ async fn send_to(
     if let Some(id) = id {
         return remote(client.clone(), id, Some(request)).await;
     }
-    local::execute(app, client, request, None).await?;
+    local::execute(app, client, request, None, false).await?;
     Ok(app.state::<AppState>().connect.lock().snapshot.clone())
 }
 fn pause(s: &Snapshot) -> Request {
@@ -429,6 +494,7 @@ pub async fn connect_resume(app: AppHandle, queue: Queue) -> Result<(), String> 
             },
         },
         None,
+        false,
     )
     .await
 }
@@ -521,6 +587,7 @@ pub async fn serve(app: AppHandle) {
                         &client,
                         job.request,
                         Some(Instant::now() + Duration::from_secs(11)),
+                        job.mirror,
                     )
                     .await
                     .err()
@@ -548,7 +615,7 @@ pub async fn save_resume(app: AppHandle) {
         let paused = s.history.paused() || s.cast_system.active();
         let queue = {
             let mut l = s.connect.lock();
-            if paused {
+            if paused || l.mirror.active {
                 l.resume_dirty = false;
                 continue;
             }
@@ -583,5 +650,43 @@ pub async fn save_resume(app: AppHandle) {
         } else {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+    #[test]
+    fn only_a_confirmed_follower_queue_suppresses_history_and_end_actions() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Server::load(dir.path());
+        let mut live = Live::new(dir.path(), &server, "player".into());
+        let queue = PlayerEvent::Queue {
+            ids: vec!["7".into()],
+            index: 0,
+        };
+        live.mirror.pending = Some((10, vec![7]));
+        live.mirror.fence(10);
+        live.event(&queue);
+        assert!(!live.mirror.active);
+        live.mirror.pending = Some((11, vec![7]));
+        live.event(&queue);
+        live.mirror.fence(11);
+        assert!(live.mirror.active);
+        live.event(&PlayerEvent::State { state: "paused" });
+        live.event(&PlayerEvent::State { state: "playing" });
+        live.event(&PlayerEvent::Position { ms: 3600 });
+        live.event(&PlayerEvent::OutputBuffer {
+            queued: Some(1100),
+            capacity: None,
+            underruns: 0,
+        });
+        assert!((2500..=2750).contains(&live.audible_position()));
+        live.event(&PlayerEvent::TrackEnded);
+        assert!(!live.event(&PlayerEvent::QueueEnded));
+        live.event(&queue);
+        assert!(!live.mirror.active);
+        live.event(&PlayerEvent::TrackEnded);
+        assert!(live.event(&PlayerEvent::QueueEnded));
     }
 }

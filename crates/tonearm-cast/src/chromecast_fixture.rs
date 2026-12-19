@@ -73,6 +73,8 @@ pub fn television() -> (SocketAddr, std::sync::mpsc::Receiver<Value>) {
         let mut stream = accept_receiver(&listener);
         let mut url = Value::Null;
         let mut session = 0;
+        let mut position = json!(0.5);
+        let mut state = "PLAYING";
         loop {
             let (f, body) = frame(&mut stream);
             let mut answer = match body["type"].as_str().unwrap() {
@@ -80,13 +82,21 @@ pub fn television() -> (SocketAddr, std::sync::mpsc::Receiver<Value>) {
                 "GET_STATUS" if f.namespace == RECEIVER => {
                     json!({"type":"RECEIVER_STATUS","status":{"applications":[{"appId":APP,"transportId":"tv"}]}})
                 }
-                "LOAD" | "GET_STATUS" | "STOP" => {
-                    if body["type"] == "LOAD" {
-                        tx.send(body["media"].clone()).unwrap();
-                        url = body["media"]["contentId"].clone();
-                        session += 1;
+                "LOAD" | "GET_STATUS" | "STOP" | "SEEK" | "PLAY" | "PAUSE" => {
+                    match body["type"].as_str() {
+                        Some("LOAD") => {
+                            tx.send(body["media"].clone()).unwrap();
+                            url = body["media"]["contentId"].clone();
+                            session += 1;
+                            position = json!(0.5);
+                            state = "PLAYING";
+                        }
+                        Some("SEEK") => position = body["currentTime"].clone(),
+                        Some("PAUSE") => state = "PAUSED",
+                        Some("PLAY") => state = "PLAYING",
+                        _ => {}
                     }
-                    json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":session,"media":{"contentId":url},"playerState":"PLAYING","currentTime":0.5}]})
+                    json!({"type":"MEDIA_STATUS","status":[{"mediaSessionId":session,"media":{"contentId":url},"playerState":state,"currentTime":position}]})
                 }
                 _ => panic!("unexpected message {body}"),
             };
