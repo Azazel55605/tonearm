@@ -21,6 +21,7 @@ pnpm tokens:check                        # CI: stale outputs or failed AA contra
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm --filter @tonearm/design dev        # design-language gallery
 pnpm --filter @tonearm/admin dev         # admin UI, proxies /api and /healthz to :8350
+pnpm --filter @tonearm/site dev          # website; build pre-renders to apps/site/dist
 
 # Docker
 docker build -t tonearm .                # full image (with ffmpeg)
@@ -35,6 +36,7 @@ docker build -t tonearm:slim --target slim .
 - `crates/tonearm-client`, `crates/tonearm-cast`, `crates/tonearm-server`.
 - `ui/packages/design` – `tokens.json` (source of truth), styles, components, gallery.
 - `ui/packages/admin` – server admin UI.
+- `apps/site` – the public website (pre-rendered React, deployed as static assets).
 - `fixtures/` – data shared by Rust and TypeScript tests.
 
 ## Conventions
