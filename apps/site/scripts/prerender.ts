@@ -25,8 +25,12 @@ const escape = (text: string) =>
 const template = readFileSync(join(dist, "index.html"), "utf8");
 const title = /<title>[^<]*<\/title>/;
 const description = /(<meta\s+name="description"\s+content=")[^"]*(")/;
+const ogTitle = /(<meta\s+property="og:title"\s+content=")[^"]*(")/;
+const ogDescription = /(<meta\s+property="og:description"\s+content=")[^"]*(")/;
 for (const [marker, found] of [
   ["<!--app-->", template.includes("<!--app-->")],
+  ['meta property="og:title"', ogTitle.test(template)],
+  ['meta property="og:description"', ogDescription.test(template)],
   ["<title>", title.test(template)],
   ['meta name="description"', description.test(template)],
 ] as const) {
@@ -37,6 +41,11 @@ for (const page of pages) {
   const html = template
     .replace(title, () => `<title>${escape(page.title)}</title>`)
     .replace(description, (_, start: string, end: string) => start + escape(page.description) + end)
+    .replace(ogTitle, (_, start: string, end: string) => start + escape(page.title) + end)
+    .replace(
+      ogDescription,
+      (_, start: string, end: string) => start + escape(page.description) + end,
+    )
     .replace("<!--app-->", () => render(page.path));
   writeFileSync(join(dist, page.file), html);
   console.log(`Pre-rendered dist/${page.file}`);
