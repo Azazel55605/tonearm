@@ -41,6 +41,46 @@ the full or NVIDIA server container.
 See [provider setup and API](docs/providers.md) for TrueNAS settings,
 supported formats and current limits.
 
+## Online metadata
+
+In the server admin, open **Folders & scans → Online metadata**. All three
+services start off. Each switch applies to the shared server library. Enabling
+a source starts work on existing albums and later scans without a full rescan.
+The server stores results separately from file tags. Your music files stay
+unchanged. Music stored only on a phone or desktop stays local.
+
+- **[MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API)** uses tagged
+  release or recording IDs first, or searches by album and artist. It fills
+  missing years, genres, disc and track numbers and recording and release IDs.
+  Automatic searches need a unique edition and a consistent track list.
+  The server paces requests, so large libraries can take time.
+- **[Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API)**
+  requests a front cover by release ID when the album lacks local art. If
+  the exact cover is missing and a MusicBrainz release group is known, the
+  server tries that group. Enable both sources for albums without tagged IDs.
+  The Internet Archive delivers the images. Tonearm caches the cover and
+  uses its normal thumbnail and colour pipeline.
+- **[LRCLIB](https://lrclib.net/docs)** receives the title, artist, album
+  if known and duration when a client, download or Listening Room requests
+  missing lyrics. Embedded lyrics and adjacent `.lrc` files take priority.
+  Tonearm prefers timed lyrics and accepts plain text for a matching song.
+  It caches successful results and waits a day before repeating a missing
+  lyrics lookup. Temporary failures get a shorter retry.
+
+Open **Review matches** to compare possible editions. Select one to preview
+it on MusicBrainz, then choose **Use this release** to apply it. The list
+shows ten albums at a time. To correct a result, open **Library → Albums**,
+choose the album and expand **Online album details**. Paste a MusicBrainz
+release link or ID, choose **Use local album only** to remove the online
+album details and cover, or **Reset to automatic** to start over. These
+actions leave file tags and local covers intact.
+
+Turning a service off stops new requests and keeps cached results. The
+existing track, album, artwork and lyrics APIs serve the results. Admins can
+also read or update `/api/v1/library/enrichment` and
+`/api/v1/albums/{id}/enrichment` with GET and PUT. See the server's
+`/api/v1/openapi.json` for the request bodies.
+
 ## Casting
 
 In the server admin, choose **Cast receivers → Scan server network**, then **Add**

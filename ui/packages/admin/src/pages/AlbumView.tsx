@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { AlbumLookup } from "./OnlineMetadata";
 import { ArrowLeft } from "lucide-react";
 import { Button, TrackList, TrackRow } from "@tonearm/design";
 import {
@@ -108,6 +109,13 @@ export function AlbumView({
             ]
               .filter(Boolean)
               .join(" · ")}
+          />
+          <AlbumLookup
+            key={album.id}
+            id={album.id}
+            onChanged={() =>
+              void api.album(album.id).then(setAlbum, (err: Error) => setError(err.message))
+            }
           />
           <TrackList label={`Tracks on ${album.title}`}>{trackRows(album.tracks)}</TrackList>
         </>

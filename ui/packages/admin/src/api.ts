@@ -12,6 +12,41 @@ import type {
 export type Role = "admin" | "user";
 export type Scope = "read" | "stream" | "scan" | "admin";
 
+export interface OnlineSources {
+  musicBrainz: boolean;
+  coverArt: boolean;
+  lrclib: boolean;
+}
+
+export interface AlbumMatch {
+  albumId: number;
+  artist: string;
+  title: string;
+  status: "pending" | "matched" | "selected" | "review" | "ignored" | "missing" | "retry";
+  releaseId: string | null;
+  coverSource: string | null;
+  candidates: {
+    id: string;
+    title: string;
+    artist: string;
+    date: string | null;
+    country: string | null;
+    format: string | null;
+    note: string | null;
+    tracks: number | null;
+  }[];
+}
+export type MatchAction = { action: "select"; releaseId: string } | { action: "retry" | "ignore" };
+export interface EnrichmentSummary {
+  settings: OnlineSources;
+  pending: number;
+  matched: number;
+  covers: number;
+  lyrics: number;
+  reviewCount: number;
+  review: AlbumMatch[];
+}
+
 export type Provider = "tunein" | "tidal" | "ytmusic";
 export type TidalQuality = "high" | "lossless" | "max";
 export type YouTubeQuality = "normal" | "high";
@@ -405,6 +440,12 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     ) => request<User>("PATCH", `/users/${id}`, change),
     deleteUser: (id: number) => request<undefined>("DELETE", `/users/${id}`),
 
+    enrichment: () => request<EnrichmentSummary>("GET", "/library/enrichment"),
+    setEnrichment: (settings: OnlineSources) =>
+      request<EnrichmentSummary>("PUT", "/library/enrichment", settings),
+    albumMatch: (id: number) => request<AlbumMatch>("GET", `/albums/${id}/enrichment`),
+    setAlbumMatch: (id: number, decision: MatchAction) =>
+      request<AlbumMatch>("PUT", `/albums/${id}/enrichment`, decision),
     stats: () => request<LibraryStats>("GET", "/library/stats"),
     roots: () => request<LibraryRoot[]>("GET", "/library/roots"),
     addRoot: (path: string) => request<LibraryRoot>("POST", "/library/roots", { path }),

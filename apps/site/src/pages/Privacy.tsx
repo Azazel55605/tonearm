@@ -40,7 +40,7 @@ export function Privacy() {
           <h2 className="ta-title">The apps and the server</h2>
           <p>
             Tonearm runs on your own devices. Your library, play history, settings and accounts stay
-            on your server, not with us. The apps and the server connect only to:
+            on your server. The apps and server can connect to the following destinations.
           </p>
           <ul>
             <li>your Tonearm server,</li>
@@ -49,6 +49,12 @@ export function Privacy() {
               streaming services and radio you choose to use, such as Tidal, YouTube Music and
               TuneIn, and the servers their music and stations play from. Their own privacy policies
               apply to what you do there.
+            </li>
+            <li>
+              optional library services that your server administrator enables. MusicBrainz can
+              receive artist and album names or music identifiers. Cover Art Archive and the
+              Internet Archive receive release identifiers. LRCLIB receives the track title, artist,
+              album and duration to find missing lyrics. These lookups are off by default.
             </li>
           </ul>
 

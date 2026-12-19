@@ -139,6 +139,7 @@ pub(crate) struct TrackRow {
     replaygain_album_gain: Option<f64>,
     replaygain_album_peak: Option<f64>,
     pub(crate) lyrics: Option<String>,
+    cached_lyrics: bool,
     artwork_id: Option<i64>,
     pub path: String,
     file_size: i64,
@@ -199,7 +200,7 @@ pub(crate) fn track_dto(r: TrackRow, admin: bool) -> Track {
             album_peak: r.replaygain_album_peak,
         },
         musicbrainz_recording_id: r.musicbrainz_recording_id,
-        has_lyrics: r.lyrics.is_some(),
+        has_lyrics: r.lyrics.is_some() || r.cached_lyrics,
         artwork_id: r.artwork_id,
         stream_url: format!("/api/v1/tracks/{}/stream", r.id),
     }
@@ -478,7 +479,7 @@ pub fn parse_lyrics(text: &str) -> Vec<LyricLine> {
         .collect()
 }
 
-/// A track's lyrics: embedded in the file, or from a `.lrc` file next to it.
+/// Embedded and adjacent lyrics take priority over optional LRCLIB results.
 #[utoipa::path(get, path = "/tracks/{id}/lyrics", tag = "library", params(("id" = i64, Path)),
     responses((status = 200, body = Lyrics), (status = 404, body = ErrorBody)),
     security(("bearer" = ["read"]), ("cookie" = [])))]
@@ -497,33 +498,61 @@ pub async fn get_lyrics(
         .await
         .map(Json);
     }
-    track_lyrics(&state.db, id).await.map(Json)
+    track_lyrics(&state.db, &state.enrichment, id)
+        .await
+        .map(Json)
 }
 
-pub(super) async fn track_lyrics(db: &sqlx::SqlitePool, id: i64) -> ApiResult<Lyrics> {
+pub(crate) async fn track_lyrics(
+    db: &sqlx::SqlitePool,
+    enrichment: &crate::enrichment::Enrichment,
+    id: i64,
+) -> ApiResult<Lyrics> {
     let row = load_track(db, id).await?;
-    let (text, source) = if let Some(t) = row.lyrics.clone().filter(|t| !t.trim().is_empty()) {
-        (t, "Embedded in file".to_owned())
-    } else {
-        let lrc = std::path::Path::new(&row.path).with_extension("lrc");
-        let text = tokio::fs::read_to_string(&lrc)
-            .await
-            .map_err(|_| ApiError::NotFound("lyrics"))?;
-        let name = lrc
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        (text, name)
-    };
-    let lines = parse_lyrics(&text);
-    if lines.is_empty() {
-        return Err(ApiError::NotFound("lyrics"));
+    if let Some(lyrics) = row
+        .lyrics
+        .as_deref()
+        .and_then(|text| lyric_result(text, "Embedded in file"))
+    {
+        return Ok(lyrics);
     }
-    Ok(Lyrics {
-        synced: lines.iter().any(|l| l.time_ms.is_some()),
-        lines,
-        source,
-    })
+    let path = std::path::Path::new(&row.path);
+    for extension in ["lrc", "LRC"] {
+        let lrc = path.with_extension(extension);
+        if let Ok(bytes) = tokio::fs::read(&lrc).await
+            && let Some(lyrics) = lyric_result(
+                &String::from_utf8_lossy(&bytes),
+                &lrc.file_name().unwrap_or_default().to_string_lossy(),
+            )
+        {
+            return Ok(lyrics);
+        }
+    }
+    let song = crate::enrichment::Song {
+        id,
+        artist: &row.artist_name,
+        album: &row.album_title,
+        title: &row.title,
+        duration_ms: row.duration_ms,
+    };
+    enrichment
+        .lyrics(song)
+        .await?
+        .as_deref()
+        .and_then(|text| lyric_result(text, "LRCLIB"))
+        .ok_or(ApiError::NotFound("lyrics"))
+}
+
+fn lyric_result(text: &str, source: &str) -> Option<Lyrics> {
+    let lines = parse_lyrics(text.trim_start_matches('\u{feff}'));
+    lines
+        .iter()
+        .any(|line| !line.text.trim().is_empty())
+        .then(|| Lyrics {
+            synced: lines.iter().any(|l| l.time_ms.is_some()),
+            lines,
+            source: source.to_owned(),
+        })
 }
 
 // Search ----------------------------------------------------------------------

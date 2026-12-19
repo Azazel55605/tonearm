@@ -757,6 +757,48 @@ async fn library_end_to_end() {
             .status,
         StatusCode::FORBIDDEN
     );
+    let enrichment = "/api/v1/library/enrichment";
+    let defaults = json!({"musicBrainz":false,"coverArt":false,"lrclib":false});
+    let settings = json!({"musicBrainz":false,"coverArt":false,"lrclib":true});
+    assert_eq!(s.get(enrichment, &admin).await.json()["settings"], defaults);
+    assert_eq!(
+        s.get(enrichment, &read_only).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.call("PUT", enrichment, Some(&sam), Some(settings.clone()), &[])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.call("PUT", enrichment, Some(&admin), Some(settings.clone()), &[])
+            .await
+            .json()["settings"],
+        settings
+    );
+    assert_eq!(s.get(enrichment, &admin).await.json()["settings"], settings);
+    assert_eq!(
+        s.call("PUT", enrichment, Some(&admin), Some(defaults), &[])
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let lookup = format!("/api/v1/albums/{}/enrichment", quiet["id"]);
+    let ignore = json!({"action":"ignore"});
+    assert_eq!(
+        s.call("PUT", &lookup, Some(&sam), Some(ignore.clone()), &[])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.call("PUT", &lookup, Some(&admin), Some(ignore), &[])
+            .await
+            .json()["status"],
+        "ignored"
+    );
+    assert_eq!(s.get(&lookup, &admin).await.json()["status"], "ignored");
     let too_much = s
         .call(
             "POST",
@@ -881,6 +923,8 @@ async fn openapi_document_lists_the_api() {
         "/healthz",
         "/api/v1/auth/login",
         "/api/v1/albums/{id}",
+        "/api/v1/library/enrichment",
+        "/api/v1/albums/{id}/enrichment",
         "/api/v1/tracks/{id}/stream",
         "/api/v1/providers/ytmusic/login",
         "/api/v1/search",

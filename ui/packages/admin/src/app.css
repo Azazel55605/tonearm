@@ -626,3 +626,18 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.admin-lookup {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-lookup summary {
+  cursor: pointer;
+  padding-block: var(--ta-space-2);
+}
+.admin-lookup[open] > summary {
+  margin-bottom: var(--ta-space-2);
+}
+.admin-lookup > .admin-lookup {
+  padding-inline-start: var(--ta-space-3);
+}

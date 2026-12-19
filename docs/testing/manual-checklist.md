@@ -860,6 +860,32 @@ Desktop:
 - [ ] Try bright, dark and missing covers with artwork matching on. Check contrast on glass, in the mini player and on Android system bars. Disable matching and confirm the fallback remains selected.
 - [ ] Open Annual recap with two accounts. Check year changes, month selection and totals around January 1 UTC. Pause history, skip a track, remove a play and clear history. Reopen the recap after each change and check that only recorded plays remain.
 
+## Online metadata
+
+Use the [online metadata settings](../../README.md#online-metadata) with a
+small library containing tagged and untagged albums.
+
+- [ ] With all sources off, scan and play a track with no art or lyrics.
+      Confirm no external requests. Enable MusicBrainz and Cover Art Archive
+      and verify existing albums start processing without another scan.
+- [ ] Compare an album with a tagged release ID, an unambiguous untagged
+      album and two similar editions. Check local year and genre win, missing
+      fields appear, and the ambiguous choice awaits review. Preview, select,
+      correct by release URL, then restore local-only details.
+- [ ] Check an exact front cover and a release-group fallback on desktop,
+      phone, TV and a receiver. Check thumbnails and the album colours.
+      Add a local cover, rescan, and check the local one wins after restart.
+- [ ] Enable LRCLIB. Check timed scrolling, a plain text result and an
+      instrumental. Put a matching sidecar next to a previously cached song,
+      open it again, and confirm the local text wins. Test a new download
+      offline and a Listening Room cast.
+- [ ] Block internet access. Check scanning and playback continue, cached
+      results remain, and the server retries temporary failures after reconnecting.
+      Verify the music files and original tags are unchanged.
+- [ ] Check a regular listener can see results but cannot change sources or
+      pick editions. Confirm changes survive a server restart and an unchanged
+      full rescan.
+
 ## Server music providers
 
 - [ ] Start with all providers off. Enable TuneIn in Providers, search for a

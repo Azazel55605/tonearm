@@ -232,6 +232,7 @@ pub(crate) async fn track(db: &SqlitePool, user: i64, id: i64) -> ApiResult<Trac
 /// the host itself alive through the receiver registry.
 pub(crate) struct Context {
     pub db: SqlitePool,
+    pub enrichment: std::sync::Arc<crate::enrichment::Enrichment>,
     pub artwork: ArtworkStore,
     pub(super) settings: std::sync::Arc<crate::config::Settings>,
     pub(super) providers: std::sync::Arc<super::Providers>,
@@ -241,6 +242,7 @@ impl From<&AppState> for Context {
     fn from(s: &AppState) -> Self {
         Self {
             db: s.db.clone(),
+            enrichment: s.enrichment.clone(),
             artwork: s.artwork.clone(),
             settings: s.settings.clone(),
             providers: s.providers.clone(),

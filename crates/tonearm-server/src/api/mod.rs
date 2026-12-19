@@ -11,6 +11,7 @@ pub mod cast_video;
 pub mod casting;
 pub mod connect;
 pub mod dto;
+mod enrichment;
 pub mod folders;
 pub mod library;
 pub mod listening;
@@ -105,6 +106,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(connect::schedules::schedule))
         .routes(routes!(connect::schedules::cancel))
         .routes(routes!(library::stats))
+        .routes(routes!(enrichment::get, enrichment::configure))
+        .routes(routes!(enrichment::album_match, enrichment::set_match))
         .routes(routes!(library::changes))
         .routes(routes!(library::analysis))
         .routes(routes!(recap::annual))

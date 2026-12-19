@@ -1,6 +1,6 @@
 # Tonearm — Project Plan
 
-Phases 0–8 cover implemented work and remaining verification, including
+Phases 0–9 cover implemented work and remaining verification, including
 [Tonearm Connect](#phase-6--tonearm-connect). Architecture decisions
 are recorded in [`docs/adr/`](adr/).
 
@@ -279,12 +279,12 @@ folders, favourite tracks and mixes. Android uses a dedicated download service.
 
 | Integration | First useful outcome |
 |---|---|
-| [Music providers](providers.md) | Server API and admin for TuneIn, TIDAL and experimental YouTube Music. Premium playback confirmed in admin. Desktop and Android backends support YouTube Music and TuneIn queues, favourites, history, covers, available lyrics and casting. [App UI wiring](providers-app-ui.md) and hardware checks remain. TIDAL needs an approved client. |
-| MusicBrainz | Enrich sparse metadata using existing IDs when available. Preview uncertain matches and keep original files untouched. |
-| LRCLIB | Retrieve synchronized lyrics when local tags and adjacent `.lrc` files lack them. Preserve local lyrics and cache the selected match. |
-| Android Auto | Browse and resume music in the car using the phone's queue and media controls. |
+| [Music providers](providers.md) | Server API and admin for TuneIn, TIDAL and experimental YouTube Music. Premium playback confirmed in admin. Desktop and Android support YouTube Music and TuneIn queues, favourites, history, covers, available lyrics and casting. The Streaming tab is in place. Hardware checks remain. TIDAL needs an approved client. |
+| MusicBrainz | Implemented in [Online metadata](../README.md#online-metadata). Existing IDs take priority and ambiguous editions go to admin review. |
+| LRCLIB | Implemented. The server checks embedded lyrics and sidecars before caching a matched timed or plain result. See the [device checks](testing/manual-checklist.md#online-metadata). |
+| Android Auto | Browse and resume music in the car using the phone's queue and media controls. Test with Google's [Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu). |
 | Native Sonos | Implemented through [local room and group controls](../README.md#sonos-and-ikea-symfonisk) on existing UPnP receivers. Hardware checks remain open. |
-| Android TV | Native TV detection, remote input and a paged playback and library bridge are in place. Build the [dedicated TV screens](android-tv-ui.md), then verify the fullscreen listening room and performance on the Google TV Streamer. |
+| Android TV | The [TV interface](android-tv-ui.md) is in place. Remote sign-in and performance confirmed on the Google TV Streamer. See the [device checklist](testing/manual-checklist.md#android-tv-interface). |
 
 ### Phase 10 — Shared listening
 
@@ -329,10 +329,10 @@ live streams distinct from seekable recordings in the apps.
 
 ### Phase 13 — Cover artwork and recording identification
 
-- [ ] **Cover Art Archive**. Preserve embedded and local covers. For missing
-      artwork, try the [exact MusicBrainz release, then its release group](https://musicbrainz.org/doc/Cover_Art_Archive/API).
-      Cache the selected cover, thumbnails and colours through the existing
-      artwork pipeline. Let the user correct a mismatch.
+- [x] **Cover Art Archive**. Implemented alongside MusicBrainz in Phase 9.
+      [Online metadata](../README.md#online-metadata) preserves local artwork,
+      checks the release before its group, caches covers and colours and
+      supports correcting a match in the admin UI.
 - [ ] **AcoustID lookup**. Generate a Chromaprint fingerprint locally for
       poorly tagged files. With the user's permission, send the fingerprint
       and duration to [AcoustID](https://acoustid.org/webservice). Support

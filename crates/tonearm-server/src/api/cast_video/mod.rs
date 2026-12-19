@@ -180,7 +180,13 @@ pub(super) async fn prepare(
                 .ok()?
                 .ok();
             }
-            library::track_lyrics(db, id).await.ok()
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                library::track_lyrics(db, &sources.enrichment, id),
+            )
+            .await
+            .ok()?
+            .ok()
         } else {
             None
         }

@@ -147,8 +147,8 @@ impl Scanner {
             if let Err(e) = me.save(&progress, true).await {
                 tracing::error!(error = %e, "could not record scan result");
             }
-            me.publish(&progress);
             *me.current.lock().await = None;
+            me.publish(&progress);
             tracing::info!(
                 job = id,
                 status = %progress.status,
@@ -414,15 +414,17 @@ impl Scanner {
             let artist_id = artist_id(&mut tx, &t.artist).await?;
             let album_artist_id = artist_id_for_album(&mut tx, t, artist_id).await?;
             let album_id = album_id(&mut tx, t, album_artist_id, &folder, now).await?;
-            album_art.entry(album_id).or_insert_with(|| {
-                artwork::choose(&read.images, &t.tags.pictures).map(|source| match source {
-                    ArtworkSource::File(p) => ArtChoice::File(p),
-                    ArtworkSource::Embedded(i) => ArtChoice::Embedded {
-                        data: t.tags.pictures[i].data.clone(),
-                        track_file: t.file.clone(),
-                    },
-                })
-            });
+            let choice = album_art.entry(album_id).or_default();
+            if choice.is_none() {
+                *choice =
+                    artwork::choose(&read.images, &t.tags.pictures).map(|source| match source {
+                        ArtworkSource::File(p) => ArtChoice::File(p),
+                        ArtworkSource::Embedded(i) => ArtChoice::Embedded {
+                            data: t.tags.pictures[i].data.clone(),
+                            track_file: t.file.clone(),
+                        },
+                    });
+            }
             let id =
                 upsert_track(&mut tx, t, file_id, cue_file_id, album_id, artist_id, now).await?;
             kept_tracks.push(id);
@@ -486,7 +488,7 @@ impl Scanner {
         Ok(())
     }
 
-    async fn store_artwork(
+    pub(crate) async fn store_artwork(
         &self,
         bytes: Vec<u8>,
         source: &str,

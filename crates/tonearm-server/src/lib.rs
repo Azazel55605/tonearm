@@ -6,6 +6,7 @@ pub mod artwork_store;
 pub mod auth;
 pub mod config;
 pub mod db;
+mod enrichment;
 pub mod error;
 pub mod mdns;
 pub mod scanner;
@@ -42,6 +43,7 @@ pub struct AppState {
     pub casting: Arc<api::casting::Casting>,
     /// Time to wait for an encoded segment before trying a lower quality.
     pub cast_segment_timeout: std::time::Duration,
+    pub(crate) enrichment: Arc<enrichment::Enrichment>,
     pub(crate) providers: Arc<api::providers::Providers>,
 }
 
@@ -70,7 +72,9 @@ impl AppState {
             .await
             .map_err(|e| StartError::Setup(e.to_string()))?
             .map_err(|e| StartError::Setup(e.to_string()))?;
+        let providers = Arc::new(api::providers::Providers::new()?);
         let state = Self {
+            enrichment: enrichment::Enrichment::start(db.clone(), &scanner)?,
             analysis: analysis::start(db.clone()),
             db,
             settings: Arc::new(settings),
@@ -82,7 +86,7 @@ impl AppState {
             streams: Arc::default(),
             casting: Arc::default(),
             cast_segment_timeout: std::time::Duration::from_secs(12),
-            providers: Arc::new(api::providers::Providers::new()?),
+            providers,
             connect: Arc::default(),
         };
         state.seed().await?;
