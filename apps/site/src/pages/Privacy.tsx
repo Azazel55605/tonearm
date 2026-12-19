@@ -44,8 +44,9 @@ export function Privacy() {
             <li>your Tonearm server,</li>
             <li>speakers and players on your network that you play to,</li>
             <li>
-              streaming services you choose to sign in to, such as Tidal, YouTube Music and TuneIn.
-              Their own privacy policies apply to what you do there.
+              streaming services and radio you choose to use, such as Tidal, YouTube Music and
+              TuneIn, and the servers their music and stations play from. Their own privacy policies
+              apply to what you do there.
             </li>
           </ul>
 

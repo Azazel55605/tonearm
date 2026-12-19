@@ -48,8 +48,8 @@ nothing loaded from other sites, fonts served with the page; hosted by Cloudflar
 technical data such as IP addresses and request details to deliver and protect it, with a link to
 Cloudflare's privacy policy) · **The apps and the server** (run on your own devices; library, play
 history, settings and accounts stay on your server; they connect only to your server, devices on
-your network you play to, and streaming services you choose to sign in to, such as Tidal, YouTube
-Music and TuneIn, whose own policies apply) · **GitHub** (GitHub's privacy statement applies there)
+your network you play to, and streaming services and radio you choose to use, such as Tidal, YouTube
+Music and TuneIn, and the servers their music and stations play from, whose own policies apply) · **GitHub** (GitHub's privacy statement applies there)
 · **Questions** (open a GitHub issue; issues are public). A "Last updated" date sits under the
 title.
 
