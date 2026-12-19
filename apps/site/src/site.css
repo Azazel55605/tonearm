@@ -19,3 +19,47 @@
   font-size: var(--ta-font-size-body-large);
   line-height: var(--ta-font-leading-normal);
 }
+.site-opening {
+  display: grid;
+  gap: var(--ta-space-10);
+  align-items: center;
+  min-block-size: 80vh;
+}
+@media (min-width: 900px) {
+  .site-opening {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+}
+.site-opening__text {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.site-opening__text .ta-display {
+  font-size: clamp(var(--ta-font-size-display), 9vw, var(--ta-font-size-hero));
+}
+.site-opening__promise {
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-headline);
+  line-height: var(--ta-font-leading-snug);
+}
+.site-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3);
+}
+.site-actions a {
+  text-decoration: none;
+}
+.site-player {
+  display: grid;
+  gap: var(--ta-space-4);
+  padding: var(--ta-space-6);
+  border-radius: var(--ta-radius-xl);
+}
+.site-player .ta-artwork {
+  inline-size: 100%;
+}
+.site-player__info {
+  display: grid;
+  gap: var(--ta-space-1);
+}

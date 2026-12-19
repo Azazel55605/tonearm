@@ -1,5 +1,8 @@
 import { AmbientBackdrop } from "@tonearm/design";
 import { useDemoPlayer } from "@tonearm/design/demo";
+import { Opening } from "./sections/Opening";
+
+export type DemoPlayer = ReturnType<typeof useDemoPlayer>;
 
 /** The whole page. One simulated player drives every live component on it. */
 export function Site() {
@@ -8,7 +11,7 @@ export function Site() {
     <>
       <AmbientBackdrop src={player.track.artUrl} />
       <main className="site">
-        <h1 className="ta-display">Tonearm</h1>
+        <Opening player={player} />
       </main>
     </>
   );
