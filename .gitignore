@@ -19,3 +19,4 @@ __pycache__/
 .idea/
 .vscode/
 .playwright-mcp/
+.directory
