@@ -62,3 +62,16 @@ it("keeps the source links and all three server setups usable without GitHub", a
   expect(link("Git PKGBUILD")).toContain("tonearm-git/PKGBUILD");
   expect(screen.queryByRole("link", { name: "Release PKGBUILD" })).toBeNull();
 });
+
+it("names the chosen image tag and copies its Compose file", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  const { container } = render(<GetIt />);
+  fireEvent.click(screen.getByRole("radio", { name: "Slim" }));
+  expect(screen.getByText("latest-slim")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(writeText).toHaveBeenCalledWith(container.querySelector("pre code")?.textContent);
+  expect(screen.getByRole("status").textContent).toBe("Compose file copied");
+});

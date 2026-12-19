@@ -1,23 +1,34 @@
 import { memo, useEffect, useState } from "react";
-import { Download } from "lucide-react";
-import { Glass, Segmented } from "@tonearm/design";
+import { Check, Copy, Download } from "lucide-react";
+import { Button, Glass, Segmented } from "@tonearm/design";
 import { releasePath, repo, repoFile } from "../links";
 import type { Release } from "../releases";
 
 const images = [
-  { value: "full", label: "Full", detail: "Includes FFmpeg for transcoding and TV displays." },
-  { value: "slim", label: "Slim", detail: "Streams original files without FFmpeg." },
+  {
+    value: "full",
+    label: "Full",
+    tag: "latest",
+    detail: "Includes FFmpeg for transcoding and TV displays.",
+  },
+  {
+    value: "slim",
+    label: "Slim",
+    tag: "latest-slim",
+    detail: "Streams original files without FFmpeg.",
+  },
   {
     value: "nvidia",
     label: "NVIDIA",
-    detail: "For amd64 hosts with the NVIDIA Container Toolkit.",
+    tag: "latest-nvidia",
+    detail:
+      "FFmpeg with NVIDIA hardware encoding. Needs an amd64 host with the NVIDIA Container Toolkit.",
   },
 ] as const;
 
 type Image = (typeof images)[number]["value"];
 
 function compose(image: Image) {
-  const suffix = image === "full" ? "" : `-${image}`;
   const gpu =
     image === "nvidia"
       ? `
@@ -33,7 +44,7 @@ function compose(image: Image) {
       : "";
   return `services:
   tonearm:
-    image: ghcr.io/azazel55605/tonearm:latest${suffix}
+    image: ghcr.io/azazel55605/tonearm:${images.find((item) => item.value === image)?.tag}
     container_name: tonearm
     restart: unless-stopped
     network_mode: host${gpu}
@@ -42,16 +53,70 @@ function compose(image: Image) {
       - /path/to/music:/music:ro`;
 }
 
+type CopyState = "idle" | "copied" | "failed";
+
+function CopyCompose({ text }: { text: string }) {
+  const [state, setState] = useState<CopyState>("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = setTimeout(() => setState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [state]);
+  const copy = () => {
+    if (!navigator.clipboard) {
+      setState("failed");
+      return;
+    }
+    navigator.clipboard.writeText(text).then(
+      () => setState("copied"),
+      () => setState("failed"),
+    );
+  };
+  return (
+    <>
+      <Button
+        size="sm"
+        className="site-code__copy"
+        icon={state === "copied" ? <Check size={16} /> : <Copy size={16} />}
+        onClick={copy}
+      >
+        {state === "copied" ? "Copied" : "Copy"}
+      </Button>
+      <span className="ta-visually-hidden" role="status">
+        {state === "copied"
+          ? "Compose file copied"
+          : state === "failed"
+            ? "Select the text to copy it"
+            : ""}
+      </span>
+    </>
+  );
+}
+
 function Server() {
   const [image, setImage] = useState<Image>("full");
+  const chosen = images.find((item) => item.value === image) ?? images[0];
+  const text = compose(image);
   return (
     <Glass level="regular" className="site-get__card">
       <h3 className="ta-title">The server</h3>
-      <Segmented<Image> label="Server image" options={images} value={image} onChange={setImage} />
-      <p className="ta-secondary">{images.find((item) => item.value === image)?.detail}</p>
-      <pre className="site-code" tabIndex={0}>
-        <code>{compose(image)}</code>
-      </pre>
+      <Segmented<Image>
+        label="Server image"
+        className="site-images"
+        options={images}
+        value={image}
+        onChange={setImage}
+      />
+      <p className="site-image">
+        <code className="site-image__tag">{chosen.tag}</code>
+        <span className="ta-secondary">{chosen.detail}</span>
+      </p>
+      <div className="site-code__wrap">
+        <pre className="site-code" tabIndex={0} key={image}>
+          <code>{text}</code>
+        </pre>
+        <CopyCompose key={`copy-${image}`} text={text} />
+      </div>
       {image === "nvidia" ? (
         <a href={`${repo}#nvidia-acceleration-in-docker`}>Set up NVIDIA acceleration</a>
       ) : (
