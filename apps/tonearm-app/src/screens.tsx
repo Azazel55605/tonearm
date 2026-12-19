@@ -1,5 +1,6 @@
 /** Screens of the app when connected to a server. */
 import { SoundSection } from "./SoundSettings";
+import { tvTextField } from "./tvRemote";
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { useItemMenu, type MenuApi } from "./ItemMenu";
@@ -246,6 +247,10 @@ export function Connect({
         <p className="ta-secondary">
           The address is shown in the server&apos;s admin page, for example nas.local:8350.
         </p>
+        <p className="app-tv-help">
+          Use ↑ and ↓ to move. Press OK to type or select.
+          {window.__tonearmTVInput && " Choose Done to save."}
+        </p>
         <form className="app-form" onSubmit={(e) => void submit(e)}>
           <TextField
             label="Server address"
@@ -253,6 +258,7 @@ export function Connect({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             autoComplete="url"
+            {...tvTextField("address", url, setUrl)}
             required
           />
           <TextField
@@ -260,6 +266,7 @@ export function Connect({
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
+            {...tvTextField("username", username, setUsername)}
             required
           />
           <TextField
@@ -268,6 +275,7 @@ export function Connect({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
+            {...tvTextField("password", password, setPassword)}
             required
           />
           <Checkbox
@@ -281,6 +289,7 @@ export function Connect({
             type="submit"
             variant="primary"
             icon={<Server size={16} />}
+            aria-busy={busy}
             disabled={busy || !url.trim() || !username.trim() || !password}
           >
             {busy ? "Connecting…" : "Connect"}

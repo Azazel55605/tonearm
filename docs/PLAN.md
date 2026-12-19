@@ -1,6 +1,6 @@
 # Tonearm — Project Plan
 
-Phases 0–6 cover implemented work and remaining verification, including
+Phases 0–8 cover implemented work and remaining verification, including
 [Tonearm Connect](#phase-6--tonearm-connect). Architecture decisions
 are recorded in [`docs/adr/`](adr/).
 
@@ -284,7 +284,7 @@ folders, favourite tracks and mixes. Android uses a dedicated download service.
 | LRCLIB | Retrieve synchronized lyrics when local tags and adjacent `.lrc` files lack them. Preserve local lyrics and cache the selected match. |
 | Android Auto | Browse and resume music in the car using the phone's queue and media controls. |
 | Native Sonos | Implemented through [local room and group controls](../README.md#sonos-and-ikea-symfonisk) on existing UPnP receivers. Hardware checks remain open. |
-| Android TV | Browse and play music with a remote and open the fullscreen listening room view. |
+| Android TV | Native TV detection, remote input and a paged playback and library bridge are in place. Build the [dedicated TV screens](android-tv-ui.md), then verify the fullscreen listening room and performance on the Google TV Streamer. |
 
 ### Phase 10 — Shared listening
 
@@ -294,9 +294,99 @@ hardware tests.
 
 ### Phase 11 — Advanced audio
 
-Evaluate ReplayGain, advanced resampling, convolution, channel controls, DAC
+Evaluate advanced resampling, convolution, channel controls, DAC
 capability tests and blind ABX comparisons. Keep processing optional. Verify
 sample-exact bypass in automated tests and check each output on real hardware.
+Phase 14 covers ReplayGain and measured loudness.
+
+### Phase 12 — Expanded providers
+
+Extend the [provider system](providers.md) with shared live radio handling.
+Resolve M3U and PLS playlists, display station and current track metadata when
+available, retry alternate streams, and support favourites and casting. Keep
+live streams distinct from seekable recordings in the apps.
+
+- [ ] **SUNSHINE LIVE**. Browse the [station directory](https://stream.sunshine-live.de/)
+      by channel and quality, with direct MP3 and AAC playback.
+- [ ] **ORF Radiothek / ORF Sound**. Start with live stations including Ö1,
+      Ö3, FM4 and regional radio. Evaluate programme listings and replay
+      separately, respecting availability windows and regional restrictions.
+- [ ] **ARD Sounds**. Start with the broadcasters' published station streams.
+      Report [regional limits](https://hilfe.ard.de/ard-sounds/radio-und-livestreams-as/radio-livestreams-auf-drittplattformen/)
+      from the server's location. Add on-demand programmes only where the
+      broadcaster provides a supported way to use them.
+- [ ] **Internet Archive**. Search public audio and live concerts. Use
+      [item metadata](https://archive.org/developers/md-read.html) to group
+      alternate encodings of the same recording, offer FLAC and MP3 when
+      available, and exclude restricted files. Respect each item's usage terms.
+- [ ] **Ambient sound**. Generate white, pink and brown noise, ocean waves and
+      other soundscapes locally on desktop and Android, including offline.
+      Allow mixing, saved presets and a sleep timer. Generate audio on the
+      server for shared receivers. Feed the same audio into the existing
+      streaming, Listening Room video rendering and audio-reactive glow paths
+      for Chromecast and compatible UPnP screens. Keep audio-only receivers
+      working without a video encoder.
+
+### Phase 13 — Cover artwork and recording identification
+
+- [ ] **Cover Art Archive**. Preserve embedded and local covers. For missing
+      artwork, try the [exact MusicBrainz release, then its release group](https://musicbrainz.org/doc/Cover_Art_Archive/API).
+      Cache the selected cover, thumbnails and colours through the existing
+      artwork pipeline. Let the user correct a mismatch.
+- [ ] **AcoustID lookup**. Generate a Chromaprint fingerprint locally for
+      poorly tagged files. With the user's permission, send the fingerprint
+      and duration to [AcoustID](https://acoustid.org/webservice). Support
+      application and user keys, rate limits and retries. Present uncertain
+      MusicBrainz matches for review and leave the original files unchanged.
+
+### Phase 14 — Loudness and continuous mixes
+
+- [ ] **Loudness analysis and normalization**. Extend Phase 7's track LUFS
+      and true peak readings to albums. Support measured gain and ReplayGain
+      tags, track and album modes, an automatic mode, a loudness target and
+      peak protection. Default to off. Report applied gain in Signal Path and
+      verify sample-exact playback when bypassed.
+- [ ] **Endless mixes and radio playlists**. Start a station from a track,
+      artist, album, folder or playlist, or continue with similar music when
+      a queue ends. Refill before the last track, preserve manual additions,
+      avoid recent repeats and use favourites, skips and listening history.
+      Let users balance familiar music and discovery. Keep the sleep timer
+      and explicit stop actions authoritative.
+
+### Phase 15 — Sendspin and browser players
+
+- [ ] **Sendspin**. Make Tonearm a [Sendspin server](https://www.sendspin-audio.com/build/guide/concepts/)
+      first. Discover and pair players, stream timestamped audio, send artwork
+      and metadata, and control groups and individual volumes through Tonearm
+      Connect. Test drift, buffering, reconnects and differing output latency
+      on real players. Then let desktop and Android opt in as Sendspin players.
+- [ ] **Web kiosk**. Pair a browser as a named playback target without sharing
+      admin access. Offer fullscreen Listening Room, cover, lyrics, visualizer
+      and audio-only views. Reuse the Sendspin audio path where supported.
+      Allow ordinary browser playback as a fallback and handle initial user
+      interaction, wake lock availability and reconnection.
+
+### Phase 16 — Smart fades
+
+- [ ] Extend the existing tempo and key estimates with beat and downbeat
+      positions, energy curves, intro and outro boundaries and confidence
+      scores. Analyse both ends of long tracks and cache results on the server.
+- [ ] Choose transition points and fade lengths using rhythm, energy and key.
+      Preserve playback speed by default and fall back to standard transitions
+      when estimates are uncertain. Keep existing same-album, Repeat One,
+      DSD, short-track and incompatible-format protections.
+- [ ] Start with playback in the desktop and Android engines. For casting,
+      mix both tracks on the server into a continuous stream. Verify seeks,
+      skips, track metadata and playback timing on each receiver type.
+
+### Phase 17 — Govee lighting
+
+- [ ] Discover compatible lights using the [Govee LAN API](https://app-h5.govee.com/user-manual/wlan-guide)
+      and support manual IP entry. Assign lights to playback devices or rooms.
+- [ ] Reuse artwork palettes, bass and loudness for ambient and reactive
+      lighting. Add beat timing when available. Bound the update rate, offer
+      brightness, smoothing and delay controls, and restore the previous
+      state on stop. Check timing independently for local and cast playback.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),

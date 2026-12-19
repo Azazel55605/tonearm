@@ -2,6 +2,8 @@
 //! the local engine remains the only source of playback events and history.
 mod local;
 use crate::{AppState, playback::PlayerEvent, server::Server};
+#[cfg(target_os = "android")]
+pub(crate) use local::queue_rows;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

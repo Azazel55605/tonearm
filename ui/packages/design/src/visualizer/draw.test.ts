@@ -80,6 +80,24 @@ describe("renderers", () => {
     expect(state.clipLit).toBe(0);
   });
 
+  it.each(VISUALIZER_STYLES.map((s) => s.id))(
+    "%s draws no shadow glow in low-power mode",
+    (style) => {
+      const { g, calls } = recorder();
+      const frame = simulatedFrame(0.5, ["spectrum", "spectrogram", "meters", "scope", "stereo"]);
+      draw(style, g, 300, 150, frame, colors, newDrawState(true), 1 / 60);
+      expect(calls).not.toContain("set shadowColor");
+    },
+  );
+
+  it("fills segments in a few batches rather than one call per cell", () => {
+    const { g, calls } = recorder();
+    const frame = simulatedFrame(0.5, ["spectrum"]);
+    draw("spectrum-segments", g, 300, 150, frame, colors, newDrawState(), 1 / 60);
+    // Unlit cells, peak marks and one batch per lit level, out of hundreds of cells.
+    expect(calls.filter((c) => c.startsWith("fill")).length).toBeLessThanOrEqual(2 + 24);
+  });
+
   it("maps decibels onto the scales", () => {
     expect(dbToUnit(-90, -90)).toBe(0);
     expect(dbToUnit(0, -90)).toBe(1);

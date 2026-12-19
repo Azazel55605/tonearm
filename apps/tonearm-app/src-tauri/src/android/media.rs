@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jni::{jni_sig, jni_str};
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use crate::AppState;
 use crate::playback::{PlayerEvent, QueueTrack};
 
 struct Session {
+    tv: crate::tv::feed::Feed,
     connection_epoch: u64,
     cast_art: Option<i64>,
     cast_track_id: Option<i64>,
@@ -36,6 +37,29 @@ struct Session {
 }
 
 impl Session {
+    fn tv_snapshot(&mut self) {
+        let next = self
+            .ids
+            .get(self.index.saturating_add(1))
+            .and_then(|id| self.tracks.get(id));
+        let view = json!({
+            "type":"snapshot", "state":self.state, "current":self.current(), "next":next,
+            "index":self.index, "total":self.ids.len(), "revision":self.tv.revision,
+            "positionMs":self.position, "bufferedMs":self.buffered, "output":self.output,
+            "shuffle":self.shuffle, "repeat":self.repeat, "error":self.error,
+            "skippedOffline":self.skipped_offline, "signal":crate::widget_signal::line(&self.path),
+        });
+        if self.tv.send(view) {
+            self.skipped_offline = 0;
+        }
+    }
+
+    fn update_tv(&mut self, event: &PlayerEvent) {
+        if self.tv.changed(event, Instant::now(), self.buffered) {
+            self.tv_snapshot();
+        }
+    }
+
     fn current(&self) -> Option<&Value> {
         self.tracks.get(self.ids.get(self.index)?)
     }
@@ -64,6 +88,7 @@ impl Session {
 
 static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
     Mutex::new(Session {
+        tv: crate::tv::feed::Feed::default(),
         connection_epoch: 0,
         cast_art: None,
         cast_track_id: None,
@@ -88,6 +113,39 @@ static REPORT: OnceLock<SyncSender<()>> = OnceLock::new();
 
 fn session() -> MutexGuard<'static, Session> {
     SESSION.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn tv_watch(channel: tauri::ipc::Channel<Value>) -> u64 {
+    let mut s = session();
+    let id = s.tv.watch(channel);
+    s.tv_snapshot();
+    id
+}
+
+pub fn tv_unwatch(id: u64) {
+    session().tv.stop(id);
+}
+
+pub fn tv_reload() {
+    session().tv.reload();
+}
+
+pub fn tv_compact() -> bool {
+    session().tv.compact
+}
+
+pub fn tv_seeking() {
+    session().tv.seeking();
+}
+
+pub fn tv_queue(offset: usize, limit: usize) -> Value {
+    let s = session();
+    crate::tv::feed::queue_page(&s.ids, &s.tracks, s.tv.revision, s.index, offset, limit)
+}
+
+pub fn queue_position() -> (usize, usize) {
+    let s = session();
+    (s.index, s.ids.len())
 }
 
 pub fn initialize(app: &tauri::AppHandle) {
@@ -138,6 +196,7 @@ pub fn output(id: &str) {
     s.output = name;
     s.error = None;
     s.path = SignalPath::default();
+    s.update_tv(&PlayerEvent::Output { id: id.into() });
 }
 
 pub fn remember<'a>(tracks: impl Iterator<Item = &'a QueueTrack>, replace: bool) {
@@ -172,6 +231,10 @@ pub fn reset() -> Option<Value> {
     s.path = SignalPath::default();
     s.error = None;
     s.skipped_offline = 0;
+    s.update_tv(&PlayerEvent::Queue {
+        ids: vec![],
+        index: 0,
+    });
     drop(s);
     publish(&json!({"type":"state","state":"stopped"}));
     report
@@ -381,7 +444,8 @@ pub fn outputs_changed() {
     }
 }
 
-pub fn event(event: &PlayerEvent) {
+/// Returns true when the TV feed replaces the ordinary `WebView` event stream.
+pub fn event(event: &PlayerEvent) -> bool {
     let mut s = session();
     // A remote load stages metadata first. Queue is the confirmation that
     // the engine opened the new tracks, including on an idle player.
@@ -389,7 +453,7 @@ pub fn event(event: &PlayerEvent) {
         && s.last_track_id.is_none()
         && !matches!(event, PlayerEvent::Modes { .. } | PlayerEvent::Queue { .. })
     {
-        return;
+        return s.tv.compact;
     }
     let notification = match event {
         PlayerEvent::Track { index, id } => {
@@ -458,6 +522,8 @@ pub fn event(event: &PlayerEvent) {
             Some(json!({"type": "modes", "shuffle": shuffle}))
         }
     };
+    s.update_tv(event);
+    let compact = s.tv.compact;
     drop(s);
     if let Some(n) = notification
         && !APP
@@ -480,4 +546,5 @@ pub fn event(event: &PlayerEvent) {
     {
         let _ = tx.try_send(());
     }
+    compact
 }

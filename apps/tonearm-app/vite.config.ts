@@ -18,10 +18,11 @@ export default defineConfig({
   build: {
     outDir: "dist",
     target: "es2022",
-    // Desktop companion windows have their own entry points.
+    // TV boots directly into its own document in the main window.
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, "index.html"),
+        tv: resolve(import.meta.dirname, "tv.html"),
         mini: resolve(import.meta.dirname, "mini.html"),
         visualizer: resolve(import.meta.dirname, "visualizer.html"),
       },

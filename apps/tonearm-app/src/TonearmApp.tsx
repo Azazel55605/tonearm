@@ -13,6 +13,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { skipFocus } from "./skipFocus";
+import { dismissTvPopup, tvPopupOpen, watchTvPopups } from "./tvRemote";
 import { useCoverTheme } from "./appearance";
 import { useAnalysis } from "./analysis";
 import { ListeningRoom, useListeningRoom, ViewActions } from "./ListeningRoom";
@@ -535,7 +536,7 @@ function Connected({
   const [savedBindings, setBindings] = useRemembered("tonearm.shortcuts", defaultBindings);
   const bindings = { ...defaultBindings, ...savedBindings };
   useDocumentArtPalette(palette);
-  const narrow = useMediaQuery(android ? androidPhoneQuery : narrowQuery);
+  const narrow = useMediaQuery(android && !window.__tonearmTV ? androidPhoneQuery : narrowQuery);
   const sleepTimer = useSleepTimer();
   const sleepButton = sleepTimer ? (
     <SleepTimer state={sleepTimer.state} onChoose={sleepTimer.choose} sheet={narrow} />
@@ -921,6 +922,7 @@ function Connected({
     [narrow, tool, selectTool],
   );
   const goBack = () => {
+    if (dismissTvPopup()) return;
     const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
     if (dialog) dialog.close();
     else if (nowOpen) toggleNow(false);
@@ -935,9 +937,11 @@ function Connected({
     }
   };
   const handleBack = useEffectEvent(goBack);
+  const tvPopup = useSyncExternalStore(watchTvPopups, tvPopupOpen);
   const interceptBack =
     android &&
-    (room ||
+    (tvPopup ||
+      room ||
       nowOpen ||
       outputOpen ||
       signalOpen ||
@@ -1989,7 +1993,7 @@ function Stores({
       void unlisten.then((u) => u());
     };
   }, [favourites]);
-  const sheet = useMediaQuery(android ? androidPhoneQuery : narrowQuery);
+  const sheet = useMediaQuery(android && !window.__tonearmTV ? androidPhoneQuery : narrowQuery);
   useEffect(() => (info ? store.start() : undefined), [store, info]);
   useEffect(() => (monitor ? store.watch(monitor) : undefined), [monitor, store]);
   useEffect(() => monitor?.start(), [monitor]);

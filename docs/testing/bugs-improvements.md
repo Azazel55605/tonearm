@@ -6,15 +6,15 @@
 
 ### Server
 
-- 
+-
 
 ### Desktop
 
-- weird offline message -> proper popup would be better and not shift the UI
+-
 
 ### Mobile
 
-- 
+-
 
 ---
 
@@ -22,11 +22,11 @@
 
 ### Server
 
-- 
+-
 
 ### Desktop
 
-- visualizer capability
+-
 
 ### Mobile
 

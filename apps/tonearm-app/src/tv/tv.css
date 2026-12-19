@@ -1,0 +1,1249 @@
+/* Tonearm on a television. Designed for the 960 × 540 CSS pixels a 1080p Android TV
+   WebView reports, read from across a room: large text, large targets, everything
+   inside a 5% overscan margin, and few surfaces for a small GPU to blend. */
+
+html[data-tv] {
+  --tv-safe-x: var(--ta-space-12);
+  --tv-safe-y: calc(var(--ta-space-6) + var(--ta-space-1));
+  --tv-rail: calc(var(--ta-space-12) + var(--ta-space-2));
+  --tv-rail-open: calc(var(--ta-space-20) * 2.5);
+  --tv-tile: calc(var(--ta-space-16) * 2 + var(--ta-space-2));
+  --tv-row-height: calc(var(--ta-space-12) + var(--ta-space-2));
+  --tv-ease: var(--ta-motion-easing-standard);
+  background: var(--ta-color-base-plinth);
+  color: var(--ta-color-text-primary);
+  font-size: var(--ta-font-size-body-large);
+  overflow: hidden;
+}
+
+html[data-tv] body {
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Text pages share these; nothing on a TV is smaller than the small size. */
+.tv-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.tv {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: var(--tv-rail) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: var(--ta-space-6);
+  row-gap: var(--ta-space-3);
+  padding: var(--tv-safe-y) var(--tv-safe-x);
+  box-sizing: border-box;
+}
+.tv[data-full] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tv--loading {
+  display: block;
+}
+
+/* ---------- Rail ---------- */
+
+.tv-rail {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  position: relative;
+  z-index: var(--ta-z-sticky);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--ta-space-2);
+  inline-size: var(--tv-rail);
+  margin-inline-start: calc(-1 * var(--ta-space-2));
+  padding: var(--ta-space-2);
+  box-sizing: border-box;
+  border-radius: var(--ta-radius-xl);
+  transition:
+    inline-size var(--ta-motion-duration-base) var(--tv-ease),
+    background-color var(--ta-motion-duration-base) var(--tv-ease),
+    box-shadow var(--ta-motion-duration-base) var(--tv-ease);
+}
+/* Opening over the page rather than pushing it keeps the page from relaying out. */
+.tv-rail:focus-within {
+  inline-size: var(--tv-rail-open);
+  background: var(--ta-color-base-plinth-raised);
+  box-shadow: 0 var(--ta-space-4) var(--ta-space-12) var(--ta-color-shadow-strong);
+}
+.tv-rail__item {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+  min-block-size: var(--ta-space-12);
+  padding-inline: calc(var(--ta-space-3) - var(--ta-space-1) / 2);
+  border: 0;
+  border-radius: var(--ta-radius-pill);
+  background: transparent;
+  color: var(--ta-color-text-secondary);
+  font: inherit;
+  font-weight: var(--ta-font-weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.tv-rail__item svg {
+  flex: none;
+}
+.tv-rail__item[aria-current="page"] {
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-primary);
+}
+.tv-rail__item[data-tv-focus] {
+  background: var(--ta-color-line-strong);
+  color: var(--ta-color-text-primary);
+}
+.tv-rail__label {
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-fast) var(--tv-ease);
+}
+.tv-rail:focus-within .tv-rail__label {
+  opacity: 1;
+}
+
+/* ---------- Pages ---------- */
+
+.tv-main {
+  grid-column: -2;
+  grid-row: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-3);
+  min-block-size: 0;
+}
+.tv-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-4);
+  flex: 1;
+  min-block-size: 0;
+}
+.tv-scroll {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  /* Room for a focused item's lift and ring at every edge: the scrollport clips
+     at its padding box, so the padding is drawn but the content stays aligned. */
+  padding: var(--ta-space-4);
+  margin: calc(-1 * var(--ta-space-4));
+  /* Revealed items stop clear of the fade below. */
+  scroll-padding-block: var(--ta-space-4);
+  /* Content leaving the top or bottom fades out instead of being cut at a hard line. The
+     fade sits in the padding, so nothing at rest is dimmed. */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--ta-space-4),
+    black calc(100% - var(--ta-space-4)),
+    transparent
+  );
+}
+.tv-scroll::-webkit-scrollbar {
+  display: none;
+}
+.tv-page__header {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+}
+.tv-page__title {
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-headline);
+  line-height: var(--ta-font-leading-tight);
+}
+.tv-page__header .tv-pill {
+  margin-inline-start: auto;
+}
+.tv-hint,
+.tv-empty {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+}
+.tv-empty {
+  padding-block: var(--ta-space-8);
+  font-size: var(--ta-font-size-title);
+}
+.tv-error {
+  margin: 0;
+  padding-inline-start: var(--ta-space-3);
+  border-inline-start: var(--ta-space-1) solid var(--ta-color-line-strong);
+}
+.tv-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+  padding: var(--ta-space-3) var(--ta-space-4);
+  border-radius: var(--ta-radius-lg);
+  background: var(--ta-color-base-well);
+}
+.tv-notice p {
+  margin: 0;
+  flex: 1;
+}
+
+/* ---------- Buttons ---------- */
+
+.tv-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ta-space-2);
+  min-block-size: var(--ta-layout-touch-target);
+  padding-inline: var(--ta-space-5);
+  border: 0;
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-primary);
+  font: inherit;
+  font-size: var(--ta-font-size-body);
+  font-weight: var(--ta-font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ta-motion-duration-fast) var(--tv-ease),
+    transform var(--ta-motion-duration-fast) var(--tv-ease);
+}
+.tv-pill[aria-pressed="true"] {
+  background: var(--ta-color-line-strong);
+}
+.tv-pill[data-tv-focus] {
+  background: var(--ta-color-line-strong);
+  transform: scale(1.04);
+}
+.tv-pill--primary,
+html[data-tv] .tv-pill--primary[data-tv-focus] {
+  background: var(--ta-color-accent-default);
+  color: var(--ta-color-accent-on);
+}
+/* The ring sits outside a filled accent button so it stays visible. */
+html[data-tv] .tv-pill--primary[data-tv-focus] {
+  outline-offset: var(--ta-space-1);
+}
+.tv-pill:disabled {
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-disabled);
+  transform: none;
+}
+.tv-icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--ta-layout-touch-target);
+  block-size: var(--ta-layout-touch-target);
+  border: 0;
+  border-radius: var(--ta-radius-pill);
+  background: transparent;
+  color: var(--ta-color-text-secondary);
+  cursor: pointer;
+}
+.tv-icon-button--solid {
+  background: var(--ta-color-text-primary);
+  color: var(--ta-color-base-plinth);
+}
+.tv-icon-button[data-tv-focus] {
+  background: var(--ta-color-line-strong);
+  color: var(--ta-color-text-primary);
+}
+html[data-tv] .tv-icon-button--solid[data-tv-focus] {
+  background: var(--ta-color-text-primary);
+  color: var(--ta-color-base-plinth);
+  outline-offset: var(--ta-space-1);
+}
+
+/* ---------- Rows and tiles ---------- */
+
+.tv-heroes {
+  display: flex;
+  gap: var(--ta-space-4);
+}
+.tv-heroes:empty {
+  display: none;
+}
+.tv-hero {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-5);
+  flex: 1;
+  min-inline-size: 0;
+  padding: var(--ta-space-4);
+  border: 0;
+  border-radius: var(--ta-radius-xl);
+  background: var(--ta-color-base-plinth-raised);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: transform var(--ta-motion-duration-base) var(--tv-ease);
+}
+.tv-hero--quiet {
+  flex: 0 1 auto;
+  background: var(--ta-color-base-well);
+}
+html[data-tv] .tv-hero[data-tv-focus] {
+  transform: scale(1.02);
+  outline-offset: var(--ta-space-1);
+}
+.tv-hero__art {
+  inline-size: calc(var(--ta-space-20) + var(--ta-space-8));
+  flex: none;
+}
+.tv-hero__text {
+  display: grid;
+  gap: var(--ta-space-1);
+  flex: 1;
+  min-inline-size: 0;
+}
+.tv-hero__label {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+  font-weight: var(--ta-font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.tv-hero__title {
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-hero__subtitle {
+  color: var(--ta-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-hero__icon {
+  flex: none;
+  color: var(--ta-color-text-secondary);
+}
+
+.tv-row {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-4);
+}
+.tv-row__title {
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-title);
+  font-weight: var(--ta-font-weight-semibold);
+}
+.tv-row__items {
+  display: flex;
+  gap: var(--ta-space-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* The focused cover grows a little; keep it inside the scrollport. */
+  padding: var(--ta-space-4);
+  margin: calc(-1 * var(--ta-space-2)) calc(-1 * var(--ta-space-4));
+  scroll-padding-inline: var(--ta-space-4);
+  /* Covers leaving the row fade out at its ends instead of being cut. */
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--ta-space-4),
+    black calc(100% - var(--ta-space-4)),
+    transparent
+  );
+}
+.tv-row__items::-webkit-scrollbar {
+  display: none;
+}
+
+.tv-tile {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-1);
+  flex: none;
+  inline-size: var(--tv-tile);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tv-tile__art {
+  inline-size: 100%;
+  /* Clear of the title when the focused cover grows and gains its ring. */
+  margin-block-end: var(--ta-space-3);
+  border-radius: var(--ta-radius-md);
+  transition:
+    transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid),
+    box-shadow var(--ta-motion-duration-base) var(--tv-ease);
+}
+.tv-tile__art img {
+  border-radius: inherit;
+}
+.tv-tile[data-round] .tv-tile__art {
+  border-radius: 50%;
+}
+.tv-tile__art--icon {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-secondary);
+}
+/* On tiles the ring goes around the cover, which also lifts. */
+html[data-tv] .tv-tile[data-tv-focus] {
+  outline: none;
+}
+.tv-tile[data-tv-focus] .tv-tile__art {
+  transform: scale(1.06);
+  box-shadow: 0 var(--ta-space-3) var(--ta-space-8) var(--ta-color-shadow-strong);
+  outline: var(--ta-space-1) solid var(--ta-color-accent-default);
+  outline-offset: var(--ta-space-1);
+}
+.tv-tile__title,
+.tv-tile__subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-tile__title {
+  font-weight: var(--ta-font-weight-medium);
+}
+.tv-tile__subtitle {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.tv-tile--loading {
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-base-well);
+}
+
+/* ---------- Library ---------- */
+
+.tv-library__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+}
+.tv-tabs {
+  display: flex;
+  gap: var(--ta-space-2);
+}
+.tv-tab {
+  min-block-size: var(--ta-layout-touch-target);
+  padding-inline: var(--ta-space-5);
+  border: 0;
+  border-radius: var(--ta-radius-pill);
+  background: transparent;
+  color: var(--ta-color-text-secondary);
+  font: inherit;
+  font-weight: var(--ta-font-weight-medium);
+  cursor: pointer;
+}
+.tv-tab[aria-selected="true"] {
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-primary);
+}
+.tv-tab[data-tv-focus] {
+  background: var(--ta-color-line-strong);
+  color: var(--ta-color-text-primary);
+}
+.tv-grid__rows {
+  position: relative;
+}
+/* Keep in step with GRID_ROW_HEIGHT in TvLibrary.tsx. */
+.tv-grid__row {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: grid;
+  grid-template-columns: repeat(5, var(--tv-tile));
+  gap: var(--ta-space-4);
+  block-size: calc(var(--ta-space-20) * 2.7);
+  padding-block-start: var(--ta-space-3);
+  box-sizing: border-box;
+}
+.tv-grid__cell .tv-tile {
+  inline-size: 100%;
+}
+.tv-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: var(--ta-space-5) var(--ta-space-4);
+  padding-block: var(--ta-space-3);
+}
+
+/* ---------- Track lists ---------- */
+
+.tv-list {
+  position: relative;
+}
+/* Keep in step with TRACK_ROW_HEIGHT in parts.tsx. */
+.tv-list__row {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: var(--tv-row-height);
+  padding-block: var(--ta-space-1);
+  box-sizing: border-box;
+}
+.tv-list__row--loading {
+  block-size: 100%;
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-base-well);
+  opacity: 0.5;
+}
+.tv-track-list {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.tv-track {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  block-size: 100%;
+}
+.tv-track-list .tv-track {
+  block-size: calc(var(--tv-row-height) - var(--ta-space-2));
+}
+.tv-track__main {
+  display: grid;
+  grid-template-columns: var(--ta-space-10) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-4);
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 100%;
+  padding-inline: var(--ta-space-3) var(--ta-space-4);
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tv-list__row > .tv-track__main {
+  inline-size: 100%;
+}
+.tv-track__main[data-tv-focus] {
+  background: var(--ta-color-base-well);
+}
+.tv-track[data-current] .tv-track__title {
+  color: var(--ta-color-accent-strong);
+}
+.tv-track__number {
+  display: grid;
+  place-items: center;
+  color: var(--ta-color-text-tertiary);
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-small);
+}
+.tv-track__art {
+  inline-size: var(--ta-space-10);
+}
+.tv-track__text {
+  display: grid;
+  min-inline-size: 0;
+}
+.tv-track__title,
+.tv-track__artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-track__artist {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.tv-track__time {
+  color: var(--ta-color-text-secondary);
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-small);
+}
+
+/* ---------- Collection ---------- */
+
+.tv-collection {
+  display: grid;
+  grid-template-columns: calc(var(--ta-space-20) * 2.75) minmax(0, 1fr);
+  gap: var(--ta-space-8);
+  flex: 1;
+  min-block-size: 0;
+}
+.tv-collection__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-2);
+  min-block-size: 0;
+  /* Short screens scroll the actions into view rather than cutting them off. */
+  overflow-y: auto;
+  scrollbar-width: none;
+  /* The primary action's ring sits outside it; leave room for it on every side. */
+  padding: var(--ta-space-3);
+  margin: calc(-1 * var(--ta-space-3));
+}
+.tv-collection__head > * {
+  flex: none;
+}
+.tv-collection__art {
+  inline-size: calc(var(--ta-space-16) * 2);
+  margin-block-end: var(--ta-space-2);
+  border-radius: var(--ta-radius-lg);
+}
+.tv-collection__title {
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-title);
+  line-height: var(--ta-font-leading-snug);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tv-collection__subtitle,
+.tv-collection__meta {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+}
+.tv-collection__meta {
+  font-size: var(--ta-font-size-small);
+}
+.tv-collection__actions {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-3);
+}
+.tv-collection__actions .tv-pill {
+  justify-content: start;
+}
+.tv-collection__rows {
+  display: block;
+}
+.tv-collection__rows > .tv-row:first-child {
+  margin-block-start: 0;
+}
+.tv-collection__rows > .tv-row__title {
+  margin-block: var(--ta-space-4) var(--ta-space-2);
+}
+
+/* ---------- Search ---------- */
+
+.tv-search__form {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  padding-inline: var(--ta-space-5);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-secondary);
+}
+.tv-search__field {
+  flex: 1;
+  min-block-size: var(--ta-space-12);
+  border: 0;
+  background: transparent;
+  color: var(--ta-color-text-primary);
+  font: inherit;
+  font-size: var(--ta-font-size-title);
+  outline: none;
+}
+html[data-tv] .tv-search__field[data-tv-focus] {
+  outline: none;
+}
+.tv-search__form:has([data-tv-focus]) {
+  outline: var(--ta-space-1) solid var(--ta-color-accent-default);
+}
+
+/* ---------- Strip ---------- */
+
+.tv-strip {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-2) var(--ta-space-3) var(--ta-space-2) var(--ta-space-2);
+  border-radius: var(--ta-radius-lg);
+  background: var(--ta-color-base-plinth-raised);
+  overflow: hidden;
+}
+.tv-strip__open {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+  flex: 1;
+  min-inline-size: 0;
+  padding: var(--ta-space-1);
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tv-strip__open[data-tv-focus] {
+  background: var(--ta-color-base-well);
+}
+.tv-strip__art {
+  inline-size: var(--ta-space-10);
+  flex: none;
+}
+.tv-strip__text {
+  display: grid;
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+.tv-strip__title,
+.tv-strip__artist,
+.tv-strip__next {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-strip__title {
+  font-weight: var(--ta-font-weight-medium);
+}
+.tv-strip__artist,
+.tv-strip__next,
+.tv-strip__signal {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.tv-strip__signal {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  flex: none;
+  font-family: var(--ta-font-family-mono);
+}
+.tv-strip__next {
+  flex: 0 1 auto;
+  max-inline-size: 30%;
+}
+.tv-strip__error {
+  margin: 0;
+  max-inline-size: 30%;
+  font-size: var(--ta-font-size-small);
+}
+.tv-strip__progress {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: calc(var(--ta-space-1) / 2);
+  background: var(--ta-color-line-hairline);
+}
+.tv-strip__progress span {
+  display: block;
+  block-size: 100%;
+  background: var(--ta-color-text-secondary);
+  transform-origin: left;
+  transition: transform var(--ta-motion-duration-slow) linear;
+}
+.tv-trace {
+  inline-size: calc(var(--ta-space-10) + var(--ta-space-2));
+}
+
+/* ---------- Now Playing ---------- */
+
+.tv-now {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-10);
+  flex: 1;
+  min-block-size: 0;
+}
+/* One static, blurred cover: drawn once, not per frame. */
+.tv-now__backdrop {
+  position: fixed;
+  inset: calc(-1 * var(--ta-space-16));
+  z-index: -1;
+  inline-size: calc(100% + 2 * var(--ta-space-16));
+  block-size: calc(100% + 2 * var(--ta-space-16));
+  object-fit: cover;
+  filter: blur(var(--ta-space-16)) saturate(1.4);
+  opacity: 0.4;
+}
+.tv-now__backdrop:not([src]) {
+  display: none;
+}
+.tv-now__stage {
+  display: grid;
+  place-items: center;
+  block-size: 100%;
+  min-block-size: 0;
+}
+.tv-now__art {
+  inline-size: min(100%, 78vh);
+  border-radius: var(--ta-radius-lg);
+  box-shadow: 0 var(--ta-space-6) var(--ta-space-16) var(--ta-color-shadow-strong);
+}
+.tv-now__lyrics {
+  align-self: stretch;
+  inline-size: 100%;
+  max-block-size: 100%;
+  font-size: var(--ta-font-size-title);
+}
+.tv-now__lyrics,
+.tv-now__lyrics * {
+  scrollbar-width: none;
+}
+.tv-now__visualizer {
+  align-self: stretch;
+  display: grid;
+  inline-size: 100%;
+  border-radius: var(--ta-radius-lg);
+  overflow: hidden;
+}
+.tv-now__placeholder {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-title);
+}
+.tv-now__info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.tv-now__label {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+  font-weight: var(--ta-font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.tv-now__title {
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-headline);
+  line-height: var(--ta-font-leading-tight);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tv-now__artist {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-now__signal {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3);
+  margin: 0;
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-small);
+}
+.tv-now__output {
+  color: var(--ta-color-text-secondary);
+}
+.tv-now .ta-transport {
+  justify-content: start;
+}
+.tv-now__views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.tv-now__views .tv-pill {
+  padding-inline: var(--ta-space-4);
+}
+.tv-now__next {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-now__next span {
+  color: var(--ta-color-text-tertiary);
+  font-size: var(--ta-font-size-small);
+  font-weight: var(--ta-font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-inline-end: var(--ta-space-2);
+}
+
+.tv-seek {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.tv-seek__time {
+  color: var(--ta-color-text-secondary);
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-small);
+}
+.tv-seek__control {
+  position: relative;
+  display: grid;
+  align-items: center;
+  block-size: var(--ta-space-8);
+  border-radius: var(--ta-radius-pill);
+}
+.tv-seek__control input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tv-seek__rail {
+  display: block;
+  block-size: var(--ta-space-1);
+  margin-inline: var(--ta-space-2);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-strong);
+  overflow: hidden;
+  transition: block-size var(--ta-motion-duration-fast) var(--tv-ease);
+}
+.tv-seek__rail span {
+  display: block;
+  block-size: 100%;
+  background: var(--ta-color-text-primary);
+}
+.tv-seek__control[data-tv-focus] .tv-seek__rail {
+  block-size: var(--ta-space-2);
+}
+
+/* ---------- Settings ---------- */
+
+.tv-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-6);
+  max-inline-size: calc(var(--ta-space-20) * 8);
+}
+.tv-settings__section {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.tv-choices {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.tv-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+  min-block-size: var(--ta-space-12);
+  padding: var(--ta-space-2) var(--ta-space-4);
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tv-choice[data-tv-focus] {
+  background: var(--ta-color-base-well);
+}
+.tv-choice:disabled {
+  color: var(--ta-color-text-disabled);
+}
+.tv-choice__text {
+  display: grid;
+  gap: var(--ta-space-1);
+  flex: 1;
+}
+.tv-choice__detail {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.tv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.tv-facts {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ta-color-text-secondary);
+}
+.tv-settings__about {
+  padding-block-end: var(--ta-space-4);
+}
+
+/* ---------- Sign in ---------- */
+
+.tv.tv-connect {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-12);
+}
+.tv-connect__intro {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.tv-connect__intro p {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+}
+.tv-wordmark {
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-title);
+  font-weight: var(--ta-font-weight-semibold);
+}
+.tv-connect__title {
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-display);
+  line-height: var(--ta-font-leading-tight);
+}
+.tv-connect__form {
+  display: grid;
+  gap: var(--ta-space-3);
+  max-block-size: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: var(--ta-space-2);
+}
+.tv-connect__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3);
+  margin-block-start: var(--ta-space-2);
+}
+
+/* ---------- Menus and messages ---------- */
+
+.tv-menu__actions {
+  display: grid;
+  gap: var(--ta-space-2);
+  min-inline-size: calc(var(--ta-space-20) * 3.5);
+}
+.tv-menu__item {
+  min-block-size: var(--ta-space-12);
+  padding-inline: var(--ta-space-4);
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-base-well);
+  color: var(--ta-color-text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tv-menu__item[data-tv-focus] {
+  background: var(--ta-color-line-strong);
+}
+.tv-toast {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: calc(var(--tv-safe-y) + var(--ta-space-20));
+  justify-self: center;
+  inline-size: max-content;
+  max-inline-size: 60%;
+  margin-inline: auto;
+  padding: var(--ta-space-2) var(--ta-space-5);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-text-primary);
+  color: var(--ta-color-base-plinth);
+  font-weight: var(--ta-font-weight-medium);
+  pointer-events: none;
+}
+.tv-toast:empty {
+  display: none;
+}
+
+/* ---------- Listening room ---------- */
+
+/* Full screen over the shell. The immersive backdrop sits at z-index -1 inside this
+   isolated layer; the cover glow and the drifting fields are the only moving layers, and
+   both change only transform and opacity. */
+.tv-room {
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr);
+  column-gap: var(--ta-space-12);
+  row-gap: var(--ta-space-6);
+  padding: var(--tv-safe-y) var(--tv-safe-x);
+  color: var(--ta-color-text-primary);
+}
+.tv-room__backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--ta-color-base-plinth);
+}
+.tv-room__backdrop img {
+  position: absolute;
+  inset: calc(-1 * var(--ta-space-16));
+  inline-size: calc(100% + 2 * var(--ta-space-16));
+  block-size: calc(100% + 2 * var(--ta-space-16));
+  object-fit: cover;
+  filter: blur(var(--ta-space-16)) saturate(1.5);
+  opacity: 0.5;
+}
+.tv-room__backdrop img:not([src]) {
+  display: none;
+}
+.tv-room__backdrop span {
+  position: absolute;
+  inset: -25%;
+  opacity: 0.5;
+  will-change: transform;
+  animation: tv-room-drift calc(var(--ta-motion-duration-art) * 40) ease-in-out infinite alternate;
+  animation-play-state: paused;
+}
+.tv-room__backdrop span[data-light="a"] {
+  background: radial-gradient(
+    40% 35% at 30% 35%,
+    var(--ta-art-vibrant, transparent),
+    transparent 70%
+  );
+}
+.tv-room__backdrop span[data-light="b"] {
+  background: radial-gradient(
+    45% 40% at 70% 70%,
+    var(--ta-art-dominant, transparent),
+    transparent 70%
+  );
+  animation-duration: calc(var(--ta-motion-duration-art) * 55);
+  animation-direction: alternate-reverse;
+}
+.tv-room__backdrop[data-playing] span {
+  animation-play-state: running;
+}
+@keyframes tv-room-drift {
+  from {
+    transform: translate(-6%, -4%) rotate(0deg) scale(1);
+  }
+  to {
+    transform: translate(6%, 5%) rotate(12deg) scale(1.15);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-room__backdrop span {
+    animation: none;
+  }
+}
+.tv-room__stage {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: grid;
+  place-items: center;
+}
+.tv-room__art {
+  inline-size: min(76vh, 46vw);
+  border-radius: var(--ta-radius-lg);
+}
+.tv-room__visualizer {
+  display: grid;
+  inline-size: min(76vh, 46vw);
+  block-size: min(76vh, 46vw);
+}
+.tv-room__visualizer .ta-visualizer {
+  inline-size: 100%;
+  min-block-size: 0;
+}
+.tv-room__info {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.tv-room__title {
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-display);
+  line-height: var(--ta-font-leading-tight);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tv-room__artist {
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-room__signal {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  margin: 0;
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-small);
+  color: var(--ta-color-text-secondary);
+}
+.tv-room__controls {
+  grid-column: 2;
+  grid-row: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ta-space-4);
+  transition: opacity var(--ta-motion-duration-slow) var(--tv-ease);
+}
+/* Faded, not removed: the cursor stays where it was for when they come back. */
+.tv-room[data-controls="hidden"] .tv-room__controls {
+  opacity: 0;
+}
+.tv-room__progress {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+  font-family: var(--ta-font-family-mono);
+  font-size: var(--ta-font-size-small);
+  color: var(--ta-color-text-secondary);
+}
+.tv-room__line {
+  block-size: var(--ta-space-1);
+  border-radius: var(--ta-radius-full);
+  background: var(--ta-color-line-hairline);
+  overflow: hidden;
+}
+.tv-room__line > span {
+  display: block;
+  block-size: 100%;
+  background: var(--ta-color-text-primary);
+  transform-origin: left;
+}
+.tv-room__buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+}

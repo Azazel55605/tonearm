@@ -52,6 +52,7 @@ export interface AppInfo {
   arch: string;
   family: string;
   mobile: boolean;
+  television: boolean;
   debug: boolean;
 }
 

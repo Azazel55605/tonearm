@@ -32,6 +32,8 @@ mod server;
 mod sleep;
 mod sound;
 mod stream_cache;
+#[cfg(any(test, target_os = "android"))]
+mod tv;
 mod visualizer;
 #[cfg(desktop)]
 mod volume;
@@ -56,6 +58,7 @@ struct AppInfo {
     arch: &'static str,
     family: &'static str,
     mobile: bool,
+    television: bool,
     debug: bool,
 }
 
@@ -73,8 +76,26 @@ fn build_info(version: String) -> AppInfo {
         arch: std::env::consts::ARCH,
         family: std::env::consts::FAMILY,
         mobile: cfg!(mobile),
+        television: television(),
         debug: cfg!(debug_assertions),
     }
+}
+
+fn television() -> bool {
+    #[cfg(target_os = "android")]
+    return android::television();
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
+fn main_document(
+    mut main: tauri::utils::config::WindowConfig,
+    tv: bool,
+) -> tauri::utils::config::WindowConfig {
+    if tv {
+        main.url = tauri::WebviewUrl::App("tv.html".into());
+    }
+    main
 }
 
 /// Builds a Signal Path in Rust by pushing a test signal through the
@@ -121,6 +142,10 @@ fn engine_self_test() -> Result<SignalPath, String> {
 
 /// Everything the commands share.
 struct AppState {
+    #[cfg(target_os = "android")]
+    tv: tv::Browser,
+    #[cfg(target_os = "android")]
+    tv_art: tv::art::Thumbnails,
     #[cfg(any(target_os = "linux", windows))]
     desktop: Mutex<desktop_audio::DesktopAudio>,
     device: Arc<device::Library>,
@@ -166,11 +191,20 @@ impl AppState {
     }
 
     fn artwork(&self, id: i64, size: Option<u32>) -> Result<(Vec<u8>, Option<String>), String> {
-        if id < 0 {
-            self.device.artwork(id, size)
-        } else {
-            self.server.artwork(id, size)
+        let fetch = || {
+            if id < 0 {
+                self.device.artwork(id, size)
+            } else {
+                self.server.artwork(id, size)
+            }
+        };
+        #[cfg(target_os = "android")]
+        if television()
+            && let Some(size @ 1..=384) = size
+        {
+            return self.tv_art.load(id, size, fetch);
         }
+        fetch()
     }
 
     fn playback(&self) -> std::sync::MutexGuard<'_, playback::Playback> {
@@ -205,6 +239,11 @@ async fn server_connect(
         let info = s
             .server
             .connect(&url, &username, &password, check_certificate)?;
+        #[cfg(target_os = "android")]
+        {
+            s.tv.clear();
+            s.tv_art.clear();
+        }
         s.connect.reset(&s.server);
         s.history.connected(&s.server);
         Ok(info)
@@ -220,6 +259,8 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
     blocking(app, |s| {
         #[cfg(target_os = "android")]
         {
+            s.tv.clear();
+            s.tv_art.clear();
             s.playback().load(Vec::new(), 0, false, 0);
             if let Some(report) = android::reset() {
                 let _ = s.server.report(report);
@@ -227,6 +268,12 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
         }
         s.playback().send(tonearm_engine::Command::Stop);
         s.server.disconnect();
+        #[cfg(target_os = "android")]
+        {
+            // A second invalidation covers requests started during logout.
+            s.tv.clear();
+            s.tv_art.clear();
+        }
         s.connect.reset(&s.server);
         s.history.connected(&s.server);
         Ok(())
@@ -493,6 +540,8 @@ fn player_modes(
 
 #[tauri::command]
 fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
+    #[cfg(target_os = "android")]
+    android::tv_seeking();
     state.playback().send(tonearm_engine::Command::Seek(ms));
 }
 
@@ -513,7 +562,9 @@ fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
             sleep::engine_event(&handle, &s, &e);
         }
         #[cfg(target_os = "android")]
-        android::event(&e);
+        if android::event(&e) {
+            return;
+        }
         #[cfg(target_os = "linux")]
         if !handle
             .try_state::<AppState>()
@@ -670,6 +721,10 @@ fn art_response(
                 "Cache-Control",
                 if id < 0 {
                     "private, max-age=31536000, immutable"
+                } else if television() {
+                    // TV server thumbnails live in the account-scoped Rust
+                    // cache. The same numeric id can change across sign-ins.
+                    "private, no-store"
                 } else {
                     "max-age=86400"
                 },
@@ -722,6 +777,23 @@ fn tune_webview(window: &tauri::WebviewWindow) {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 fn tune_webview(_window: &tauri::WebviewWindow) {}
+
+fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // Tauri auto-creates windows before setup. On Android the webview can
+    // call server_status while the device library is still opening. Keep
+    // create=false in tauri.conf.json and start the UI only after manage.
+    let main = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .ok_or("Missing main window configuration")?;
+    let main = main_document(main.clone(), television());
+    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?.build()?;
+    tune_webview(&window);
+    Ok(())
+}
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let config_dir = app.path().app_config_dir()?;
@@ -782,6 +854,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let history = history::History::load(&config_dir);
     history.connected(&server);
     app.manage(AppState {
+        #[cfg(target_os = "android")]
+        tv: tv::Browser::default(),
+        #[cfg(target_os = "android")]
+        tv_art: tv::art::Thumbnails::default(),
         connect: connect::Connect::new(&config_dir, &server)?,
         history,
         sleep: Arc::default(),
@@ -800,18 +876,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         config_dir,
     });
 
-    // Tauri auto-creates windows before setup. On Android the webview can
-    // call server_status while the device library is still opening. Keep
-    // create=false in tauri.conf.json and start the UI only after manage.
-    let main = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == "main")
-        .ok_or("Missing main window configuration")?;
-    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), main)?.build()?;
-    tune_webview(&window);
+    open_main_window(app)?;
 
     tauri::async_runtime::spawn(connect::serve(app.handle().clone()));
     tauri::async_runtime::spawn(connect::save_resume(app.handle().clone()));
@@ -870,11 +935,29 @@ fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
                 && let Some(s) = webview.try_state::<AppState>()
             {
                 s.visualizer.close(webview.label());
+                #[cfg(target_os = "android")]
+                if webview.label() == "main" {
+                    android::tv_reload();
+                    s.tv.clear();
+                }
             }
         })
         .register_asynchronous_uri_scheme_protocol("art", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            // Network fetches stay off the webview's thread.
+            // Wait asynchronously for a TV thumbnail slot. Scrolling rapidly
+            // should not fill the blocking pool with artwork requests.
+            #[cfg(target_os = "android")]
+            if television() {
+                static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+                tauri::async_runtime::spawn(async move {
+                    let permit = SLOTS.acquire().await;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _permit = permit;
+                        responder.respond(art_response(&app, &request));
+                    });
+                });
+                return;
+            }
             tauri::async_runtime::spawn_blocking(move || {
                 responder.respond(art_response(&app, &request));
             });
@@ -893,6 +976,20 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             app_info,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_watch,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_unwatch,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_queue,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_open,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_page,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_close,
+            #[cfg(target_os = "android")]
+            tv::commands::tv_play,
             visualizer::visualizer_subscribe,
             visualizer::visualizer_stop,
             favourites::media_favourites,
@@ -1017,6 +1114,11 @@ mod tests {
             !main.create,
             "automatic window creation lets server_status race AppState registration"
         );
+        let tv = main_document(main.clone(), true);
+        assert_eq!(tv.label, "main");
+        assert!(!tv.create);
+        assert_eq!(tv.url, tauri::WebviewUrl::App("tv.html".into()));
+        assert_eq!(main_document(main.clone(), false).url, main.url);
     }
 
     #[test]
@@ -1038,6 +1140,7 @@ mod tests {
     fn app_info_serialises_camel_case() {
         let json = serde_json::to_value(build_info("2.3.4".into())).expect("serialises");
         assert!(json.get("mobile").is_some());
+        assert_eq!(json["television"], false);
         assert_eq!(json["version"], "2.3.4");
     }
 }

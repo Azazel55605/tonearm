@@ -41,6 +41,7 @@ const defaults: Materials = {
   artworkTheme: false,
 };
 let current = defaults;
+let simpleDefaults = false;
 const listeners = new Set<() => void>();
 
 function percentage(value: unknown, fallback: number) {
@@ -50,14 +51,15 @@ function percentage(value: unknown, fallback: number) {
 }
 
 function read(): Materials {
-  let glass = defaults.glass;
+  let glass = !simpleDefaults && defaults.glass;
+  const grain = !simpleDefaults && defaults.grain;
   try {
-    glass = localStorage.getItem(legacyKey) !== "reduced";
+    glass = glass && localStorage.getItem(legacyKey) !== "reduced";
     const saved = JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<Materials> | null;
     return {
       theme: themes.includes(saved?.theme as Theme) ? (saved?.theme as Theme) : defaults.theme,
       glass: typeof saved?.glass === "boolean" ? saved.glass : glass,
-      grain: typeof saved?.grain === "boolean" ? saved.grain : defaults.grain,
+      grain: typeof saved?.grain === "boolean" ? saved.grain : grain,
       grainStrength: percentage(saved?.grainStrength, defaults.grainStrength),
       transparency: percentage(saved?.transparency, defaults.transparency),
       motionTilt: typeof saved?.motionTilt === "boolean" ? saved.motionTilt : defaults.motionTilt,
@@ -70,7 +72,7 @@ function read(): Materials {
         typeof saved?.artworkTheme === "boolean" ? saved.artworkTheme : defaults.artworkTheme,
     };
   } catch {
-    return { ...defaults, glass };
+    return { ...defaults, glass, grain };
   }
 }
 
@@ -118,7 +120,8 @@ function restore(event: StorageEvent) {
 }
 
 /** Apply saved materials before the first React render, including the old Diagnostics preference. */
-export function initializeMaterials() {
+export function initializeMaterials(options: { simpleDefaults?: boolean } = {}) {
+  simpleDefaults = !!options.simpleDefaults;
   apply(read());
   window.addEventListener("storage", restore);
   // "Match system" follows changes while the app is open.

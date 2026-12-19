@@ -1,0 +1,585 @@
+/**
+ * Development only: a pretend library and player behind the Tauri IPC, so the TV
+ * interface can be built and checked in a desktop browser at 960 × 540.
+ * Open http://localhost:1420/tv.html (add ?signin to start at the sign-in page).
+ * Arrows and Enter drive the remote adapter; Escape or Backspace is Back.
+ */
+import { generatedCover } from "@tonearm/design";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Album, Artist, Folder, Track } from "../bridge";
+import type { TvCollection, TvPage } from "./library";
+import type { TvMessage, TvPlayer } from "./player";
+
+interface Internals {
+  runCallback: (id: number, data: unknown) => void;
+  convertFileSrc: (path: string, protocol?: string) => string;
+}
+type ChannelLike = { id: number };
+
+const names = [
+  ["Lena Osk", ["Quiet Machinery", "A Room With No Echo", "Copper Wire"]],
+  ["The Northern Sound", ["Harbour Lights", "Low Tide", "Signal Fires"]],
+  ["Marta Vell", ["Field Recordings II", "Paper Boats"]],
+  ["Kito & Rhee", ["Slow Signal", "Night Bus", "Tape Delay", "Sunday Morning"]],
+  ["Orla Finch", ["Glass Houses", "Weather Report"]],
+  ["Ansel Ward", ["Long Exposure", "Grain", "Darkroom"]],
+  ["Juniper Hall", ["Second Floor", "Open Windows"]],
+  ["Pale Fires", ["Ember", "Smoke Signals", "Kindling"]],
+] as const;
+const words = [
+  "Morning",
+  "Echo",
+  "Static",
+  "Drift",
+  "Harbour",
+  "Lantern",
+  "Thread",
+  "Orbit",
+  "Copper",
+  "Moss",
+  "Tide",
+  "Window",
+];
+
+const artists: Artist[] = [];
+const albums: Album[] = [];
+const tracks: Track[] = [];
+let trackId = 1;
+names.forEach(([artistName, albumNames], a) => {
+  const artistId = a + 1;
+  let count = 0;
+  albumNames.forEach((title, b) => {
+    const albumId = artistId * 10 + b;
+    const year = 2008 + ((a * 3 + b) % 16);
+    const n = 6 + ((a + b) % 6);
+    const bits = (a + b) % 3 === 0 ? 24 : 16;
+    const rate = bits === 24 ? 96000 : 44100;
+    for (let t = 0; t < n; t++) {
+      tracks.push({
+        id: trackId++,
+        title: `${words[(a * 5 + b * 3 + t) % words.length]} ${["I", "II", "III", "IV", "V"][t % 5]}`,
+        artist: { id: artistId, name: artistName },
+        album: { id: albumId, name: title },
+        albumArtist: { id: artistId, name: artistName },
+        trackNumber: t + 1,
+        discNumber: 1,
+        year,
+        genre: null,
+        durationMs: (150 + ((a * 37 + t * 23) % 200)) * 1000,
+        startMs: 0,
+        endMs: null,
+        format: {
+          codec: "flac",
+          sampleRate: rate,
+          bitDepth: bits,
+          channels: 2,
+          bitrateKbps: null,
+          lossless: true,
+        },
+        fileSize: 0,
+        fileName: `${t + 1}.flac`,
+        folder: { rootId: 1, rootName: "Music", path: `${artistName}/${title}` },
+        artworkId: albumId,
+      });
+    }
+    count += n;
+    albums.push({
+      id: albumId,
+      title,
+      artist: { id: artistId, name: artistName },
+      year,
+      trackCount: n,
+      durationMs: 0,
+      format: { codec: "flac", sampleRate: rate, bitDepth: bits, lossless: true },
+      artwork: { id: albumId, dominant: null, vibrant: null },
+    });
+  });
+  artists.push({
+    id: artistId,
+    name: artistName,
+    albumCount: albumNames.length,
+    trackCount: count,
+    artworkId: artistId * 10,
+  });
+});
+// A larger grid to scroll through.
+for (let i = 0; i < 40; i++) {
+  const source = albums[i % albums.length];
+  if (source)
+    albums.push({ ...source, id: 1000 + i, title: `${source.title} (Live ${2010 + (i % 12)})` });
+}
+
+const page = <T>(items: T[], offset: number, limit: number) => ({
+  items: items.slice(offset, offset + limit),
+  total: items.length,
+  offset,
+  limit,
+});
+
+function folderListing(path?: string): { folders: Folder[]; tracks: Track[] } {
+  if (path === undefined) {
+    return {
+      folders: [{ rootId: 1, path: "", name: "Music", trackCount: tracks.length, artworkId: 10 }],
+      tracks: [],
+    };
+  }
+  if (!path) {
+    return {
+      folders: artists.map((a) => ({
+        rootId: 1,
+        path: a.name,
+        name: a.name,
+        trackCount: a.trackCount,
+        artworkId: a.artworkId,
+      })),
+      tracks: [],
+    };
+  }
+  const artist = artists.find((a) => a.name === path);
+  if (artist) {
+    return {
+      folders: albums
+        .filter((al) => al.artist.id === artist.id && al.id < 1000)
+        .map((al) => ({
+          rootId: 1,
+          path: `${path}/${al.title}`,
+          name: al.title,
+          trackCount: al.trackCount,
+          artworkId: al.id,
+        })),
+      tracks: [],
+    };
+  }
+  return { folders: [], tracks: tracks.filter((t) => t.folder?.path === path) };
+}
+
+function resolve(c: TvCollection): { folders: Folder[]; tracks: Track[] } {
+  switch (c.kind) {
+    case "album":
+      return {
+        folders: [],
+        tracks: tracks.filter(
+          (t) => t.album.id === (albums.find((a) => a.id === c.id)?.artwork?.id ?? c.id),
+        ),
+      };
+    case "artist":
+      return { folders: [], tracks: tracks.filter((t) => t.artist.id === c.id) };
+    case "folder":
+      return folderListing(c.path);
+    case "favourites":
+      return { folders: [], tracks: tracks.filter((t) => t.id % 7 === 0) };
+    case "playlist":
+    case "mix":
+      return { folders: [], tracks: tracks.filter((t) => t.id % (c.id.length + 3) === 1) };
+  }
+}
+
+// ---------- Player ----------
+
+const state = {
+  queue: tracks.slice(0, 9) as Track[],
+  index: 2,
+  state: "paused" as TvPlayer["state"],
+  positionMs: 61_000,
+  shuffle: false,
+  repeat: "off" as TvPlayer["repeat"],
+  revision: 1,
+  output: "TV speakers",
+};
+const watchers = new Map<number, { channel: ChannelLike; index: number }>();
+let watchId = 0;
+const internals = () =>
+  (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+
+function send(message: TvMessage) {
+  for (const w of watchers.values())
+    internals().runCallback(w.channel.id, { index: w.index++, message });
+}
+function snapshot(): TvPlayer {
+  const current = state.queue[state.index] ?? null;
+  const hires = (current?.format.bitDepth ?? 16) > 16;
+  return {
+    current,
+    next: state.queue[state.index + 1] ?? null,
+    index: state.index,
+    total: state.queue.length,
+    revision: state.revision,
+    state: current ? state.state : "stopped",
+    shuffle: state.shuffle,
+    repeat: state.repeat,
+    output: state.output,
+    error: null,
+    skippedOffline: 0,
+    signal: hires
+      ? {
+          text: "Bit-perfect · 96 kHz / 24-bit",
+          status: "bitPerfect",
+          stages: ["bitPerfect", "bitPerfect", "bitPerfect", "bitPerfect", "bitPerfect"],
+        }
+      : {
+          text: "Modified · 48 kHz / 16-bit",
+          status: "modified",
+          stages: ["bitPerfect", "bitPerfect", "bitPerfect", "modified", "unknown"],
+        },
+  };
+}
+const progress = () => ({ positionMs: state.positionMs, bufferedMs: null });
+const publish = () => send({ type: "snapshot", ...snapshot(), ...progress() });
+function changeQueue() {
+  state.revision++;
+  publish();
+}
+function jump(index: number) {
+  state.index = Math.max(0, Math.min(index, state.queue.length - 1));
+  state.positionMs = 0;
+  state.state = "playing";
+  publish();
+}
+setInterval(() => {
+  if (state.state !== "playing" || !watchers.size) return;
+  const current = state.queue[state.index];
+  state.positionMs += 1000;
+  if (current && state.positionMs >= current.durationMs) {
+    if (state.index + 1 < state.queue.length) jump(state.index + 1);
+    else {
+      state.state = "stopped";
+      publish();
+    }
+  } else send({ type: "progress", ...progress() });
+}, 1000);
+
+// ---------- Collections ----------
+
+let openHandle = 0;
+let open: { folders: Folder[]; tracks: Track[] } | null = null;
+function tvPage(offset: number, limit: number): TvPage {
+  if (!open) throw new Error("This list was closed. Open it again.");
+  const rows = [...open.folders, ...open.tracks].slice(offset, offset + limit);
+  const folders = rows.filter((r): r is Folder => !("title" in r));
+  return {
+    handle: openHandle,
+    offset,
+    limit,
+    folderCount: open.folders.length,
+    trackCount: open.tracks.length,
+    unavailable: 0,
+    folders,
+    tracks: rows.filter((r): r is Track => "title" in r),
+  };
+}
+
+// ---------- Server API ----------
+
+let signedIn = !new URLSearchParams(location.search).has("signin");
+const session = {
+  url: "https://music.example:8350",
+  username: "listener",
+  role: "user",
+  checkCertificate: true,
+};
+let sleepState = { mode: "off", endsAt: null as number | null };
+let connectSettings = { name: "Living room TV", enabled: false, shared: false, endAction: "stop" };
+
+function get(path: string): unknown {
+  const url = new URL(path, "http://demo/");
+  const q = url.searchParams;
+  const n = (key: string, fallback: number) => Number(q.get(key) ?? fallback);
+  switch (url.pathname) {
+    case "/albums": {
+      const artistId = q.get("artistId");
+      const list = artistId
+        ? albums.filter((a) => a.artist.id === Number(artistId))
+        : q.get("sort") === "title"
+          ? [...albums].sort((a, b) => a.title.localeCompare(b.title))
+          : albums;
+      return page(list, n("offset", 0), n("limit", 12));
+    }
+    case "/artists":
+      return page(artists, n("offset", 0), n("limit", 12));
+    case "/plays":
+      return {
+        plays: tracks.slice(20, 34).map((t, i) => ({
+          id: `p${i}`,
+          trackId: t.id,
+          startedAt: Date.now() - i * 600_000,
+          playedMs: t.durationMs,
+          title: t.title,
+          artist: t.artist.name,
+          album: t.album.name,
+          track: i === 3 ? null : t,
+        })),
+        next: null,
+      };
+    case "/search": {
+      const text = (q.get("q") ?? "").toLowerCase();
+      const limit = n("limit", 8);
+      return {
+        artists: artists.filter((a) => a.name.toLowerCase().includes(text)).slice(0, limit),
+        albums: albums
+          .filter(
+            (a) =>
+              a.title.toLowerCase().includes(text) || a.artist.name.toLowerCase().includes(text),
+          )
+          .slice(0, limit),
+        tracks: tracks.filter((t) => t.title.toLowerCase().includes(text)).slice(0, limit),
+      };
+    }
+    case "/connect":
+      return {
+        players: [],
+        schedules: [],
+        resume: {
+          savedAt: Date.now() - 3_600_000,
+          queue: { ids: [3, 4, 5, 6], index: 0, positionMs: 0, shuffle: false, repeat: "off" },
+        },
+      };
+    case "/playlists":
+      return [
+        {
+          id: "evening",
+          name: "Evening",
+          description: "Slow and warm",
+          trackCount: 18,
+          durationMs: 0,
+          artworkIds: [20, 41],
+          updatedAt: 0,
+        },
+        {
+          id: "focus",
+          name: "Focus",
+          description: "",
+          trackCount: 32,
+          durationMs: 0,
+          artworkIds: [61],
+          updatedAt: 0,
+        },
+      ];
+    case "/mixes":
+      return [
+        {
+          id: "daily",
+          kind: "mix",
+          name: "Daily mix",
+          description: "From your recent listening",
+          trackCount: 25,
+          durationMs: 0,
+          artworkIds: [70],
+        },
+      ];
+  }
+  const lyrics = /^\/tracks\/(\d+)\/lyrics$/.exec(url.pathname);
+  if (lyrics) {
+    const lines = [
+      "Under the copper wire",
+      "the city hums along",
+      "every window open",
+      "to the same old song",
+      "",
+      "and the tide comes in",
+      "and the tide goes out",
+    ];
+    return {
+      synced: true,
+      source: "Demo",
+      lines: lines.map((text, i) => ({ timeMs: i * 6000, text })),
+    };
+  }
+  throw new Error(`Demo has no ${url.pathname}`);
+}
+
+let backChannel: ChannelLike | null = null;
+let backIndex = 0;
+
+export function installTvDemo() {
+  mockIPC(
+    (cmd, payload) => {
+      const args = (payload ?? {}) as Record<string, unknown>;
+      switch (cmd) {
+        case "server_status":
+          return signedIn ? session : null;
+        case "server_connect":
+          if (args.password !== "demo")
+            throw new Error("Wrong username or password. In the demo the password is “demo”.");
+          signedIn = true;
+          return session;
+        case "server_disconnect":
+          signedIn = false;
+          return null;
+        case "api_get":
+        case "local_get":
+          return get(args.path as string);
+        case "api_send":
+        case "local_send":
+          return get(args.path as string);
+        case "app_info":
+          return {
+            version: "0.1.0-demo",
+            os: "android",
+            arch: "aarch64",
+            family: "unix",
+            mobile: false,
+            television: true,
+            debug: true,
+          };
+        case "tv_watch": {
+          const id = ++watchId;
+          watchers.set(id, { channel: args.channel as ChannelLike, index: 0 });
+          setTimeout(publish, 50);
+          return id;
+        }
+        case "tv_unwatch":
+          watchers.delete(args.id as number);
+          return null;
+        case "tv_queue": {
+          const offset = args.offset as number;
+          return {
+            ...page(state.queue, offset, args.limit as number),
+            index: state.index,
+            revision: state.revision,
+          };
+        }
+        case "tv_open":
+          open = resolve(args.collection as TvCollection);
+          openHandle++;
+          return tvPage(args.offset as number, args.limit as number);
+        case "tv_page":
+          if (args.handle !== openHandle) throw new Error("This list was closed. Open it again.");
+          return tvPage(args.offset as number, args.limit as number);
+        case "tv_close":
+          if (args.handle === openHandle) open = null;
+          return null;
+        case "tv_play": {
+          if (!open || args.handle !== openHandle)
+            throw new Error("This list was closed. Open it again.");
+          const list = open.tracks;
+          if (args.action === "play") {
+            state.queue = list.slice();
+            changeQueue();
+            jump(args.index as number);
+          } else {
+            state.queue.splice(
+              args.action === "next" ? state.index + 1 : state.queue.length,
+              0,
+              ...list,
+            );
+            changeQueue();
+          }
+          return null;
+        }
+        case "player_load":
+          state.queue = (args.queue as Track[]).slice();
+          changeQueue();
+          jump(args.start as number);
+          return null;
+        case "player_insert":
+          state.queue.splice(args.at as number, 0, ...(args.queue as Track[]));
+          changeQueue();
+          return null;
+        case "player_queue": {
+          const i = args.index as number;
+          if (args.action === "jump") jump(i);
+          if (args.action === "remove") {
+            state.queue.splice(i, 1);
+            if (i < state.index) state.index--;
+            changeQueue();
+          }
+          if (args.action === "move") {
+            const moved = state.queue.splice(i, 1);
+            state.queue.splice(args.to as number, 0, ...moved);
+            changeQueue();
+          }
+          if (args.action === "clearUpcoming") {
+            state.queue.length = state.index + 1;
+            changeQueue();
+          }
+          return null;
+        }
+        case "player_modes":
+          if (typeof args.shuffle === "boolean") state.shuffle = args.shuffle;
+          if (typeof args.repeat === "string") state.repeat = args.repeat as TvPlayer["repeat"];
+          publish();
+          return null;
+        case "player_command":
+          if (args.command === "play") state.state = "playing";
+          if (args.command === "pause") state.state = "paused";
+          if (args.command === "stop") state.state = "stopped";
+          if (args.command === "next") jump(state.index + 1);
+          if (args.command === "previous")
+            jump(state.positionMs > 3000 ? state.index : state.index - 1);
+          publish();
+          return null;
+        case "player_seek":
+          state.positionMs = args.ms as number;
+          send({ type: "progress", ...progress() });
+          return null;
+        case "output_devices":
+          return {
+            devices: [
+              { id: "TV speakers", name: "TV speakers", direct: false },
+              { id: "usb", name: "USB DAC", direct: true },
+            ],
+            selected: state.output,
+          };
+        case "output_select":
+          state.output = args.id as string;
+          publish();
+          return null;
+        case "sound_get":
+          return {
+            store: { presets: [], outputs: {}, crossfade: { enabled: false, seconds: 6 } },
+            builtins: [],
+            notice: null,
+          };
+        case "sleep_get":
+          return sleepState;
+        case "sleep_set":
+          sleepState = {
+            mode: args.mode as string,
+            endsAt: args.mode === "minutes" ? Date.now() + (args.minutes as number) * 60_000 : null,
+          };
+          return sleepState;
+        case "connect_settings":
+          return connectSettings;
+        case "connect_configure":
+          connectSettings = args.settings as typeof connectSettings;
+          return connectSettings;
+        case "connect_resume":
+          state.queue = tracks.slice(2, 6);
+          changeQueue();
+          jump(0);
+          return null;
+        case "plugin:app|register_listener":
+        case "plugin:app|registerListener":
+          if (args.event === "back-button") {
+            // A channel numbers its messages from 0; a new one must start again.
+            backChannel = args.handler as ChannelLike;
+            backIndex = 0;
+          }
+          return null;
+        default:
+          return null;
+      }
+    },
+    { shouldMockEvents: true },
+  );
+  internals().convertFileSrc = (path) => generatedCover(`Demo cover ${path.split("/")[0]}`);
+
+  // Desktop keys stand in for the remote.
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.target instanceof HTMLInputElement && !e.target.readOnly && e.key !== "Escape") return;
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter"].includes(e.key)) {
+        e.preventDefault();
+        window.__tonearmTVKey?.(e.key as "Enter");
+      } else if (e.key === "Escape" || e.key === "Backspace") {
+        e.preventDefault();
+        const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+        if (dialog) dialog.close();
+        else if (backChannel)
+          internals().runCallback(backChannel.id, { index: backIndex++, message: {} });
+      }
+    },
+    true,
+  );
+}

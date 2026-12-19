@@ -356,6 +356,7 @@ impl Server {
 
 fn app_name() -> String {
     let os = match std::env::consts::OS {
+        "android" if crate::television() => "Android TV",
         "linux" => "Linux",
         "windows" => "Windows",
         "macos" => "macOS",

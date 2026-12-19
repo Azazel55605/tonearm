@@ -12,6 +12,20 @@ afterEach(() => {
 });
 
 describe("advanced materials", () => {
+  it("can start without blur and grain while preserving explicit choices", () => {
+    initializeMaterials({ simpleDefaults: true });
+    const root = document.documentElement;
+    expect(root.dataset.transparency).toBe("reduced");
+    expect(root.dataset.grain).toBe("off");
+    expect(localStorage.getItem("tonearm.materials")).toBeNull();
+    localStorage.setItem("tonearm.materials", '{"grain":true}');
+    initializeMaterials({ simpleDefaults: true });
+    expect(root.dataset.grain).toBe("on");
+    expect(root.dataset.transparency).toBe("reduced");
+    initializeMaterials();
+    expect(root.dataset.transparency).toBeUndefined();
+  });
+
   it("keeps the cover glow off until chosen and remembers it", () => {
     const { result } = renderHook(() => useMaterials());
     expect(result.current.glow).toBe("off");

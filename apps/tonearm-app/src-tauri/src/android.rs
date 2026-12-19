@@ -4,8 +4,9 @@
 
 mod media;
 pub use media::{
-    cast_state, cast_track, cast_volume, event, has_queue, initialize, output, refresh_heart,
-    remember, reset, restore_local_media, sleep_timer, snapshot,
+    cast_state, cast_track, cast_volume, event, has_queue, initialize, output, queue_position,
+    refresh_heart, remember, reset, restore_local_media, sleep_timer, snapshot, tv_compact,
+    tv_queue, tv_reload, tv_seeking, tv_unwatch, tv_watch,
 };
 
 use std::sync::OnceLock;
@@ -25,12 +26,23 @@ use crate::playback::OutputDevice;
 pub const SYSTEM: &str = "android";
 type Object = Global<JObject<'static>>;
 static BRIDGE: OnceLock<(JavaVM, Object)> = OnceLock::new();
+static TELEVISION: OnceLock<bool> = OnceLock::new();
+
+pub fn television() -> bool {
+    TELEVISION.get().copied().unwrap_or(false)
+}
 
 #[jni_mangle("com.tonearm.player.AudioBridge")]
-pub fn native_init<'a>(mut unowned: EnvUnowned<'a>, bridge: JObject<'a>, context: JObject<'a>) {
+pub fn native_init<'a>(
+    mut unowned: EnvUnowned<'a>,
+    bridge: JObject<'a>,
+    context: JObject<'a>,
+    television: jni::sys::jboolean,
+) {
     unowned
         .with_env(|env| -> JniResult<()> {
             rustls_platform_verifier::android::init_with_env(env, context)?;
+            let _ = TELEVISION.set(television);
             let _ = BRIDGE.set((env.get_java_vm()?, env.new_global_ref(bridge)?));
             Ok(())
         })

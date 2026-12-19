@@ -1,0 +1,15 @@
+/* A remote's programmatic focus doesn't reliably match :focus-visible.
+   Keep the ring inside clipped rows and around the actual control. */
+html[data-tv] [data-tv-focus] {
+  outline: var(--ta-space-1) solid var(--ta-color-accent-default);
+  outline-offset: calc(-1 * var(--ta-space-1));
+  scroll-margin: var(--ta-space-3);
+}
+
+html[data-tv] :is(.ta-check, .ta-album-card__hit, [data-variant="primary"])[data-tv-focus] {
+  outline-offset: var(--ta-space-1);
+}
+
+html[data-tv] .ta-album-card__hit[data-tv-focus] .ta-album-card__art {
+  transform: none;
+}

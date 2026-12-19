@@ -162,12 +162,9 @@ fn tracks(client: &Client, ids: &[i64]) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-fn prepare(
-    app: &AppHandle,
-    rows: &[Value],
-    play: bool,
-) -> Result<Vec<playback::QueueItem>, String> {
-    let state = app.state::<AppState>();
+/// Decode the full metadata for Connect and native TV loads without publishing
+/// anything until the requesting view has been checked again.
+pub(crate) fn queue_rows(rows: &[Value]) -> Result<(Vec<QueueTrack>, Vec<Remembered>), String> {
     let mut queue = Vec::with_capacity(rows.len());
     let mut history = Vec::with_capacity(rows.len());
     for row in rows {
@@ -182,6 +179,16 @@ fn prepare(
         });
         queue.push(t);
     }
+    Ok((queue, history))
+}
+
+fn prepare(
+    app: &AppHandle,
+    rows: &[Value],
+    play: bool,
+) -> Result<Vec<playback::QueueItem>, String> {
+    let state = app.state::<AppState>();
+    let (queue, history) = queue_rows(rows)?;
     let items = crate::openers(&state, queue)?;
     #[cfg(target_os = "android")]
     {
@@ -194,6 +201,10 @@ fn prepare(
     #[cfg(not(target_os = "android"))]
     let _ = play;
     state.history.remember(history);
+    #[cfg(target_os = "android")]
+    if crate::android::tv_compact() {
+        return Ok(items);
+    }
     app.emit("player", json!({"type":"remember","tracks":rows}))
         .map_err(|e| e.to_string())?;
     Ok(items)

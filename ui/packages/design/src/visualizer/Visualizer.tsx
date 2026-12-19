@@ -44,10 +44,18 @@ export interface VisualizerProps {
   fps?: number;
   /** False while hidden, e.g. behind the cover. Nothing runs then. */
   active?: boolean;
+  /** For slow devices such as TVs: no glow, and one canvas pixel per CSS pixel. */
+  lowPower?: boolean;
 }
 
 /** Spectrum, meters and scope, drawn from what the output plays. */
-export function Visualizer({ source, pickers, fps = 60, active = true }: VisualizerProps) {
+export function Visualizer({
+  source,
+  pickers,
+  fps = 60,
+  active = true,
+  lowPower = false,
+}: VisualizerProps) {
   const { mode, styles } = useVisualizerSettings();
   const style = styles[mode];
   const info = styleInfo(style);
@@ -81,7 +89,7 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
     const g = el?.getContext("2d");
     if (!el || !g || !running) return;
     g.clearRect(0, 0, el.width, el.height);
-    const state = newDrawState();
+    const state = newDrawState(lowPower);
     let colors = readColors(el);
     let last = performance.now();
     let lastColors = last;
@@ -96,7 +104,7 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
         colors = readColors(el);
         lastColors = now;
       }
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = lowPower ? 1 : window.devicePixelRatio || 1;
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (!w || !h) return;
@@ -116,7 +124,7 @@ export function Visualizer({ source, pickers, fps = 60, active = true }: Visuali
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [running, style, reduced]);
+  }, [running, style, reduced, lowPower]);
 
   useEffect(() => {
     if (!menuOpen) return;

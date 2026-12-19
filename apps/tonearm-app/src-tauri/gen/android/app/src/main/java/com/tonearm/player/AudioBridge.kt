@@ -44,6 +44,11 @@ object AudioBridge {
 
     lateinit var context: Context
         private set
+    // Known before Tauri chooses the main document, even on old WebViews.
+    val television: Boolean by lazy {
+        isTelevision(context.resources.configuration.uiMode,
+            context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK))
+    }
     val manager: AudioManager get() = context.getSystemService(AudioManager::class.java)
     val attributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
@@ -81,7 +86,7 @@ object AudioBridge {
         if (this::context.isInitialized) return
         this.context = context.applicationContext
         watchDownloadNetwork()
-        nativeInit(this.context)
+        nativeInit(this.context, television)
         if (Build.VERSION.SDK_INT >= 33) BluetoothAudio.attach()
         val usbChanges = android.content.IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED).apply {
             addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -95,7 +100,7 @@ object AudioBridge {
         }, AndroidOutputs.handler)
     }
 
-    private external fun nativeInit(context: Context)
+    private external fun nativeInit(context: Context, television: Boolean)
     external fun outputsChanged()
     external fun control(command: String, positionMs: Long = 0)
     external fun loadArtwork(connectionEpoch: Long, id: Long): ByteArray?

@@ -194,10 +194,52 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
 - [ ] Install the APK on a test phone, download music and update to a higher
       version code signed by the same key. Check that the session and downloads
       survive and that playback, the USB output and background downloads work.
-- [ ] Sideload the APK on an ARM Android TV. Check the launcher banner,
-      sign-in, library browsing, playback, focus and Back using only the remote.
+- [ ] Sideload the APK on an ARM Android TV. Launch from the TV banner with
+      only the remote. Check the first field has a visible ring, Up and Down
+      move without opening the keyboard, and OK opens it on each field.
+      On Google TV, enter the address, username and masked password in
+      succession. Choose Done for each, reopen all three, and verify that
+      Cancel preserves the original and OK saves a correction. Use Back to
+      hide the keyboard without exiting setup. On older WebViews without
+      native editing support, verify typing directly into the form.
+- [ ] With blank fields, move past the disabled Connect button and select
+      Use without a server. On a fresh setup, sign in with the remote,
+      including toggling the certificate checkbox. Check a failed login is
+      easy to correct and holding OK does not submit twice.
+- [ ] Scroll down several album rows, open an album, play it, then use Back
+      to return to the same cover. Check navigation into the sidebar and
+      player, seek, media keys, and Back from menus, pickers and dialogs.
 - [ ] Upload the signed AAB to Play internal testing. Check device compatibility,
       install through Play and test an update from the same track.
+
+On the Android 16 Google TV emulator (x86-64, 1080p), the native editor
+accepted the server address via ADB and the username and password via Gboard
+and D-pad presses. Cancelling an edit preserved the previous value. Reopening
+the password field after a rejected login and correcting it opened the test
+library. The playhead advanced and Back returned focus to the album cover.
+The emulator ran without audio output. Physical ARM TV checks remain open.
+
+### Android TV interface
+
+Use the [TV interface guide](../android-tv-ui.md) for the temporary fallback
+and the dedicated screens. Repeat these checks on the Google TV Streamer
+once the TV shell uses the new hooks.
+
+- [ ] Confirm the Streamer starts `tv.html` in the same APK that opens
+      `index.html` on a phone and a landscape tablet. Verify the existing
+      session, the native keyboard for search and login, and Back at the root.
+- [ ] Compare cold startup and scrolling against the previous test build
+      using the same library. Hold Right along an album row during playback.
+      Check input latency, missed keys, frame timing, memory and audio dropouts.
+      Return to the same album after opening it. Check the first and last
+      items in a large folder, a playlist with unavailable tracks and a mix.
+- [ ] Start a collection from the second page, enqueue another next, then
+      jump and shuffle. Change the queue from another Tonearm Connect client.
+      Verify the track, progress, Signal Path and current queue page agree.
+- [ ] Hide Tonearm, skip with media keys and reopen. Check that the progress
+      feed sleeps while hidden and resumes without a full queue refresh.
+      Sign out and use a server with overlapping cover IDs. Verify old
+      thumbnails and collection handles are discarded.
 
 ### Android
 

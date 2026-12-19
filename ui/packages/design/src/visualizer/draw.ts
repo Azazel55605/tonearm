@@ -21,13 +21,16 @@ export interface DrawState {
   /** Seconds Clip stays lit. */
   clipLit: number;
   scroll: number;
+  /** Skip the shadow glow, the costliest part of a frame, on slow devices such as TVs. */
+  lowPower: boolean;
 }
 
-export const newDrawState = (): DrawState => ({
+export const newDrawState = (lowPower = false): DrawState => ({
   peaks: Array<number>(64).fill(0),
   segmentPeaks: Array<number>(32).fill(0),
   clipLit: 0,
   scroll: 1, // Paint the first column even on a narrow canvas.
+  lowPower,
 });
 
 /** Peak marks fall this much of the height per second. */
@@ -59,10 +62,54 @@ export function readColors(el: Element): DrawColors {
   };
 }
 
-const alpha = (color: string, a: number) =>
-  `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
-
 type G = CanvasRenderingContext2D;
+
+/** Colours as the canvas reads them back, so a frame sets plain `rgb()` strings: parsing a
+ * `color-mix()` on every shape cost more than drawing it. Null when the canvas can't say. */
+const parsed = new Map<string, readonly [number, number, number, number] | null>();
+let probe: G | null = null;
+
+function rgba(color: string) {
+  let hit = parsed.get(color);
+  if (hit !== undefined || !probe) return hit ?? null;
+  const before = probe.fillStyle;
+  probe.fillStyle = "#010203";
+  probe.fillStyle = color;
+  const out = probe.fillStyle;
+  probe.fillStyle = before;
+  const hex = typeof out === "string" ? /^#([0-9a-f]{6})$/i.exec(out) : null;
+  const fn =
+    typeof out === "string"
+      ? /^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/.exec(out)
+      : null;
+  const value = hex?.[1]
+    ? ([0, 2, 4].map((i) => parseInt(hex[1]?.slice(i, i + 2) ?? "0", 16)) as number[])
+    : fn
+      ? [Number(fn[1]), Number(fn[2]), Number(fn[3])]
+      : null;
+  // An unparsable colour reads back unchanged as the marker; keep color-mix for it.
+  hit =
+    value && out !== "#010203"
+      ? ([value[0] ?? 0, value[1] ?? 0, value[2] ?? 0, fn?.[4] ? Number(fn[4]) : 1] as const)
+      : null;
+  if (parsed.size > 64) parsed.clear();
+  parsed.set(color, hit);
+  return hit;
+}
+
+const alpha = (color: string, a: number) => {
+  const c = rgba(color);
+  return c
+    ? `rgb(${c[0]} ${c[1]} ${c[2]} / ${(c[3] * a).toFixed(3)})`
+    : `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`;
+};
+
+/** A soft glow under what is drawn next, or nothing in low-power mode. */
+function glow(g: G, s: DrawState, color: string, blur: number) {
+  if (s.lowPower) return;
+  g.shadowColor = color;
+  g.shadowBlur = blur;
+}
 
 function pill(g: G, x: number, y: number, w: number, h: number, r: number) {
   g.beginPath();
@@ -88,17 +135,28 @@ function bars(
   const n = u.length;
   const gap = w > 360 ? 3 : 2;
   const bw = (w - gap * (n - 1)) / n;
-  g.shadowColor = alpha(c.art, 0.55);
-  g.shadowBlur = 10;
-  u.forEach((v, i) => {
-    const bh = Math.max(3, v * (h - 8));
-    const grad = g.createLinearGradient(0, h, 0, h - bh);
-    grad.addColorStop(0, alpha(c.art, 0.55));
+  const soft = alpha(c.art, 0.55);
+  if (s.lowPower) {
+    // One gradient and one path for every bar.
+    const grad = g.createLinearGradient(0, h, 0, 0);
+    grad.addColorStop(0, soft);
     grad.addColorStop(1, c.art);
     g.fillStyle = grad;
-    pill(g, i * (bw + gap), h - bh, bw, bh, bw / 2);
+    g.beginPath();
+  } else glow(g, s, soft, 10);
+  u.forEach((v, i) => {
+    const bh = Math.max(3, v * (h - 8));
+    if (s.lowPower) g.roundRect(i * (bw + gap), h - bh, bw, bh, bw / 2);
+    else {
+      const grad = g.createLinearGradient(0, h, 0, h - bh);
+      grad.addColorStop(0, soft);
+      grad.addColorStop(1, c.art);
+      g.fillStyle = grad;
+      pill(g, i * (bw + gap), h - bh, bw, bh, bw / 2);
+    }
     s.peaks[i] = Math.max((s.peaks[i] ?? 0) - PEAK_FALL * dt, v);
   });
+  if (s.lowPower) g.fill();
   g.shadowBlur = 0;
   g.fillStyle = alpha(c.text, 0.75);
   for (let i = 0; i < n; i++) {
@@ -107,7 +165,7 @@ function bars(
   }
 }
 
-function curve(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors) {
+function curve(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors, s: DrawState) {
   const u = spectrumUnits(f);
   const n = u.length;
   const pt = (i: number) => [(i / (n - 1)) * w, h - (u[i] ?? 0) * (h - 8)] as const;
@@ -143,8 +201,7 @@ function curve(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors) {
   path();
   g.strokeStyle = c.art;
   g.lineWidth = 2;
-  g.shadowColor = alpha(c.art, 0.7);
-  g.shadowBlur = 8;
+  glow(g, s, alpha(c.art, 0.7), 8);
   g.stroke();
   g.shadowBlur = 0;
 }
@@ -164,21 +221,27 @@ function segments(
   const bw = (w - gap * (cols - 1)) / cols;
   const segs = Math.max(8, Math.min(24, Math.round(h / 9)));
   const sh = (h - 4) / segs;
+  const lit: number[] = [];
+  const peaks: number[] = [];
   for (let i = 0; i < cols; i++) {
     const v = Math.max(u[i * 2] ?? 0, u[i * 2 + 1] ?? 0);
-    const lit = Math.round(v * segs);
-    s.segmentPeaks[i] = Math.max((s.segmentPeaks[i] ?? 0) - SEGMENT_FALL * dt, lit);
-    const peak = Math.round(s.segmentPeaks[i] ?? 0) - 1;
-    for (let k = 0; k < segs; k++) {
-      g.fillStyle =
-        k < lit
-          ? alpha(c.art, 0.35 + (0.65 * k) / segs)
-          : k === peak
-            ? alpha(c.text, 0.7)
-            : alpha(c.text, 0.05);
-      g.fillRect(i * (bw + gap), h - (k + 1) * sh, bw, sh - 2);
-    }
+    lit[i] = Math.round(v * segs);
+    s.segmentPeaks[i] = Math.max((s.segmentPeaks[i] ?? 0) - SEGMENT_FALL * dt, lit[i] ?? 0);
+    peaks[i] = Math.round(s.segmentPeaks[i] ?? 0) - 1;
   }
+  // One path per colour: hundreds of separate fills cost more than the drawing.
+  const cells = (fill: string, keep: (i: number, k: number) => boolean, rows = [0, segs]) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    for (let k = rows[0] ?? 0; k < (rows[1] ?? segs); k++)
+      for (let i = 0; i < cols; i++)
+        if (keep(i, k)) g.rect(i * (bw + gap), h - (k + 1) * sh, bw, sh - 2);
+    g.fill();
+  };
+  cells(alpha(c.text, 0.05), (i, k) => k >= (lit[i] ?? 0) && k !== peaks[i]);
+  cells(alpha(c.text, 0.7), (i, k) => k >= (lit[i] ?? 0) && k === peaks[i]);
+  for (let k = 0; k < segs; k++)
+    cells(alpha(c.art, 0.35 + (0.65 * k) / segs), (i) => k < (lit[i] ?? 0), [k, k + 1]);
 }
 
 const dbLabel = (db: number) => (db <= METER_FLOOR_DB ? "−∞" : db.toFixed(1).replace("-", "−"));
@@ -216,8 +279,7 @@ function meterBars(
       grad.addColorStop(0, alpha(c.art, 0.5));
       grad.addColorStop(1, c.art);
       g.fillStyle = grad;
-      g.shadowColor = alpha(c.art, 0.6);
-      g.shadowBlur = 10;
+      glow(g, s, alpha(c.art, 0.6), 10);
       pill(g, x0, y, Math.max(bh, (x1 - x0) * v), bh, bh / 2);
       g.shadowBlur = 0;
     }
@@ -235,7 +297,7 @@ function meterBars(
   g.fillText("Clip", x1 + 12, mid + 4);
 }
 
-function needles(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors) {
+function needles(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors, s: DrawState) {
   const mw = (w - 12) / 2;
   (["L", "R"] as const).forEach((label, ch) => {
     const x = ch * (mw + 12);
@@ -270,8 +332,7 @@ function needles(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors) 
     const a = Math.PI * (1.2 + 0.6 * Math.min(1, Math.max(0, (vu + 20) / 23)));
     g.strokeStyle = c.text;
     g.lineWidth = 2;
-    g.shadowColor = alpha(c.art, 0.8);
-    g.shadowBlur = 8;
+    glow(g, s, alpha(c.art, 0.8), 8);
     g.beginPath();
     g.moveTo(cx, cy);
     g.lineTo(cx + Math.cos(a) * (r + 2), cy + Math.sin(a) * (r + 2));
@@ -283,7 +344,7 @@ function needles(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors) 
   });
 }
 
-function waveform(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors) {
+function waveform(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors, s: DrawState) {
   g.strokeStyle = c.line;
   g.lineWidth = 1;
   g.beginPath();
@@ -295,8 +356,7 @@ function waveform(g: G, w: number, h: number, f: VisualizerFrame, c: DrawColors)
     [f.scope?.right ?? flat, alpha(c.text, 0.55)],
     [f.scope?.left ?? flat, c.art],
   ];
-  g.shadowColor = alpha(c.art, 0.6);
-  g.shadowBlur = 6;
+  glow(g, s, alpha(c.art, 0.6), 6);
   g.lineWidth = 1.6;
   for (const [pts, color] of lines) {
     g.strokeStyle = color;
@@ -388,11 +448,12 @@ export function draw(
   state: DrawState,
   dt: number,
 ) {
+  probe = g;
   switch (style) {
     case "spectrum-bars":
       return bars(g, w, h, frame, colors, state, dt);
     case "spectrum-curve":
-      return curve(g, w, h, frame, colors);
+      return curve(g, w, h, frame, colors, state);
     case "spectrum-segments":
       return segments(g, w, h, frame, colors, state, dt);
     case "spectrum-spectrogram":
@@ -400,9 +461,9 @@ export function draw(
     case "meters-bars":
       return meterBars(g, w, h, frame, colors, state, dt);
     case "meters-needles":
-      return needles(g, w, h, frame, colors);
+      return needles(g, w, h, frame, colors, state);
     case "scope-waveform":
-      return waveform(g, w, h, frame, colors);
+      return waveform(g, w, h, frame, colors, state);
     case "scope-stereo":
       return stereoField(g, w, h, frame, colors);
   }

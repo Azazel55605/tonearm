@@ -192,6 +192,19 @@ body {
 
 /* Connect --------------------------------------------------------------- */
 
+html:not([data-tv]) .app-tv-help {
+  display: none;
+}
+
+html[data-tv] .app-connect__card {
+  inline-size: min(calc(var(--ta-layout-content-max) * 0.4), 100%);
+  gap: var(--ta-space-2);
+}
+
+html[data-tv] .app-connect .app-form {
+  gap: var(--ta-space-3);
+}
+
 .app-connect {
   display: grid;
   place-items: safe center;

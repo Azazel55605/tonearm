@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : TauriActivity() {
+  private var tvRemote: TvRemote? = null
   private val musicFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree(), DeviceFolders::complete)
   private val bluetoothAccess = BluetoothAccess(this)
   private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -39,17 +40,23 @@ class MainActivity : TauriActivity() {
     webView.settings.setSupportZoom(false)
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
+    if (AudioBridge.television) {
+      tvRemote?.dispose()
+      tvRemote = TvRemote(this, webView)
+    }
   }
 
   // The local music stream is pinned above. Handle a selected speaker first,
   // exactly once, even on devices which ignore the session's remote provider.
   override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-    PlaybackService.receiverKey(event) || super.dispatchKeyEvent(event)
+    PlaybackService.receiverKey(event) || tvRemote?.dispatch(event) == true || super.dispatchKeyEvent(event)
 
   override fun onResume() { super.onResume(); AndroidOutputs.foreground(true); DownloadService.foreground(applicationContext) }
   override fun onPause() { AndroidOutputs.foreground(false); super.onPause() }
 
   override fun onDestroy() {
+    tvRemote?.dispose()
+    tvRemote = null
     if (isFinishing && !isChangingConfigurations) UsbAudio.cancelPending()
     AudioBridge.detachWindow(this)
     DeviceFolders.detach(musicFolder, isFinishing)
