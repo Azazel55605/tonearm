@@ -9,6 +9,13 @@ browser. It uses `@tonearm/design`, so it changes with the apps.
     pnpm --filter @tonearm/site build     # writes apps/site/dist
     pnpm --filter @tonearm/site exec vite preview
 
+## Pages
+
+The site has a router. Each page is listed in `apps/site/src/pages.ts` and pre-rendered to its own
+file (`index.html`, `privacy.html`, `404.html`). Cloudflare serves `/privacy` from `privacy.html`
+and unknown paths from `404.html` (`not_found_handling` in `wrangler.jsonc`). To add a page, add a
+route in `src/App.tsx` and an entry in `src/pages.ts`.
+
 ## Deploy on Cloudflare Workers
 
 The site is static assets with no Worker script (`apps/site/wrangler.jsonc`). `apps/site` has no

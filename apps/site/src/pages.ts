@@ -22,6 +22,13 @@ export const pages: PageMeta[] = [
     description:
       "Tonearm plays your music exactly as it was recorded, on desktop, phone and network speakers, from your own server.",
   },
+  {
+    path: "/privacy",
+    file: "privacy.html",
+    title: "Privacy — Tonearm",
+    description:
+      "Tonearm collects no data. What this website and the apps do and don't do with your information.",
+  },
   notFound,
 ];
 

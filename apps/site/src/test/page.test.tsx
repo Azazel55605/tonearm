@@ -74,3 +74,27 @@ describe("routing", () => {
     }
   });
 });
+
+describe("the privacy page", () => {
+  const page = parse("/privacy");
+
+  it("is pre-rendered to its own file", () => {
+    expect(pages.find((p) => p.path === "/privacy")?.file).toBe("privacy.html");
+  });
+
+  it("says what is and isn't collected, and where to ask", () => {
+    expect(page.querySelector("h1")?.textContent).toBe("Privacy");
+    expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual([
+      "In short",
+      "This website",
+      "The apps and the server",
+      "GitHub",
+      "Questions",
+    ]);
+    expect(page.body.textContent).toContain("Cloudflare");
+    expect(
+      page.querySelector('a[href="https://github.com/Azazel55605/tonearm/issues"]'),
+    ).toBeTruthy();
+    expect(page.querySelector('main a[href="/"]')).toBeTruthy();
+  });
+});
