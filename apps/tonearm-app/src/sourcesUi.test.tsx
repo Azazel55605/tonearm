@@ -19,7 +19,7 @@ const {
   SourcePicker,
   retryText,
   lastSeenText,
-} = await import("./Sources");
+} = await import("./SourcesUi");
 
 /** jsdom has no matchMedia: a full-width window unless a test narrows it. */
 function windowWidth(rail: boolean) {

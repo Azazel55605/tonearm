@@ -19,7 +19,7 @@ const {
   addedText,
   splitByScope,
   usePlaylistActions,
-} = await import("./Playlists");
+} = await import("./PlaylistsUi");
 
 afterEach(cleanup);
 

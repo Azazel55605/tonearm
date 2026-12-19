@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 const { DownloadStore, DownloadsStoreProvider } = await import("./downloads");
 const { DownloadsButton, DownloadsProvider, DownloadsScreen, DownloadSettingsSection } =
-  await import("./Downloads");
+  await import("./DownloadsUi");
 
 afterEach(cleanup);
 

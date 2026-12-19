@@ -50,7 +50,7 @@ import {
   PlaylistsScreen,
   splitByScope,
   usePlaylistActions,
-} from "./Playlists";
+} from "./PlaylistsUi";
 import {
   offlineSource,
   serverSource,
@@ -68,7 +68,7 @@ import {
   useBackOnline,
   useDeviceEmpty,
   type SourceChoice,
-} from "./Sources";
+} from "./SourcesUi";
 import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
 import { DesktopSettingsSection } from "./DesktopSettings";
 import { startDesktopPrefs } from "./desktop";
@@ -78,7 +78,7 @@ import {
   DownloadsButton,
   DownloadsProvider,
   DownloadsScreen,
-} from "./Downloads";
+} from "./DownloadsUi";
 import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Receivers";
 import {
   Activity,
