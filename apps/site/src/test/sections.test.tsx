@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { useDemoPlayer } from "@tonearm/design/demo";
 import { Opening } from "../sections/Opening";
 import { BitPerfect } from "../sections/BitPerfect";
@@ -8,7 +9,7 @@ import { Receivers } from "../sections/Receivers";
 import { HowItFits } from "../sections/HowItFits";
 import { GetIt } from "../sections/GetIt";
 import { Footer } from "../sections/Footer";
-import type { DemoPlayer } from "../Site";
+import type { DemoPlayer } from "../pages/Home";
 
 function WithPlayer({
   section: Section,
@@ -93,10 +94,15 @@ describe("GetIt", () => {
 
 describe("Footer", () => {
   it("names the licence and links to the code", () => {
-    render(<Footer />);
+    render(
+      <MemoryRouter>
+        <Footer />
+      </MemoryRouter>,
+    );
     expect(screen.getByText(/MIT licence/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe(
       "https://github.com/Azazel55605/tonearm",
     );
+    expect(screen.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
   });
 });

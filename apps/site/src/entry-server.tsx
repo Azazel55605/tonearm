@@ -1,11 +1,17 @@
 import { StrictMode } from "react";
 import { renderToString } from "react-dom/server";
-import { Site } from "./Site";
+import { StaticRouter } from "react-router";
+import { App } from "./App";
 
-export function render(): string {
+export { pages } from "./pages";
+
+/** The HTML of one page, as the browser will hydrate it. */
+export function render(url: string): string {
   return renderToString(
     <StrictMode>
-      <Site />
+      <StaticRouter location={url}>
+        <App />
+      </StaticRouter>
     </StrictMode>,
   );
 }

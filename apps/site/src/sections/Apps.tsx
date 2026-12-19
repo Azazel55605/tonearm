@@ -10,7 +10,7 @@ import {
   TabItem,
 } from "@tonearm/design";
 import { coverFor, demoAlbums } from "@tonearm/design/demo";
-import type { DemoPlayer } from "../Site";
+import type { DemoPlayer } from "../pages/Home";
 
 const albums = demoAlbums.slice(0, 6);
 const noop = () => {};

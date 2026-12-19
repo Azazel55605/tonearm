@@ -247,6 +247,32 @@
   gap: var(--ta-space-4);
 }
 
+/* Text pages (privacy, not found). */
+.site-page {
+  padding-block-start: var(--ta-space-8);
+}
+.site-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  color: var(--ta-color-text-secondary);
+}
+.site-prose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-4);
+  max-inline-size: 40rem;
+}
+.site-prose h2 {
+  margin-block-start: var(--ta-space-6);
+}
+.site-prose ul {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding-inline-start: var(--ta-space-5);
+}
+
 /* Narrow phones: a little less padding so the Signal Path fits without scrolling.
    Keep this block last so it overrides the section rules above. */
 @media (max-width: 479px) {

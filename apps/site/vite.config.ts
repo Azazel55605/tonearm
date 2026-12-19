@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   base: "/",
+  // Several pre-rendered pages: preview serves privacy.html at /privacy instead of falling back to index.html.
+  appType: "mpa",
   build: { outDir: "dist" },
   test: {
     environment: "jsdom",

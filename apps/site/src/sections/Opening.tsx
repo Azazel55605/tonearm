@@ -1,5 +1,5 @@
 import { Artwork, Glass, SignalTrace, Transport } from "@tonearm/design";
-import type { DemoPlayer } from "../Site";
+import type { DemoPlayer } from "../pages/Home";
 import { repo } from "../links";
 
 export function Opening({ player }: { player: DemoPlayer }) {

@@ -1,13 +1,46 @@
 import { describe, expect, it } from "vitest";
-import { render } from "../entry-server";
+import { pages, render } from "../entry-server";
 
-const html = render();
-const page = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+const parse = (url: string) =>
+  new DOMParser().parseFromString(`<body>${render(url)}</body>`, "text/html");
+const home = parse("/");
 
-describe("the pre-rendered page", () => {
-  it("has one title and the sections in order", () => {
-    expect(page.querySelectorAll("h1")).toHaveLength(1);
-    expect([...page.querySelectorAll(".site-section__intro h2")].map((h) => h.textContent)).toEqual(
+describe("every pre-rendered page", () => {
+  for (const meta of pages) {
+    const page = parse(meta.path);
+
+    it(`${meta.path} has one h1 and the footer`, () => {
+      expect(page.querySelectorAll("h1")).toHaveLength(1);
+      expect(page.querySelector('.site-footer a[href="/privacy"]')).toBeTruthy();
+    });
+
+    it(`${meta.path} names every button`, () => {
+      for (const button of page.querySelectorAll("button")) {
+        const name = button.getAttribute("aria-label") ?? button.textContent?.trim();
+        expect(name, button.outerHTML.slice(0, 120)).toBeTruthy();
+      }
+    });
+
+    it(`${meta.path} loads nothing from other sites`, () => {
+      // A single "/" is a same-site path; "//host" is another site, so it must not pass.
+      const sameSite = /^(data:|#|\/(?!\/)|\.\/)/;
+      expect("//cdn.example/x.js").not.toMatch(sameSite);
+      expect("https://cdn.example/x.js").not.toMatch(sameSite);
+      for (const el of page.querySelectorAll("[src], link[href]")) {
+        const url = el.getAttribute("src") ?? el.getAttribute("href") ?? "";
+        expect(url, el.outerHTML.slice(0, 120)).toMatch(sameSite);
+      }
+      for (const a of page.querySelectorAll("a[href]")) {
+        const url = a.getAttribute("href") ?? "";
+        expect(url, a.outerHTML.slice(0, 120)).toMatch(/^(#|\/(?!\/)|https:\/\/)/);
+      }
+    });
+  }
+});
+
+describe("the home page", () => {
+  it("has the sections in order", () => {
+    expect([...home.querySelectorAll(".site-section__intro h2")].map((h) => h.textContent)).toEqual(
       [
         "Bit-perfect, and it shows",
         "Your library, everywhere",
@@ -18,28 +51,26 @@ describe("the pre-rendered page", () => {
     );
   });
 
-  it("names every icon-only button", () => {
-    for (const button of page.querySelectorAll("button")) {
-      const name = button.getAttribute("aria-label") ?? button.textContent?.trim();
-      expect(name, button.outerHTML.slice(0, 120)).toBeTruthy();
-    }
-  });
-
-  it("loads nothing from other sites", () => {
-    // A single "/" is a same-site path; "//host" is another site, so it must not pass.
-    const allowed = /^(data:|#|\/(?!\/)|\.\/|https:\/\/github\.com\/Azazel55605\/tonearm([/?#]|$))/;
-    expect("//cdn.example/x.js").not.toMatch(allowed);
-    expect("https://cdn.example/x.js").not.toMatch(allowed);
-    for (const el of page.querySelectorAll("[src], [href]")) {
-      const url = el.getAttribute("src") ?? el.getAttribute("href") ?? "";
-      expect(url, el.outerHTML.slice(0, 120)).toMatch(allowed);
-    }
-  });
-
   it("links the main action to the getting started section", () => {
-    const actions = page.querySelectorAll('a[data-variant="primary"]');
+    const actions = home.querySelectorAll('a[data-variant="primary"]');
     expect(actions).toHaveLength(1);
     expect(actions[0]?.getAttribute("href")).toBe("#get-it");
-    expect(page.querySelector("section#get-it")).toBeTruthy();
+    expect(home.querySelector("section#get-it")).toBeTruthy();
+  });
+});
+
+describe("routing", () => {
+  it("renders a not-found page for unknown paths", () => {
+    const page = parse("/nope");
+    expect(page.querySelector("h1")?.textContent).toBe("Page not found");
+    expect(page.querySelector('main a[href="/"]')).toBeTruthy();
+  });
+
+  it("lists a file and head text for every page", () => {
+    for (const meta of pages) {
+      expect(meta.file).toMatch(/\.html$/);
+      expect(meta.title).toContain("Tonearm");
+      expect(meta.description.length).toBeGreaterThan(20);
+    }
   });
 });
