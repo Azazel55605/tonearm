@@ -43,7 +43,7 @@ jobs:
         run: pnpm tauri build --ci --bundles deb,rpm
       - name: Pack the .tar.xz (binary, desktop entry, icons, licence)
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          version=$(node -p "require('./versions.json').desktop")
           root="tonearm-${version}-x86_64-linux"
           packaging/linux/install.sh "$PWD" "dist/$root" /usr
           tar -C dist -cJf "dist/$root.tar.xz" "$root"

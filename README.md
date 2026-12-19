@@ -319,6 +319,12 @@ instructions, including building the Linux app and Android APK and testing
 components on a phone, are in
 [`docs/development.md`](docs/development.md).
 
+Edit [`versions.json`](versions.json) and run `pnpm version:sync` to update
+[component versions](docs/development.md#component-versions) and the Cargo lockfile.
+
+For Google Play and direct installation on Android phones and TVs, see
+[building signed APKs and app bundles](docs/development.md#android-releases).
+
 ```sh
 cargo test --workspace
 pnpm install && pnpm test

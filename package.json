@@ -8,13 +8,17 @@
     "node": ">=24"
   },
   "scripts": {
+    "version:sync": "node scripts/versions.mjs",
+    "version:check": "node scripts/versions.mjs --check",
+    "android:key": "bash packaging/android/release.sh key",
+    "android:release": "bash packaging/android/release.sh build",
     "tokens": "pnpm --filter @tonearm/design tokens",
     "tokens:check": "pnpm --filter @tonearm/design tokens:check",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
-    "build": "pnpm -r build"
+    "test": "node --test scripts/versions.test.mjs && pnpm -r test",
+    "build": "pnpm version:sync && pnpm -r build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

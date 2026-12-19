@@ -1,8 +1,8 @@
 # Maintainer: The Tonearm contributors
-# Release build of the Tonearm desktop app. Update pkgver for a new release
-# tag and run `updpkgsums`.
+# Release build of the Tonearm desktop app. Run pnpm version:sync and updpkgsums.
 pkgname=tonearm
-pkgver=0.1.0
+_version=0.1.0
+pkgver=${_version//-/.}
 pkgrel=1
 pkgdesc='Bit-perfect music player for a Tonearm server'
 arch=('x86_64' 'aarch64')
@@ -12,28 +12,28 @@ depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'libpipewire' 'libayatana-appindicat
 optdepends=('gtk-layer-shell: corner mini player on supported Wayland desktops')
 makedepends=('rustup' 'nodejs' 'pnpm' 'clang')
 options=('!lto' '!debug')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$_version.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "tonearm-$pkgver"
+  cd "tonearm-$_version"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "tonearm-$pkgver"
+  cd "tonearm-$_version"
   export RUSTUP_TOOLCHAIN=stable
   packaging/linux/build.sh "$PWD"
 }
 
 check() {
-  cd "tonearm-$pkgver"
+  cd "tonearm-$_version"
   export RUSTUP_TOOLCHAIN=stable
   cargo test --locked --release -p tonearm-engine -p tonearm-client --lib
 }
 
 package() {
-  cd "tonearm-$pkgver"
+  cd "tonearm-$_version"
   packaging/linux/install.sh "$PWD" "$pkgdir"
 }

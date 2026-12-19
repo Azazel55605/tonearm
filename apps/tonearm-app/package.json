@@ -9,7 +9,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "tauri": "tauri"
+    "tauri": "node ../../scripts/versions.mjs && tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

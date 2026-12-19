@@ -1,7 +1,7 @@
 [package]
 name = "tonearm-app"
 description = "Tonearm desktop and mobile app."
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

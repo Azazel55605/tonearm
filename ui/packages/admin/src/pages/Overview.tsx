@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Glass, StatusBadge } from "@tonearm/design";
+import versions from "../../../../../versions.json";
 import { api, formatBytes, formatDate, formatHours, type LibraryStats, type ScanJob } from "../api";
 import { fetchHealth, type HealthState } from "../health";
 
@@ -32,7 +33,9 @@ export function Overview({ onGo }: { onGo: (page: "library" | "scans") => void }
         {health.kind === "ok" && (
           <>
             <p className="ta-title">Running</p>
-            <p className="ta-data ta-secondary">Version {health.health.version}</p>
+            <p className="ta-data ta-secondary">
+              Server {health.health.version} · Web {versions.web}
+            </p>
           </>
         )}
         {health.kind === "error" && (

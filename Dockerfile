@@ -25,13 +25,25 @@ FROM --platform=$BUILDPLATFORM node:24-alpine AS ui
 RUN npm install -g pnpm@12.26.0
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY versions.json ./
 COPY ui ./ui
 COPY fixtures ./fixtures
-# Workspace member; only its manifest is needed for pnpm to read the lockfile.
+# The remaining workspace members only need manifests for the frozen install.
+COPY apps/site/package.json apps/site/
 COPY apps/tonearm-app/package.json apps/tonearm-app/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile --filter "@tonearm/admin..." \
  && pnpm --filter @tonearm/admin build
+
+# Apply the same versions when building directly from a checkout on the NAS.
+# Keep Rust source changes out of the web build's cache key.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS manifests
+WORKDIR /src
+COPY versions.json Cargo.toml Cargo.lock ./
+COPY scripts/versions.mjs ./scripts/
+COPY crates ./crates
+COPY apps/tonearm-app/src-tauri/Cargo.toml apps/tonearm-app/src-tauri/
+RUN node scripts/versions.mjs --rust-only
 
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0 AS xx
 
@@ -41,10 +53,12 @@ RUN apk add --no-cache clang lld
 ARG TARGETPLATFORM
 RUN xx-apk add --no-cache musl-dev gcc
 WORKDIR /src
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates ./crates
+COPY rust-toolchain.toml ./
+COPY --from=manifests /src/Cargo.toml /src/Cargo.lock ./
+COPY --from=manifests /src/crates ./crates
 # Workspace member; only its manifest and sources are needed for Cargo to load the workspace.
-COPY apps/tonearm-app/src-tauri/Cargo.toml apps/tonearm-app/src-tauri/build.rs apps/tonearm-app/src-tauri/
+COPY --from=manifests /src/apps/tonearm-app/src-tauri/Cargo.toml apps/tonearm-app/src-tauri/
+COPY apps/tonearm-app/src-tauri/build.rs apps/tonearm-app/src-tauri/
 COPY apps/tonearm-app/src-tauri/src apps/tonearm-app/src-tauri/src
 COPY fixtures ./fixtures
 # Checked SQL queries, so the build needs no database (see `cargo sqlx prepare`).

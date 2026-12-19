@@ -3,6 +3,12 @@ build/
 **/node_modules/
 **/dist/
 .git/
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/key.properties
+**/keystore.properties
 .github/
 .playwright-mcp/
 docs/

@@ -51,7 +51,7 @@ use tonearm_engine::{AudioOutput, MemoryOutput, OutputRequest, Samples};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
-    version: &'static str,
+    version: String,
     os: &'static str,
     arch: &'static str,
     family: &'static str,
@@ -60,9 +60,15 @@ struct AppInfo {
 }
 
 #[tauri::command]
-fn app_info() -> AppInfo {
+fn app_info(app: tauri::AppHandle) -> AppInfo {
+    // The shared Cargo package has one version. Tauri merges the version
+    // for the active platform into the bundled package information.
+    build_info(app.package_info().version.to_string())
+}
+
+fn build_info(version: String) -> AppInfo {
     AppInfo {
-        version: env!("CARGO_PKG_VERSION"),
+        version,
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         family: std::env::consts::FAMILY,
@@ -1030,8 +1036,8 @@ mod tests {
 
     #[test]
     fn app_info_serialises_camel_case() {
-        let json = serde_json::to_value(app_info()).expect("serialises");
+        let json = serde_json::to_value(build_info("2.3.4".into())).expect("serialises");
         assert!(json.get("mobile").is_some());
-        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(json["version"], "2.3.4");
     }
 }

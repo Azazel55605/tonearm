@@ -3,6 +3,12 @@ node_modules/
 dist/
 .env
 .env.*
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
+keystore.properties
 *.db
 *.db-*
 /config/

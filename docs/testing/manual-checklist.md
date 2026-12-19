@@ -186,6 +186,19 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
 
 ## Phase 3
 
+### Android releases
+
+- [ ] Follow the [signing instructions](../development.md#android-releases).
+      Verify both artifacts use the intended certificate, version code and
+      package ID `com.tonearm.player`. Confirm the keystore is backed up outside the checkout.
+- [ ] Install the APK on a test phone, download music and update to a higher
+      version code signed by the same key. Check that the session and downloads
+      survive and that playback, the USB output and background downloads work.
+- [ ] Sideload the APK on an ARM Android TV. Check the launcher banner,
+      sign-in, library browsing, playback, focus and Back using only the remote.
+- [ ] Upload the signed AAB to Play internal testing. Check device compatibility,
+      install through Play and test an update from the same track.
+
 ### Android
 
 Verified on the Android 16 x86-64 emulator with a separate Tonearm server and

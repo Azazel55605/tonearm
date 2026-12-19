@@ -23,6 +23,38 @@ cd tonearm
 pnpm install
 ```
 
+## Component versions
+
+Edit [`versions.json`](../versions.json) at the repository root. Change only
+the components you intend to release, then run these commands from the root.
+
+```sh
+pnpm version:sync
+pnpm version:check
+```
+
+Commit the manifest and the resulting changes together. The check reports
+outdated files without writing to them and also runs in CI. Use semantic
+versions such as `1.2.3` or `1.2.3-rc.1` for component releases.
+
+| Field | Where it goes |
+|---|---|
+| `server` | `tonearm-server`, including the health endpoint, API documentation and discovery |
+| `web` | Web admin package and the version displayed beside the server version on Overview |
+| `site` | Public website package in `apps/site` |
+| `desktop` | Shared app package and Cargo crate, desktop Tauri installers, Linux release archive and Arch packages |
+| `mobile` | Android Tauri configuration, Android version name and mobile Diagnostics |
+| `androidVersionCode` | Integer for Android builds and Play uploads. Increase it for each new upload, even if the mobile version name stays the same. |
+| `design` | Shared design system package |
+| `shared` | Default version inherited by the Rust library crates |
+| `crates` | Optional version overrides by Cargo name. For example, `"crates": { "tonearm-engine": "0.3.0" }` versions the engine independently. Remove an override to restore inheritance. |
+
+`pnpm build`, the app's `pnpm tauri` commands and `pnpm android:release`
+sync before building. Docker reads the manifest inside the build, including
+when building directly with Compose. For direct Cargo commands, run
+`pnpm version:sync` after editing the manifest. The same sync works with
+`node scripts/versions.mjs` without installing frontend dependencies.
+
 ## Design gallery: test components
 
 The gallery shows every component in desktop, mobile and server-admin
@@ -187,6 +219,17 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk   # wherever your JDK lives
 The Android project in `src-tauri/gen/android` is committed. It contains the
 native audio output, media session and foreground service.
 
+Android phones and TVs use `com.tonearm.player`. The Android-specific Tauri
+configuration keeps the desktop identifier and data folders unchanged. On
+devices with an earlier `io.github.azazel55605.tonearm` build, the new APK
+installs alongside it. Sign in again and select your local folders or download
+music again before removing the old app.
+
+If you built the previous Android package in this checkout, move the old
+`src-tauri/gen/android/app/src/main/java/io/github/azazel55605/tonearm/generated`
+directory out of the source tree if it still exists. The next Tauri Android
+build will regenerate the Kotlin and native bindings together.
+
 **On a phone** (USB debugging on, `adb devices` lists it):
 
 ```sh
@@ -207,9 +250,9 @@ adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-u
 
 Use `--target x86_64` for the emulator. Debug APKs are large (about 130 MB)
 because they keep debug symbols. If an emulator runs out of space, build
-without them: prefix the build with
-`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_STRIP=symbols` (about 20 MB); release builds are much smaller but need a
-signing key ([Tauri: Android signing](https://v2.tauri.app/distribute/sign/android/)).
+without them by prefixing the build with
+`CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_STRIP=symbols` (about 20 MB).
+For signed packages see [Android releases](#android-releases).
 
 **Emulator:** create a device in Android Studio's Device Manager (an x86_64
 image with Google APIs), start it, then `pnpm tauri android dev` or install
@@ -227,6 +270,56 @@ reported for the route. Shared playback is marked **Modified**. The media
 notification and lock screen control the same queue when the app is in the
 background. See the [manual checklist](testing/manual-checklist.md#phase-3)
 and [Android USB mixer documentation](https://developer.android.com/media/platform/improve-audio-playback).
+
+### Android releases
+
+Run these commands from the **repository root** with the Android environment
+above, Bash, `unzip`, `cmp` and stable SDK Build Tools 35 or newer. Use one
+Android build at a time per checkout. Tauri shares generated files and native
+library links between its debug and release builds.
+
+1. If this is a new app and you don't already have a key, run
+   `pnpm android:key` once. Enter a strong password at the hidden prompts.
+   The command creates a password-protected PKCS#12 keystore at
+   `${XDG_CONFIG_HOME:-$HOME/.config}/tonearm/android/upload.p12`, with alias
+   `tonearm-upload`. It refuses to overwrite an existing file. Back up the key
+   securely and save its password separately. Keep both out of Git.
+2. Set `mobile` and `androidVersionCode` in [`versions.json`](../versions.json),
+   then run `pnpm android:release` and enter the password locally. For a one-off
+   build, `--version-code 1001` overrides the code without editing the manifest.
+3. Use the verified files in `dist/android/`. The copies in Gradle's build
+   directory are unsigned intermediates.
+
+| Output for code 1001 | Use |
+|---|---|
+| `tonearm-1001.apk` | Install directly on ARM64 or 32-bit ARM phones and TVs with `adb install -r dist/android/tonearm-1001.apk`. |
+| `tonearm-1001.aab` | Upload to the Google Play internal testing track for `com.tonearm.player`. |
+| `upload-certificate.pem` | Public certificate for the selected key, if Play requests it. Keep the private keystore local. |
+
+Use `--apk` or `--aab` to build just one format. To reuse an existing
+keystore, set `TONEARM_ANDROID_KEYSTORE` to its absolute path and
+`TONEARM_ANDROID_KEY_ALIAS` to the alias. For automation, supply
+`TONEARM_ANDROID_STORE_PASSWORD` through a secret manager and optionally
+`TONEARM_ANDROID_KEY_PASSWORD` if an existing key has a different password.
+The wrapper removes these variables before starting the build. It checks the
+packaged Rust libraries against Cargo's release binaries, then uses
+[Android's signing tools](https://developer.android.com/build/building-cmdline)
+to align and sign the APK and sign the bundle. Signature verification runs
+before the files are copied to the output directory.
+
+**Decide how updates should work before the first Play release.**
+With [Play App Signing](https://developer.android.com/studio/publish/app-signing)
+Google can generate the app signing key and use your local key for uploads.
+In that setup, a local APK and a Play install have different signing identities.
+Android also treats debug builds differently. Switching between differently
+signed installs of the same package typically requires uninstalling first,
+which removes app data and downloads. To test Play updates, install from the
+internal testing track. If sideloads and Play installs must update each other,
+plan a shared app signing key before enrolling and use a separate upload key.
+
+The APK includes the [Android TV launcher entry and banner](https://developer.android.com/training/tv/get-started/create).
+Test remote navigation on the TV before opting into TV distribution.
+See the [release checklist](testing/manual-checklist.md#android-releases).
 
 Logs from the app: `adb logcat | grep -iE "tonearm|chromium|RustStdout"`.
 

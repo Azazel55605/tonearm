@@ -18,15 +18,9 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd tonearm
-  # 0.1.0.r42.gabc1234 once releases are tagged; before that, the
-  # workspace version plus the commit count.
-  if git describe --long --tags --abbrev=7 >/dev/null 2>&1; then
-    git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
-  else
-    printf '%s.r%s.g%s' \
-      "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
-      "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
-  fi
+  printf '%s.r%s.g%s' \
+    "$(node -p "require('./versions.json').desktop.replaceAll('-', '.')")" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 
 prepare() {
