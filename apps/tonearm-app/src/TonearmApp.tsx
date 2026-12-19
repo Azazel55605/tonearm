@@ -97,11 +97,16 @@ import {
   LogOut,
   Settings as SettingsIcon,
   Speaker,
+  Download,
+  Palette,
+  AppWindow,
+  ShieldCheck,
 } from "lucide-react";
 import {
   AmbientBackdrop,
   AppShell,
   Button,
+  MaterialSettings,
   Dialog,
   EmptyState,
   Glass,
@@ -180,7 +185,7 @@ import {
   QueueEndSetting,
   useConnectPrompt,
 } from "./Connect";
-import { CrossfadeSection, SoundProvider } from "./SoundSettings";
+import { CrossfadeSection, HistorySection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
 import { RecapScreen } from "./AnnualRecap";
 import {
@@ -217,7 +222,7 @@ type Screen =
   | { kind: "connect" }
   | { kind: "connect-player"; id: string }
   | { kind: "diagnostics" }
-  | { kind: "settings" }
+  | { kind: "settings"; category?: string | undefined; highlight?: string | undefined }
   | { kind: "playlists" }
   | { kind: "playlist"; scope: PlaylistScope; playlist: PlaylistSummary }
   | { kind: "you" }
@@ -706,6 +711,12 @@ function Connected({
       }),
     [navigate],
   );
+  // Phones open a settings category as a screen of its own, so Back and the swipe return to
+  // the list. Wide windows swap the category in place.
+  const openSettingsCategory = (category: string, highlight?: string) => {
+    if (narrow) push({ kind: "settings", category, highlight });
+    else setStack((st) => [...st.slice(0, -1), { kind: "settings", category, highlight }]);
+  };
   const toggleNow = (open: boolean) => navigate(() => setNowOpen(open));
   const playbackScreen = [
     "devices",
@@ -1368,62 +1379,131 @@ function Connected({
       <DownloadsPage onPlay={actions.playTracks} />
     ) : screen.kind === "settings" ? (
       <Settings
-        playback={
-          <>
-            <CrossfadeSection>
-              <QueueEndSetting signedIn={!!info} />
-            </CrossfadeSection>
-            <ConnectPreferences signedIn={!!info} />
-          </>
-        }
-        streaming={
-          info && status !== "offline" ? (
-            <StreamingSettings statuses={providers.list} onSaved={providers.refresh} />
-          ) : null
-        }
-        artUrl={track.artUrl}
-        miniPlayer={desktop}
-        server={info ? null : <ConnectServerSection onConnect={onConnect} />}
-        device={<DeviceFoldersSection />}
-        desktop={
-          desktop ? (
-            <>
-              <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
-              <ShortcutSettings bindings={bindings} change={setBindings} />
-            </>
-          ) : null
-        }
-        downloads={
-          info ? <DownloadSettingsSection android={android} onManage={openDownloads} /> : null
-        }
-        more={
-          narrow ? (
-            <>
-              <Glass as="section" className="app-settings-more" aria-label="Testing">
-                <h2 className="ta-title">Diagnostics</h2>
-                <p className="ta-secondary">
-                  What this device supports, audio buffers, and a check that the app works.
-                </p>
-                <Button icon={<Activity size={16} />} onClick={() => push({ kind: "diagnostics" })}>
-                  Open diagnostics
-                </Button>
-              </Glass>
-              {info && (
-                <section className="app-account" aria-label="Server connection">
-                  <span>
-                    {info.username} · {info.url}
-                  </span>
-                  {!info.checkCertificate && (
-                    <span className="app-account__warning">Certificate not checked</span>
-                  )}
-                  <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
-                    Disconnect
-                  </Button>
-                </section>
-              )}
-            </>
-          ) : null
-        }
+        narrow={narrow}
+        category={screen.category}
+        highlight={screen.highlight}
+        onCategory={openSettingsCategory}
+        onBack={back}
+        categories={[
+          {
+            id: "library",
+            label: "Library",
+            summary: info
+              ? "Your server, music on this device and streaming services"
+              : "Music on this device and connecting a server",
+            icon: <Library size={18} />,
+            keywords: "folders sources server account youtube tunein",
+            content: (
+              <>
+                {info ? null : <ConnectServerSection onConnect={onConnect} />}
+                {narrow && info && (
+                  <section className="app-account" aria-label="Server connection">
+                    <span>
+                      {info.username} · {info.url}
+                    </span>
+                    {!info.checkCertificate && (
+                      <span className="app-account__warning">Certificate not checked</span>
+                    )}
+                    <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
+                      Disconnect
+                    </Button>
+                  </section>
+                )}
+                <DeviceFoldersSection />
+                {info && status !== "offline" && (
+                  <StreamingSettings statuses={providers.list} onSaved={providers.refresh} />
+                )}
+              </>
+            ),
+          },
+          {
+            id: "playback",
+            label: "Playback",
+            summary: "Crossfade, the end of the queue and Tonearm Connect",
+            icon: <Disc3 size={18} />,
+            keywords: "gapless fade queue connect player remote",
+            content: (
+              <>
+                <CrossfadeSection>
+                  <QueueEndSetting signedIn={!!info} />
+                </CrossfadeSection>
+                <ConnectPreferences signedIn={!!info} />
+              </>
+            ),
+          },
+          ...(info
+            ? [
+                {
+                  id: "downloads",
+                  label: "Downloads",
+                  summary: "Streaming quality, offline music and storage",
+                  icon: <Download size={18} />,
+                  keywords: "offline quality storage transcode",
+                  content: <DownloadSettingsSection android={android} onManage={openDownloads} />,
+                },
+              ]
+            : []),
+          {
+            id: "appearance",
+            label: "Appearance",
+            summary: "Theme, glass, grain and the cover glow",
+            icon: <Palette size={18} />,
+            keywords: "look dark light colour color transparency blur",
+            content: (
+              <MaterialSettings artUrl={track.artUrl} miniPlayer={desktop} playerBar={desktop} />
+            ),
+          },
+          ...(desktop
+            ? [
+                {
+                  id: "desktop",
+                  label: "Desktop",
+                  summary: "The window, the mini player and keyboard shortcuts",
+                  icon: <AppWindow size={18} />,
+                  keywords: "tray background close keys hotkeys",
+                  content: (
+                    <>
+                      <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
+                      <ShortcutSettings bindings={bindings} change={setBindings} />
+                    </>
+                  ),
+                },
+              ]
+            : []),
+          {
+            id: "privacy",
+            label: "Privacy",
+            summary: "What this device records about your listening",
+            icon: <ShieldCheck size={18} />,
+            keywords: "history plays stats",
+            content: <HistorySection />,
+          },
+          ...(narrow
+            ? [
+                {
+                  id: "diagnostics",
+                  label: "Diagnostics",
+                  summary: "What this device supports and a check that the app works",
+                  icon: <Activity size={18} />,
+                  keywords: "test buffers support",
+                  content: (
+                    <Glass as="section" className="app-settings-more" aria-label="Diagnostics">
+                      <h2 className="ta-title">Diagnostics</h2>
+                      <p className="ta-secondary">
+                        What this device supports, audio buffers, and a check that the app works.
+                      </p>
+                      <Button
+                        icon={<Activity size={16} />}
+                        onClick={() => push({ kind: "diagnostics" })}
+                      >
+                        Open diagnostics
+                      </Button>
+                    </Glass>
+                  ),
+                },
+              ]
+            : []),
+        ]}
       />
     ) : screen.kind === "diagnostics" ? (
       <>

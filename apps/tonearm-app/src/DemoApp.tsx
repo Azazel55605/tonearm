@@ -9,6 +9,7 @@ import {
   Search,
   Settings as SettingsIcon,
   Speaker,
+  Palette,
 } from "lucide-react";
 import {
   AlbumCard,
@@ -18,6 +19,7 @@ import {
   Dialog,
   EmptyState,
   Glass,
+  MaterialSettings,
   MiniPlayer,
   MobileNowPlaying,
   NavItem,
@@ -99,6 +101,7 @@ export function DemoApp() {
   const [tab, setTab] = useState<NowPlayingTab>("lyrics");
   const [mobilePlayer, setMobilePlayer] = useState(false);
   const [signalOpen, setSignalOpen] = useState(false);
+  const [settingsCategory, setSettingsCategory] = useState<string>();
 
   const play = (album: string) => p.playIndex(firstTrackOf(album));
   const queue = <QueueView queue={p.queue} {...p.queueHandlers} />;
@@ -106,7 +109,21 @@ export function DemoApp() {
 
   const content =
     screen === "settings" ? (
-      <Settings artUrl={p.track.artUrl} />
+      <Settings
+        narrow={narrow}
+        category={settingsCategory}
+        onCategory={setSettingsCategory}
+        onBack={() => setSettingsCategory(undefined)}
+        categories={[
+          {
+            id: "appearance",
+            label: "Appearance",
+            summary: "Theme, glass, grain and the cover glow",
+            icon: <Palette size={18} />,
+            content: <MaterialSettings artUrl={p.track.artUrl} />,
+          },
+        ]}
+      />
     ) : screen === "diagnostics" ? (
       <Diagnostics />
     ) : screen === "search" ? (

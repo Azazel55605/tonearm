@@ -1822,6 +1822,8 @@ export function OutputList({
   }, [android]);
 
   const [choosing, setChoosing] = useState<string | null>(null);
+  // Phones: the list opens in a sheet.
+  const [picking, setPicking] = useState(false);
   const choose = async (id: string) => {
     setChoosing(id);
     setError(null);
@@ -1837,102 +1839,142 @@ export function OutputList({
     }
   };
 
-  return (
-    <>
-      <p className="ta-secondary app-measure">
-        {android ? (
-          "Tonearm selects connected headphones and DACs automatically and remembers their playback settings. Choose USB exclusive for direct DAC access, or Android system output to use the system route until the next connection."
-        ) : (
-          <>
-            Devices marked <strong>Direct</strong> support bit-perfect playback when sound
-            processing is off. Other apps can&apos;t play sound through them while Tonearm uses
-            them. Shared devices go through the system mixer. Tonearm remembers the chosen output
-            and rate limit when a device reconnects.
-          </>
+  const selectedId = castRoute?.target ? null : (list?.selected ?? null);
+  const inUse = list?.devices.find((d) => d.id === list.selected);
+  const row = (d: OutputDevice) => {
+    const selected = d.id === selectedId;
+    return (
+      <li key={d.id}>
+        <button
+          type="button"
+          className="app-device"
+          aria-pressed={selected}
+          disabled={choosing !== null || castRoute?.busy}
+          onClick={() => {
+            setPicking(false);
+            void choose(d.id);
+          }}
+        >
+          <Speaker size={18} aria-hidden="true" />
+          <span className="app-device__text">
+            <span>{d.name}</span>
+            <span className="ta-data ta-tertiary">{d.id}</span>
+          </span>
+          {android && (
+            <span className="ta-tertiary">
+              {d.id.startsWith("usb-host:")
+                ? "USB exclusive"
+                : d.direct
+                  ? "USB mixer available"
+                  : undefined}
+            </span>
+          )}
+          {choosing === d.id ? (
+            <span className="app-device__selected" role="status">
+              {d.id.startsWith("usb-host:") ? "Connecting to USB…" : "Switching…"}
+            </span>
+          ) : (
+            selected && <span className="app-device__selected">In use</span>
+          )}
+        </button>
+      </li>
+    );
+  };
+  // Desktops can list a dozen outputs; grouping them by how they play keeps the choice short.
+  const groups = android
+    ? [{ id: "all", title: "", hint: "", devices: list?.devices ?? [] }]
+    : [
+        {
+          id: "direct",
+          title: "Direct",
+          hint: "Bit-perfect when sound processing is off. Other apps can’t play through it while Tonearm uses it.",
+          devices: list?.devices.filter((d) => d.direct) ?? [],
+        },
+        {
+          id: "shared",
+          title: "Shared",
+          hint: "Through the system mixer, alongside other apps.",
+          devices: list?.devices.filter((d) => !d.direct) ?? [],
+        },
+      ];
+  const deviceList = list && (
+    <div className="app-output__groups">
+      {groups
+        .filter((g) => g.devices.length)
+        .map((g) =>
+          g.title ? (
+            <section key={g.id} className="app-output__group" aria-labelledby={`output-${g.id}`}>
+              <header>
+                <h3 id={`output-${g.id}`} className="ta-label">
+                  {g.title} · {g.devices.length}
+                </h3>
+                <p className="ta-tertiary">{g.hint}</p>
+              </header>
+              <ul className="app-devices">{g.devices.map(row)}</ul>
+            </section>
+          ) : (
+            <ul key={g.id} className="app-devices" aria-label="Output devices">
+              {g.devices.map(row)}
+            </ul>
+          ),
         )}
-      </p>
-      {error && <Problem message={error} />}
-      {list && (
-        <ul className="app-devices" aria-label="Output devices">
-          {list.devices.map((d) => {
-            const selected = !castRoute?.target && d.id === list.selected;
-            return (
-              <li key={d.id}>
-                <button
-                  type="button"
-                  className="app-device"
-                  aria-pressed={selected}
-                  disabled={choosing !== null || castRoute?.busy}
-                  onClick={() => void choose(d.id)}
-                >
-                  <Speaker size={18} aria-hidden="true" />
-                  <span className="app-device__text">
-                    <span>{d.name}</span>
-                    <span className="ta-data ta-tertiary">{d.id}</span>
-                  </span>
-                  <span className="ta-tertiary">
-                    {android
-                      ? d.id.startsWith("usb-host:")
-                        ? "USB exclusive"
-                        : d.direct
-                          ? "USB mixer available"
-                          : undefined
-                      : d.direct
-                        ? "Direct"
-                        : "Shared"}
-                  </span>
-                  {choosing === d.id ? (
-                    <span className="app-device__selected" role="status">
-                      {d.id.startsWith("usb-host:") ? "Connecting to USB…" : "Switching…"}
-                    </span>
-                  ) : (
-                    selected && <span className="app-device__selected">In use</span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {list && (list.selected !== "silent" || castRoute?.target) && (
-        <SoundSection
-          key={list.soundKeys?.[0] ?? list.selected}
-          outputId={list.soundKeys?.[0] ?? list.selected}
-          fallbackId={list.soundKeys?.[1]}
-          outputName={list.devices.find((d) => d.id === list.selected)?.name ?? list.selected}
-          casting={Boolean(castRoute?.target)}
-          dsd={dsd}
-          format={format}
-          compact={android || compact}
-        />
-      )}
+    </div>
+  );
+  const androidIntro = android && (
+    <p className="ta-secondary app-measure">
+      Tonearm selects connected headphones and DACs automatically and remembers their playback
+      settings. Choose USB exclusive for direct DAC access, or Android system output to use the
+      system route until the next connection.
+    </p>
+  );
+
+  const sound = list && (list.selected !== "silent" || castRoute?.target) && (
+    <SoundSection
+      key={list.soundKeys?.[0] ?? list.selected}
+      outputId={list.soundKeys?.[0] ?? list.selected}
+      fallbackId={list.soundKeys?.[1]}
+      outputName={inUse?.name ?? list.selected}
+      casting={Boolean(castRoute?.target)}
+      dsd={dsd}
+      format={format}
+      compact={android || compact}
+    />
+  );
+  const rateLimit = !android &&
+    list?.maxRate !== undefined &&
+    list.selected !== "silent" &&
+    !castRoute?.target && (
+      <SelectField
+        label="Maximum sample rate for this output"
+        value={String(list.maxRate)}
+        options={[
+          { value: "0", label: "No limit" },
+          ...[44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000].map((rate) => ({
+            value: String(rate),
+            label: `${rate / 1000} kHz`,
+          })),
+        ]}
+        onChange={(e) => {
+          const rate = Number(e.target.value);
+          void outputs
+            .desktopLimit(list.selected, rate)
+            .then(() => outputs.list())
+            .then(setList)
+            .catch((err: unknown) => setError(errorText(err)));
+        }}
+      />
+    );
+  const settings = (
+    <>
+      {rateLimit}
+      {sound}
       {android && list && list.selected !== "silent" && (
         <AndroidOutputSettings selectedId={list.selected} />
       )}
-      {!android &&
-        list?.maxRate !== undefined &&
-        list.selected !== "silent" &&
-        !castRoute?.target && (
-          <SelectField
-            label="Maximum sample rate for this output"
-            value={String(list.maxRate)}
-            options={[
-              { value: "0", label: "No limit" },
-              ...[44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000].map((rate) => ({
-                value: String(rate),
-                label: `${rate / 1000} kHz`,
-              })),
-            ]}
-            onChange={(e) => {
-              const rate = Number(e.target.value);
-              void outputs
-                .desktopLimit(list.selected, rate)
-                .then(() => outputs.list())
-                .then(setList)
-                .catch((err: unknown) => setError(errorText(err)));
-            }}
-          />
-        )}
+    </>
+  );
+  const links = (onReceivers || onConnect) && (
+    <div className="app-output__links">
       {onReceivers && (
         <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
           <Cast size={18} aria-hidden="true" />
@@ -1953,6 +1995,82 @@ export function OutputList({
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       )}
+    </div>
+  );
+  const problem = error && <Problem message={error} />;
+  const playingOn = castRoute?.target
+    ? `Playing on ${castRoute.target.device.name}`
+    : (inUse?.name ?? "No output");
+  const kind = castRoute?.target
+    ? "Receiver"
+    : android
+      ? undefined
+      : inUse && (inUse.direct ? "Direct" : "Shared");
+
+  // The output picker opened from the player: the list, then this output's settings.
+  if (onChosen) {
+    return (
+      <div className="app-output__stack">
+        {androidIntro}
+        {problem}
+        {deviceList}
+        {settings}
+        {links}
+      </div>
+    );
+  }
+
+  // Phones: the output in use, with the full list a tap away.
+  if (compact) {
+    return (
+      <div className="app-output__stack">
+        {androidIntro}
+        {problem}
+        {list && (
+          <Glass as="section" className="app-output__current" aria-label="Output in use">
+            <Speaker size={20} aria-hidden="true" />
+            <span className="app-device__text">
+              <span>{playingOn}</span>
+              {kind && <span className="ta-tertiary">{kind}</span>}
+            </span>
+            <Button size="sm" onClick={() => setPicking(true)}>
+              Change
+            </Button>
+          </Glass>
+        )}
+        <Dialog
+          open={picking}
+          onClose={() => setPicking(false)}
+          title="Choose an output"
+          variant="sheet"
+        >
+          {picking && deviceList}
+        </Dialog>
+        {settings}
+        {links}
+      </div>
+    );
+  }
+
+  // Wide windows: every output on the left, scrolling on its own; what the one in use does
+  // on the right, so a long list never pushes its settings out of sight.
+  return (
+    <>
+      {problem}
+      <div className="app-output">
+        <div className="app-output__devices">{deviceList}</div>
+        <div className="app-output__settings">
+          {list && (
+            <header className="app-output__in-use">
+              <span className="ta-label">In use</span>
+              <h2 className="ta-title">{playingOn}</h2>
+              {kind && <p className="ta-tertiary">{kind}</p>}
+            </header>
+          )}
+          {settings}
+          {links}
+        </div>
+      </div>
     </>
   );
 }

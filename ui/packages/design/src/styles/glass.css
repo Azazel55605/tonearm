@@ -109,6 +109,21 @@
       brightness(var(--_transmission));
   }
 
+  /* Glass inside glass. WebKitGTK stops drawing a panel's own backdrop blur as soon as
+     anything inside it has a backdrop filter too, so a single glass button or card took the
+     smoked tint off the whole pane or sidebar, and only in views that happened to have one.
+     What's behind a nested surface is already blurred and dimmed by its parent, so it keeps
+     its tint, sheen and rim and leaves the filter to the parent. Dialogs open in the top
+     layer over everything and keep their own; menus are handled below. */
+  .ta-glass
+    :is(.ta-glass, .ta-button[data-variant="glass"], .ta-icon-button[data-variant="glass"]):not(
+      dialog,
+      .ta-dialog
+    ) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
   /* Menus sit inside glass panels, and a blur inside a blurred panel isn't drawn by
      WebKitGTK: the menu would be a see-through tint over the controls below. Menus are
      opaque instead, like the fallback. */

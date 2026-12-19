@@ -40,7 +40,8 @@ vi.mock("./bridge", async (original) => ({
   },
 }));
 
-const { CrossfadeSection, SoundSection, SoundProvider } = await import("./SoundSettings");
+const { CrossfadeSection, HistorySection, SoundSection, SoundProvider } =
+  await import("./SoundSettings");
 
 beforeEach(() => {
   calls.length = 0;
@@ -131,7 +132,7 @@ describe("sound settings in the app", () => {
   });
 
   it("pauses history on this device", async () => {
-    render(<CrossfadeSection />, { wrapper: SoundProvider });
+    render(<HistorySection />);
     fireEvent.click(await screen.findByRole("checkbox", { name: /Pause history/ }));
     expect(calls.at(-1)).toEqual(["history", { paused: true }]);
   });

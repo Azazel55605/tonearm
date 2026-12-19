@@ -153,7 +153,6 @@ export function CrossfadeSection({ children }: { children?: ReactNode }) {
         onChange={(crossfade) => settings.update((s) => ({ ...s, crossfade }), true)}
       />
       {children}
-      <PauseHistory />
       <QuickSettingsTile />
     </Glass>
   );
@@ -185,8 +184,8 @@ function QuickSettingsTile() {
   );
 }
 
-/** Stops recording plays on this device only; what's recorded stays. */
-function PauseHistory() {
+/** Settings → Privacy: stops recording plays on this device only; what's recorded stays. */
+export function HistorySection() {
   const [paused, setPaused] = useState<boolean | null>(null);
   useEffect(() => {
     // Hidden when the app can't say, e.g. an older build without history.
@@ -197,15 +196,20 @@ function PauseHistory() {
   }, []);
   if (paused === null) return null;
   return (
-    <Checkbox
-      label="Pause history"
-      hint="Stops recording plays on this device, and saving your place for your other devices. History, stats and mixes keep what they have."
-      checked={paused}
-      onChange={(e) => {
-        const next = e.target.checked;
-        setPaused(next);
-        history.setPaused(next).catch(() => setPaused(!next));
-      }}
-    />
+    <Glass as="section" className="app-playback-settings" aria-labelledby="history-title">
+      <h2 id="history-title" className="ta-title">
+        Listening history
+      </h2>
+      <Checkbox
+        label="Pause history"
+        hint="Stops recording plays on this device, and saving your place for your other devices. History, stats and mixes keep what they have."
+        checked={paused}
+        onChange={(e) => {
+          const next = e.target.checked;
+          setPaused(next);
+          history.setPaused(next).catch(() => setPaused(!next));
+        }}
+      />
+    </Glass>
   );
 }

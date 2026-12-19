@@ -91,6 +91,14 @@ describe("Output device", () => {
     fireEvent.click(dac);
     await vi.waitFor(() => expect(dac.getAttribute("aria-pressed")).toBe("true"));
     expect(invoke).toHaveBeenCalledWith("output_select", { id: "hw:CARD=DAC,DEV=0" });
+    // Grouped by how they play, with the one in use named beside the list.
+    expect(screen.getByRole("region", { name: /Direct · 1/ }).textContent).toContain("USB DAC");
+    expect(screen.getByRole("region", { name: /Shared · 1/ }).textContent).toContain(
+      "Default ALSA Output",
+    );
+    await vi.waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("USB DAC"),
+    );
   });
 });
 

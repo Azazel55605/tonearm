@@ -109,8 +109,149 @@ body {
   display: none;
 }
 
-.app-stack > .ta-material-settings {
+/* Settings: categories beside the open one. The list stays put while the pane scrolls. */
+.app-settings > .app-back {
+  justify-self: start;
+  margin-block-end: 0;
+}
+.app-settings--narrow > .app-head {
+  margin-block-end: 0;
+}
+.app-settings__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3) var(--ta-space-6);
+}
+.app-settings__search {
+  flex: 0 1 22rem;
+  min-inline-size: min(100%, 16rem);
+}
+.app-settings__body {
+  display: grid;
+  grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ta-space-6);
+}
+.app-settings__nav {
+  position: sticky;
+  inset-block-start: 0;
+}
+.app-settings__nav ul,
+.app-settings__results ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The same shape and states as the sidebar's items, with a second line. */
+.app-settings__category,
+.app-settings__result {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  min-block-size: var(--ta-layout-touch-target);
+  padding: var(--ta-space-2) var(--ta-space-3);
+  border-radius: var(--ta-radius-sm);
+  color: var(--ta-color-text-secondary);
+  text-align: start;
+  transition:
+    background-color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard),
+    color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.app-settings__category:hover,
+.app-settings__result:hover {
+  color: var(--ta-color-text-primary);
+  background: var(--ta-color-line-hairline);
+}
+.app-settings__category[aria-current="page"] {
+  color: var(--ta-color-text-primary);
+  background: var(--ta-color-line-strong);
+  box-shadow: inset 0 1px 0 var(--ta-glass-sheen);
+}
+.app-settings__category-icon,
+.app-settings__result-icon {
+  display: inline-flex;
+  flex: none;
+}
+.app-settings__category-text,
+.app-settings__result-text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  gap: 2px;
+}
+.app-settings__category-text > span:first-child,
+.app-settings__result-text > span:first-child {
+  color: var(--ta-color-text-primary);
+}
+.app-settings__category-text > .ta-tertiary,
+.app-settings__result-text > :is(.ta-tertiary, .ta-secondary) {
+  font-size: var(--ta-font-size-small);
+}
+.app-settings__pane,
+.app-settings__category-pane {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+  max-inline-size: 48rem;
+}
+.app-settings__category-head {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin-block-end: var(--ta-space-1);
+}
+.app-settings__category-head > * {
+  margin: 0;
+}
+.app-settings__category-pane > .ta-material-settings {
   max-inline-size: none;
+}
+.app-settings__empty {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  margin: 0;
+  color: var(--ta-color-text-secondary);
+}
+/* A setting the search led to: a ring that fades, so the eye finds it. */
+.app-settings [data-found] {
+  border-radius: var(--ta-radius-sm);
+  animation: app-found calc(4 * var(--ta-motion-duration-slow)) var(--ta-motion-easing-standard);
+}
+@keyframes app-found {
+  0%,
+  40% {
+    outline: 2px solid var(--ta-color-accent-default);
+    outline-offset: var(--ta-space-1);
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: var(--ta-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-settings [data-found] {
+    animation-timing-function: steps(1, end);
+  }
+}
+/* Medium windows: the category list goes above the pane as a wrapping row. */
+@media (max-width: 1080px) {
+  .app-settings:not(.app-settings--narrow) .app-settings__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-settings:not(.app-settings--narrow) .app-settings__nav {
+    position: static;
+  }
+  .app-settings:not(.app-settings--narrow) .app-settings__nav ul {
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  }
+  .app-settings:not(.app-settings--narrow) .app-settings__category-text > .ta-tertiary {
+    display: none;
+  }
 }
 
 .diag-card {
@@ -378,6 +519,7 @@ html[data-tv] .app-connect .app-form {
 
 .app-device.app-receivers-link + .app-device.app-connect-link {
   margin-block-start: 0;
+  border-block-start: 0;
 }
 
 .app-devices {
@@ -453,6 +595,81 @@ html[data-tv] .app-connect .app-form {
 .app-device__selected {
   color: var(--ta-color-accent-default);
   font-size: var(--ta-font-size-small);
+}
+
+/* Output device: the list scrolls on its own beside what the output in use does. */
+.app-output {
+  display: grid;
+  grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ta-space-6);
+}
+.app-output__devices {
+  position: sticky;
+  inset-block-start: 0;
+  max-block-size: calc(100dvh - 16rem);
+  min-block-size: 12rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--ta-space-4);
+}
+.app-output__groups {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.app-output__group {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.app-output__group > header {
+  display: grid;
+  gap: 2px;
+  padding-inline: var(--ta-space-3);
+}
+.app-output__group > header > * {
+  margin: 0;
+}
+.app-output__group > header > .ta-tertiary {
+  font-size: var(--ta-font-size-small);
+}
+.app-output__groups .app-devices {
+  margin: 0;
+}
+.app-output__stack,
+.app-output__settings {
+  display: grid;
+  gap: var(--ta-space-5);
+  min-inline-size: 0;
+}
+.app-output__in-use {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.app-output__in-use > * {
+  margin: 0;
+}
+.app-output__links {
+  display: grid;
+}
+.app-output__current {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-4);
+  border-radius: var(--ta-radius-lg);
+}
+.app-output__current > svg {
+  flex: none;
+  color: var(--ta-color-text-secondary);
+}
+@media (max-width: 1080px) {
+  .app-output {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-output__devices {
+    position: static;
+    max-block-size: 22rem;
+  }
 }
 
 /* Panes stay mounted while hidden, so they keep their scroll position. */
