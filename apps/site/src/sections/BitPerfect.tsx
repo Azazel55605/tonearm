@@ -1,7 +1,8 @@
+import { memo } from "react";
 import { Glass, SignalPathPanel } from "@tonearm/design";
 import { demoBitPerfectPath, demoModifiedPath } from "@tonearm/design/demo";
 
-export function BitPerfect() {
+export const BitPerfect = memo(function BitPerfect() {
   return (
     <section id="bit-perfect" className="site-section" aria-labelledby="bit-perfect-title">
       <div className="site-section__intro">
@@ -30,4 +31,4 @@ export function BitPerfect() {
       </div>
     </section>
   );
-}
+});
