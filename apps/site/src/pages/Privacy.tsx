@@ -18,13 +18,13 @@ export function Privacy() {
           <h1 className="ta-display">Privacy</h1>
           <p className="ta-tertiary">Last updated {updated}</p>
 
-          <h2 className="ta-headline">In short</h2>
+          <h2 className="ta-title">In short</h2>
           <p>
             Tonearm doesn't collect your data. There are no accounts with us, no telemetry, no
             analytics and no ads, and nothing is sold.
           </p>
 
-          <h2 className="ta-headline">This website</h2>
+          <h2 className="ta-title">This website</h2>
           <p>
             This is a static page. It sets no cookies, tracks no one and loads nothing from other
             sites; even its fonts are served with the page.
@@ -35,7 +35,7 @@ export function Privacy() {
             <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.
           </p>
 
-          <h2 className="ta-headline">The apps and the server</h2>
+          <h2 className="ta-title">The apps and the server</h2>
           <p>
             Tonearm runs on your own devices. Your library, play history, settings and accounts stay
             on your server, not with us. The apps and the server connect only to:
@@ -49,7 +49,7 @@ export function Privacy() {
             </li>
           </ul>
 
-          <h2 className="ta-headline">GitHub</h2>
+          <h2 className="ta-title">GitHub</h2>
           <p>
             The source code and documentation are on GitHub. When you follow a link there,{" "}
             <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">
@@ -58,7 +58,7 @@ export function Privacy() {
             applies.
           </p>
 
-          <h2 className="ta-headline">Questions</h2>
+          <h2 className="ta-title">Questions</h2>
           <p>
             Ask by <a href={`${repo}/issues`}>opening an issue on GitHub</a>. Issues are public, so
             please don't include personal details.
