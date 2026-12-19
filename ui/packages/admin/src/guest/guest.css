@@ -1,0 +1,90 @@
+/* The guest page of a shared listening room: one narrow column, phone first. */
+.guest {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-4);
+  inline-size: min(36rem, 100%);
+  min-block-size: 100dvh;
+  margin-inline: auto;
+  padding: max(env(safe-area-inset-top), var(--ta-space-6)) var(--ta-space-4)
+    max(env(safe-area-inset-bottom), var(--ta-space-6));
+}
+.guest--center {
+  align-content: center;
+}
+.guest :is(h1, h2, p) {
+  margin: 0;
+}
+.guest__head {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.guest__card {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+.guest__form {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.guest__form > .ta-button {
+  justify-self: start;
+}
+.guest__song,
+.guest__text {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.guest__text {
+  flex: 1;
+}
+.guest__progress {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.guest__bar {
+  display: block;
+  block-size: 4px;
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-strong);
+  overflow: hidden;
+}
+.guest__bar > span {
+  display: block;
+  block-size: 100%;
+  background: var(--ta-color-text-secondary);
+}
+.guest__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guest__list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-block-size: var(--ta-layout-touch-target);
+  padding: var(--ta-space-1) var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+}
+.guest__list > li[data-winning] {
+  background: var(--ta-color-line-hairline);
+}
+.guest__votes {
+  min-inline-size: 2ch;
+  text-align: end;
+}
+.guest__list .ta-icon-button[aria-pressed="true"] {
+  color: var(--ta-color-accent-default);
+}
+.guest__search {
+  display: grid;
+  gap: var(--ta-space-2);
+}

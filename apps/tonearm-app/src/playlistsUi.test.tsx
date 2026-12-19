@@ -185,3 +185,105 @@ describe("wording", () => {
     expect(splitByScope([track(-1)]).scope).toBe("device");
   });
 });
+
+describe("shared playlists", () => {
+  it("leaves playlists you can only view out of Add to playlist", async () => {
+    setup(<AddButton tracks={[track(1)]} />, [
+      { ...playlist("1", "Mine", []), role: "owner" },
+      { ...playlist("2", "Sam's", []), role: "viewer", ownerName: "Sam" },
+      { ...playlist("3", "Ours", []), role: "editor", ownerName: "Sam" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    const dialog = await vi.waitFor(() => {
+      const d = dialogTitled("Add to playlist");
+      if (!d.textContent?.includes("Mine")) throw new Error("not loaded");
+      return d;
+    });
+    expect(dialog.textContent).not.toContain("Sam's");
+    expect(dialog.textContent).toContain("Ours");
+  });
+
+  it("shows a viewer who shared it, without reordering or removing", async () => {
+    const p = { ...playlist("1", "Sam's", [1, 2]), role: "viewer" as const, ownerName: "Sam" };
+    setup(
+      <PlaylistScreen
+        scope="server"
+        summary={p}
+        editable
+        offline={false}
+        mobile={false}
+        onPlay={vi.fn()}
+        onBack={vi.fn()}
+      />,
+      [p],
+    );
+    expect(await screen.findByText("Shared by Sam · View only")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Remove Track 1/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  });
+
+  it("lets the owner share by username and keeps the owner row fixed", async () => {
+    const p = { ...playlist("1", "Road trip", [1]), role: "owner" as const, memberCount: 1 };
+    let members = [
+      { userId: 1, username: "me", name: "Me", role: "owner" },
+      { userId: 2, username: "sam", name: "Sam", role: "viewer" },
+    ];
+    const requests: [string, string, unknown][] = [];
+    const send = vi.fn(async (method: string, path: string, body?: unknown) => {
+      requests.push([method, path, body]);
+      if (path === "playlists") return [p];
+      if (path.endsWith("/members")) {
+        if (method === "PUT") {
+          const b = body as { username: string; role: string };
+          members = [...members, { userId: 3, username: b.username, name: "Ana", role: b.role }];
+        }
+        return members;
+      }
+      return p;
+    }) as unknown as Send;
+    const store = new PlaylistStore({
+      server: makePlaylistApi(send),
+      device: makePlaylistApi(send),
+    });
+    render(
+      <NoticeProvider value={new NoticeStore()}>
+        <DownloadsStoreProvider value={new DownloadStore("test")}>
+          <PlaylistProvider value={store}>
+            <PlaylistActionsHost sheet={false}>
+              <PlaylistScreen
+                scope="server"
+                summary={p}
+                editable
+                offline={false}
+                mobile={false}
+                onPlay={vi.fn()}
+                onBack={vi.fn()}
+              />
+            </PlaylistActionsHost>
+          </PlaylistProvider>
+        </DownloadsStoreProvider>
+      </NoticeProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+    const dialog = await vi.waitFor(() => {
+      const d = dialogTitled("Share Road trip");
+      if (!d.textContent?.includes("Sam")) throw new Error("not loaded");
+      return d;
+    });
+    expect(dialog.textContent).toContain("Owner");
+    expect(dialog.querySelector('[aria-label="Remove Me"]')).toBeNull();
+    expect(dialog.querySelector('[aria-label="Remove Sam"]')).toBeTruthy();
+    fireEvent.change(dialog.querySelector("input") as HTMLInputElement, {
+      target: { value: " ana " },
+    });
+    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+    await vi.waitFor(() =>
+      expect(requests).toContainEqual([
+        "PUT",
+        "playlists/1/members",
+        { username: "ana", role: "viewer" },
+      ]),
+    );
+    await vi.waitFor(() => expect(dialog.textContent).toContain("Ana"));
+  });
+});

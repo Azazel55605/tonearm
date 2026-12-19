@@ -887,6 +887,18 @@ Desktop:
 - [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.
 - [ ] With the same account on two devices and the phone idle, start music on the desktop. Within about 15 seconds the phone shows "Playing on <name>" with Control; choosing it connects. The notice doesn't return while that music keeps playing, comes back after pausing and playing again, and never appears while the phone plays or controls a player.
 
+## Shared listening
+
+See the [shared listening screens and API](../shared-listening-ui.md).
+
+- [ ] Upgrade a populated server. Check existing private and downloaded playlists, then share one with a second account as a viewer. Try playing, downloading, adding, removing and reordering from both accounts. Verify an unrelated account cannot find the playlist. Device playlists should have no sharing controls.
+- [ ] Promote the viewer to editor. Edit the same order concurrently on phone and desktop and check the conflict reload. Verify edits update downloads after reconnect. Try self-removal, owner revocation and owner deletion. Check that shared playlists disappear from the list on refresh.
+- [ ] Open the same room from two signed-in host devices. Join using the link and QR code from signed-out phone browsers. Test a server behind a proxy. Check the browser clears the fragment and sends only the guest bearer on guest calls. Verify no admin, stream, path or transport access.
+- [ ] Nominate two songs, vote twice, undo, tie and change the lead. Close the controller and check automatic start, the locked winner and the order of the remaining queue. Check host Next, Pause, Stop, Repeat one, dismissing a request and removing a requested file during a rescan.
+- [ ] Remove a guest, rotate the link and disable guests. Check old sessions and old links after rotation. End the room or sign out of the creating login. Check the leader continues, room-controlled followers stop and a locally replaced follower queue is left alone. Confirm a server restart clears rooms.
+- [ ] Use desktop and Android as Connect leader and follower in both directions. Compare an audible click track at join, after a seek, on pause and resume, across a gapless transition and after 30 minutes. Record measured offset and drift separately from the reported values. Repeat with the screen locked, a USB DAC and Bluetooth. Check only one History entry and resume position.
+- [ ] Repeat separately with a Google TV Streamer, Xbox UPnP and Sonos, including a grouped speaker. Try them as leader and follower. Measure audible skew, adjust positive and negative delays and try Resync. Interrupt one output or change its group. Check the other outputs keep playing and verify recovery or a clear reconnect message.
+
 ## Track details and immersive playback
 
 - [ ] Upgrade a populated server and play a track during the first analysis pass. Check that the normal seek bar works until peaks arrive. Compare Info and Now playing → Details. Try a CUE album, silence, a damaged file and a hi-res FLAC. Replace a file, rescan, and check that its waveform updates.

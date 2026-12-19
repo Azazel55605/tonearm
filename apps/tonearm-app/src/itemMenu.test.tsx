@@ -356,3 +356,67 @@ describe("item menu by source", () => {
     expect(labels).toContain("Show in folder");
   });
 });
+
+describe("shared playlists and rooms", () => {
+  const base = {
+    playTracks: vi.fn(),
+    enqueue: vi.fn(),
+    openAlbum: vi.fn(),
+    openArtist: vi.fn(),
+    showFolder: vi.fn(),
+    editPlaylist: vi.fn(),
+    deletePlaylist: vi.fn(),
+    sharePlaylist: vi.fn(),
+    leavePlaylist: vi.fn(),
+  };
+  const summary = {
+    id: "p",
+    name: "Road trip",
+    description: "",
+    trackCount: 1,
+    durationMs: 1000,
+    artworkIds: [],
+    updatedAt: 1,
+  };
+  const labels = (role?: "owner" | "editor" | "viewer") =>
+    menuActions(
+      {
+        kind: "playlist",
+        playlist: role ? { ...summary, role } : summary,
+        scope: "server",
+        editable: true,
+      },
+      base,
+      vi.fn(),
+      vi.fn(),
+    )
+      .flat()
+      .map((a) => a.label);
+
+  it("offers what each role may do", () => {
+    expect(labels("owner")).toEqual(
+      expect.arrayContaining(["Edit name and description…", "Share…", "Delete playlist…"]),
+    );
+    expect(labels("owner")).not.toContain("Leave playlist…");
+    expect(labels("editor")).toContain("Edit name and description…");
+    expect(labels("editor")).toContain("Leave playlist…");
+    expect(labels("editor")).not.toContain("Delete playlist…");
+    expect(labels("viewer")).not.toContain("Edit name and description…");
+    expect(labels("viewer")).toContain("Leave playlist…");
+    // An older server: no sharing, as before.
+    expect(labels()).not.toContain("Share…");
+    expect(labels()).toContain("Delete playlist…");
+  });
+
+  it("requests server tracks in the open room", () => {
+    const request = vi.fn();
+    const h = { ...base, room: { name: "Kitchen", request } };
+    const entry = menuActions({ kind: "track", track: track(5) }, h, vi.fn(), vi.fn())
+      .flat()
+      .find((a) => a.label === "Request in Kitchen");
+    entry?.onSelect();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ id: 5 }));
+    const device = menuActions({ kind: "track", track: track(-5) }, h, vi.fn(), vi.fn()).flat();
+    expect(device.map((a) => a.label)).not.toContain("Request in Kitchen");
+  });
+});

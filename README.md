@@ -308,6 +308,23 @@ The player must stay signed in and running with the selected output available. A
 
 Under **Settings → Playback**, choose what happens at the end of the queue. With repeat off, the player can stop, replay the queue or shuffle the server library. A sleep timer takes priority.
 
+## Shared listening
+
+Update the server and apps together. To collaborate on a server playlist,
+open **Share** and enter another account's username. Viewers can play and
+download the playlist. Editors can also rename it and change the track list.
+
+Open **Tonearm Connect → Shared listening → Create room**. On phones, start
+under **Output**. Choose a leader and enable guest access to share the link
+or QR code. Guests can search the server library, request songs and vote from
+a browser without an account. The highest-voted request plays next. Ties go
+to the earliest request.
+
+Choose **Add output** to bring in up to seven more players. Connect players
+use a shared clock. Chromecast and UPnP timing depends on the receiver.
+**End room** leaves the leader playing. See the [shared listening guide](docs/shared-listening-ui.md)
+for timing, invitation and API details.
+
 ## Track analysis and immersive playback
 
 Update the server and apps together. The server analyses existing and newly scanned tracks one at a time, including individual CUE ranges. The first pass can take a while on a large library. Playback and seeking work immediately. Opening a track gives it priority in the queue. The server caches results in its database and leaves the music files untouched. Both server images support analysis.

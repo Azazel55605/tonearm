@@ -3,12 +3,14 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useEffectEvent,
   useMemo,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeft, Download, ListMusic, Play, Plus, Shuffle } from "lucide-react";
+import { ArrowLeft, Download, ListMusic, Play, Plus, Shuffle, UserPlus, X } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -17,23 +19,29 @@ import {
   Dialog,
   DownloadedMark,
   EmptyState,
+  IconButton,
   MenuButton,
   ReorderableList,
+  SelectField,
   TextField,
   type QueueItem,
 } from "@tonearm/design";
-import { artUrl, errorText, onDevice, type Track } from "./bridge";
+import { artUrl, errorText, onDevice, server, type Track } from "./bridge";
 import { downloadKey, useDownloadMarks, useDownloadStore, useDownloads } from "./downloads";
 import { useItemMenu, shuffled } from "./ItemMenu";
 import { useNoticeStore } from "./notices";
 import {
+  canEdit,
+  canManage,
   playableTracks,
+  sharingText,
   playlistCount,
   playlistLength,
   usePlaylist,
   usePlaylistStore,
   usePlaylists,
   type Playlist,
+  type PlaylistMember,
   type PlaylistScope,
   type PlaylistSummary,
 } from "./playlists";
@@ -70,6 +78,10 @@ export interface PlaylistActions {
   create: (scope: PlaylistScope, tracks?: Track[], suggestedName?: string) => void;
   edit: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
   remove: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  /** Owners: who else can see or change a server playlist. */
+  share: (playlist: PlaylistSummary) => void;
+  /** Asks, then stops seeing a server playlist someone shared with you. */
+  leave: (playlist: PlaylistSummary) => void;
   /** Every playable track of a playlist, for Play, Shuffle and the queue. */
   tracks: (scope: PlaylistScope, id: string) => Promise<Track[]>;
 }
@@ -84,7 +96,9 @@ type Step =
   | { kind: "pick"; scope: PlaylistScope; tracks: Track[]; left: number }
   | { kind: "name"; scope: PlaylistScope; tracks: Track[]; left: number; suggested?: string }
   | { kind: "edit"; scope: PlaylistScope; playlist: PlaylistSummary }
-  | { kind: "delete"; scope: PlaylistScope; playlist: PlaylistSummary };
+  | { kind: "delete"; scope: PlaylistScope; playlist: PlaylistSummary }
+  | { kind: "share"; playlist: PlaylistSummary }
+  | { kind: "leave"; playlist: PlaylistSummary };
 
 const tracksText = (n: number) => (n === 1 ? "1 track" : `${n.toLocaleString()} tracks`);
 
@@ -191,6 +205,8 @@ export function PlaylistActionsHost({
         setStep({ kind: "name", scope, tracks, left: 0, ...(suggested ? { suggested } : {}) }),
       edit: (scope, playlist) => setStep({ kind: "edit", scope, playlist }),
       remove: (scope, playlist) => setStep({ kind: "delete", scope, playlist }),
+      share: (playlist) => setStep({ kind: "share", playlist }),
+      leave: (playlist) => setStep({ kind: "leave", playlist }),
       tracks: async (scope, id) => {
         if (!store) return [];
         await store.load(scope, id);
@@ -266,8 +282,57 @@ export function PlaylistActionsHost({
       >
         <p>
           {step.kind === "delete" && step.scope === "server"
-            ? "It's removed for this account on every device. The music stays in the library."
+            ? (step.playlist.memberCount ?? 0) > 0
+              ? "It's removed for you and everyone you shared it with, on every device. The music stays in the library."
+              : "It's removed for this account on every device. The music stays in the library."
             : "The music stays in the library."}
+        </p>
+      </Dialog>
+      {step.kind === "share" && (
+        <ShareDialog
+          sheet={sheet}
+          playlist={step.playlist}
+          onClose={close}
+          onGone={() => {
+            close();
+            void store?.refresh("server");
+          }}
+        />
+      )}
+      <Dialog
+        open={step.kind === "leave"}
+        onClose={close}
+        title={step.kind === "leave" ? `Leave ${step.playlist.name}?` : "Leave playlist?"}
+        actions={
+          <>
+            <Button onClick={close}>Stay</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (step.kind !== "leave" || !store) return;
+                const { playlist } = step;
+                close();
+                server
+                  .get<{ user: { id: number } }>("auth/me")
+                  .then((me) => store.leave(playlist.id, me.user.id))
+                  .then(
+                    () => {
+                      downloads.remove(downloadKey({ kind: "playlist", playlist }));
+                      notices?.show({ id: "playlist", message: `Left ${playlist.name}` });
+                    },
+                    (e: unknown) => problem(`Couldn't leave ${playlist.name}`, e),
+                  );
+              }}
+            >
+              Leave
+            </Button>
+          </>
+        }
+      >
+        <p>
+          {step.kind === "leave" && step.playlist.ownerName
+            ? `It disappears from your playlists. ${step.playlist.ownerName} can share it with you again.`
+            : "It disappears from your playlists. Its owner can share it with you again."}
         </p>
       </Dialog>
     </ActionsContext.Provider>
@@ -289,7 +354,9 @@ function PickDialog({
   onNew: () => void;
   onPick: (p: PlaylistSummary) => void;
 }) {
-  const { list, error } = usePlaylists(scope);
+  const { list: all, error } = usePlaylists(scope);
+  // Playlists shared with you to view only can't take tracks.
+  const list = all?.filter(canEdit);
   return (
     <Dialog
       open
@@ -314,7 +381,11 @@ function PickDialog({
               <PlaylistArt playlist={p} size={96} className="app-playlist-pick__art" />
               <span className="app-playlist-pick__text">
                 <span className="app-playlist-pick__name">{p.name}</span>
-                <span className="ta-secondary">{playlistCount(p.trackCount)}</span>
+                <span className="ta-secondary">
+                  {[playlistCount(p.trackCount), p.role && p.role !== "owner" ? sharingText(p) : ""]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </span>
             </button>
           </li>
@@ -397,6 +468,167 @@ function NameDialog({
   );
 }
 
+const roleOptions = [
+  { value: "viewer", label: "Can view" },
+  { value: "editor", label: "Can edit" },
+];
+
+/**
+ * Owners share a server playlist by exact username: viewers can open, play and download it,
+ * editors can also change its tracks and name. The owner's own row can't be changed.
+ */
+function ShareDialog({
+  sheet,
+  playlist,
+  onClose,
+  onGone,
+}: {
+  sheet: boolean;
+  playlist: PlaylistSummary;
+  onClose: () => void;
+  /** The playlist is gone, or no longer yours to share. */
+  onGone: () => void;
+}) {
+  const store = usePlaylistStore();
+  const [members, setMembers] = useState<PlaylistMember[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [username, setUsername] = useState("");
+  const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  const [busy, setBusy] = useState(false);
+  const gone = useEffectEvent(onGone);
+
+  useEffect(() => {
+    if (!store) return;
+    let live = true;
+    store.members(playlist.id).then(
+      (m) => {
+        if (live) setMembers(m);
+      },
+      (e: unknown) => {
+        if (!live) return;
+        setError(errorText(e));
+        // Only the owner can list members: someone else's or a deleted playlist.
+        void store.load("server", playlist.id).then(() => {
+          if (live && store.view("server", playlist.id).gone) gone();
+        });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, playlist.id]);
+
+  const run = async (change: () => Promise<PlaylistMember[] | null>) => {
+    if (!store) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await change();
+      setMembers(next ?? (await store.members(playlist.id)));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const invite = (e: FormEvent) => {
+    e.preventDefault();
+    const name = username.trim();
+    if (!name || !store) return;
+    void run(async () => {
+      const next = await store.share(playlist.id, name, role);
+      setUsername("");
+      return next;
+    });
+  };
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      variant={sheet ? "sheet" : "dialog"}
+      swipeToClose={sheet}
+      title={`Share ${playlist.name}`}
+      className="app-playlist-share"
+      actions={<Button onClick={onClose}>Done</Button>}
+    >
+      <p className="ta-secondary">
+        Share with people who have an account on this server. Viewers can play and download it.
+        Editors can also rename it and add, remove and reorder tracks.
+      </p>
+      <form className="app-playlist-share__invite" onSubmit={invite}>
+        <TextField
+          label="Username"
+          value={username}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={64}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <SelectField
+          label="Access"
+          value={role}
+          options={roleOptions}
+          onChange={(e) => setRole(e.target.value as "viewer" | "editor")}
+        />
+        <Button
+          type="submit"
+          variant="primary"
+          icon={<UserPlus size={16} />}
+          disabled={busy || !username.trim()}
+        >
+          Share
+        </Button>
+      </form>
+      {error && <Problem message={error} />}
+      {!members && !error && (
+        <p role="status" className="ta-secondary">
+          Loading people…
+        </p>
+      )}
+      {members && (
+        <ul className="app-playlist-share__members" aria-label="People with access">
+          {members.map((m) => (
+            <li key={m.userId}>
+              <span className="app-playlist-share__who">
+                <span>{m.name}</span>
+                {m.name !== m.username && <span className="ta-tertiary">{m.username}</span>}
+              </span>
+              {m.role === "owner" ? (
+                <span className="ta-secondary app-playlist-share__owner">Owner</span>
+              ) : (
+                <>
+                  <SelectField
+                    label={`Access for ${m.name}`}
+                    hideLabel
+                    value={m.role}
+                    options={roleOptions}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const next = e.target.value as "viewer" | "editor";
+                      if (next !== m.role && store)
+                        void run(() => store.share(playlist.id, m.username, next));
+                    }}
+                  />
+                  <IconButton
+                    label={`Remove ${m.name}`}
+                    icon={<X size={16} />}
+                    disabled={busy}
+                    onClick={() =>
+                      store && void run(() => store.unshare(playlist.id, m.userId).then(() => null))
+                    }
+                  />
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
+  );
+}
+
 // Screens -------------------------------------------------------------------------
 
 /** All playlists of one library, as a grid of covers. */
@@ -474,7 +706,11 @@ export function PlaylistsScreen({
               <AlbumCard
                 key={p.id}
                 title={p.name}
-                artist={`${playlistCount(p.trackCount)} · ${playlistLength(p.durationMs)}`}
+                artist={
+                  p.role && p.role !== "owner"
+                    ? `${playlistCount(p.trackCount)} · ${p.ownerName ? `Shared by ${p.ownerName}` : "Shared with you"}`
+                    : `${playlistCount(p.trackCount)} · ${playlistLength(p.durationMs)}`
+                }
                 art={<PlaylistArt playlist={p} className="ta-album-card__art" />}
                 downloaded={marks.done.has(downloadKey({ kind: "playlist", playlist: p }))}
                 onOpen={() => onOpen(p)}
@@ -557,7 +793,18 @@ export function PlaylistScreen({
   const menu = useItemMenu();
   const marks = useDownloadMarks();
   const notices = useNoticeStore();
-  const { data, error, stale } = usePlaylist(scope, summary.id);
+  const actions = usePlaylistActions();
+  const { data, error, stale, gone } = usePlaylist(scope, summary.id);
+  const leaveGone = useEffectEvent(() => {
+    notices?.show({
+      id: "playlist",
+      message: `${summary.name} was deleted or is no longer shared with you`,
+    });
+    onBack();
+  });
+  useEffect(() => {
+    if (gone) leaveGone();
+  }, [gone]);
   const p = data ?? { ...summary, entries: [] };
   const canPlay = useCallback((t: Track) => !offline || marks.tracks.has(t.id), [offline, marks]);
   const playable = useMemo(() => (data ? playableTracks(data, canPlay) : []), [data, canPlay]);
@@ -590,7 +837,10 @@ export function PlaylistScreen({
   );
   const failed = (what: string) => (e: unknown) =>
     notices?.show({ id: "playlist", tone: "problem", message: `${what}: ${errorText(e)}` });
-  const readOnly = !editable || stale;
+  const offlineCopy = !editable || stale;
+  // Viewers can play and download, but not change tracks.
+  const readOnly = offlineCopy || !canEdit(p);
+  const shared = scope === "server" ? sharingText(p) : "";
   return (
     <>
       <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
@@ -606,8 +856,9 @@ export function PlaylistScreen({
           {p.description && <p className="app-playlist__description">{p.description}</p>}
           <p className="ta-secondary">
             {playlistCount(p.trackCount)} · {playlistLength(p.durationMs)}
-            {readOnly && scope === "server" ? " · Saved on this device" : ""}
+            {offlineCopy && scope === "server" ? " · Saved on this device" : ""}
           </p>
+          {shared && <p className="ta-secondary app-playlist__sharing">{shared}</p>}
           <div>
             <Button
               variant="primary"
@@ -628,11 +879,22 @@ export function PlaylistScreen({
             {scope === "server" && data && !offline && (
               <DownloadButton playlist={data} tracks={playableTracks(data)} />
             )}
+            {actions && scope === "server" && p.role && canManage(p) && (
+              <Button
+                variant="ghost"
+                icon={<UserPlus size={16} />}
+                disabled={offlineCopy}
+                title={offlineCopy ? NEEDS_SERVER : undefined}
+                onClick={() => actions.share(p)}
+              >
+                Share
+              </Button>
+            )}
             {menu && (
               <MenuButton
                 label={`More for ${p.name}`}
                 onMenu={(at) =>
-                  menu.open({ kind: "playlist", playlist: p, scope, editable: !readOnly }, at)
+                  menu.open({ kind: "playlist", playlist: p, scope, editable: !offlineCopy }, at)
                 }
               />
             )}
@@ -648,7 +910,11 @@ export function PlaylistScreen({
       {data && items.length === 0 && (
         <EmptyState
           title="This playlist is empty"
-          body="Choose Add to playlist… on a track, album or artist to add music."
+          body={
+            canEdit(p)
+              ? "Choose Add to playlist… on a track, album or artist to add music."
+              : "Tracks added by its owner or editors show up here."
+          }
         />
       )}
       {items.length > 0 && (

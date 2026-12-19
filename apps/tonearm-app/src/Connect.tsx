@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { ChevronRight, MonitorSpeaker } from "lucide-react";
 import {
   Button,
@@ -313,10 +321,13 @@ export function ConnectScreen({
   route,
   narrow,
   onOpen,
+  rooms,
 }: {
   route: CastRoute;
   narrow: boolean;
   onOpen: (id: string) => void;
+  /** Shared listening, when signed in and online. */
+  rooms?: ReactNode;
 }) {
   const { data, failure, refresh } = useDirectory();
   const { run, error, disabled } = useRunner(route, refresh);
@@ -363,6 +374,7 @@ export function ConnectScreen({
           Music on this device can’t move to another player. Only server queues can.
         </p>
       )}
+      {rooms}
       {resume && !route.target && (
         <section className="app-connect-group" aria-labelledby="saved-queue-title">
           <h2 id="saved-queue-title" className="ta-title">

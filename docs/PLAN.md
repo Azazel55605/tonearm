@@ -288,9 +288,11 @@ folders, favourite tracks and mixes. Android uses a dedicated download service.
 
 ### Phase 10 — Shared listening
 
-Build on shared queues for collaborative playlists, guest requests and voting.
-Treat synchronized listening and multi-room playback as separate timing and
-hardware tests.
+The [shared listening screens and API](shared-listening-ui.md) support collaborative
+server playlists, guest invitations and automatic playback of the highest-voted
+requests. A room can pair a leader with up to seven outputs. Tonearm Connect
+supports timed playback. Chromecast and UPnP use best-effort synchronization.
+The [device checks](testing/manual-checklist.md#shared-listening) remain open.
 
 ### Phase 11 — Advanced audio
 

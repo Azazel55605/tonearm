@@ -187,12 +187,15 @@ import {
 } from "./Connect";
 import { CrossfadeSection, HistorySection, SoundProvider } from "./SoundSettings";
 import { Settings } from "./Settings";
+import { RoomScreen, SharedListening } from "./Rooms";
+import { rooms, useActiveRoom } from "./roomApi";
 import { RecapScreen } from "./AnnualRecap";
 import {
   AlbumScreen,
   ArtistScreen,
   Connect,
   DevicesScreen,
+  Problem,
   OutputHub,
   LibraryScreen,
   OutputList,
@@ -221,6 +224,7 @@ type Screen =
   | { kind: "receiver"; key: string }
   | { kind: "connect" }
   | { kind: "connect-player"; id: string }
+  | { kind: "room"; id: string }
   | { kind: "diagnostics" }
   | { kind: "settings"; category?: string | undefined; highlight?: string | undefined }
   | { kind: "playlists" }
@@ -498,6 +502,7 @@ function Connected({
   }, [local.skippedOffline, reachability]);
   const { p, route } = useCastPlayer(local, os === "linux" || os === "windows");
   const notices = useNoticeStore();
+  const openRoom = useActiveRoom();
   useEffect(() => {
     if (p.error) notices?.show(playbackNotice(p.error));
   }, [p.error, notices]);
@@ -1255,7 +1260,18 @@ function Connected({
         route={route}
         narrow={narrow}
         onOpen={(id) => push({ kind: "connect-player", id })}
+        rooms={
+          info && status !== "offline" ? (
+            <SharedListening narrow={narrow} onOpen={(r) => push({ kind: "room", id: r.id })} />
+          ) : undefined
+        }
       />
+    ) : screen.kind === "room" ? (
+      info && status !== "offline" ? (
+        <RoomScreen key={screen.id} id={screen.id} narrow={narrow} onBack={back} />
+      ) : (
+        <Problem message="Shared listening needs the server. Connect to it to open the room." />
+      )
     ) : screen.kind === "connect-player" ? (
       <ConnectPlayerScreen key={screen.id} id={screen.id} route={route} />
     ) : screen.kind === "you" ? (
@@ -1563,7 +1579,27 @@ function Connected({
       playlistTracks: playlistActions.tracks,
       editPlaylist: playlistActions.edit,
       deletePlaylist: playlistActions.remove,
+      sharePlaylist: playlistActions.share,
+      leavePlaylist: playlistActions.leave,
     }),
+    ...(openRoom &&
+      info &&
+      status !== "offline" && {
+        room: {
+          name: openRoom.name,
+          request: (t: Track) =>
+            void rooms.act(openRoom.id, { type: "request", trackId: t.id }).then(
+              () =>
+                notices?.show({ id: "room", message: `Requested ${t.title} in ${openRoom.name}` }),
+              (e: unknown) =>
+                notices?.show({
+                  id: "room",
+                  tone: "problem",
+                  message: `Couldn’t request ${t.title}: ${errorText(e)}`,
+                }),
+            ),
+        },
+      }),
     openAlbum: goAlbum,
     openArtist: goArtist,
     openProvider: openPlace,
@@ -1792,7 +1828,10 @@ function Connected({
                       icon={<MonitorSpeaker size={18} />}
                       label="Tonearm Connect"
                       active={
-                        !nowOpen && (screen.kind === "connect" || screen.kind === "connect-player")
+                        !nowOpen &&
+                        (screen.kind === "connect" ||
+                          screen.kind === "connect-player" ||
+                          screen.kind === "room")
                       }
                       onSelect={() => root({ kind: "connect" })}
                     />

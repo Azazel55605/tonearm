@@ -17,6 +17,27 @@ export interface PlaylistSummary {
   artworkIds: number[];
   /** Milliseconds since the epoch. */
   updatedAt: number;
+  /** Server playlists shared with others. Missing: an older server or a device playlist, yours. */
+  role?: PlaylistRole;
+  ownerName?: string;
+  /** People it's shared with, not counting the owner. */
+  memberCount?: number;
+}
+
+export type PlaylistRole = "owner" | "editor" | "viewer";
+
+/** Viewers open, play and download; editors also change tracks and the name; owners share and delete. */
+export const roleOf = (p: Pick<PlaylistSummary, "role">): PlaylistRole => p.role ?? "owner";
+export const canEdit = (p: Pick<PlaylistSummary, "role">) => roleOf(p) !== "viewer";
+export const canManage = (p: Pick<PlaylistSummary, "role">) => roleOf(p) === "owner";
+
+export interface PlaylistMember {
+  userId: number;
+  /** The account name, for changes. */
+  username: string;
+  /** For display. */
+  name: string;
+  role: PlaylistRole;
 }
 
 export interface PlaylistEntry {
@@ -58,6 +79,13 @@ export function makePlaylistApi(send: Send) {
     reorder: (id: string, entryIds: string[], expectedUpdatedAt: number) =>
       send<Playlist>("PUT", `${at(id)}/order`, { entryIds, expectedUpdatedAt }),
     delete: (id: string) => send<null>("DELETE", at(id)),
+    /** Owner first, then the people it's shared with. Owners only. */
+    members: (id: string) => send<PlaylistMember[]>("GET", `${at(id)}/members`),
+    /** Shares it, or changes someone's role; returns everyone. */
+    share: (id: string, username: string, role: "viewer" | "editor") =>
+      send<PlaylistMember[]>("PUT", `${at(id)}/members`, { username, role }),
+    /** Removes someone, or yourself to leave. */
+    unshare: (id: string, userId: number) => send<null>("DELETE", `${at(id)}/members/${userId}`),
   };
 }
 
@@ -74,6 +102,8 @@ export interface PlaylistView {
   data: Playlist | null;
   error: string | null;
   stale: boolean;
+  /** Deleted, or no longer shared with you: the page goes back to the list. */
+  gone?: boolean;
 }
 
 const empty: ScopeState = { list: null, error: null, stale: false };
@@ -87,6 +117,9 @@ export const summaryOf = (p: Playlist): PlaylistSummary => ({
   durationMs: p.durationMs,
   artworkIds: p.artworkIds,
   updatedAt: p.updatedAt,
+  ...(p.role ? { role: p.role } : {}),
+  ...(p.ownerName !== undefined ? { ownerName: p.ownerName } : {}),
+  ...(p.memberCount !== undefined ? { memberCount: p.memberCount } : {}),
 });
 
 const without = (details: Record<string, Playlist>, drop: (id: string) => boolean) =>
@@ -204,6 +237,7 @@ export class PlaylistStore {
           s.details[id] = p;
         });
     } catch (e) {
+      if (await this.vanished(scope, id)) return;
       const saved = scope === "server" ? this.saved().details[id] : undefined;
       this.setView(
         scope,
@@ -216,6 +250,42 @@ export class PlaylistStore {
     this.emit();
   }
 
+  /**
+   * Whether a playlist that failed to load is gone for this account: deleted, or no longer
+   * shared. Only a list the server actually sent counts; offline, the saved copy stays.
+   */
+  private async vanished(scope: PlaylistScope, id: string) {
+    try {
+      const list = await this.api(scope).list();
+      if (list.some((p) => p.id === id)) return false;
+      this.forget(scope, id, list);
+      this.setView(scope, id, { data: null, error: null, stale: false, gone: true });
+      this.emit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private forget(scope: PlaylistScope, id: string, list?: PlaylistSummary[]) {
+    this.setView(scope, id, null);
+    this.setScope(scope, {
+      list: list ?? (this.scopes[scope].list ?? []).filter((p) => p.id !== id),
+    });
+    if (scope === "server")
+      this.save((s) => {
+        s.list = list ?? s.list.filter((p) => p.id !== id);
+        s.details = without(s.details, (x) => x === id);
+      });
+  }
+
+  /** An edit failed: shows the server's copy before the next one, never a replay of ours. */
+  private async afterFailure(scope: PlaylistScope, id: string, e: unknown): Promise<never> {
+    await this.load(scope, id);
+    void this.refresh(scope);
+    throw e;
+  }
+
   async create(scope: PlaylistScope, name: string, description = "", tracks: Track[] = []) {
     const p = await this.api(scope).create(
       name,
@@ -225,18 +295,30 @@ export class PlaylistStore {
     return this.changed(scope, p);
   }
   async update(scope: PlaylistScope, id: string, patch: { name?: string; description?: string }) {
-    return this.changed(scope, await this.api(scope).update(id, patch));
+    try {
+      return this.changed(scope, await this.api(scope).update(id, patch));
+    } catch (e) {
+      return this.afterFailure(scope, id, e);
+    }
   }
   async add(scope: PlaylistScope, id: string, tracks: Track[]) {
-    const r = await this.api(scope).add(
-      id,
-      tracks.map((t) => t.id),
-    );
-    this.changed(scope, r.playlist);
-    return r;
+    try {
+      const r = await this.api(scope).add(
+        id,
+        tracks.map((t) => t.id),
+      );
+      this.changed(scope, r.playlist);
+      return r;
+    } catch (e) {
+      return this.afterFailure(scope, id, e);
+    }
   }
   async remove(scope: PlaylistScope, id: string, entryIds: string[]) {
-    return this.changed(scope, await this.api(scope).remove(id, entryIds));
+    try {
+      return this.changed(scope, await this.api(scope).remove(id, entryIds));
+    } catch (e) {
+      return this.afterFailure(scope, id, e);
+    }
   }
   /** Moves an entry and shows the new order at once; reverts if the request fails. */
   async move(scope: PlaylistScope, id: string, from: number, to: number) {
@@ -258,27 +340,58 @@ export class PlaylistStore {
         ),
       );
     } catch (e) {
+      // Someone else may have changed it: show their order before another move.
       this.setView(scope, id, { ...this.view(scope, id), data: before });
       this.emit();
-      throw e;
+      return this.afterFailure(scope, id, e);
     }
   }
   async delete(scope: PlaylistScope, id: string) {
     await this.api(scope).delete(id);
-    this.setView(scope, id, null);
-    this.setScope(scope, { list: (this.scopes[scope].list ?? []).filter((p) => p.id !== id) });
-    if (scope === "server")
-      this.save((s) => {
-        s.list = s.list.filter((p) => p.id !== id);
-        s.details = without(s.details, (x) => x === id);
-      });
+    this.forget(scope, id);
     this.emit();
+  }
+
+  /** The people a server playlist is shared with. Owners only. */
+  members(id: string) {
+    return this.api("server").members(id);
+  }
+  /** Shares it, or changes a role; the list and page show the new count. */
+  async share(id: string, username: string, role: "viewer" | "editor") {
+    const members = await this.api("server").share(id, username, role);
+    await this.afterMembers(id);
+    return members;
+  }
+  async unshare(id: string, userId: number) {
+    await this.api("server").unshare(id, userId);
+    await this.afterMembers(id);
+  }
+  /** Stops seeing a playlist someone shared with you. */
+  async leave(id: string, myId: number) {
+    await this.api("server").unshare(id, myId);
+    this.forget("server", id);
+    this.emit();
+    void this.refresh("server");
+  }
+  private async afterMembers(id: string) {
+    await Promise.all([this.refresh("server"), this.load("server", id)]);
   }
 }
 
 /** Tracks of a playlist that can be played: in the library, and on this device when offline. */
 export function playableTracks(p: Playlist, canPlay: (t: Track) => boolean = () => true) {
   return p.entries.flatMap((e) => (e.track && canPlay(e.track) ? [e.track] : []));
+}
+
+/** How a server playlist is shared, in a few words, or "" for a private one. */
+export function sharingText(p: Pick<PlaylistSummary, "role" | "ownerName" | "memberCount">) {
+  const role = roleOf(p);
+  if (role === "owner") {
+    const n = p.memberCount ?? 0;
+    return n ? `Shared with ${n.toLocaleString()} ${n === 1 ? "person" : "people"}` : "";
+  }
+  const by = p.ownerName ? `Shared by ${p.ownerName}` : "Shared with you";
+  return `${by} · ${role === "editor" ? "You can edit" : "View only"}`;
 }
 
 export const playlistCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "track" : "tracks"}`;

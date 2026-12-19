@@ -9,6 +9,9 @@ import {
   ListMusic,
   ListPlus,
   Pencil,
+  UserPlus,
+  Users,
+  LogOut,
   ListStart,
   Play,
   Shuffle,
@@ -41,10 +44,14 @@ import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from
 import {
   playlistCount,
   playlistLength,
+  canEdit,
+  canManage,
+  sharingText,
   type PlaylistScope,
   type PlaylistSummary,
 } from "./playlists";
 import type { FavouriteKind } from "./listening";
+import { requestable } from "./roomApi";
 import {
   downloadKey,
   entryDone,
@@ -93,6 +100,12 @@ export interface MenuHandlers {
   playlistTracks?: (scope: PlaylistScope, id: string) => Promise<Track[]>;
   editPlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
   deletePlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  /** Owners: who else can see or change a server playlist. */
+  sharePlaylist?: (playlist: PlaylistSummary) => void;
+  /** Stops seeing a server playlist someone shared with you. */
+  leavePlaylist?: (playlist: PlaylistSummary) => void;
+  /** The shared listening room open here: server tracks can be requested in it. */
+  room?: { name: string; request: (track: Track) => void };
   /** The heart of a track, album or artist; leave out to hide the favourite item. */
   favourite?: (kind: FavouriteKind, id: number) => FavouriteState | undefined;
 }
@@ -372,19 +385,34 @@ export function menuActions(
   if (item.kind === "playlist") {
     const p = item.playlist;
     const locked = item.editable ? {} : { disabled: true, hint: NEEDS_SERVER };
-    if (h.editPlaylist)
+    const server = item.scope === "server";
+    if (h.editPlaylist && canEdit(p))
       go.push({
         label: "Edit name and description…",
         icon: <Pencil size={16} />,
         ...locked,
         onSelect: () => h.editPlaylist?.(item.scope, p),
       });
-    if (h.deletePlaylist)
+    if (h.sharePlaylist && server && canManage(p) && p.role)
+      go.push({
+        label: "Share…",
+        icon: <UserPlus size={16} />,
+        ...locked,
+        onSelect: () => h.sharePlaylist?.(p),
+      });
+    if (h.deletePlaylist && canManage(p))
       go.push({
         label: "Delete playlist…",
         icon: <Trash2 size={16} />,
         ...locked,
         onSelect: () => h.deletePlaylist?.(item.scope, p),
+      });
+    if (h.leavePlaylist && server && !canManage(p))
+      go.push({
+        label: "Leave playlist…",
+        icon: <LogOut size={16} />,
+        ...locked,
+        onSelect: () => h.leavePlaylist?.(p),
       });
   }
 
@@ -425,10 +453,22 @@ export function menuActions(
         },
       ]
     : [];
+  const room = h.room;
+  const request: MenuAction[] =
+    room && item.kind === "track" && requestable(item.track) && !offline
+      ? [
+          {
+            label: `Request in ${room.name}`,
+            icon: <Users size={16} />,
+            onSelect: () => room.request(item.track),
+          },
+        ]
+      : [];
   return [
     play,
     go,
     [
+      ...request,
       ...favourite,
       ...addTo,
       ...downloads,
@@ -562,6 +602,7 @@ export function ItemInfo({ item }: { item: MenuItem }) {
             ["Tracks", p.trackCount, true],
             ["Length", playlistLength(p.durationMs), true],
             ["Kept", item.scope === "server" ? "On the server" : "On this device"],
+            ...(sharingText(p) ? ([["Sharing", sharingText(p)]] as [string, ReactNode][]) : []),
             ["Changed", new Date(p.updatedAt).toLocaleString()],
           ]}
         />

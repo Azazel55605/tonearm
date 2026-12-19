@@ -2178,3 +2178,246 @@ html[data-tv] .app-connect .app-form {
 .app-account--rail {
   justify-items: center;
 }
+
+/* Playlists → Share ---------------------------------------------------------------- */
+.app-playlist-share {
+  inline-size: min(34rem, 100%);
+}
+.app-playlist-share p {
+  margin: 0;
+}
+.app-playlist-share__invite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 10rem) auto;
+  align-items: end;
+  gap: var(--ta-space-2);
+  margin-block: var(--ta-space-4);
+}
+.app-playlist-share__members {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-playlist-share__members > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 10rem) auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-block-size: var(--ta-layout-touch-target);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+  padding-block: var(--ta-space-1);
+}
+.app-playlist-share__members > li:first-child {
+  border-block-start: 0;
+}
+.app-playlist-share__who {
+  display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-playlist-share__owner {
+  grid-column: 2 / -1;
+}
+.app-playlist__sharing {
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .app-playlist-share__invite {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .app-playlist-share__invite > .ta-field:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Shared listening ---------------------------------------------------------------- */
+.app-shared-room {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.app-shared-room > .app-back {
+  justify-self: start;
+  margin: 0;
+}
+.app-shared-room__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
+.app-shared-room__head .app-head {
+  margin: 0;
+}
+.app-shared-room__head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-shared-room__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);
+  align-items: start;
+  gap: var(--ta-space-4);
+}
+.app-shared-room__main,
+.app-shared-room__side {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+}
+.app-shared-room__card {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+.app-shared-room__card :is(h2, h3, p) {
+  margin: 0;
+}
+.app-shared-room__card .app-receiver-actions {
+  margin: 0;
+}
+.app-shared-room__leader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--ta-space-2);
+}
+.app-shared-room__song {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.app-shared-room__progress {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.app-shared-room__transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.app-shared-room__next {
+  display: grid;
+  gap: var(--ta-space-1);
+  padding-block-start: var(--ta-space-3);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.app-shared-room__search {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-shared-room__requests,
+.app-shared-room__found,
+.app-shared-room__guests,
+.app-shared-room__outputs {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-shared-room__requests > li,
+.app-shared-room__found > li,
+.app-shared-room__guests > li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-block-size: var(--ta-layout-touch-target);
+  padding: var(--ta-space-1) var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+}
+.app-shared-room__requests > li[data-winning] {
+  background: var(--ta-color-line-hairline);
+}
+.app-shared-room__guests > li > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-shared-room__rank {
+  inline-size: 1.5em;
+  text-align: end;
+}
+.app-shared-room__votes {
+  min-inline-size: 2ch;
+  text-align: end;
+}
+.app-shared-room__requests .ta-icon-button[aria-pressed="true"] {
+  color: var(--ta-color-accent-default);
+}
+.app-shared-room__found {
+  max-block-size: 20rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.app-shared-room__outputs > li {
+  padding-block: var(--ta-space-2);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.app-shared-room__outputs > li:first-child {
+  border-block-start: 0;
+}
+.app-shared-room__outputs .app-device {
+  padding-inline: 0;
+}
+.app-shared-room__follower {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-shared-room__offset {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 7ch auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-shared-room__offset-value {
+  text-align: end;
+}
+.app-shared-room__output-error {
+  color: var(--ta-color-text-secondary);
+}
+.app-shared-room__invite {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-shared-room__link {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ta-font-size-small);
+  user-select: all;
+}
+.app-shared-room-form {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: min(26rem, 80vw);
+}
+@media (max-width: 960px) {
+  .app-shared-room__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* QR codes stay dark on light in either theme, so every camera reads them. */
+.app-qr {
+  justify-self: center;
+  inline-size: min(14rem, 100%);
+  block-size: auto;
+  border-radius: var(--ta-radius-sm);
+}
+.app-qr__paper {
+  fill: var(--ta-color-text-max);
+}
+.app-qr__ink {
+  fill: var(--ta-color-base-plinth-deep);
+}
+:root[data-theme="light"] .app-qr__paper {
+  fill: var(--ta-color-base-plinth-deep);
+}
+:root[data-theme="light"] .app-qr__ink {
+  fill: var(--ta-color-text-max);
+}

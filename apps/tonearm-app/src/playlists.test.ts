@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { Track } from "./bridge";
 import {
   PlaylistStore,
+  canEdit,
+  canManage,
   makePlaylistApi,
+  roleOf,
+  sharingText,
   playableTracks,
   playlistLength,
   type Playlist,
@@ -156,5 +160,137 @@ describe("helpers", () => {
     expect(playlistLength(45 * 60_000)).toBe("45 min");
     expect(playlistLength(120 * 60_000)).toBe("2 h");
     expect(playlistLength(135 * 60_000)).toBe("2 h 15 min");
+  });
+});
+
+describe("shared playlists", () => {
+  it("keeps the role, owner and member count in summaries and the saved copy", async () => {
+    const shared = {
+      ...playlist("s", [1]),
+      role: "editor" as const,
+      ownerName: "Sam",
+      memberCount: 2,
+    };
+    const { send } = fakeServer(shared);
+    const memory = new Memory();
+    const store = new PlaylistStore(
+      { server: makePlaylistApi(send), device: makePlaylistApi(send) },
+      memory,
+    );
+    await store.update("server", "s", { name: "Renamed" });
+    expect(store.scope("server").list?.[0]).toMatchObject({
+      role: "editor",
+      ownerName: "Sam",
+      memberCount: 2,
+    });
+    const saved = JSON.parse(memory.data.get("tonearm.playlists") ?? "") as { list: unknown[] };
+    expect(saved.list[0]).toMatchObject({ role: "editor", ownerName: "Sam", memberCount: 2 });
+  });
+
+  it("reads missing sharing fields as a private playlist of your own", () => {
+    const p = playlist("1", []);
+    expect(roleOf(p)).toBe("owner");
+    expect(canEdit(p)).toBe(true);
+    expect(canManage(p)).toBe(true);
+    expect(sharingText(p)).toBe("");
+    expect(canEdit({ role: "viewer" })).toBe(false);
+    expect(canManage({ role: "editor" })).toBe(false);
+    expect(sharingText({ role: "viewer", ownerName: "Sam" })).toBe("Shared by Sam · View only");
+    expect(sharingText({ role: "owner", memberCount: 1 })).toBe("Shared with 1 person");
+  });
+
+  it("uses the membership paths", async () => {
+    const calls: [string, string, unknown][] = [];
+    const api = makePlaylistApi((async (m: string, p: string, b?: unknown) => {
+      calls.push([m, p, b]);
+      return [];
+    }) as unknown as Send);
+    await api.members("abc");
+    await api.share("abc", "sam", "editor");
+    await api.unshare("abc", 7);
+    expect(calls).toEqual([
+      ["GET", "playlists/abc/members", undefined],
+      ["PUT", "playlists/abc/members", { username: "sam", role: "editor" }],
+      ["DELETE", "playlists/abc/members/7", undefined],
+    ]);
+  });
+
+  it("reloads after a failed reorder instead of replaying the old order", async () => {
+    const theirs = playlist("1", [3, 2, 1]);
+    let gets = 0;
+    const send = vi.fn(async (method: string, path: string) => {
+      if (method === "PUT") throw new Error("The playlist changed. Reload it.");
+      if (method === "GET" && path === "playlists") return [theirs];
+      gets++;
+      return gets === 1 ? playlist("1", [1, 2, 3]) : theirs;
+    }) as unknown as Send;
+    const store = new PlaylistStore({
+      server: makePlaylistApi(send),
+      device: makePlaylistApi(send),
+    });
+    await store.load("server", "1");
+    await expect(store.move("server", "1", 0, 2)).rejects.toThrow("changed");
+    expect(store.view("server", "1").data?.entries.map((e) => e.trackId)).toEqual([3, 2, 1]);
+  });
+
+  it("forgets a playlist that's no longer shared", async () => {
+    const memory = new Memory();
+    let shared = true;
+    const p = { ...playlist("1", [1]), role: "viewer" as const };
+    const send = vi.fn(async (method: string, path: string) => {
+      if (path === "playlists") return shared ? [p] : [];
+      if (shared) return p;
+      throw new Error("Playlist not found.");
+    }) as unknown as Send;
+    const store = new PlaylistStore(
+      { server: makePlaylistApi(send), device: makePlaylistApi(send) },
+      memory,
+    );
+    await store.refresh("server");
+    await store.load("server", "1");
+    shared = false;
+    await store.load("server", "1");
+    expect(store.view("server", "1").gone).toBe(true);
+    expect(store.scope("server").list).toEqual([]);
+    expect(JSON.parse(memory.data.get("tonearm.playlists") ?? "")).toEqual({
+      list: [],
+      details: {},
+    });
+  });
+
+  it("keeps the saved copy when the server can't be reached", async () => {
+    const memory = new Memory();
+    let online = true;
+    const p = playlist("1", [1]);
+    const send = vi.fn(async (_m: string, path: string) => {
+      if (!online) throw new Error("Can't reach the server: offline");
+      return path === "playlists" ? [p] : p;
+    }) as unknown as Send;
+    const store = new PlaylistStore(
+      { server: makePlaylistApi(send), device: makePlaylistApi(send) },
+      memory,
+    );
+    await store.load("server", "1");
+    online = false;
+    await store.load("server", "1");
+    expect(store.view("server", "1").stale).toBe(true);
+    expect(store.view("server", "1").gone).toBeFalsy();
+  });
+
+  it("leaves with your own account ID", async () => {
+    const calls: string[] = [];
+    const p = { ...playlist("1", [1]), role: "editor" as const };
+    const send = vi.fn(async (method: string, path: string) => {
+      calls.push(`${method} ${path}`);
+      return path === "playlists" ? [] : null;
+    }) as unknown as Send;
+    const store = new PlaylistStore({
+      server: makePlaylistApi(send),
+      device: makePlaylistApi(send),
+    });
+    store["scopes"].server = { list: [p], error: null, stale: false };
+    await store.leave("1", 42);
+    expect(calls[0]).toBe("DELETE playlists/1/members/42");
+    expect(store.scope("server").list).toEqual([]);
   });
 });
