@@ -9,7 +9,7 @@ export function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
-        <Route path="privacy" element={<Privacy />} />
+        <Route path="privacy" caseSensitive element={<Privacy />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

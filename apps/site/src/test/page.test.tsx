@@ -66,6 +66,10 @@ describe("routing", () => {
     expect(page.querySelector('main a[href="/"]')).toBeTruthy();
   });
 
+  it("matches paths case-sensitively, as Cloudflare does", () => {
+    expect(parse("/Privacy").querySelector("h1")?.textContent).toBe("Page not found");
+  });
+
   it("lists a file and head text for every page", () => {
     for (const meta of pages) {
       expect(meta.file).toMatch(/\.html$/);
