@@ -5,6 +5,7 @@ import { Opening } from "../sections/Opening";
 import { BitPerfect } from "../sections/BitPerfect";
 import { Apps } from "../sections/Apps";
 import { Receivers } from "../sections/Receivers";
+import { HowItFits } from "../sections/HowItFits";
 import type { DemoPlayer } from "../Site";
 
 function WithPlayer({
@@ -59,5 +60,18 @@ describe("Receivers", () => {
     const badges = container.querySelectorAll("[data-receiver-status]");
     expect(badges.length).toBe(3);
     badges.forEach((b) => expect(b.textContent?.trim()).not.toBe(""));
+  });
+});
+
+describe("HowItFits", () => {
+  it("explains each part in a sentence and links to the details", () => {
+    render(<HowItFits />);
+    expect(screen.getByRole("heading", { level: 2, name: "How it fits together" })).toBeTruthy();
+    for (const part of ["Server", "Engine", "Apps", "Casting", "Design system"])
+      expect(screen.getByRole("heading", { level: 3, name: part })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /server.*apps.*receivers/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Read the project plan" }).getAttribute("href")).toBe(
+      "https://github.com/Azazel55605/tonearm/blob/main/docs/PLAN.md",
+    );
   });
 });

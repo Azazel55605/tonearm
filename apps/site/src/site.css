@@ -185,3 +185,37 @@
 .site-receiver__name {
   font-weight: var(--ta-font-weight-semibold);
 }
+
+.site-diagram {
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  color: var(--ta-color-text-primary);
+}
+.site-diagram__nodes rect {
+  fill: none;
+  stroke: var(--ta-color-line-strong);
+  stroke-width: 1.5;
+}
+.site-diagram__links path {
+  stroke: var(--ta-color-text-tertiary);
+  stroke-width: 1.5;
+}
+.site-diagram__text text {
+  fill: currentColor;
+  font-family: var(--ta-font-family-body);
+  /* Viewbox units, not page type: this scales with the diagram, which a font-size token would not. */
+  font-size: 16px;
+  text-anchor: middle;
+}
+.site-parts {
+  display: grid;
+  gap: var(--ta-space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+}
+.site-part {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-2);
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
