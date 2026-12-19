@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tonearm — a bit-perfect music player for your own library</title>
+    <meta
+      name="description"
+      content="Tonearm plays your music exactly as it was recorded, on desktop, phone and network speakers, from your own server."
+    />
+    <meta property="og:title" content="Tonearm" />
+    <meta property="og:description" content="A bit-perfect music player for your own library." />
+    <meta property="og:type" content="website" />
+    <script>
+      if (matchMedia("(prefers-color-scheme: light)").matches)
+        document.documentElement.dataset.theme = "light";
+    </script>
+  </head>
+  <body>
+    <div id="root"><!--app--></div>
+    <script type="module" src="/src/entry-client.tsx"></script>
+  </body>
+</html>

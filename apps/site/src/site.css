@@ -1,0 +1,21 @@
+/* Page layout only. Components come from @tonearm/design; this file sits outside its layers. */
+.site {
+  display: grid;
+  gap: var(--ta-space-20);
+  padding: var(--ta-space-8) var(--ta-space-4) var(--ta-space-12);
+  max-inline-size: var(--ta-layout-content-max);
+  margin-inline: auto;
+}
+.site-section {
+  display: grid;
+  gap: var(--ta-space-6);
+}
+.site-section__intro {
+  display: grid;
+  gap: var(--ta-space-3);
+  max-inline-size: 42rem;
+}
+.site-section__intro p {
+  font-size: var(--ta-font-size-body-large);
+  line-height: var(--ta-font-leading-normal);
+}
