@@ -146,20 +146,6 @@
   }
 }
 
-/* Narrow phones: a little less padding so the Signal Path fits without scrolling. */
-@media (max-width: 479px) {
-  .site {
-    padding-inline: var(--ta-space-3);
-  }
-  .site-path__panel {
-    padding: var(--ta-space-3);
-  }
-  /* The diagram shrinks with the screen; larger label units keep the text readable. */
-  .site-diagram__text text {
-    font-size: 26px;
-  }
-}
-
 /* Play to anything: the receiver list. */
 .site-receivers {
   max-inline-size: 36rem;
@@ -222,4 +208,19 @@
   gap: var(--ta-space-2);
   padding: var(--ta-space-5);
   border-radius: var(--ta-radius-lg);
+}
+
+/* Narrow phones: a little less padding so the Signal Path fits without scrolling.
+   Keep this block last so it overrides the section rules above. */
+@media (max-width: 479px) {
+  .site {
+    padding-inline: var(--ta-space-3);
+  }
+  .site-path__panel {
+    padding: var(--ta-space-3);
+  }
+  /* The diagram shrinks with the screen; larger label units keep the text readable. */
+  .site-diagram__text text {
+    font-size: 26px;
+  }
 }
