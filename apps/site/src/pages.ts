@@ -33,5 +33,7 @@ export const pages: PageMeta[] = [
 ];
 
 /** Head text for a path; unknown paths get the not-found page's. */
-export const metaFor = (pathname: string): PageMeta =>
-  pages.find((p) => p.path === pathname) ?? notFound;
+export const metaFor = (pathname: string): PageMeta => {
+  const path = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  return pages.find((p) => p.path === path) ?? notFound;
+};

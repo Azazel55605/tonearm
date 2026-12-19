@@ -12,10 +12,12 @@ export function Privacy() {
       <main className="site site-page">
         <Link className="site-back" to="/">
           <ArrowLeft aria-hidden="true" size={16} />
-          Tonearm
+          Back to the home page
         </Link>
         <article className="site-prose">
-          <h1 className="ta-display">Privacy</h1>
+          <h1 className="ta-display" tabIndex={-1}>
+            Privacy
+          </h1>
           <p className="ta-tertiary">Last updated {updated}</p>
 
           <h2 className="ta-title">In short</h2>
@@ -26,8 +28,8 @@ export function Privacy() {
 
           <h2 className="ta-title">This website</h2>
           <p>
-            This is a static page. It sets no cookies, tracks no one and loads nothing from other
-            sites; even its fonts are served with the page.
+            This is a static site. The site itself sets no cookies, tracks no one and loads nothing
+            from other sites; even its fonts are served with it.
           </p>
           <p>
             The site is hosted by Cloudflare. To deliver and protect it, Cloudflare processes
