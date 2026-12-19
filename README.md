@@ -212,11 +212,17 @@ App-hosted casting and known audio-only Cast receivers use audio only.
 
 ### NVIDIA acceleration in Docker
 
+Version tags publish the NVIDIA build for **Linux amd64** alongside the full
+and slim images. For TrueNAS Custom Apps, select
+`ghcr.io/azazel55605/tonearm:latest-nvidia` (or pin `0.1.0-nvidia`), assign
+the GPU and set `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`. Keep your
+music and config mounts and network settings.
+
 On the Linux server, install the NVIDIA driver and configure the
 [NVIDIA Container Toolkit for Docker](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html#configuring-docker).
 Check that `nvidia-smi` shows the GPU. Keep your existing `docker-compose.yml`
 in the Tonearm checkout, including your music and config mounts.
-The [NVIDIA override](docker-compose.nvidia.yml) builds a local image with
+To build locally, the [NVIDIA override](docker-compose.nvidia.yml) builds an image with
 NVENC-enabled FFmpeg and [requests one GPU](https://docs.docker.com/compose/how-tos/gpu-support/).
 Use both Compose files for updates.
 

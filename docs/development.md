@@ -396,6 +396,18 @@ TONEARM_SERVER=http://nas.local:8350 pnpm --filter @tonearm/admin dev   # use an
 
 ## Docker image
 
+Pushing a stable tag such as `v0.1.0` publishes these tags under
+`ghcr.io/azazel55605/tonearm`. CI builds the images without publishing them.
+
+| Runtime | Platforms | Example tags |
+|---|---|---|
+| Full | amd64, arm64 | `0.1.0`, `0.1`, `latest` |
+| Slim | amd64, arm64 | `0.1.0-slim`, `0.1-slim`, `latest-slim` |
+| NVIDIA | amd64 | `0.1.0-nvidia`, `0.1-nvidia`, `latest-nvidia` |
+
+The NVIDIA build checks that FFmpeg includes H.264 and HEVC NVENC encoders.
+Testing the host driver and GPU requires running the image on NVIDIA hardware.
+
 ```sh
 docker build -t tonearm .                    # with ffmpeg
 docker build -t tonearm:slim --target slim . # without ffmpeg

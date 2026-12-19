@@ -77,8 +77,19 @@ jobs:
       - run: pnpm build
 
   docker:
-    name: Docker image (amd64 + arm64)
+    name: Docker image (${{ matrix.label }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The full image builds on the slim runtime.
+          - target: full
+            label: amd64 + arm64
+            platforms: linux/amd64,linux/arm64
+          - target: nvidia
+            label: NVIDIA amd64
+            platforms: linux/amd64
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -86,7 +97,8 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          target: ${{ matrix.target }}
+          platforms: ${{ matrix.platforms }}
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
