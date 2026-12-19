@@ -2,7 +2,31 @@
 //! application-scoped bridge before Tauri starts. JNI local references never leave
 //! their call frame and the PCM writer runs on the engine thread.
 
+mod auto;
+pub(crate) use auto::invalidate as cancel_car;
 mod media;
+
+/// Both Tauri path APIs resolve to Context.dataDir on Android. Serialize
+/// cold starts so two simultaneous binds never open a second downloads writer.
+static STATE: OnceLock<crate::AppState> = OnceLock::new();
+pub fn state() -> Option<&'static crate::AppState> {
+    STATE.get()
+}
+
+pub fn ensure_state(dir: &std::path::Path) -> std::io::Result<&'static crate::AppState> {
+    static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = INIT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(s) = state() {
+        return Ok(s);
+    }
+    let s = crate::build_state(dir.to_owned(), dir, media::app)?;
+    let shared = STATE.get_or_init(|| s);
+    media::start_reporting();
+    Ok(shared)
+}
+
 pub use media::{
     cast_state, cast_track, cast_volume, event, has_queue, initialize, output, queue_position,
     refresh_heart, remember, reset, restore_local_media, sleep_timer, snapshot, tv_compact,

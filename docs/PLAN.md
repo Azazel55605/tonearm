@@ -282,7 +282,7 @@ folders, favourite tracks and mixes. Android uses a dedicated download service.
 | [Music providers](providers.md) | Server API and admin for TuneIn, TIDAL and experimental YouTube Music. Premium playback confirmed in admin. Desktop and Android support YouTube Music and TuneIn queues, favourites, history, covers, available lyrics and casting. The Streaming tab is in place. Hardware checks remain. TIDAL needs an approved client. |
 | MusicBrainz | Implemented in [Online metadata](../README.md#online-metadata). Existing IDs take priority and ambiguous editions go to admin review. |
 | LRCLIB | Implemented. The server checks embedded lyrics and sidecars before caching a matched timed or plain result. See the [device checks](testing/manual-checklist.md#online-metadata). |
-| Android Auto | Browse and resume music in the car using the phone's queue and media controls. Test with Google's [Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu). |
+| Android Auto | Implemented. Browse server, downloaded, device and streaming music with the phone's media session. The initial Desktop Head Unit test passed. See the [remaining Android Auto checks](testing/manual-checklist.md#android-auto). |
 | Native Sonos | Implemented through [local room and group controls](../README.md#sonos-and-ikea-symfonisk) on existing UPnP receivers. Hardware checks remain open. |
 | Android TV | The [TV interface](android-tv-ui.md) is in place. Remote sign-in and performance confirmed on the Google TV Streamer. See the [device checklist](testing/manual-checklist.md#android-tv-interface). |
 

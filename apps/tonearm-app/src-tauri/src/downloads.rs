@@ -586,6 +586,39 @@ impl Downloads {
     }
     /// One bridge call for offline browsing, even for thousands of single
     /// downloads. Share one metadata row per file across all its collections.
+    /// Avoid serializing every file's progress just to show collection names in the car.
+    #[cfg(any(test, target_os = "android"))]
+    pub fn car_entries(&self) -> Vec<(String, String, String, Option<i64>)> {
+        let s = self.lock();
+        s.catalog
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry
+                    .tracks
+                    .iter()
+                    .any(|t| s.catalog.stored.contains_key(&t.id))
+            })
+            .map(|entry| {
+                let i = &entry.item;
+                (
+                    i.key.clone(),
+                    i.title.clone(),
+                    i.subtitle.clone(),
+                    i.artwork_id,
+                )
+            })
+            .collect()
+    }
+
+    #[cfg(any(test, target_os = "android"))]
+    pub fn car_tracks(&self, key: Option<&str>) -> Result<Vec<Track>, String> {
+        match key {
+            Some(key) => self.tracks(&self.account, key),
+            None => self.library(&self.account),
+        }
+    }
+
     pub fn library(&self, account: &str) -> Result<Vec<Track>, String> {
         let s = self.lock();
         self.validate(&s, account)?;

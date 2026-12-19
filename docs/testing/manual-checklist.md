@@ -219,6 +219,44 @@ the password field after a rejected login and correcting it opened the test
 library. The playhead advanced and Back returned focus to the album cover.
 The emulator ran without audio output. Physical ARM TV checks remain open.
 
+### Android Auto
+
+Use Google's [Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu)
+with a physical phone. For a sideloaded media APK, enable
+[Unknown sources in Android Auto developer settings](https://developer.android.com/training/cars/testing#allow-unknown-sources)
+for the test. A separate test package has its own login, music folders,
+download store and Android permissions.
+
+- [x] Confirm Tonearm works in the Desktop Head Unit with the sideloaded test APK.
+- [ ] Open the phone app once, grant local network access if prompted, sign
+      in or add a device folder, and select Android system output. Check that
+      Tonearm appears in the car launcher after reconnecting.
+- [ ] Browse Home, Library, Offline and Streaming. Check covers, favourites,
+      recently played tracks, artists, albums, folders, mixes and playlists.
+      Scroll to More in a large collection and choose a track on the next page.
+- [ ] Leave the phone locked. Check pause, resume, previous, next, seek,
+      queue selection, shuffle, repeat and the heart. Open the phone and
+      confirm the same queue and position. Dismiss the phone app from Recents
+      and reopen it. The car should keep playing through both steps.
+- [ ] Ask the assistant to play a song, artist, album and playlist. Try an
+      unknown title and cancel a slow selection by pressing Pause.
+- [ ] Check a downloaded folder and a device track without network access.
+      Verify only saved files appear in a partially downloaded collection.
+      Reconnect and try a TuneIn preset and YouTube Music. Live stations
+      should have no seek control.
+- [ ] Start with the phone app process closed. Connecting should stay silent.
+      Resume the last track, then disconnect and reconnect the DHU. Check
+      focus loss during calls and navigation on a parked vehicle.
+
+The Android instrumentation suite `CarBrowserTest` binds without an activity.
+On a dedicated test install, pass `-e carTestAlbum Drive` for the transport
+test with a two-song album named Drive, or substitute another album with
+two distinct, searchable tracks long enough to seek past five seconds.
+Pass `-e openPhone true` to open, finish and reopen the activity during
+playback and check both the WebView and the continuing media session.
+The emulator checks do not cover the Android Auto launcher, real assistant,
+physical audio routing or an in-car head unit.
+
 ### Android TV interface
 
 Use the [TV interface guide](../android-tv-ui.md) for the temporary fallback

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Deserialize;
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 use crate::AppState;
 
@@ -98,8 +98,7 @@ pub(super) fn media_favourites(s: tauri::State<'_, AppState>, favourites: Report
 /// Toggle on the native side even if the web view is asleep. The current connection
 /// is captured before sending work to a blocking thread so it cannot change accounts.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub async fn toggle(app: tauri::AppHandle, id: i64) -> Result<(), String> {
-    let s = app.state::<AppState>();
+pub async fn toggle(s: &AppState, app: Option<tauri::AppHandle>, id: i64) -> Result<(), String> {
     let connection = (id > 0).then(|| s.server.history_connection()).flatten();
     let Some(on) = s.favourites.begin(id) else {
         return Ok(());
@@ -115,11 +114,13 @@ pub async fn toggle(app: tauri::AppHandle, id: i64) -> Result<(), String> {
             .map(|_| ())
             .map_err(|e| e.to_string())
     } else if let Some((account, client)) = connection {
-        crate::blocking(app.clone(), move |s| {
+        let state = s.clone();
+        tauri::async_runtime::spawn_blocking(move || {
             client
                 .send_json(method, &path, None)
                 .map_err(|e| e.to_string())?;
-            if s.server
+            if state
+                .server
                 .history_connection()
                 .is_none_or(|(key, _)| key != account)
             {
@@ -128,11 +129,14 @@ pub async fn toggle(app: tauri::AppHandle, id: i64) -> Result<(), String> {
             Ok(())
         })
         .await
+        .unwrap_or_else(|e| Err(e.to_string()))
     } else {
         Err("Connect to a server first.".into())
     };
     s.favourites.finish(id, result.is_ok());
-    if result.is_ok() {
+    if result.is_ok()
+        && let Some(app) = app
+    {
         let _ = app.emit("favourites", if id < 0 { "device" } else { "server" });
     }
     result

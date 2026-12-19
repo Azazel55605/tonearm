@@ -103,6 +103,9 @@ object AudioBridge {
     private external fun nativeInit(context: Context, television: Boolean)
     external fun outputsChanged()
     external fun control(command: String, positionMs: Long = 0)
+    external fun carRequest(directory: String, operation: String, data: String, ticket: Long): String
+    external fun carTicket(): Long
+    external fun carArtwork(account: String, id: Long): ByteArray?
     external fun loadArtwork(connectionEpoch: Long, id: Long): ByteArray?
 
     internal fun outputs() = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isUsb || it.isBluetooth || it.isWiredHeadphone }

@@ -12,10 +12,14 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaDescription
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Binder
 import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -70,6 +74,10 @@ class PlaybackService : Service() {
         private var hasTrack = false
         private var heart: Heart? = null
         private var shuffle = false
+        private var repeat = "off"
+        private var trackId: String? = null
+        private var live = false
+        private val carPlayer = Executors.newFixedThreadPool(2)
         private var sleepTimer = false
         private var signal = WidgetSignal.read(null)
 
@@ -129,7 +137,9 @@ class PlaybackService : Service() {
         }
 
         private fun start(context: Context) {
-            if (instance != null || starting) return
+            // A car can bind an idle service. Start it as well once playback
+            // is requested so a browser disconnect cannot destroy the player.
+            if (instance?.started == true || starting) return
             starting = true
             try {
                 ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
@@ -156,6 +166,11 @@ class PlaybackService : Service() {
                 when (event.getString("type")) {
                     "track" -> {
                         hasTrack = true
+                        trackId = if (event.isNull("id")) null else event.getString("id")
+                        live = event.optBoolean("live")
+                        repeat = event.optString("repeat", repeat)
+                        instance?.carError = null
+                        CarBrowserService.changed()
                         heart = null
                         shuffle = event.optBoolean("shuffle", shuffle)
                         signal = WidgetSignal.read(event.optJSONObject("signal"))
@@ -167,18 +182,27 @@ class PlaybackService : Service() {
                         changeCover(context, if (event.isNull("artworkId")) null else
                             Cover(event.getLong("connectionEpoch"), event.getLong("artworkId")))
                         instance?.metadata()
+                        instance?.updateCarQueue()
                         instance?.refresh()
                         publishWidget(context)
                     }
+                    "queue" -> instance?.updateCarQueue()
                     "state" -> {
+                        val previousCast = castMode
                         castMode = if (event.isNull("castMode")) null else event.getString("castMode")
                         state = event.getString("state")
+                        instance?.pending = null
+                        instance?.carError = null
                         if (castMode == null || state == "stopped") remoteOutput(null)
                         if (state == "stopped") {
                             hasTrack = false
+                            trackId = null
+                            live = false
+                            instance?.metadata()
                             heart = null
                             changeCover(context, null)
                         }
+                        if (previousCast != castMode || state == "stopped") instance?.updateCarQueue()
                         if (state == "playing") start(context)
                         instance?.refresh()
                         publishWidget(context)
@@ -204,6 +228,7 @@ class PlaybackService : Service() {
                     }
                     "modes" -> {
                         shuffle = event.optBoolean("shuffle")
+                        repeat = event.optString("repeat", repeat)
                         instance?.refreshActions()
                     }
                     "position" -> {
@@ -215,6 +240,10 @@ class PlaybackService : Service() {
         }
     }
 
+    private var started = false
+    private var carBound = false
+    private var pending: Long? = null
+    private var carError: String? = null
     private lateinit var session: MediaSession
     private fun routeVolume() {
         val remote = receiver
@@ -268,6 +297,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        AudioBridge.attach(applicationContext)
         instance = this
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Tonearm:playback").apply { setReferenceCounted(false) }
@@ -277,25 +307,50 @@ class PlaybackService : Service() {
             setSessionActivity(openApp(this@PlaybackService))
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = transport("play")
+                override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+                    when {
+                        mediaId == null -> return
+                        mediaId.startsWith("queue:") -> mediaId.removePrefix("queue:").toLongOrNull()?.let { onSkipToQueueItem(it) }
+                        mediaId == trackId -> transport("play")
+                        else -> carPlay("play", mediaId)
+                    }
+                }
+                override fun onSkipToQueueItem(id: Long) {
+                    if (carBound && castMode == null) AudioBridge.control("jump", id)
+                }
+                @Suppress("DEPRECATION") // Assistant still supplies the playlist extra on older hosts.
+                override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+                    fun field(key: String) = extras?.getString(key).orEmpty().take(256)
+                    val request = JSONObject().put("query", query.orEmpty().take(256))
+                        .put("artist", field(MediaStore.EXTRA_MEDIA_ARTIST))
+                        .put("album", field(MediaStore.EXTRA_MEDIA_ALBUM))
+                        .put("title", field(MediaStore.EXTRA_MEDIA_TITLE))
+                        .put("playlist", field(MediaStore.EXTRA_MEDIA_PLAYLIST))
+                    carPlay("voice", request.toString())
+                }
                 override fun onPause() = transport("pause")
                 override fun onStop() = transport("stop")
                 override fun onSkipToNext() = transport("next")
                 override fun onSkipToPrevious() = transport("previous")
-                override fun onSeekTo(pos: Long) = AudioBridge.control("seek", pos)
+                override fun onSeekTo(pos: Long) {
+                    if (!live) AudioBridge.control("seek", pos)
+                }
                 override fun onCustomAction(action: String, extras: android.os.Bundle?) {
                     if (extrasForTrack().any { it.command == action }) AudioBridge.control(action)
                 }
             })
-            isActive = true
+            isActive = state != "stopped"
         }
         routeVolume()
         ContextCompat.registerReceiver(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         metadata()
+        publishPosition()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         starting = false
+        started = true
         // Even a Stop racing with startup must fulfil the foreground-service contract.
         promote()
         if (state != "stopped") intent?.action?.let { transport(it) }
@@ -303,10 +358,53 @@ class PlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    // A slow search must never start music after the driver presses Pause.
+    // Rust checks the same ticket immediately before replacing the native queue.
+    private fun carPlay(operation: String, data: String) {
+        if (castMode != null) {
+            if (data == "resume") transport("play")
+            else publishPosition("Select this phone as the output in Tonearm.")
+            return
+        }
+        val ticket = AudioBridge.carTicket()
+        pending = ticket
+        carError = null
+        if (state != "playing") {
+            state = "loading"
+            start(this)
+            refresh()
+        }
+        carPlayer.execute {
+            val problem = runCatching { carRequest(operation, data, ticket).optString("error") }
+                .getOrElse { "Open Tonearm on your phone to finish setup." }
+            main.post {
+                if (instance !== this || pending != ticket) return@post
+                pending = null
+                if (problem.isNotEmpty()) {
+                    if (state == "loading") {
+                        state = if (hasTrack) "paused" else "stopped"
+                        carError = problem
+                        refresh()
+                    } else publishPosition(problem)
+                }
+            }
+        }
+    }
+
     private fun transport(command: String) {
+        if (command == "play" && !hasTrack && castMode == null && carBound) {
+            carPlay("play", "resume")
+            return
+        }
+        pending = null
+        carError = null
         if (command == "play" && state != "playing") {
             state = "loading"
+            start(this)
             promote()
+        } else if (command != "play" && state == "loading") {
+            state = if (hasTrack && command != "stop") "paused" else "stopped"
+            refresh()
         }
         AudioBridge.control(command)
     }
@@ -342,8 +440,11 @@ class PlaybackService : Service() {
         keepPlaybackAwake((state == "playing" || state == "loading") && (!remote || sleepTimer))
     }
 
-    private fun extrasForTrack() = if (hasTrack && state != "stopped")
-        extraActions(heart, shuffle, castMode != null) else emptyList()
+    private fun extrasForTrack(): List<ExtraAction> {
+        if (!hasTrack || state == "stopped") return emptyList()
+        val extras = extraActions(heart, shuffle, castMode != null)
+        return if (carBound && castMode == null && !live) extras + repeatAction(repeat) else extras
+    }
 
     private fun refreshActions() {
         if (state == "stopped") return
@@ -352,6 +453,7 @@ class PlaybackService : Service() {
     }
 
     private fun refresh() {
+        session.isActive = state != "stopped"
         publishPosition()
         when (state) {
             "playing", "loading" -> {
@@ -376,32 +478,77 @@ class PlaybackService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
                 foreground = false
+                started = false
                 stopSelf()
             }
         }
     }
 
     private fun metadata() {
+        if (!hasTrack) {
+            session.setMetadata(null)
+            return
+        }
         session.setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, trackId)
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, duration)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, if (live) -1L else duration)
             .apply { bitmap?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }.build())
     }
 
-    private fun publishPosition() {
+    private var queueGeneration = 0L
+    private var activeItem = MediaSession.QueueItem.UNKNOWN_ID.toLong()
+
+    private fun updateCarQueue() {
+        val generation = ++queueGeneration
+        if (!carBound || !hasTrack || castMode != null) {
+            if (activeItem != MediaSession.QueueItem.UNKNOWN_ID.toLong()) session.setQueue(null)
+            activeItem = MediaSession.QueueItem.UNKNOWN_ID.toLong()
+            return
+        }
+        carPlayer.execute {
+            val result = runCatching { carRequest("queue", "") }.getOrNull() ?: return@execute
+            val rows = result.optJSONArray("items") ?: return@execute
+            val account = result.getString("account")
+            val queue = List(rows.length()) { i ->
+                val row = rows.getJSONObject(i)
+                val key = row.getLong("key")
+                val description = MediaDescription.Builder().setMediaId("queue:$key")
+                    .setTitle(row.optString("title").take(180)).setSubtitle(row.optString("artist").take(180))
+                if (!row.isNull("art")) description.setIconUri(CarArtworkProvider.uri(this, account, row.getLong("art")))
+                MediaSession.QueueItem(description.build(), key)
+            }
+            main.post {
+                if (instance !== this || queueGeneration != generation) return@post
+                activeItem = result.optLong("active", MediaSession.QueueItem.UNKNOWN_ID.toLong())
+                session.setQueueTitle("Queue")
+                session.setQueue(queue)
+                publishPosition()
+            }
+        }
+    }
+
+    private fun publishPosition(problem: String? = carError) {
         val mode = when (state) {
             "playing" -> PlaybackState.STATE_PLAYING
             "loading" -> PlaybackState.STATE_BUFFERING
             "paused" -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_STOPPED
         }
-        val builder = PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
-            .setState(mode, position, if (mode == PlaybackState.STATE_PLAYING) 1f else 0f, SystemClock.elapsedRealtime())
+        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH
+        if (state != "stopped") actions = actions or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP
+        if (hasTrack) {
+            actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            if (!live) actions = actions or PlaybackState.ACTION_SEEK_TO
+        }
+        if (activeItem != MediaSession.QueueItem.UNKNOWN_ID.toLong()) actions = actions or PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM
+        val builder = PlaybackState.Builder().setActions(actions).setActiveQueueItemId(activeItem)
+            .setState(if (problem != null) PlaybackState.STATE_ERROR else mode, position,
+                if (mode == PlaybackState.STATE_PLAYING) 1f else 0f, SystemClock.elapsedRealtime())
+        if (problem != null) builder.setErrorMessage(problem)
         for (extra in extrasForTrack()) {
             builder.addCustomAction(PlaybackState.CustomAction.Builder(extra.command, extra.label, extra.icon).build())
         }
@@ -438,7 +585,7 @@ class PlaybackService : Service() {
     private fun notifyPlayer() = getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (state == "paused") { AudioBridge.control("stop"); stopSelf() }
+        if (!carBound && state == "paused") { AudioBridge.control("stop"); stopSelf() }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -452,5 +599,20 @@ class PlaybackService : Service() {
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    internal class SessionBinder(val token: MediaSession.Token) : Binder()
+
+    override fun onBind(intent: Intent?): IBinder {
+        carBound = true
+        updateCarQueue()
+        publishPosition()
+        return SessionBinder(session.sessionToken)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        carBound = false
+        updateCarQueue()
+        carError = null
+        publishPosition()
+        return false
+    }
 }

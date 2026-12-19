@@ -201,7 +201,7 @@ impl Connect {
     }
 }
 
-pub fn engine_event(app: &AppHandle, s: &AppState, e: &PlayerEvent) {
+pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
     if let PlayerEvent::Fence(id) = e {
         s.connect.applied.send_replace(*id);
         return;
@@ -221,8 +221,8 @@ pub fn engine_event(app: &AppHandle, s: &AppState, e: &PlayerEvent) {
         && action != EndAction::Stop
         && s.sleep.get().mode == crate::sleep::Mode::Off
         && !s.cast_system.active()
+        && let Some(app) = app.cloned()
     {
-        let app = app.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(message) = local::after_queue(&app, action, revision).await {
                 let _ = app.emit(

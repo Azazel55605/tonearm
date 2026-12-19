@@ -33,3 +33,10 @@ internal data class TileView(val active: Boolean, val subtitle: String?, val ico
         }
     }
 }
+
+/** One additional control for the car without moving the phone's two lock-screen actions. */
+internal fun repeatAction(mode: String): ExtraAction = when (mode) {
+    "all" -> ExtraAction("repeat", "Repeat one", R.drawable.ic_car_repeat_all)
+    "one" -> ExtraAction("repeat", "Turn repeat off", R.drawable.ic_car_repeat_one)
+    else -> ExtraAction("repeat", "Repeat all", R.drawable.ic_car_repeat)
+}

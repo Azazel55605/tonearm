@@ -14,6 +14,8 @@
 mod android;
 #[cfg(any(test, target_os = "android"))]
 mod android_pcm;
+#[cfg(any(test, target_os = "android"))]
+mod car;
 mod casting;
 mod casting_system;
 mod connect;
@@ -140,8 +142,19 @@ fn engine_self_test() -> Result<SignalPath, String> {
     })
 }
 
-/// Everything the commands share.
-struct AppState {
+/// The car service can start the engine before the activity. Tauri adopts
+/// that same process-wide state when the phone UI is opened.
+#[derive(Clone)]
+struct AppState(Arc<AppData>);
+
+impl std::ops::Deref for AppState {
+    type Target = AppData;
+    fn deref(&self) -> &AppData {
+        &self.0
+    }
+}
+
+struct AppData {
     #[cfg(target_os = "android")]
     tv: tv::Browser,
     #[cfg(target_os = "android")]
@@ -199,7 +212,8 @@ impl AppState {
             }
         };
         #[cfg(target_os = "android")]
-        if television()
+        // The car provider also requests small, account-scoped thumbnails.
+        if (television() || size == Some(160))
             && let Some(size @ 1..=384) = size
         {
             return self.tv_art.load(id, size, fetch);
@@ -439,6 +453,7 @@ fn player_load(
     let items = openers(&state, queue)?;
     #[cfg(target_os = "android")]
     {
+        android::cancel_car();
         if play.unwrap_or(true) && !items.is_empty() {
             android::prepare()?;
         }
@@ -513,6 +528,8 @@ fn player_command(state: tauri::State<'_, AppState>, command: String) -> Result<
         other => return Err(format!("unknown player command {other:?}")),
     };
     #[cfg(target_os = "android")]
+    android::cancel_car();
+    #[cfg(target_os = "android")]
     if c == Command::Play && android::has_queue() {
         android::prepare()?;
     }
@@ -545,34 +562,44 @@ fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
     state.playback().send(tonearm_engine::Command::Seek(ms));
 }
 
-fn start_playback(app: &tauri::AppHandle, output: &str) -> playback::Playback {
-    let handle = app.clone();
+fn start_playback(
+    ui: impl Fn() -> Option<tauri::AppHandle> + Send + 'static,
+    output: &str,
+) -> playback::Playback {
     #[cfg(target_os = "android")]
     android::output(output);
     playback::Playback::start(output, move |e| {
-        if let Some(s) = handle.try_state::<AppState>() {
-            connect::engine_event(&handle, &s, &e);
+        let handle = ui();
+        #[cfg(target_os = "android")]
+        let state = android::state();
+        #[cfg(not(target_os = "android"))]
+        let managed = handle.as_ref().and_then(Manager::try_state::<AppState>);
+        #[cfg(not(target_os = "android"))]
+        let state = managed.as_deref();
+        if let Some(s) = state {
+            connect::engine_event(handle.as_ref(), s, &e);
             if matches!(
                 e,
                 playback::PlayerEvent::Fence(_) | playback::PlayerEvent::TrackEnded
             ) {
                 return;
             }
-            history::engine_event(&s, &e);
-            sleep::engine_event(&handle, &s, &e);
+            history::engine_event(s, &e);
+            if let Some(app) = &handle {
+                sleep::engine_event(app, s, &e);
+            }
         }
         #[cfg(target_os = "android")]
         if android::event(&e) {
             return;
         }
         #[cfg(target_os = "linux")]
-        if !handle
-            .try_state::<AppState>()
-            .is_some_and(|s| s.cast_system.active())
-        {
+        if !state.is_some_and(|s| s.cast_system.active()) {
             mpris::event(&e);
         }
-        let _ = handle.emit("player", e);
+        if let Some(app) = handle {
+            let _ = app.emit("player", e);
+        }
     })
 }
 
@@ -778,7 +805,10 @@ fn tune_webview(window: &tauri::WebviewWindow) {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn tune_webview(_window: &tauri::WebviewWindow) {}
 
-fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+fn main_window(
+    app: &tauri::AppHandle,
+) -> Result<tauri::WebviewWindowBuilder<'_, tauri::Wry, tauri::AppHandle>, Box<dyn std::error::Error>>
+{
     // Tauri auto-creates windows before setup. On Android the webview can
     // call server_status while the device library is still opening. Keep
     // create=false in tauri.conf.json and start the UI only after manage.
@@ -790,33 +820,60 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .find(|window| window.label == "main")
         .ok_or("Missing main window configuration")?;
     let main = main_document(main.clone(), television());
-    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?.build()?;
-    tune_webview(&window);
-    Ok(())
+    Ok(tauri::WebviewWindowBuilder::from_config(app, &main)?)
 }
 
-fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let config_dir = app.path().app_config_dir()?;
+#[cfg(target_os = "android")]
+fn android_lifecycle(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    match event {
+        // The last Activity is not the lifetime of the media service. Let
+        // Android reclaim the process when it's no longer in use.
+        tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } => {
+            let state = app.state::<AppState>();
+            state.visualizer.close(&label);
+            android::tv_reload();
+            state.tv.clear();
+        }
+        // Reattach just the UI to the new Activity. Running setup again
+        // would duplicate the player, network workers and device callbacks.
+        tauri::RunEvent::ActivityRequested { activity_id, .. } => {
+            if let Err(error) =
+                main_window(app).and_then(|builder| Ok(builder.activity_id(activity_id).build()?))
+            {
+                eprintln!("Could not reattach the Tonearm window: {error}");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn build_state(
+    config_dir: std::path::PathBuf,
+    data_dir: &std::path::Path,
+    ui: impl Fn() -> Option<tauri::AppHandle> + Send + Sync + Clone + 'static,
+) -> std::io::Result<AppState> {
     std::fs::create_dir_all(&config_dir)?;
     let output = std::fs::read_to_string(config_dir.join("output.txt"))
         .ok()
         .filter(|id| !id.trim().is_empty())
         .unwrap_or_else(playback::default_device);
     #[cfg(target_os = "android")]
-    let previous_output = output;
-    #[cfg(target_os = "android")]
     let output = {
-        android::initialize(app.handle());
-        if previous_output.trim() == playback::SILENT {
+        if output.trim() == playback::SILENT {
             playback::SILENT.into()
         } else {
             playback::default_device()
         }
     };
-    #[cfg(target_os = "linux")]
-    mpris::start(app.handle());
     let (sound_store, sound_notice) = sound::load(&config_dir);
-    let mut playback = start_playback(app.handle(), output.trim());
+    let mut playback = start_playback(ui.clone(), output.trim());
     playback.set_sound(sound_store);
     #[cfg(desktop)]
     let volume = volume::DesktopVolume::start(&config_dir, &playback);
@@ -828,11 +885,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         (Mutex::new(desktop), playback)
     };
-    let handle = app.handle().clone();
+    let notify = ui.clone();
     let server = server::Server::with_downloads(
         &config_dir,
-        app.path().app_local_data_dir()?.join("downloads"),
+        data_dir.join("downloads"),
         Arc::new(move |account, progress| {
+            let Some(handle) = notify() else { return };
             if let Some(p) = progress {
                 let _ = handle.emit(
                     "download-progress",
@@ -843,17 +901,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }),
     );
-    let handle = app.handle().clone();
-    let device = device::Library::open(
-        &app.path().app_local_data_dir()?.join("device-music"),
-        move || {
+    let device = device::Library::open(&data_dir.join("device-music"), move || {
+        if let Some(handle) = ui() {
             let _ = handle.emit("local-library-changed", ());
-        },
-    )
+        }
+    })
     .map_err(std::io::Error::other)?;
     let history = history::History::load(&config_dir);
     history.connected(&server);
-    app.manage(AppState {
+    let state = AppState(Arc::new(AppData {
         #[cfg(target_os = "android")]
         tv: tv::Browser::default(),
         #[cfg(target_os = "android")]
@@ -862,7 +918,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         history,
         sleep: Arc::default(),
         favourites: favourites::Favourites::default(),
-        device: device.clone(),
+        device,
         #[cfg(any(target_os = "linux", windows))]
         desktop,
         direct: casting::Direct::default(),
@@ -874,18 +930,46 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         volume,
         sound_notice: Mutex::new(sound_notice),
         config_dir,
-    });
+    }));
+    tauri::async_runtime::spawn(history::upload(state.clone()));
+    Ok(state)
+}
 
-    open_main_window(app)?;
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    mpris::start(app.handle());
+    #[cfg(not(target_os = "android"))]
+    let state = {
+        let handle = app.handle().clone();
+        build_state(
+            app.path().app_config_dir()?,
+            &app.path().app_local_data_dir()?,
+            move || Some(handle.clone()),
+        )?
+    };
+    #[cfg(target_os = "android")]
+    let state = android::ensure_state(&app.path().app_config_dir()?)?.clone();
+    app.manage(state);
+    #[cfg(target_os = "android")]
+    android::initialize(app.handle());
+
+    tune_webview(&main_window(app.handle())?.build()?);
 
     tauri::async_runtime::spawn(connect::serve(app.handle().clone()));
     tauri::async_runtime::spawn(connect::save_resume(app.handle().clone()));
-    tauri::async_runtime::spawn(history::upload(app.handle().clone()));
     tauri::async_runtime::spawn(history::record_direct(app.handle().clone()));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    device.rescan_saved().map_err(std::io::Error::other)?;
+    app.state::<AppState>()
+        .device
+        .rescan_saved()
+        .map_err(std::io::Error::other)?;
     #[cfg(target_os = "android")]
-    android::start_routing(previous_output.trim());
+    {
+        let previous =
+            std::fs::read_to_string(app.state::<AppState>().config_dir.join("output.txt"))
+                .unwrap_or_default();
+        android::start_routing(previous.trim());
+    }
     #[cfg(any(target_os = "linux", windows))]
     {
         desktop_audio::watch(app.handle().clone());
@@ -973,7 +1057,7 @@ fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
 #[allow(clippy::too_many_lines)] // Keep the command registration list in one Tauri handler.
 pub fn run() {
     let (context, builder) = runtime();
-    builder
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             app_info,
             #[cfg(target_os = "android")]
@@ -1092,8 +1176,12 @@ pub fn run() {
             player_modes,
             media_metadata
         ])
-        .run(context)
+        .build(context)
         .expect("failed to start the Tonearm app");
+    #[cfg(target_os = "android")]
+    app.run(android_lifecycle);
+    #[cfg(not(target_os = "android"))]
+    app.run(|_, _| {});
 }
 
 #[cfg(test)]

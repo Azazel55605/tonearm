@@ -6,7 +6,7 @@ pub(crate) mod art;
 pub(crate) mod commands;
 pub(crate) mod feed;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -15,7 +15,7 @@ fn page_size(limit: usize) -> usize {
     limit.clamp(1, 32)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -42,7 +42,7 @@ pub(crate) enum Collection {
 }
 
 impl Collection {
-    fn path(&self) -> Result<String, String> {
+    pub(crate) fn path(&self) -> Result<String, String> {
         let segment = |id: &str| {
             if id.is_empty()
                 || !id
@@ -73,7 +73,7 @@ impl Collection {
         })
     }
 
-    fn decode(&self, mut body: Value) -> Result<Rows, String> {
+    pub(crate) fn decode(&self, mut body: Value) -> Result<Rows, String> {
         let mut rows = Rows::default();
         rows.tracks = match self {
             Self::Album { .. } | Self::Mix { .. } => array(take(&mut body, "tracks"))?,
@@ -119,9 +119,9 @@ fn array(value: Value) -> Result<Vec<Value>, String> {
 }
 
 #[derive(Default, Debug)]
-struct Rows {
-    folders: Vec<Value>,
-    tracks: Vec<Value>,
+pub(crate) struct Rows {
+    pub(crate) folders: Vec<Value>,
+    pub(crate) tracks: Vec<Value>,
     unavailable: usize,
 }
 

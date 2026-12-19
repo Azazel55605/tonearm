@@ -27,7 +27,7 @@ impl Catalog for DeviceTracks {
 }
 
 impl Library {
-    pub(super) async fn playlist_request(
+    pub(crate) async fn playlist_request(
         &self,
         method: &str,
         path: &str,

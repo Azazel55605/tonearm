@@ -66,7 +66,7 @@ impl Session {
 
     fn track_event(&self, track: &Value) -> Value {
         json!({
-            "type": "track", "shuffle": self.shuffle,
+            "type": "track", "id": track["id"], "shuffle": self.shuffle, "repeat": self.repeat, "live": track["provider"]["live"],
             "title": track["title"], "artist": track["artist"]["name"], "album": track["album"]["name"],
             "durationMs": track["durationMs"], "artworkId": track["artworkId"],
             "connectionEpoch": self.connection_epoch, "signal": crate::widget_signal::line(&self.path),
@@ -143,16 +143,33 @@ pub fn tv_queue(offset: usize, limit: usize) -> Value {
     crate::tv::feed::queue_page(&s.ids, &s.tracks, s.tv.revision, s.index, offset, limit)
 }
 
+/// Only project the visible part of the queue into the car's media session.
+/// The queue revision disambiguates stale positions and repeated tracks.
+pub(super) fn car_queue() -> Value {
+    let s = session();
+    let first = s.index.saturating_sub(6);
+    let id = |index: usize| (s.tv.revision << 32) | index as u64;
+    let items = s.ids.iter().enumerate().skip(first).take(32).filter_map(|(i, key)| {
+        let t = s.tracks.get(key)?;
+        Some(json!({"key":id(i), "title":t["title"], "artist":t["artist"]["name"], "art":t["artworkId"]}))
+    }).collect::<Vec<_>>();
+    json!({"active":id(s.index), "items":items})
+}
+
 pub fn queue_position() -> (usize, usize) {
     let s = session();
     (s.index, s.ids.len())
 }
 
+pub(super) fn app() -> Option<tauri::AppHandle> {
+    APP.get().cloned()
+}
+
 pub fn initialize(app: &tauri::AppHandle) {
-    if APP.set(app.clone()).is_err() {
-        return;
-    }
-    let app = app.clone();
+    let _ = APP.set(app.clone());
+}
+
+pub(super) fn start_reporting() {
     let (tx, rx) = mpsc::sync_channel(1);
     let _ = REPORT.set(tx);
     std::thread::spawn(move || {
@@ -173,7 +190,7 @@ pub fn initialize(app: &tauri::AppHandle) {
             let Some(report) = report else {
                 continue;
             };
-            let Some(state) = app.try_state::<AppState>() else {
+            let Some(state) = super::state() else {
                 continue;
             };
             let Ok(Some(cmd)) = state.server.report(report) else {
@@ -215,6 +232,10 @@ pub fn remember<'a>(tracks: impl Iterator<Item = &'a QueueTrack>, replace: bool)
 }
 
 pub fn reset() -> Option<Value> {
+    super::auto::invalidate();
+    if let Some(s) = super::state() {
+        super::auto::forget(s);
+    }
     let mut s = session();
     s.state = "stopped";
     let report = s.report();
@@ -269,6 +290,11 @@ pub(super) fn playback_diagnostics() -> Value {
     })
 }
 
+pub(super) fn current() -> Option<(Value, u64)> {
+    let s = session();
+    Some((s.current()?.clone(), s.position))
+}
+
 pub fn has_queue() -> bool {
     !session().ids.is_empty()
 }
@@ -284,17 +310,14 @@ pub fn artwork(epoch: i64, id: i64) -> Option<Vec<u8>> {
     if !active() {
         return None;
     }
-    let state = APP.get()?.try_state::<AppState>()?;
+    let state = super::state()?;
     let (bytes, _) = state.artwork(id, Some(384)).ok()?;
     active().then_some(bytes)
 }
 
 /// The track the lock screen shows: the receiver's while casting, otherwise this player's.
 fn current_track_id() -> Option<i64> {
-    let casting = APP
-        .get()
-        .and_then(Manager::try_state::<AppState>)
-        .is_some_and(|s| s.cast_system.active());
+    let casting = super::state().is_some_and(|s| s.cast_system.active());
     let s = session();
     if casting {
         s.cast_track_id
@@ -305,11 +328,7 @@ fn current_track_id() -> Option<i64> {
 
 /// Sends the current track's heart to the media session.
 pub fn refresh_heart() {
-    let heart = current_track_id().and_then(|id| {
-        APP.get()?
-            .try_state::<AppState>()
-            .map(|s| s.favourites.heart(id))
-    });
+    let heart = current_track_id().and_then(|id| super::state().map(|s| s.favourites.heart(id)));
     publish(&json!({"type": "favourite", "heart": heart}));
 }
 
@@ -320,7 +339,7 @@ pub fn sleep_timer(active: bool) {
 }
 
 pub fn control(command: &str, ms: i64) {
-    let Some(state) = APP.get().and_then(Manager::try_state::<AppState>) else {
+    let Some(state) = super::state() else {
         return;
     };
     if let Some((action, session_id)) = command.split_once(':') {
@@ -337,18 +356,40 @@ pub fn control(command: &str, ms: i64) {
         state.cast_system.volume(session_id, request);
         return;
     }
+    if matches!(
+        command,
+        "play" | "pause" | "previous" | "next" | "stop" | "seek" | "jump"
+    ) {
+        super::auto::invalidate();
+    }
     let command = match command {
         "play" => Command::Play,
         "pause" => Command::Pause,
         "stop" => Command::Stop,
         "next" => Command::Next,
         "previous" => Command::Previous,
+        "jump" if !state.cast_system.active() => {
+            let Ok(key) = u64::try_from(ms) else { return };
+            let Ok(index) = usize::try_from(key & u64::from(u32::MAX)) else {
+                return;
+            };
+            let s = session();
+            if key >> 32 != s.tv.revision || index >= s.ids.len() {
+                return;
+            }
+            Command::Jump(index)
+        }
         "seek" => Command::Seek(u64::try_from(ms).unwrap_or_default()),
         "shuffle" if !state.cast_system.active() => Command::SetShuffle(!session().shuffle),
+        "repeat" if !state.cast_system.active() => Command::SetRepeat(match session().repeat {
+            "off" => tonearm_engine::Repeat::All,
+            "all" => tonearm_engine::Repeat::One,
+            _ => tonearm_engine::Repeat::Off,
+        }),
         "favourite" => {
-            if let (Some(app), Some(id)) = (APP.get().cloned(), current_track_id()) {
+            if let Some(id) = current_track_id() {
                 tauri::async_runtime::spawn(async move {
-                    let _ = crate::favourites::toggle(app, id).await;
+                    let _ = crate::favourites::toggle(state, app(), id).await;
                     refresh_heart();
                 });
             }
@@ -455,6 +496,7 @@ pub fn event(event: &PlayerEvent) -> bool {
     {
         return s.tv.compact;
     }
+    let previous = s.position;
     let notification = match event {
         PlayerEvent::Track { index, id } => {
             s.last_track_id = id.parse().ok();
@@ -494,7 +536,7 @@ pub fn event(event: &PlayerEvent) -> bool {
         PlayerEvent::Queue { ids, index } => {
             s.ids.clone_from(ids);
             s.index = *index;
-            None
+            Some(json!({"type":"queue"}))
         }
         PlayerEvent::QueueEnded => {
             s.position = 0;
@@ -519,17 +561,15 @@ pub fn event(event: &PlayerEvent) -> bool {
         PlayerEvent::Modes { shuffle, repeat } => {
             s.shuffle = *shuffle;
             s.repeat = repeat;
-            Some(json!({"type": "modes", "shuffle": shuffle}))
+            Some(json!({"type": "modes", "shuffle": shuffle, "repeat": repeat}))
         }
     };
     s.update_tv(event);
     let compact = s.tv.compact;
     drop(s);
+    super::auto::checkpoint(event, previous);
     if let Some(n) = notification
-        && !APP
-            .get()
-            .and_then(Manager::try_state::<AppState>)
-            .is_some_and(|s| s.cast_system.active())
+        && !super::state().is_some_and(|s| s.cast_system.active())
     {
         publish(&n);
         if matches!(event, PlayerEvent::Track { .. }) {

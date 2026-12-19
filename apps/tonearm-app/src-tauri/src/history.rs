@@ -313,8 +313,7 @@ pub(super) async fn record_direct(app: tauri::AppHandle) {
 }
 
 /// One sender handles startup, login, new plays and reconnects without another login.
-pub(super) async fn upload(app: tauri::AppHandle) {
-    let s = app.state::<AppState>();
+pub(super) async fn upload(s: AppState) {
     let mut retry = false;
     loop {
         let wake = s.history.wake.notified();
@@ -323,13 +322,10 @@ pub(super) async fn upload(app: tauri::AppHandle) {
         } else {
             wake.await;
         }
-        let handle = app.clone();
-        retry = !tauri::async_runtime::spawn_blocking(move || {
-            let s = handle.state::<AppState>();
-            s.history.flush(&s.server)
-        })
-        .await
-        .unwrap_or(false);
+        let s = s.clone();
+        retry = !tauri::async_runtime::spawn_blocking(move || s.history.flush(&s.server))
+            .await
+            .unwrap_or(false);
     }
 }
 

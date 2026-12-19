@@ -255,3 +255,39 @@ fn mp3_stream_cache_and_download_have_separate_lifetimes_and_report_conversion()
         "Downloaded",
     );
 }
+
+#[test]
+fn car_browses_the_server_and_only_finished_downloads_when_offline() {
+    let lib = Library::new();
+    let track = lib.scan("Pop & Rock/Live/song.flac", 72);
+    let id = track["id"].as_i64().unwrap();
+    let device = crate::device::Library::open(&lib.root.path().join("device"), || {}).unwrap();
+    let car = || crate::car::Catalog::new(&lib.server, &device);
+    let browse = |key: &str| serde_json::to_value(car().browse(key, None).unwrap()).unwrap();
+    let find = |items: &Value, title: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["title"] == title)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let albums = browse(&find(&browse("library"), "Albums"));
+    let songs = browse(albums[0]["id"].as_str().unwrap());
+    let key = songs[0]["id"].as_str().unwrap();
+    assert_eq!(car().select(key).unwrap().tracks[0]["id"], id);
+    lib.save("folder:1:Pop", json!([track]));
+    wait(|| lib.downloads().file(id).is_some());
+    lib.act(json!({"kind":"setOffline", "value":true}));
+    assert!(car().select(key).is_err());
+    let downloaded = browse(&find(&browse("offline"), "Downloads"));
+    let songs = browse(&find(&downloaded, "folder:1:Pop"));
+    let saved = songs[0]["id"].as_str().unwrap();
+    assert_eq!(car().select(saved).unwrap().tracks[0]["id"], id);
+    lib.server.disconnect();
+    assert!(car().select(saved).is_err());
+    assert!(car().select(key).is_err());
+}
