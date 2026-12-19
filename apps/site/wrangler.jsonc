@@ -1,9 +1,12 @@
 {
-  // Static site: Cloudflare serves ./dist, no Worker script. Unknown paths get 404.html.
+  // Only release metadata needs the Worker. Pages and media stay static.
   "name": "tonearm-site",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-12-19",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/releases/latest"],
     "not_found_handling": "404-page",
   },
 }

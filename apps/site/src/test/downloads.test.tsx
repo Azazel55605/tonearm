@@ -1,0 +1,64 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { GetIt } from "../sections/GetIt";
+import { repo } from "../links";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const link = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+
+it("links to the available packages and both Arch recipes for a new release", async () => {
+  const packages = {
+    "Windows EXE": "Tonearm_1.2.3_x64-setup.exe",
+    "Windows MSI": "Tonearm_1.2.3_x64_en-US.msi",
+    "Linux DEB": "Tonearm_1.2.3_amd64.deb",
+    "Linux RPM": "Tonearm-1.2.3-1.x86_64.rpm",
+    "Linux tar.xz": "tonearm-1.2.3-x86_64-linux.tar.xz",
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValue(Response.json({ tag: "v1.2.3", files: Object.values(packages) }));
+  vi.stubGlobal("fetch", request);
+  render(<GetIt />);
+  await screen.findByText("Release v1.2.3");
+  expect(request).toHaveBeenCalledWith("/api/releases/latest", expect.anything());
+  expect(link("Release v1.2.3")).toBe(`${repo}/releases/tag/v1.2.3`);
+  for (const [label, file] of Object.entries(packages)) {
+    expect(link(`Download ${label}`)).toBe(`${repo}/releases/download/v1.2.3/${file}`);
+  }
+  expect(screen.queryByRole("link", { name: /Android/ })).toBeNull();
+  expect(link("Release PKGBUILD")).toBe(`${repo}/blob/v1.2.3/packaging/arch/tonearm/PKGBUILD`);
+  expect(link("Git PKGBUILD")).toBe(`${repo}/blob/main/packaging/arch/tonearm-git/PKGBUILD`);
+});
+
+it("does not invent links for missing packages", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(Response.json({ tag: "v1.1.0", files: ["Tonearm_1.1.0_amd64.deb"] })),
+  );
+  render(<GetIt />);
+  await screen.findByText("Release v1.1.0");
+  expect(screen.getAllByRole("link", { name: /^Download / })).toHaveLength(1);
+  expect(screen.queryByText("Windows")).toBeNull();
+});
+
+it("keeps the source links and all three server setups usable without GitHub", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
+  const { container } = render(<GetIt />);
+  const compose = () => container.querySelector("pre code")?.textContent;
+  expect(compose()).toContain("ghcr.io/azazel55605/tonearm:latest\n");
+  fireEvent.click(screen.getByRole("radio", { name: "NVIDIA" }));
+  expect(compose()).toContain("ghcr.io/azazel55605/tonearm:latest-nvidia\n");
+  expect(compose()).toContain("NVIDIA_DRIVER_CAPABILITIES: compute,video,utility");
+  expect(compose()).toContain("driver: nvidia");
+  fireEvent.click(screen.getByRole("radio", { name: "Slim" }));
+  expect(compose()).toContain("ghcr.io/azazel55605/tonearm:latest-slim\n");
+  expect(compose()).not.toContain("driver: nvidia");
+  await screen.findByText("Releases on GitHub");
+  expect(link("Releases on GitHub")).toBe(`${repo}/releases`);
+  expect(link("Git PKGBUILD")).toContain("tonearm-git/PKGBUILD");
+  expect(screen.queryByRole("link", { name: "Release PKGBUILD" })).toBeNull();
+});

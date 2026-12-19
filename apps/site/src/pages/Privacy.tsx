@@ -28,8 +28,8 @@ export function Privacy() {
 
           <h2 className="ta-title">This website</h2>
           <p>
-            This is a static site. The site itself sets no cookies, tracks no one and loads nothing
-            from other sites; even its fonts are served with it.
+            This website sets no cookies and tracks no one. Your browser loads the pages, fonts and
+            download list from this site. Our server checks GitHub for the latest release.
           </p>
           <p>
             The site is hosted by Cloudflare. To deliver and protect it, Cloudflare processes

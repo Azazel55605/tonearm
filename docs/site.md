@@ -16,9 +16,22 @@ file (`index.html`, `privacy.html`, `404.html`). Cloudflare serves `/privacy` fr
 and unknown paths from `404.html` (`not_found_handling` in `wrangler.jsonc`). To add a page, add a
 route in `src/App.tsx` and an entry in `src/pages.ts`.
 
+## Downloads
+
+The home page requests `/api/releases/latest` from the same origin. The Worker
+checks the public GitHub release for this repository and caches the version
+and installer names for ten minutes. Before the first release or when the
+release has no installers yet, it checks again after one minute. No GitHub token is required.
+Downloads link directly to the release assets. The release PKGBUILD follows
+the release tag and the Git PKGBUILD follows main.
+
+Vite serves the same endpoint during development and preview. If GitHub is
+unavailable, the page still links to GitHub Releases and source builds.
+
 ## Deploy on Cloudflare Workers
 
-The site is static assets with no Worker script (`apps/site/wrangler.jsonc`). `apps/site` has no
+Deploy both the pre-rendered assets and the release Worker with
+`apps/site/wrangler.jsonc`. `apps/site` has no
 lockfile of its own and depends on `@tonearm/design` through `workspace:*`, so the build needs the
 whole pnpm workspace. To publish it, the repository owner takes these steps in the Cloudflare
 dashboard:
