@@ -34,8 +34,8 @@ export function GetIt() {
         <Glass level="regular" className="site-get__card">
           <h3 className="ta-title">The apps</h3>
           <p className="ta-secondary">
-            Ready-made downloads are coming. Until then, the Linux and Android apps can be built
-            from the repository.
+            Ready-made downloads are coming. Until then, the Linux, Windows and Android apps can be
+            built from the repository.
           </p>
           <a href={repoFile("docs/development.md")}>Build the apps from source</a>
         </Glass>
