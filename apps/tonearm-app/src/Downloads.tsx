@@ -1,5 +1,5 @@
 /** Downloads: the Library button, the activity panel, the Manage page and its settings. */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CircleAlert, Download, Pause, Play, RotateCw, Trash2, X } from "lucide-react";
 import {
   Artwork,
@@ -23,11 +23,13 @@ import {
   useDownloadStore,
   useDownloads,
   usedBytes,
+  type AudioQuality,
   type DownloadEntry,
   type DownloadSnapshot,
   type DownloadStore,
 } from "./downloads";
 import { Head } from "./screens";
+import { useConnection } from "./connection";
 
 /** Holds the activity panel; `onManage` opens the Manage page. */
 export function DownloadsProvider({
@@ -68,6 +70,8 @@ const kindLabel = {
   folder: "Folder",
   playlist: "Playlist",
   library: "Library",
+  favourites: "Favourites",
+  mix: "Mix",
 };
 
 /** Progress of everything still to download, 0–1, or null when nothing is. */
@@ -83,7 +87,11 @@ export function statusText(e: DownloadEntry, s: DownloadSnapshot): string {
   const sizes = `${formatSize(entryDone(e, s))} of ${formatSize(entryTotal(e))}`;
   switch (e.state) {
     case "waiting":
-      return s.waitingWifi ? "Waiting for Wi-Fi" : "Waiting";
+      return s.settings.offlineMode
+        ? "Waiting to go online"
+        : s.waitingWifi
+          ? "Waiting for Wi-Fi"
+          : "Waiting";
     case "downloading":
       return sizes;
     case "paused":
@@ -380,6 +388,11 @@ export function DownloadsScreen({
           {s.error}
         </p>
       )}
+      {s.syncError && (
+        <p role="alert" className="app-error">
+          {s.syncError}
+        </p>
+      )}
       {s.waitingWifi && <p role="status">Waiting for Wi-Fi</p>}
       <section className="app-dl-storage" aria-label="Storage">
         <p>
@@ -473,6 +486,92 @@ async function libraryTracks(cancelled: () => boolean): Promise<Track[] | null> 
 type LibraryStep =
   { kind: "idle" } | { kind: "reading" } | { kind: "confirm"; tracks: Track[] } | { kind: "stop" };
 
+const qualityChoices = [
+  { value: "original", label: "Original" },
+  ...["320", "192", "128"].map((rate) => ({ value: rate, label: `MP3 · ${rate} kbps` })),
+];
+
+function StreamingSettings({ android }: { android: boolean }) {
+  const store = useDownloadStore();
+  const { settings, cacheUsed = 0 } = useDownloads();
+  const [clearing, setClearing] = useState(false);
+  return (
+    <Glass as="section" className="app-dl-settings" aria-labelledby="streaming-quality-title">
+      <h2 className="ta-title" id="streaming-quality-title">
+        Streaming and offline playback
+      </h2>
+      <Checkbox
+        label="Offline mode"
+        checked={settings.offlineMode ?? false}
+        hint="Show downloads and music on this device. Pause server requests and downloads until you go online."
+        onChange={(e) => store.setSettings({ offlineMode: e.target.checked })}
+      />
+      <SelectField
+        label={android ? "Wi-Fi streaming quality" : "Streaming quality"}
+        options={qualityChoices}
+        hint="For files on your server. MP3 uses less data and requires FFmpeg."
+        value={settings.streamQuality ?? "original"}
+        onChange={(e) => store.setSettings({ streamQuality: e.target.value as AudioQuality })}
+      />
+      {android && (
+        <SelectField
+          label="Mobile data quality"
+          options={qualityChoices}
+          value={settings.mobileQuality ?? "original"}
+          onChange={(e) => store.setSettings({ mobileQuality: e.target.value as AudioQuality })}
+        />
+      )}
+      <SelectField
+        label="Streaming cache"
+        hint={`${formatSize(cacheUsed)} used. Older streams are removed first. Downloads stay on this device.`}
+        value={String(settings.cacheBytes ?? GB)}
+        options={[
+          { value: "0", label: "Off" },
+          { value: "250000000", label: "250 MB" },
+          { value: "500000000", label: "500 MB" },
+          ...storageLimits.slice(1, 7),
+        ]}
+        onChange={(e) => store.setSettings({ cacheBytes: Number(e.target.value) })}
+      />
+      <Checkbox
+        label="Prefetch the following track"
+        hint={
+          android
+            ? "On Wi-Fi, cache one more track after the next song."
+            : "Cache one more track after the next song."
+        }
+        disabled={settings.cacheBytes === 0}
+        checked={settings.cacheBytes !== 0 && (settings.prefetch ?? true)}
+        onChange={(e) => store.setSettings({ prefetch: e.target.checked })}
+      />
+      <Button size="sm" variant="ghost" disabled={!cacheUsed} onClick={() => setClearing(true)}>
+        Clear streaming cache…
+      </Button>
+      <Dialog
+        open={clearing}
+        onClose={() => setClearing(false)}
+        title="Clear streaming cache?"
+        actions={
+          <>
+            <Button onClick={() => setClearing(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                store.clearCache();
+                setClearing(false);
+              }}
+            >
+              Clear cache
+            </Button>
+          </>
+        }
+      >
+        <p>This frees up {formatSize(cacheUsed)}. Your downloads stay available offline.</p>
+      </Dialog>
+    </Glass>
+  );
+}
+
 /** Settings → Downloads. */
 export function DownloadSettingsSection({
   android,
@@ -484,6 +583,22 @@ export function DownloadSettingsSection({
   const store = useDownloadStore();
   const s = useDownloads();
   const { settings, entries, error } = s;
+  const connection = useConnection();
+  const offline = !!settings.offlineMode || connection.status === "offline";
+  const [syncing, setSyncing] = useState(false);
+  const sync = async () => {
+    setSyncing(true);
+    try {
+      await store.sync();
+    } catch (e) {
+      store.problem(e);
+    } finally {
+      setSyncing(false);
+    }
+  };
+  useEffect(() => {
+    if (store.account) void store.refresh();
+  }, [store]);
   const [step, setStep] = useState<LibraryStep>({ kind: "idle" });
   const reading = useRef(0);
   const whole = entries.find((e) => e.key === "library");
@@ -523,165 +638,220 @@ export function DownloadSettingsSection({
       .catch((e: unknown) => store.problem(e));
   };
   const total = whole ? entryTotal(whole) : 0;
+  const converting = settings.downloadQuality && settings.downloadQuality !== "original";
   const confirmBytes =
-    step.kind === "confirm" ? step.tracks.reduce((sum, t) => sum + t.fileSize, 0) : 0;
+    step.kind === "confirm"
+      ? step.tracks.reduce(
+          (sum, t) =>
+            sum +
+            (converting && t.durationMs
+              ? (t.durationMs * Number(settings.downloadQuality)) / 8 + 4096
+              : t.fileSize),
+          0,
+        )
+      : 0;
   const limit = settings.limitBytes;
 
   return (
-    <Glass as="section" className="app-dl-settings" aria-labelledby="downloads-title">
-      <h2 id="downloads-title" className="ta-title">
-        Downloads
-      </h2>
-      <p className="ta-secondary">
-        <span className="ta-data">{formatSize(used)}</span> used on this device
-        {limit !== null ? ` of your ${formatSize(limit)} limit` : ""}.
-      </p>
-      <Button onClick={onManage} icon={<Download size={16} />}>
-        Manage downloads
-      </Button>
-
-      <div className="app-dl-library">
-        <h3 className="ta-label">Entire library</h3>
-        {whole && whole.state !== "done" ? (
-          <>
-            <Progress
-              label="Entire library downloaded"
-              value={whole.state === "waiting" || !total ? 0 : entryDone(whole, s) / total}
-            />
-            <span className="ta-secondary">{statusText(whole, s)}</span>
-            <div className="app-dl-library__actions">
-              {whole.state === "paused" ? (
-                <Button size="sm" icon={<Play size={16} />} onClick={() => store.resume("library")}>
-                  Resume
-                </Button>
-              ) : whole.state === "failed" ? (
-                <Button
-                  size="sm"
-                  icon={<RotateCw size={16} />}
-                  onClick={() => store.retry("library")}
-                >
-                  Try again
-                </Button>
-              ) : (
-                <Button size="sm" icon={<Pause size={16} />} onClick={() => store.pause("library")}>
-                  Pause
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<X size={16} />}
-                onClick={() => setStep({ kind: "stop" })}
-              >
-                Stop downloading
-              </Button>
-            </div>
-          </>
-        ) : whole ? (
-          <span className="ta-secondary">
-            Downloaded · {statusText(whole, s)}. Remove it in Manage downloads.
-          </span>
-        ) : step.kind === "reading" ? (
-          <div className="app-dl-library__actions">
-            <span className="ta-secondary" role="status">
-              Reading the library…
-            </span>
-            <Button size="sm" variant="ghost" icon={<X size={16} />} onClick={cancelReading}>
-              Cancel
-            </Button>
-          </div>
-        ) : (
-          <>
-            <span className="ta-secondary">
-              Saves every track on the server to this device, to play without a connection.
-            </span>
-            <Button icon={<Download size={16} />} onClick={() => void readLibrary()}>
-              Download entire library…
-            </Button>
-          </>
-        )}
-      </div>
-
-      {error && (
-        <p role="alert" className="app-error">
-          {error}
+    <>
+      <StreamingSettings android={android} />
+      <Glass as="section" className="app-dl-settings" aria-labelledby="downloads-title">
+        <h2 id="downloads-title" className="ta-title">
+          Downloads
+        </h2>
+        <p className="ta-secondary">
+          <span className="ta-data">{formatSize(used)}</span> used on this device
+          {limit !== null ? ` of your ${formatSize(limit)} limit` : ""}.
         </p>
-      )}
-      {android && (
-        <Checkbox
-          label="Download over Wi-Fi only"
-          hint="Saves mobile data. Downloads wait until you're on Wi-Fi."
-          checked={settings.wifiOnly}
-          onChange={(e) => store.setSettings({ wifiOnly: e.target.checked })}
-        />
-      )}
-      <SelectField
-        label="Storage limit"
-        hint="New downloads that don't fit are refused. What's saved stays."
-        value={limit === null ? "none" : String(limit)}
-        onChange={(e) =>
-          store.setSettings({
-            limitBytes: e.target.value === "none" ? null : Number(e.target.value),
-          })
-        }
-        options={storageLimits}
-      />
+        <Button onClick={onManage} icon={<Download size={16} />}>
+          Manage downloads
+        </Button>
 
-      <Dialog
-        open={step.kind === "confirm"}
-        onClose={() => setStep({ kind: "idle" })}
-        title="Download the entire library?"
-        actions={
-          <>
-            <Button onClick={() => setStep({ kind: "idle" })}>Cancel</Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                if (step.kind === "confirm") start(step.tracks);
-              }}
-            >
-              Download library
-            </Button>
-          </>
-        }
-      >
-        {step.kind === "confirm" && (
-          <p>
-            <span className="ta-data">{step.tracks.length.toLocaleString()}</span>{" "}
-            {step.tracks.length === 1 ? "track" : "tracks"} (
-            <span className="ta-data">{formatSize(confirmBytes)}</span>) will be saved on this
-            device. Tracks you already downloaded aren&apos;t downloaded again.
-            {limit !== null && confirmBytes > limit
-              ? ` That's more than your ${formatSize(limit)} storage limit, so it will stop when the limit is reached.`
-              : ""}
-            {android && settings.wifiOnly ? " It downloads over Wi-Fi only." : ""}
+        <SelectField
+          label="Download quality"
+          options={qualityChoices}
+          hint="Applies to new downloads. Existing collections keep their quality when they sync."
+          value={settings.downloadQuality ?? "original"}
+          onChange={(e) => store.setSettings({ downloadQuality: e.target.value as AudioQuality })}
+        />
+        <p className="ta-secondary">
+          Downloaded folders include new tracks and subfolders automatically. Albums, artists,
+          playlists, favourite tracks and mixes also stay up to date.
+        </p>
+        {entries.some((e) => e.kind !== "track") && (
+          <Button
+            size="sm"
+            icon={<RotateCw size={16} />}
+            disabled={offline || s.paused || syncing}
+            onClick={() => void sync()}
+          >
+            {syncing ? "Syncing…" : "Sync downloads now"}
+          </Button>
+        )}
+        {s.syncError && (
+          <p role="alert" className="app-error">
+            {s.syncError}
           </p>
         )}
-      </Dialog>
-      <Dialog
-        open={step.kind === "stop"}
-        onClose={() => setStep({ kind: "idle" })}
-        title="Stop downloading the library?"
-        actions={
-          <>
-            <Button onClick={() => setStep({ kind: "idle" })}>Keep downloading</Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                store.remove("library");
-                setStep({ kind: "idle" });
-              }}
-            >
-              Stop and remove
-            </Button>
-          </>
-        }
-      >
-        <p>
-          Tracks it already saved are removed, unless another download uses them. To keep them,
-          pause instead.
-        </p>
-      </Dialog>
-    </Glass>
+        <div className="app-dl-library">
+          <h3 className="ta-label">Entire library</h3>
+          {whole && whole.state !== "done" ? (
+            <>
+              <Progress
+                label="Entire library downloaded"
+                value={whole.state === "waiting" || !total ? 0 : entryDone(whole, s) / total}
+              />
+              <span className="ta-secondary">{statusText(whole, s)}</span>
+              <div className="app-dl-library__actions">
+                {whole.state === "paused" ? (
+                  <Button
+                    size="sm"
+                    icon={<Play size={16} />}
+                    onClick={() => store.resume("library")}
+                  >
+                    Resume
+                  </Button>
+                ) : whole.state === "failed" ? (
+                  <Button
+                    size="sm"
+                    icon={<RotateCw size={16} />}
+                    onClick={() => store.retry("library")}
+                  >
+                    Try again
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    icon={<Pause size={16} />}
+                    onClick={() => store.pause("library")}
+                  >
+                    Pause
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<X size={16} />}
+                  onClick={() => setStep({ kind: "stop" })}
+                >
+                  Stop downloading
+                </Button>
+              </div>
+            </>
+          ) : whole ? (
+            <span className="ta-secondary">
+              Downloaded · {statusText(whole, s)}. Remove it in Manage downloads.
+            </span>
+          ) : step.kind === "reading" ? (
+            <div className="app-dl-library__actions">
+              <span className="ta-secondary" role="status">
+                Reading the library…
+              </span>
+              <Button size="sm" variant="ghost" icon={<X size={16} />} onClick={cancelReading}>
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <>
+              <span className="ta-secondary">
+                Saves every track on the server to this device, to play without a connection.
+              </span>
+              <Button
+                icon={<Download size={16} />}
+                disabled={offline}
+                onClick={() => void readLibrary()}
+              >
+                Download entire library…
+              </Button>
+            </>
+          )}
+        </div>
+
+        {error && (
+          <p role="alert" className="app-error">
+            {error}
+          </p>
+        )}
+        {android && (
+          <Checkbox
+            label="Download over Wi-Fi only"
+            hint="Saves mobile data. Downloads wait until you're on Wi-Fi."
+            checked={settings.wifiOnly}
+            onChange={(e) => store.setSettings({ wifiOnly: e.target.checked })}
+          />
+        )}
+        <SelectField
+          label="Storage limit"
+          hint="New downloads that don't fit are refused. What's saved stays."
+          value={limit === null ? "none" : String(limit)}
+          onChange={(e) =>
+            store.setSettings({
+              limitBytes: e.target.value === "none" ? null : Number(e.target.value),
+            })
+          }
+          options={storageLimits}
+        />
+
+        <Dialog
+          open={step.kind === "confirm"}
+          onClose={() => setStep({ kind: "idle" })}
+          title="Download the entire library?"
+          actions={
+            <>
+              <Button onClick={() => setStep({ kind: "idle" })}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  if (step.kind === "confirm") start(step.tracks);
+                }}
+              >
+                Download library
+              </Button>
+            </>
+          }
+        >
+          {step.kind === "confirm" && (
+            <p>
+              <span className="ta-data">{step.tracks.length.toLocaleString()}</span>{" "}
+              {step.tracks.length === 1 ? "track" : "tracks"} (
+              <span className="ta-data">
+                {converting ? "about " : ""}
+                {formatSize(confirmBytes)}
+              </span>
+              ) will be saved on this device. Tracks you already downloaded aren&apos;t downloaded
+              again.
+              {limit !== null && confirmBytes > limit
+                ? ` That's more than your ${formatSize(limit)} storage limit, so it will stop when the limit is reached.`
+                : ""}
+              {android && settings.wifiOnly ? " It downloads over Wi-Fi only." : ""}
+            </p>
+          )}
+        </Dialog>
+        <Dialog
+          open={step.kind === "stop"}
+          onClose={() => setStep({ kind: "idle" })}
+          title="Stop downloading the library?"
+          actions={
+            <>
+              <Button onClick={() => setStep({ kind: "idle" })}>Keep downloading</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  store.remove("library");
+                  setStep({ kind: "idle" });
+                }}
+              >
+                Stop and remove
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Tracks it already saved are removed, unless another download uses them. To keep them,
+            pause instead.
+          </p>
+        </Dialog>
+      </Glass>
+    </>
   );
 }

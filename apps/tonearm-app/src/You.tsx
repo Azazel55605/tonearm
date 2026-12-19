@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ChartNoAxesColumn,
+  Download,
   Heart,
   History as HistoryIcon,
   Pencil,
@@ -49,6 +50,13 @@ import {
   type SmartPlaylist,
   type Stats,
 } from "./listening";
+import {
+  useDownloadStore,
+  useDownloadMarks,
+  useOpenDownloads,
+  type DownloadEntry,
+} from "./downloads";
+import { useLibrarySource } from "./sources";
 import { Head, Problem } from "./screens";
 import { shuffled, useItemMenu } from "./ItemMenu";
 
@@ -170,6 +178,70 @@ export function YouScreen({
   );
 }
 
+function KeepOffline({ id, title, tracks }: { id?: string; title: string; tracks: Track[] }) {
+  const store = useDownloadStore();
+  const source = useLibrarySource();
+  const open = useOpenDownloads();
+  const marks = useDownloadMarks();
+  const [problem, setProblem] = useState("");
+  if (!store.account || source.kind !== "server") return null;
+  const key = id ? `mix:${id}` : "favourites";
+  const entry = store.entry(key);
+  const files = tracks.filter((t) => !t.provider && t.id > 0 && t.fileSize > 0);
+  const add = () => {
+    setProblem("");
+    void store
+      .add(
+        {
+          key,
+          kind: id ? "mix" : "favourites",
+          title,
+          subtitle: "Kept up to date",
+          seed: key,
+          artworkId: files[0]?.artworkId ?? null,
+        },
+        files,
+      )
+      .catch((e: unknown) => setProblem(errorText(e)));
+  };
+  return (
+    <>
+      <Button icon={<Download size={16} />} onClick={entry ? () => open?.() : add}>
+        {entry ? (marks.done.has(key) ? "Kept offline" : "View download") : "Keep offline"}
+      </Button>
+      {tracks.some((t) => t.provider) && (
+        <span className="ta-secondary">Only files in your server library can be downloaded.</span>
+      )}
+      {problem && <Problem message={problem} />}
+    </>
+  );
+}
+
+function savedSummary(entry: DownloadEntry, count: number): MixSummary {
+  const id = entry.key.slice(4);
+  return {
+    id,
+    name: entry.title,
+    kind: id.startsWith("smart-") ? "smart" : "mix",
+    description: "Downloaded",
+    durationMs: 0,
+    trackCount: count,
+    artworkIds: entry.artworkId === null ? [] : [entry.artworkId],
+  };
+}
+function useMixes(api: ListeningApi | null) {
+  const store = useDownloadStore();
+  const marks = useDownloadMarks();
+  const remote = useLoad(api && (() => api.mixes()), [api]);
+  if (api) return remote;
+  const data = store
+    .getSnapshot()
+    .entries.filter((e) => e.kind === "mix")
+    .map((e) => savedSummary(e, e.tracks.filter((t) => marks.tracks.has(t.id)).length))
+    .filter((m) => m.trackCount);
+  return { data, error: null };
+}
+
 function MixCard({ mix, onOpen }: { mix: MixSummary; onOpen: () => void }) {
   return (
     <AlbumCard
@@ -191,8 +263,8 @@ function MixRow({
   onOpen: (m: MixSummary) => void;
   onNew: () => void;
 }) {
-  const mixes = useLoad(api && (() => api.mixes()), [api]);
-  if (!api) return <p className="ta-secondary">Needs the server</p>;
+  const mixes = useMixes(api);
+  if (!api && !mixes.data?.length) return <p className="ta-secondary">No downloaded mixes</p>;
   if (mixes.error) return <Problem message={mixes.error} />;
   // Render once loaded: the row snaps to its first child, and mixes arriving in
   // front of New smart playlist would leave the row scrolled to the end.
@@ -202,9 +274,11 @@ function MixRow({
       {mixes.data.map((m) => (
         <MixCard key={m.id} mix={m} onOpen={() => onOpen(m)} />
       ))}
-      <Button variant="ghost" icon={<Plus size={16} />} onClick={onNew}>
-        New smart playlist
-      </Button>
+      {api && (
+        <Button variant="ghost" icon={<Plus size={16} />} onClick={onNew}>
+          New smart playlist
+        </Button>
+      )}
     </ScrollRow>
   );
 }
@@ -221,7 +295,7 @@ export function MixesScreen({
   onOpen: (m: MixSummary) => void;
   onNewSmart: () => void;
 }) {
-  const mixes = useLoad(api && (() => api.mixes()), [api]);
+  const mixes = useMixes(api);
   return (
     <>
       <PageHead title="Mixes" picker={picker}>
@@ -229,8 +303,8 @@ export function MixesScreen({
           New smart playlist
         </Button>
       </PageHead>
-      {!api ? (
-        <p className="ta-secondary">Needs the server</p>
+      {!api && !mixes.data?.length ? (
+        <p className="ta-secondary">No downloaded mixes</p>
       ) : mixes.error ? (
         <Problem message={mixes.error} />
       ) : mixes.data?.length === 0 ? (
@@ -273,11 +347,23 @@ export function FavouritesScreen({
   const [kind, setKind] = useState<FavouriteKind>("track");
   const store = useFavourites();
   const menu = useItemMenu();
-  const items = useLoad(api && (() => api.favourites<Track | Album | Artist>(kind)), [
-    api,
-    kind,
-    store?.getVersion(),
-  ]);
+  const source = useLibrarySource();
+  const downloads = useDownloadStore();
+  const items = useLoad(async () => {
+    if (api) return api.favourites<Track | Album | Artist>(kind);
+    const files = await source.search("");
+    const list = kind === "track" ? files.tracks : kind === "album" ? files.albums : files.artists;
+    const saved =
+      kind === "track" && downloads.entry("favourites")
+        ? await downloads.playable("favourites")
+        : null;
+    return {
+      items: (saved ?? list.filter((t) => store?.isOn(kind, t.id))).map((item) => ({
+        item,
+        addedAt: 0,
+      })),
+    };
+  }, [api, source, downloads, kind, store?.getVersion()]);
   const list = (items.data?.items ?? []).map((f) => f.item);
   return (
     <>
@@ -292,6 +378,11 @@ export function FavouritesScreen({
         value={kind}
         onChange={setKind}
       />
+      {kind === "track" && items.data && (
+        <div className="app-actions">
+          <KeepOffline title="Favourite tracks" tracks={list as Track[]} />
+        </div>
+      )}
       {items.error && <Problem message={items.error} />}
       {items.data && list.length === 0 ? (
         <p className="ta-secondary">{EMPTY[kind]}</p>
@@ -612,10 +703,19 @@ export function MixScreen({
   onEdit: (smartId: string) => void;
   onDelete: (smartId: string, name: string) => void;
 }) {
-  const mix = useLoad<Mix>(api && (() => api.mix(id)), [api, id]);
+  const downloads = useDownloadStore();
+  const marks = useDownloadMarks();
+  const mix = useLoad<Mix>(async () => {
+    if (api) return api.mix(id);
+    const entry = downloads.entry(`mix:${id}`);
+    if (!entry) throw new Error("This mix isn't downloaded.");
+    const tracks = await downloads.playable(entry.key);
+    const summary = savedSummary(entry, tracks.length);
+    summary.durationMs = tracks.reduce((ms, t) => ms + t.durationMs, 0);
+    return { mix: summary, tracks };
+  }, [api, id, downloads, api ? null : marks]);
   const store = useFavourites();
   const menu = useItemMenu();
-  if (!api) return <p className="ta-secondary">Needs the server</p>;
   if (mix.error) return <Problem message={mix.error} />;
   if (!mix.data) return null;
   const { mix: m, tracks } = mix.data;
@@ -643,10 +743,13 @@ export function MixScreen({
         >
           Shuffle
         </Button>
-        <Button disabled={!tracks.length} onClick={() => void onSave(m.name, tracks)}>
-          Save as playlist
-        </Button>
-        {smartId && (
+        <KeepOffline id={m.id} title={m.name} tracks={tracks} />
+        {api && (
+          <Button disabled={!tracks.length} onClick={() => void onSave(m.name, tracks)}>
+            Save as playlist
+          </Button>
+        )}
+        {api && smartId && (
           <>
             <Button variant="ghost" icon={<Pencil size={16} />} onClick={() => onEdit(smartId)}>
               Edit rules…

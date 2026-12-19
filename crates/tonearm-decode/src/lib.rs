@@ -65,6 +65,12 @@ pub trait StreamOpener: Send + Sync {
     fn unavailable_offline(&self) -> bool {
         false
     }
+    /// Optional work on a background worker beyond the gapless decoder.
+    fn prefetch(&self, _active: &dyn Fn() -> bool) {}
+    /// Server conversion used by the last successful open, if any.
+    fn transcoding(&self) -> Option<String> {
+        None
+    }
     /// Whether the last successful open read a complete local original.
     fn local_original(&self) -> bool {
         false

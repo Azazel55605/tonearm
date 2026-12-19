@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   Trash2,
 } from "lucide-react";
+import { useDownloadStore } from "./downloads";
 import type { ServerInfo } from "./bridge";
 import { useConnection, useConnectionMonitor, type ConnectionState } from "./connection";
 import { deviceTrackCount, useDevice, useDeviceStore, type DeviceFolder } from "./device";
@@ -108,14 +109,17 @@ export function lastSeenText(lastSeen: number | null, now: number): string {
 function TryNow({ size = "md" }: { size?: "sm" | "md" }) {
   const monitor = useConnectionMonitor();
   const s = useConnection();
+  const store = useDownloadStore();
   return (
     <Button
       size={size}
       icon={<RefreshCw size={16} />}
       disabled={s.checking}
-      onClick={() => void monitor?.tryNow()}
+      onClick={() =>
+        s.offlineMode ? store.setSettings({ offlineMode: false }) : void monitor?.tryNow()
+      }
     >
-      Try now
+      {s.offlineMode ? "Go online" : "Try now"}
     </Button>
   );
 }
@@ -132,7 +136,8 @@ export function AccountFooter({
   onConnect: () => void;
 }) {
   const s = useConnection();
-  const now = useNow(s.status === "offline");
+  const now = useNow(s.status === "offline" && !s.offlineMode);
+  const store = useDownloadStore();
   const monitor = useConnectionMonitor();
   // Mid-size windows show the sidebar as an icon rail (see the design CSS).
   const rail = useMediaQuery(sidebarRailQuery);
@@ -145,8 +150,10 @@ export function AccountFooter({
         ) : s.status === "offline" ? (
           <NavItem
             icon={<CloudOff size={18} />}
-            label={`Offline · showing downloads. ${retryText(s, now) || "Try now"}`}
-            onSelect={() => void monitor?.tryNow()}
+            label={`Offline · showing downloads. ${s.offlineMode ? "Go online" : retryText(s, now) || "Try now"}`}
+            onSelect={() =>
+              s.offlineMode ? store.setSettings({ offlineMode: false }) : void monitor?.tryNow()
+            }
           />
         ) : s.status === "signedOut" ? (
           <NavItem
@@ -221,7 +228,7 @@ export function ConnectionPill({
 }) {
   const s = useConnection();
   const [open, setOpen] = useState(false);
-  const now = useNow(open && s.status === "offline");
+  const now = useNow(open && s.status === "offline" && !s.offlineMode);
   if (s.status !== "offline" && s.status !== "signedOut") return null;
   const offline = s.status === "offline";
   return (
@@ -243,7 +250,9 @@ export function ConnectionPill({
         swipeToClose
       >
         <div className="app-connection-sheet">
-          {offline ? (
+          {s.offlineMode ? (
+            <p>Offline mode is on. You can play downloads and music on this device.</p>
+          ) : offline ? (
             <>
               <p>
                 Can&apos;t reach {host(info.url)}. The library shows what you downloaded until it

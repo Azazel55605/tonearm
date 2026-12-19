@@ -1112,3 +1112,47 @@ fn an_expired_provider_link_stops_once_and_leaves_the_queue_for_retry() {
         assert_eq!(errors, vec![(Some(0), "Link expired".to_owned())]);
     }
 }
+
+#[test]
+fn speculative_prefetch_is_beyond_the_gapless_decoder_and_cancelled_on_stop() {
+    use std::sync::{Arc, mpsc};
+    use tonearm_engine::StreamOpener;
+    struct Speculative(mpsc::Sender<bool>);
+    impl StreamOpener for Speculative {
+        fn open(&self) -> tonearm_core::Result<Box<dyn tonearm_engine::StreamReader>> {
+            panic!("prefetch must not open another decoder")
+        }
+        fn extension(&self) -> Option<String> {
+            None
+        }
+        fn describe(&self) -> String {
+            "unused".into()
+        }
+        fn prefetch(&self, active: &dyn Fn() -> bool) {
+            self.0.send(active()).unwrap();
+            while active() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.0.send(false).unwrap();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut queue = short_tracks(dir.path(), &["a", "b"]);
+    let (tx, rx) = mpsc::channel();
+    queue.push(TrackSpec {
+        id: "c".into(),
+        source: TrackSource::Stream(Arc::new(Speculative(tx))),
+        start_ms: 0,
+        end_ms: None,
+        album_id: None,
+    });
+    let (player, _events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::Load {
+        queue,
+        start: 0,
+        play: false,
+    });
+    assert!(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+    player.send(Command::Stop);
+    assert!(!rx.recv_timeout(Duration::from_secs(3)).unwrap());
+}

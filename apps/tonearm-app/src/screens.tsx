@@ -3,7 +3,13 @@ import { SoundSection } from "./SoundSettings";
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { useItemMenu, type MenuApi } from "./ItemMenu";
-import { downloadKey, useDownloadMarks, useOpenDownloads, type DownloadMarks } from "./downloads";
+import {
+  downloadKey,
+  folderSaved,
+  useDownloadMarks,
+  useOpenDownloads,
+  type DownloadMarks,
+} from "./downloads";
 import {
   createContext,
   memo,
@@ -1172,7 +1178,7 @@ function FolderRow({ folder: f, onOpen }: { folder: FolderEntry; onOpen: () => v
           </span>
         )}
         <span className="app-folder__name">{f.name}</span>
-        {marks.done.has(downloadKey({ kind: "folder", folder: f })) && <DownloadedMark />}
+        {folderSaved(marks, f) && <DownloadedMark />}
         <span className="ta-data ta-tertiary">{tracksLabel(f.trackCount)}</span>
       </button>
       {onMenu && !menu?.narrow && (
@@ -1380,7 +1386,7 @@ const FolderContents = memo(function FolderContents({
                     artUrl={artUrl(f.artworkId, 384)}
                     onOpen={() => open(f)}
                     onMenu={menu ? (at) => menu.open({ kind: "folder", folder: f }, at) : undefined}
-                    downloaded={marks.done.has(downloadKey({ kind: "folder", folder: f }))}
+                    downloaded={folderSaved(marks, f)}
                   />
                 ))}
               </AlbumGrid>

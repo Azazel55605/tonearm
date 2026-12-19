@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -437,7 +438,14 @@ function useLibrarySources() {
           .entries.filter((e: DownloadEntry) => e.tracks.some((t) => marks.tracks.has(t.id)))
           .sort((a, b) => b.addedAt - a.addedAt);
         const tracks = new Map<string, Track[]>();
-        for (const e of entries) tracks.set(e.key, await store.playable(e.key));
+        if (entries.length) {
+          const files = await store.library();
+          for (const e of entries)
+            tracks.set(
+              e.key,
+              e.tracks.map((t) => files.get(t.id)).filter((t): t is Track => !!t),
+            );
+        }
         return { entries, tracks };
       }),
     [store, marks],
@@ -542,9 +550,15 @@ function Connected({
   // Setting state while rendering re-renders at once, so the old cache is never committed.
   const browseCache = caches.cache;
   const deviceRevision = useDevice().catalogRevision ?? 0;
+  const downloads = useDownloadStore();
+  const serverRevision = useSyncExternalStore(
+    downloads.subscribe,
+    () => downloads.getSnapshot().generation ?? 0,
+  );
   useLayoutEffect(() => {
     if (source.kind === "device") browseCache.refresh(deviceRevision);
-  }, [browseCache, deviceRevision, source.kind]);
+    if (source.kind === "server") browseCache.refresh(serverRevision);
+  }, [browseCache, deviceRevision, serverRevision, source.kind]);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
@@ -1909,16 +1923,25 @@ function Stores({
   const [store] = useState(
     () => new DownloadStore(info ? JSON.stringify([info.url, info.username]) : ""),
   );
-  const [monitor] = useState(() => (info ? new ConnectionMonitor() : null));
+  const [monitor] = useState(() =>
+    info ? new ConnectionMonitor(undefined, undefined, info.offlineMode) : null,
+  );
   const [device] = useState(() => new DeviceStore());
   const [notices] = useState(() => new NoticeStore());
   const [viaServer] = useState<Send>(
     () =>
       <T,>(method: SendMethod, path: string, body?: unknown) =>
-        server.send<T>(method, path, body).catch((e: unknown) => {
-          monitor?.report(e);
-          throw e;
-        }),
+        server
+          .send<T>(method, path, body)
+          .then((result) => {
+            if (method !== "GET" && path.startsWith("favourites/"))
+              void store.sync(false).catch((e: unknown) => monitor?.report(e));
+            return result;
+          })
+          .catch((e: unknown) => {
+            monitor?.report(e);
+            throw e;
+          }),
   );
   const account = info ? JSON.stringify([info.url, info.username]) : "device";
   const storage = typeof localStorage === "undefined" ? null : localStorage;
@@ -1944,8 +1967,15 @@ function Stores({
   );
   useEffect(() => {
     void favourites.refresh("device").catch(() => undefined);
-    if (info) void favourites.refresh("server").catch(() => undefined);
-  }, [favourites, info]);
+    if (!monitor) return;
+    const update = () => {
+      const { status } = monitor.getSnapshot();
+      favourites.setOffline(status === "offline" || status === "signedOut");
+      if (status === "online") void favourites.refresh("server").catch(() => undefined);
+    };
+    update();
+    return monitor.subscribe(update);
+  }, [favourites, monitor]);
   useEffect(() => {
     if (!inTauri()) return;
     const stop = reportFavourites(favourites, (report) => {
@@ -1961,6 +1991,7 @@ function Stores({
   }, [favourites]);
   const sheet = useMediaQuery(android ? androidPhoneQuery : narrowQuery);
   useEffect(() => (info ? store.start() : undefined), [store, info]);
+  useEffect(() => (monitor ? store.watch(monitor) : undefined), [monitor, store]);
   useEffect(() => monitor?.start(), [monitor]);
   useEffect(() => device.start(), [device]);
   return (

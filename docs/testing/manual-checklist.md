@@ -624,11 +624,34 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
 - [X] Phone: the header button, the panel as a sheet, and Settings →
       Downloads with "Download over Wi-Fi only".
 
-## Offline mode and music on this device
+## Streaming and offline playback
 
-The interface is in place. Device folders need the native `local_*`
-commands, and Android folder access needs a device test, before these can
-pass.
+- [ ] Download a parent folder. Add a track inside an existing child, a new
+      subfolder and a similarly named sibling outside the parent. Rescan.
+      With the app visible, only the first two additions download within a
+      minute. Repeat with **Sync downloads now** and after reconnecting.
+- [ ] Go offline during sync. Only complete tracks appear. Restart, browse
+      the folder tree, open Show in folder and play the new tracks. A missing
+      or empty server folder leaves the saved copy in place.
+- [ ] Turn **Offline mode** on with a reachable server. Restart, verify no
+      new server requests or downloads, play a saved track and a device track,
+      then choose **Go online** and verify the queue resumes.
+- [ ] On a physical Android phone, queue a large folder without playing audio.
+      Switch apps, lock the screen and check several tracks finish. Interrupt
+      Wi-Fi with Wi-Fi-only enabled, reconnect and check progress. Pause,
+      resume and finish the queue. Verify the download service stops.
+- [ ] Keep favourite tracks and a mix offline. Change favourites, a smart
+      playlist rule and a saved playlist on a second client. Check the saved
+      lists and verify a separately downloaded track survives removal.
+- [ ] Stream an original over Wi-Fi and MP3 over mobile data. Check Signal
+      Path, seek and play across track boundaries. Download MP3, restart
+      offline and verify playback, including a CUE track. Check the server
+      original is unchanged.
+- [ ] Set a small streaming cache, replay a song and skip ahead. Check the
+      cache stays within budget, prefetch stops on mobile data and clearing
+      the cache leaves saved tracks playable.
+
+## Offline mode and music on this device
 
 - [X] With a saved server that is switched off, the app opens straight into
       the library, which shows downloads only ("Downloads" above the title,
@@ -639,8 +662,8 @@ pass.
 - [X] Start the server again: within a minute (or on Try now, returning to
       the app, or a network change) "Back online" shows and the full library
       returns without leaving the current screen.
-- [X] Offline, an album's menu shows Download and Show in folder disabled
-      with "Needs the server"; Play and Shuffle work for downloaded tracks.
+- [ ] Offline, Download needs the server. Show in folder opens the saved
+      location when available. Play and Shuffle work for downloaded tracks.
 - [ ] Download a folder with subfolders, plus an album from another folder,
       then go offline: Folders shows the library folders with the same
       subfolders and breadcrumbs as online, and the album sits in its own

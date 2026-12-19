@@ -207,6 +207,27 @@ describe("downloads screens", () => {
     expect(onManage).toHaveBeenCalled();
   });
 
+  it("keeps mobile quality, downloads and offline mode independent", async () => {
+    setup(<DownloadSettingsSection android onManage={() => {}} />);
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: /^Offline mode/ })));
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account,
+      action: { kind: "setOffline", value: true },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Mobile data quality" }));
+    await act(async () => fireEvent.click(screen.getByRole("option", { name: "MP3 · 192 kbps" })));
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account,
+      action: { kind: "setQuality", target: "mobile", quality: "192" },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Download quality" }));
+    await act(async () => fireEvent.click(screen.getByRole("option", { name: "MP3 · 320 kbps" })));
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account,
+      action: { kind: "setQuality", target: "download", quality: "320" },
+    });
+  });
+
   it("sets a storage limit", () => {
     setup(<DownloadSettingsSection android={false} onManage={() => {}} />);
     expect(screen.queryByText("Download over Wi-Fi only")).toBeNull();

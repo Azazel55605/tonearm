@@ -60,6 +60,8 @@ object AudioBridge {
     }
 
     fun downloadWifi(): Boolean = downloadWifiAvailable
+    fun downloadActive(active: Boolean) = DownloadService.worker(context, active)
+    fun downloadAllowed(): Boolean = DownloadService.allowed
 
     private fun watchDownloadNetwork() {
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)

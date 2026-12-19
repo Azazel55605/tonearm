@@ -1273,6 +1273,10 @@ body {
   margin: 0;
 }
 
+.app-dl-settings > .ta-field {
+  justify-self: stretch;
+}
+
 /* Library sources and connection ------------------------------------------- */
 .app-library-head__title {
   display: flex;

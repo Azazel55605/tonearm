@@ -335,6 +335,8 @@ struct Current {
 
 /// The next decoder opens in the background. A crossfade may inspect it before the gapless join.
 struct Prepared {
+    // Dropping or consuming the prepared decoder cancels speculative work.
+    _lifetime: Arc<()>,
     index: usize,
     receiver: Receiver<tonearm_core::Result<Current>>,
     ready: Option<tonearm_core::Result<Current>>,
@@ -1262,13 +1264,37 @@ impl Engine {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let follow = self
+            .queue
+            .get(next + 1)
+            .and_then(|track| match &track.source {
+                TrackSource::Stream(s)
+                    if self.repeat != Repeat::One
+                        && !s.live()
+                        && track.id != spec.id
+                        && track.id != self.queue[self.index].id =>
+                {
+                    Some(s.clone())
+                }
+                _ => None,
+            });
+        let lifetime = Arc::new(());
+        let alive = Arc::downgrade(&lifetime);
         let started = std::thread::Builder::new()
             .name("tonearm-prepare".into())
             .spawn(move || {
-                let _ = tx.send(open_track(&spec));
+                let result = open_track(&spec);
+                let ready = result.is_ok();
+                if tx.send(result).is_ok()
+                    && ready
+                    && let Some(s) = follow
+                {
+                    s.prefetch(&|| alive.strong_count() != 0);
+                }
             });
         if started.is_ok() {
             self.prepared = Some(Prepared {
+                _lifetime: lifetime,
                 index: next,
                 receiver: rx,
                 ready: None,

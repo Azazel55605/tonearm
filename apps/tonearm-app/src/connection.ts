@@ -9,6 +9,7 @@ export type Reachability = "online" | "offline" | "signedOut";
  * and set `checking`.
  */
 export interface ConnectionState {
+  offlineMode?: boolean;
   status: Reachability | "unknown";
   checking: boolean;
   /** When the server last answered, in ms since the epoch. */
@@ -56,15 +57,32 @@ export class ConnectionMonitor {
   private attempt = 0;
   private running: Promise<void> | null = null;
   private stopped = false;
+  private epoch = 0;
 
   constructor(
     private readonly check: () => Promise<Reachability> = checkServer,
     private readonly now: () => number = Date.now,
-  ) {}
+    offlineMode = false,
+  ) {
+    if (offlineMode) this.s = { ...this.s, status: "offline", offlineMode: true };
+  }
+
+  setOfflineMode(enabled: boolean) {
+    if (!!this.s.offlineMode === enabled) return;
+    this.epoch++;
+    this.running = null;
+    this.attempt = 0;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.set({ offlineMode: enabled, status: "offline", nextCheck: null, checking: false });
+    if (!enabled) void this.tryNow();
+  }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
   getSnapshot = () => this.s;
 
@@ -76,7 +94,7 @@ export class ConnectionMonitor {
   private schedule() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    if (this.stopped || this.s.status !== "offline") {
+    if (this.stopped || this.s.offlineMode || this.s.status !== "offline") {
       if (this.s.nextCheck !== null) this.set({ nextCheck: null });
       return;
     }
@@ -88,11 +106,12 @@ export class ConnectionMonitor {
 
   /** Checks now, unless a check is already running. */
   tryNow(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
+    if (this.stopped || this.s.offlineMode) return Promise.resolve();
+    const epoch = this.epoch;
     this.running ??= (async () => {
       this.set({ checking: true });
       const status = await this.check().catch(classify);
-      if (this.stopped) return;
+      if (this.stopped || this.epoch !== epoch) return;
       if (status !== "offline") this.attempt = 0;
       this.set({
         status,
@@ -101,7 +120,7 @@ export class ConnectionMonitor {
       });
       this.schedule();
     })().finally(() => {
-      this.running = null;
+      if (epoch === this.epoch) this.running = null;
     });
     return this.running;
   }
@@ -111,6 +130,7 @@ export class ConnectionMonitor {
    * a check confirms it before the library switches to downloads.
    */
   report(error: unknown) {
+    if (this.s.offlineMode) return;
     const status = classify(error);
     if (status === "offline" && this.s.status !== "offline") void this.tryNow();
     else if (status === "signedOut") this.set({ status });

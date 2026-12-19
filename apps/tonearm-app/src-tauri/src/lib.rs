@@ -31,6 +31,7 @@ mod playback;
 mod server;
 mod sleep;
 mod sound;
+mod stream_cache;
 mod visualizer;
 #[cfg(desktop)]
 mod volume;
@@ -137,7 +138,12 @@ fn save_json(path: &std::path::Path, value: &impl Serialize) -> Result<(), Strin
     let dir = path.parent().ok_or("Missing storage directory")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut tmp, value).map_err(|e| e.to_string())?;
+    {
+        // Large folder manifests otherwise issue a syscall per JSON token.
+        let mut writer = std::io::BufWriter::new(&mut tmp);
+        serde_json::to_writer(&mut writer, value).map_err(|e| e.to_string())?;
+        std::io::Write::flush(&mut writer).map_err(|e| e.to_string())?;
+    }
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
     tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
@@ -236,6 +242,17 @@ async fn downloads_action(
     action: downloads::Action,
 ) -> Result<(), String> {
     blocking(app, move |s| s.server.downloads()?.apply(&account, action)).await
+}
+#[tauri::command]
+async fn downloads_sync(app: tauri::AppHandle, account: String, force: bool) -> Result<(), String> {
+    blocking(app, move |s| s.server.downloads()?.sync(&account, force)).await
+}
+#[tauri::command]
+async fn downloads_library(
+    app: tauri::AppHandle,
+    account: String,
+) -> Result<Vec<downloads::Track>, String> {
+    blocking(app, move |s| s.server.downloads()?.library(&account)).await
 }
 #[tauri::command]
 async fn downloads_tracks(
@@ -938,6 +955,8 @@ pub fn run() {
             downloads_state,
             downloads_action,
             downloads_tracks,
+            downloads_library,
+            downloads_sync,
             server_status,
             server_connect,
             server_disconnect,

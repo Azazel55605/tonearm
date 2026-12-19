@@ -340,12 +340,13 @@ describe("item menu by source", () => {
 
   it("offline, disables what needs the server", () => {
     const actions = groupsFor("offline", { kind: "album", album });
-    for (const label of ["Download", "Show in folder"]) {
-      expect(actions.find((a) => a.label === label)).toMatchObject({
-        disabled: true,
-        hint: "Needs the server",
-      });
-    }
+    expect(actions.find((a) => a.label === "Download")).toMatchObject({
+      disabled: true,
+      hint: "Needs the server",
+    });
+    expect(actions.find((a) => a.label === "Show in folder")?.disabled).toBeFalsy();
+    const legacy = groupsFor("offline", { kind: "track", track: track(4) });
+    expect(legacy.find((a) => a.label === "Show in folder")?.disabled).toBe(true);
     expect(actions.find((a) => a.label === "Play")?.disabled).toBeFalsy();
   });
 

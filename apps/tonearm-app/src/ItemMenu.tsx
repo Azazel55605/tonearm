@@ -354,7 +354,9 @@ export function menuActions(
     go.push({
       label: "Show in folder",
       icon: <FolderIcon size={16} />,
-      ...(offline ? { disabled: true, hint: NEEDS_SERVER } : {}),
+      ...(offline && item.kind === "track" && !item.track.folder
+        ? { disabled: true, hint: NEEDS_SERVER }
+        : {}),
       onSelect: () =>
         run("Couldn't find the folder", async () => {
           const trackId =

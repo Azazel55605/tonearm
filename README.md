@@ -272,13 +272,37 @@ Update the server and apps together. The server analyses existing and newly scan
 
 ## Offline playback
 
-Choose **Download** in the menu of a track, album, artist or folder on desktop
-or Android. **Settings → Downloads** also lets you download the entire library
-or set a storage limit. On Android, Wi-Fi-only downloads wait for Wi-Fi.
-Open **Manage downloads** to play saved tracks after restarting the app or
-disconnecting from the server. Stay signed in to the same library. Normal
-playback also uses a saved original when available.
-Completed tracks survive interruptions. Resuming retries the interrupted track.
+Update the server and apps together. Stay signed in to the same library.
+**Settings → Streaming and offline playback → Offline mode** shows downloaded
+music and lets you use your device library. It pauses server requests, sync
+and downloads, even after a restart. Choose **Go online** to reconnect.
+
+- Use **Download** on a server track, album, artist, folder or playlist.
+  **Keep offline** on favourite tracks and mixes follows changes to the list.
+  **Settings → Downloads** also lets you download the entire library, set a
+  storage limit and manage saved music. Only files in your server library
+  can be downloaded.
+- Downloaded folders include all subfolders. After a server scan, open the
+  app online. It checks for changes on reconnect, on return to the app and
+  once a minute while visible. Use **Settings → Downloads → Sync downloads
+  now** for an immediate check. A track removed from a collection stays on
+  the device if another download needs it. If a folder disappears or comes
+  back empty, Tonearm keeps the saved copy and shows a warning.
+- On Android, downloads default to Wi-Fi only. A dedicated service keeps
+  active transfers running in the background without playing music. Brief
+  interruptions retry automatically. If Android stops the app, reopen it to
+  resume the queue. Completed files stay saved and the interrupted track
+  starts again.
+- Streaming and new downloads default to **Original**. You can choose MP3 at
+  128, 192 or 320 kbps separately for streaming and downloads, with a separate
+  mobile data setting on Android. Conversion requires FFmpeg on the server
+  (included in the full image). Signal Path shows the conversion. Saved
+  collections keep their quality setting when they sync. Playback prefers an
+  existing download, including one shared with another collection.
+- Streaming uses a separate 1 GB cache by default. Change its size, clear
+  it or turn it off without affecting downloads. **Prefetch the following
+  track** can cache one more track beyond the next song, on Wi-Fi only on
+  Android. To guarantee offline access, use **Download**.
 
 ## Design
 

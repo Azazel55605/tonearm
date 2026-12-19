@@ -67,6 +67,7 @@ export async function engineSelfTest(): Promise<SignalPath | null> {
 // Server, library and playback ----------------------------------------------
 
 export interface ServerInfo {
+  offlineMode?: boolean;
   url: string;
   username: string;
   role: string;

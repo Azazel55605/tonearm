@@ -46,7 +46,7 @@ class MainActivity : TauriActivity() {
   override fun dispatchKeyEvent(event: KeyEvent): Boolean =
     PlaybackService.receiverKey(event) || super.dispatchKeyEvent(event)
 
-  override fun onResume() { super.onResume(); AndroidOutputs.foreground(true) }
+  override fun onResume() { super.onResume(); AndroidOutputs.foreground(true); DownloadService.foreground(applicationContext) }
   override fun onPause() { AndroidOutputs.foreground(false); super.onPause() }
 
   override fun onDestroy() {

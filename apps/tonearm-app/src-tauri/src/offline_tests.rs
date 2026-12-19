@@ -1,0 +1,257 @@
+//! Exercise the real scanner, HTTP routes, download worker and player together.
+use super::*;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use tonearm_engine::{Command, Event, MemoryOutput, Player, TrackSource, TrackSpec};
+use tonearm_server::config::{Config, InitialAdmin, Paths, Settings};
+
+fn wait(mut ready: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(12);
+    while !ready() {
+        assert!(Instant::now() < end, "operation timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+struct Library {
+    root: tempfile::TempDir,
+    server: Server,
+    state: tonearm_server::AppState,
+    rt: tokio::runtime::Runtime,
+    account: String,
+}
+impl Library {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let music = root.path().join("music");
+        fs::create_dir_all(&music).unwrap();
+        let dir = root.path().join("config");
+        fs::create_dir_all(dir.join("cache")).unwrap();
+        let mut config = Config::default();
+        config.mdns.enabled = false;
+        config.library.roots = vec![music];
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (state, url) = rt.block_on(async {
+            let state = tonearm_server::AppState::start(Settings {
+                config,
+                paths: Paths {
+                    database: dir.join("tonearm.db"),
+                    cache_dir: dir.join("cache"),
+                    config_dir: dir,
+                },
+                initial_admin: Some(InitialAdmin {
+                    username: "listener".into(),
+                    password: "testing offline music".into(),
+                }),
+            })
+            .await
+            .unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let app = tonearm_server::router(state.clone());
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            (state, url)
+        });
+        let server = Server::load(&root.path().join("app"));
+        server
+            .connect(&url, "listener", "testing offline music", true)
+            .unwrap();
+        Self {
+            root,
+            server,
+            state,
+            rt,
+            account: json!([url, "listener"]).to_string(),
+        }
+    }
+
+    fn scan(&self, file: &str, seed: u32) -> Value {
+        let path = self.root.path().join("music").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let audio = tonearm_engine::testing::signal(155_000, 2, 24, seed);
+        tonearm_engine::testing::write_flac(&path, 96_000, 24, 2, &audio);
+        self.rt
+            .block_on(self.state.scanner.start(false, None))
+            .unwrap();
+        wait(|| self.server.get("library/changes").unwrap()["scanning"] == false);
+        self.server
+            .get("library/folders/tracks?root=1")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["fileName"] == path.file_name().unwrap().to_str().unwrap())
+            .unwrap()
+            .clone()
+    }
+    fn downloads(&self) -> Arc<Downloads> {
+        self.server.downloads().unwrap()
+    }
+    fn act(&self, a: Value) {
+        self.downloads()
+            .apply(&self.account, serde_json::from_value(a).unwrap())
+            .unwrap();
+    }
+    fn save(&self, key: &str, tracks: Value) {
+        self.act(json!({"kind":"add","info":{"key":key,"kind":key.split(':').next().unwrap(),"title":key,"subtitle":"","seed":key,"artworkId":null},"tracks":tracks}));
+    }
+    fn reopen(&mut self) {
+        let dir = self.root.path().join("app");
+        self.server = Server::load(&self.root.path().join("unused"));
+        self.server = Server::load(&dir);
+    }
+}
+
+#[test]
+fn parent_follows_nested_files_and_refreshes_metadata_even_when_ids_overlap() {
+    let mut lib = Library::new();
+    let track = lib.scan("R&B + Rock/first.flac", 1);
+    let id = track["id"].as_i64().unwrap();
+    let key = "folder:1:R&B + Rock";
+    let mut legacy = track.clone();
+    legacy.as_object_mut().unwrap().remove("folder");
+    lib.save(key, json!([legacy]));
+    lib.save(&format!("track:{id}"), json!([legacy]));
+    wait(|| lib.downloads().file(id).is_some());
+    let child = lib.scan("R&B + Rock/Live/second.flac", 2);
+    let new_id = child["id"].as_i64().unwrap();
+    let _ = lib.scan("R&B + Rock extended/other.flac", 3);
+    lib.downloads().sync(&lib.account, false).unwrap();
+    wait(|| lib.downloads().file(new_id).is_some());
+    assert_eq!(
+        lib.downloads().metadata(id).unwrap().metadata["folder"]["path"],
+        "R&B + Rock"
+    );
+    let before = lib.downloads().snapshot(&lib.account).unwrap();
+    lib.downloads().sync(&lib.account, false).unwrap();
+    assert_eq!(
+        lib.downloads().snapshot(&lib.account).unwrap()["generation"],
+        before["generation"]
+    );
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    assert!(lib.server.info().unwrap().offline_mode);
+    assert!(
+        lib.server
+            .get("auth/me")
+            .unwrap_err()
+            .starts_with("Can't reach the server")
+    );
+    assert!(lib.server.client().unwrap().audio_version(id).is_err());
+    let tracks = lib.downloads().tracks(&lib.account, key).unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[1].metadata["folder"]["path"], "R&B + Rock/Live");
+    lib.server
+        .track(new_id, "second.flac")
+        .unwrap()
+        .open()
+        .unwrap();
+    lib.act(json!({"kind":"setOffline","value":false}));
+    lib.server.get("auth/me").unwrap();
+    lib.act(json!({"kind":"remove","key":key}));
+    assert!(lib.downloads().file(id).is_some());
+    assert!(lib.downloads().file(new_id).is_none());
+}
+
+#[test]
+fn hearts_and_smart_mixes_follow_changes_without_removing_a_separate_copy() {
+    let lib = Library::new();
+    let t = lib.scan("track.flac", 1);
+    let id = t["id"].as_i64().unwrap();
+    let body = json!({"name":"Hearts","rules":{"match":"all","rules":[{"field":"favourite","op":"is","value":true}],"sort":"title","limit":null}});
+    let made = lib
+        .server
+        .send("POST", "smart-playlists", Some(&body))
+        .unwrap();
+    let key = format!("mix:smart-{}", made["id"].as_str().unwrap());
+    lib.save("favourites", json!([]));
+    lib.save(&key, json!([]));
+    let fav = format!("favourites/track/{id}");
+    let downloads = lib.downloads();
+    downloads.sync(&lib.account, false).unwrap();
+    lib.server.send("PUT", &fav, None).unwrap();
+    downloads.sync(&lib.account, false).unwrap();
+    wait(|| downloads.file(id).is_some());
+    for name in [&key[..], "favourites"] {
+        assert_eq!(downloads.tracks(&lib.account, name).unwrap()[0].id, id);
+    }
+    lib.save(&format!("track:{id}"), json!([t]));
+    lib.server.send("DELETE", &fav, None).unwrap();
+    downloads.sync(&lib.account, false).unwrap();
+    for name in [&key[..], "favourites"] {
+        assert!(downloads.tracks(&lib.account, name).unwrap().is_empty());
+    }
+    assert!(downloads.file(id).is_some());
+}
+
+fn converted(track: ServerTrack, id: i64, source: &str) {
+    let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
+    player.send(Command::Load {
+        queue: vec![TrackSpec {
+            id: id.to_string(),
+            start_ms: 0,
+            end_ms: None,
+            album_id: None,
+            source: TrackSource::Stream(Arc::new(track)),
+        }],
+        start: 0,
+        play: true,
+    });
+    let mut verified = false;
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Event::Error { message, .. } => panic!("{message}"),
+            Event::SignalPath(path) => {
+                use tonearm_core::signal_path::{StageKind, StageStatus};
+                let stage = path
+                    .stages
+                    .iter()
+                    .find(|s| s.kind == StageKind::Transport)
+                    .unwrap();
+                assert_eq!(stage.status, StageStatus::Modified);
+                assert!(stage.summary.starts_with(source), "{}", stage.summary);
+                assert!(stage.summary.contains("192 kbps"));
+                verified = true;
+            }
+            Event::QueueEnded => break,
+            _ => {}
+        }
+    }
+    assert!(verified);
+}
+
+#[test]
+fn mp3_stream_cache_and_download_have_separate_lifetimes_and_report_conversion() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        assert!(std::env::var_os("CI").is_none());
+        return;
+    }
+    let mut lib = Library::new();
+    let track = lib.scan("music.flac", 8);
+    let id = track["id"].as_i64().unwrap();
+    let size = track["fileSize"].as_u64().unwrap();
+    lib.act(json!({"kind":"setQuality","target":"stream","quality":"192"}));
+    converted(lib.server.track(id, "music.flac").unwrap(), id, "Streamed");
+    assert!(lib.downloads().cache.used() > 0);
+    converted(lib.server.track(id, "music.flac").unwrap(), id, "Cached");
+    lib.act(json!({"kind":"setQuality","target":"download","quality":"192"}));
+    lib.act(json!({"kind":"setLimit","bytes":100_000}));
+    lib.save(&format!("track:{id}"), json!([track]));
+    wait(|| lib.downloads().file(id).is_some());
+    lib.act(json!({"kind":"clearCache"}));
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    assert_eq!(lib.downloads().cache.used(), 0);
+    let t = lib.downloads().metadata(id).unwrap();
+    assert!(t.file_size < size && t.file_size < 100_000);
+    assert_eq!(t.metadata["format"]["codec"], "MP3");
+    converted(
+        lib.server.track(id, "music.flac").unwrap(),
+        id,
+        "Downloaded",
+    );
+}

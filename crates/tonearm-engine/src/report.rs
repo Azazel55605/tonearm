@@ -67,17 +67,21 @@ pub fn build(
             Stage::new(StageKind::Transport, StageStatus::BitPerfect, "Local file")
         }
         TrackSource::Stream(opener) => {
-            let mut t = Stage::new(
-                StageKind::Transport,
-                StageStatus::BitPerfect,
-                opener.describe(),
-            );
-            // A local download is the verified original. Network streams carry
-            // no independent transcoding report.
+            let conversion = opener.transcoding();
+            let status = if conversion.is_some() {
+                StageStatus::Modified
+            } else {
+                StageStatus::BitPerfect
+            };
+            let mut t = Stage::new(StageKind::Transport, status, opener.describe());
+            let configured = conversion.as_deref().unwrap_or("off");
+            let reported = conversion
+                .as_deref()
+                .or_else(|| opener.local_original().then_some("off"));
             t.properties.push(StageProperty::new(
                 "transcoding",
-                Some("off"),
-                opener.local_original().then_some("off"),
+                Some(configured),
+                reported,
             ));
             t
         }

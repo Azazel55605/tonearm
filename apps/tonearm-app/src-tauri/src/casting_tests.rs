@@ -58,11 +58,19 @@ async fn incomplete_download_retries_then_casts_ranges_with_the_server_offline()
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = server.local_addr().unwrap();
     let first = Arc::new(AtomicBool::new(true));
+    let retried = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = (retried.clone(), release.clone());
     let router = Router::new().route(
         "/api/v1/tracks/1/stream",
         get(move |headers: HeaderMap| {
             let incomplete = first.swap(false, Ordering::Relaxed);
+            let (second, finish) = gate.clone();
             async move {
+                if !incomplete {
+                    second.notify_one();
+                    finish.notified().await;
+                }
                 assert_eq!(headers[header::AUTHORIZATION], "Bearer test-credential");
                 let part = if incomplete { "01" } else { "01234567" };
                 Body::from_stream(stream::once(async move {
@@ -90,15 +98,17 @@ async fn incomplete_download_retries_then_casts_ranges_with_the_server_offline()
     action(
         json!({"kind":"add","info":{"kind":"track","key":"track:1","title":"Offline cast","subtitle":"","artworkId":null,"seed":"1"},"tracks":[{"id":1,"title":"Offline cast","fileName":"song.flac","fileSize":8,"durationMs":10000,"format":{"codec":"FLAC","sampleRate":96000,"channels":2}}]}),
     );
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while downloads.snapshot(&account).unwrap()["entries"][0]["state"] != "failed" {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), retried.notified())
+        .await
+        .unwrap();
+    // A truncated response retries on its own. Nothing is published until
+    // the complete replacement passes verification.
     assert!(downloads.file(1).is_none());
-    action(json!({"kind":"retry","key":"track:1"}));
+    assert_eq!(
+        downloads.snapshot(&account).unwrap()["entries"][0]["state"],
+        "downloading"
+    );
+    release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while downloads.file(1).is_none() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

@@ -848,3 +848,29 @@ pub(super) async fn track_analysis(
     let _ = analysis.try_send(id);
     Ok(serde_json::json!({"status":"pending"}))
 }
+
+/// Lightweight change tokens for offline collections. A client reading multiple
+/// pages must check the token again before replacing its saved membership.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema, sqlx::FromRow)]
+pub struct Changes {
+    instance: String,
+    revision: i64,
+    playlists: i64,
+    favourites: i64,
+    mixes: i64,
+    day: i64,
+    scanning: bool,
+}
+
+#[utoipa::path(get, path = "/library/changes", tag = "library",
+    responses((status = 200, body = Changes)), security(("bearer" = ["read"]), ("cookie" = [])))]
+pub async fn changes(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Changes>> {
+    p.require(Scope::Read)?;
+    let row = sqlx::query_as(
+        "SELECT instance, revision, coalesce(playlists,0) AS playlists,
+                coalesce(favourites,0) AS favourites, coalesce(mixes,0) AS mixes,
+                unixepoch()/86400 AS day, EXISTS(SELECT 1 FROM scan_jobs WHERE status='running') AS scanning
+         FROM download_revision LEFT JOIN download_account_revision ON user_id=? WHERE id=1",
+    ).bind(p.user_id).fetch_one(&s.db).await?;
+    Ok(Json(row))
+}

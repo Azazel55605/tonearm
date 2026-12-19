@@ -266,15 +266,14 @@ and [device checks](testing/manual-checklist.md#track-details-and-immersive-play
 - Generate a private **annual listening recap** entirely on the user's server
   from that account's recorded plays. Respect paused and cleared history.
 
-**Proposed roadmap for Phases 8–11.** The five integrations in Phase 9 can
-progress independently as their foundations are ready.
-
 ### Phase 8 — Streaming and offline playback
 
-Add a size-limited streaming cache, queue prefetching, quality choices by
-connection type and optional download transcoding. Let listeners keep favourites
-and mixes available offline. Protect explicit downloads from cache eviction and
-show any conversion in Signal Path.
+Implemented on desktop and Android. [Streaming and offline settings](../README.md#offline-playback)
+cover a bounded cache separate from downloads, queue prefetch, connection-specific
+quality, optional server MP3 conversion shown in Signal Path and persistent
+offline mode. Saved collections follow server changes, including recursive
+folders, favourite tracks and mixes. Android uses a dedicated download service.
+[Device checks](testing/manual-checklist.md#streaming-and-offline-playback) remain open.
 
 ### Phase 9 — Selected integrations
 

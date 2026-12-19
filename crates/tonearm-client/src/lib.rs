@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -133,9 +134,76 @@ fn check(mut res: ureq::http::Response<ureq::Body>) -> Result<ureq::http::Respon
     Err(ClientError::Server { status, message })
 }
 
+/// A distinct representation of a file-library track. Provider streams never use these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Quality {
+    #[default]
+    #[serde(rename = "original")]
+    Original,
+    #[serde(rename = "128")]
+    Small,
+    #[serde(rename = "192")]
+    Medium,
+    #[serde(rename = "320")]
+    High,
+}
+impl Quality {
+    #[must_use]
+    pub fn kbps(self) -> Option<u16> {
+        match self {
+            Self::Original => None,
+            Self::Small => Some(128),
+            Self::Medium => Some(192),
+            Self::High => Some(320),
+        }
+    }
+    fn path(self, id: i64) -> String {
+        self.kbps().map_or_else(
+            || format!("tracks/{id}/stream"),
+            |bitrate| format!("tracks/{id}/rendition?kbps={bitrate}"),
+        )
+    }
+}
+
+/// A complete HTTP response, read incrementally by an offline or cache worker.
+pub struct Audio {
+    pub length: Option<u64>,
+    pub version: Option<String>,
+    pub reader: Box<dyn Read + Send>,
+}
+
+impl std::fmt::Debug for Audio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Audio")
+            .field("length", &self.length)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Receives validated HTTP chunks outside the read-ahead lock.
+pub type Observe = Arc<dyn Fn(u64, &[u8]) + Send + Sync>;
+
+fn version(response: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    response
+        .headers()
+        .get("x-tonearm-version")?
+        .to_str()
+        .ok()
+        .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        .map(str::to_owned)
+}
+
+fn allowed(flag: &AtomicBool) -> Result<()> {
+    if flag.load(Ordering::Acquire) {
+        return Err(ClientError::Network("Offline mode is on.".into()));
+    }
+    Ok(())
+}
+
 /// A connection to one server.
 #[derive(Clone)]
 pub struct Client {
+    offline: Arc<AtomicBool>,
     agent: Agent,
     base: String,
     token: Option<String>,
@@ -153,6 +221,20 @@ impl std::fmt::Debug for Client {
 }
 
 impl Client {
+    /// All clones, including active range workers, share the same gate.
+    pub fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn offline(&self) -> bool {
+        self.offline.load(Ordering::Acquire)
+    }
+
+    fn allowed(&self) -> Result<()> {
+        allowed(&self.offline)
+    }
+
     /// A client for the server at `base_url` (see [`normalize_base_url`]).
     ///
     /// # Errors
@@ -170,6 +252,7 @@ impl Client {
     pub fn with_options(base_url: &str, check_certificate: bool) -> Result<Self> {
         Ok(Self {
             agent: agent(check_certificate),
+            offline: Arc::default(),
             base: normalize_base_url(base_url)?,
             token: None,
             check_certificate,
@@ -212,6 +295,7 @@ impl Client {
     /// # Errors
     /// Fails if nothing answers or it isn't a Tonearm server.
     pub fn health(&self) -> Result<Health> {
+        self.allowed()?;
         let res = self
             .agent
             .get(format!("{}/healthz", self.base))
@@ -228,6 +312,7 @@ impl Client {
     /// # Errors
     /// Fails on wrong credentials (with the server's message) or network errors.
     pub fn login(&mut self, username: &str, password: &str) -> Result<User> {
+        self.allowed()?;
         let res = self
             .agent
             .post(self.url("auth/login"))
@@ -254,7 +339,9 @@ impl Client {
 
     /// Ends the session on the server. The token is dropped either way.
     pub fn logout(&mut self) {
-        if let Some(auth) = self.auth() {
+        if !self.offline()
+            && let Some(auth) = self.auth()
+        {
             let _ = self
                 .agent
                 .post(self.url("auth/logout"))
@@ -269,6 +356,7 @@ impl Client {
     /// # Errors
     /// Fails on network errors, error responses or invalid JSON.
     pub fn get_json(&self, path: &str) -> Result<serde_json::Value> {
+        self.allowed()?;
         let mut req = self.agent.get(self.url(path));
         if path.starts_with("providers/")
             || path.ends_with("/lyrics")
@@ -298,6 +386,7 @@ impl Client {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value> {
+        self.allowed()?;
         let mut req = ureq::http::Request::builder()
             .method(method)
             .uri(self.url(path));
@@ -334,6 +423,7 @@ impl Client {
     /// # Errors
     /// Fails on network errors or error responses.
     pub fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+        self.allowed()?;
         let mut req = self.agent.post(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("Authorization", a);
@@ -359,6 +449,7 @@ impl Client {
         profile: &str,
         range: Option<&str>,
     ) -> Result<ureq::http::Response<ureq::Body>> {
+        self.allowed()?;
         let url = self.url(&format!("cast/tracks/{id}/audio?{profile}"));
         let mut req = if head {
             self.agent.head(url)
@@ -383,6 +474,7 @@ impl Client {
     /// # Errors
     /// Fails on network errors or error responses.
     pub fn get_bytes(&self, path: &str) -> Result<(Vec<u8>, Option<String>)> {
+        self.allowed()?;
         let mut req = self.agent.get(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("Authorization", a);
@@ -408,31 +500,89 @@ impl Client {
     /// # Errors
     /// Fails if the server cannot provide the full file of the expected length.
     pub fn original(&self, id: i64, expected: u64) -> Result<impl Read + Send + use<>> {
-        let mut req = self.agent.get(self.url(&format!("tracks/{id}/stream")));
+        let audio = self.audio(id, Quality::Original)?;
+        if audio.length.is_some_and(|n| n != expected) {
+            return Err(ClientError::Decode("The file has changed since it was added. Refresh the library and download it again.".into()));
+        }
+        Ok(audio.reader)
+    }
+
+    /// # Errors
+    /// Fails for a missing track, a partial response or an unsupported rendition.
+    pub fn audio(&self, id: i64, quality: Quality) -> Result<Audio> {
+        self.allowed()?;
+        let mut req = self.agent.get(self.url(&quality.path(id)));
+        if quality != Quality::Original {
+            req = req
+                .config()
+                .timeout_per_read(Some(Duration::from_secs(110)))
+                .build();
+        }
         if let Some(auth) = self.auth() {
             req = req.header("Authorization", auth);
         }
         let response = check(req.call().map_err(|e| network(&e))?)?;
+        let length = response
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()?.parse().ok());
         if response.status().as_u16() != 200
-            || response
-                .headers()
-                .get("content-length")
-                .is_some_and(|len| len.to_str().ok().and_then(|v| v.parse().ok()) != Some(expected))
+            || (quality != Quality::Original
+                && (length.is_none()
+                    || response
+                        .headers()
+                        .get("content-type")
+                        .is_none_or(|v| v != "audio/mpeg")))
         {
-            return Err(ClientError::Decode("The file has changed since it was added. Refresh the library and download it again.".into()));
+            return Err(ClientError::Decode(
+                "Invalid audio response. Update the server or choose Original quality.".into(),
+            ));
         }
-        Ok(response.into_body().into_reader())
+        Ok(Audio {
+            length,
+            version: version(&response),
+            reader: Box::new(response.into_body().into_reader()),
+        })
+    }
+
+    /// Check a local cache hit against the original without re-encoding or fetching audio.
+    /// # Errors
+    /// Fails if the server refuses or cannot serve the file.
+    pub fn audio_version(&self, id: i64) -> Result<Option<String>> {
+        self.allowed()?;
+        let mut req = self.agent.head(self.url(&Quality::Original.path(id)));
+        if let Some(auth) = self.auth() {
+            req = req.header("Authorization", auth);
+        }
+        Ok(version(&check(req.call().map_err(|e| network(&e))?)?))
     }
 
     /// Opens a track's original file and primes the reader with its first range.
-    ///
     /// # Errors
     /// Fails if the server can't be reached or refuses the stream.
     pub fn stream(&self, track_id: i64) -> Result<RangeReader> {
-        RangeReader::open(
-            self.agent.clone(),
-            self.url(&format!("tracks/{track_id}/stream")),
-            self.auth(),
+        self.stream_quality(track_id, Quality::Original, |_, _| None)
+    }
+
+    /// Open with optional disk caching, after checking the first range and version.
+    /// # Errors
+    /// Fails for an unavailable track or invalid range.
+    pub fn stream_quality(
+        &self,
+        id: i64,
+        quality: Quality,
+        observe: impl FnOnce(&str, u64) -> Option<Observe>,
+    ) -> Result<RangeReader> {
+        RangeReader::open_with(
+            Fetcher {
+                agent: self.agent.clone(),
+                url: self.url(&quality.path(id)),
+                auth: self.auth(),
+                offline: self.offline.clone(),
+                version: None,
+                observe: None,
+            },
+            observe,
         )
     }
 }
@@ -534,6 +684,9 @@ fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
 
 #[derive(Clone)]
 struct Fetcher {
+    offline: Arc<AtomicBool>,
+    version: Option<String>,
+    observe: Option<Observe>,
     agent: Agent,
     url: String,
     auth: Option<String>,
@@ -541,6 +694,7 @@ struct Fetcher {
 
 impl Fetcher {
     fn request(&self, start: u64, end: u64) -> Result<ureq::http::Response<ureq::Body>> {
+        allowed(&self.offline)?;
         let mut req = self
             .agent
             .get(&self.url)
@@ -548,7 +702,17 @@ impl Fetcher {
         if let Some(a) = &self.auth {
             req = req.header("Authorization", a);
         }
-        check(req.call().map_err(|e| network(&e))?)
+        if self.url.contains("/rendition?") {
+            req = req
+                .config()
+                .timeout_per_read(Some(Duration::from_secs(110)))
+                .build();
+        }
+        let res = check(req.call().map_err(|e| network(&e))?)?;
+        if self.version.is_some() && self.version != version(&res) {
+            return Err(ClientError::Decode("Audio changed while streaming.".into()));
+        }
+        Ok(res)
     }
 
     /// A server may cap a batch. Consume every complete cache piece it returned.
@@ -609,7 +773,11 @@ impl Fetcher {
                     shared.changed.notify_all();
                 }
             }
+            allowed(&self.offline)?;
             let bytes = Self::read_piece(&mut body, index, len)?;
+            if let Some(write) = &self.observe {
+                write(index * CHUNK, &bytes);
+            }
             let mut st = shared.lock();
             if st.closed || st.next_chunk(count) != Some(index) {
                 break;
@@ -649,6 +817,9 @@ fn fetch_with_retries(
             if !needed(&st) {
                 return None;
             }
+        }
+        if let Err(e) = allowed(&fetcher.offline) {
+            return Some(Err(e));
         }
         match fetcher.fill(shared, chunk, len) {
             Ok(()) => return Some(Ok(())),
@@ -702,8 +873,25 @@ fn worker(shared: &Shared, fetcher: &Fetcher, len: u64) {
 }
 
 impl RangeReader {
+    #[cfg(test)]
     fn open(agent: Agent, url: String, auth: Option<String>) -> Result<Self> {
-        let fetcher = Fetcher { agent, url, auth };
+        Self::open_with(
+            Fetcher {
+                agent,
+                url,
+                auth,
+                offline: Arc::default(),
+                version: None,
+                observe: None,
+            },
+            |_, _| None,
+        )
+    }
+
+    fn open_with(
+        mut fetcher: Fetcher,
+        observe: impl FnOnce(&str, u64) -> Option<Observe>,
+    ) -> Result<Self> {
         // The first chunk also tells us the file's length and surfaces errors
         // (missing track, no permission) right away.
         let mut first = fetcher.request(0, CHUNK - 1)?;
@@ -724,6 +912,13 @@ impl RangeReader {
                 return Err(ClientError::Network(
                     "Incomplete initial byte range.".into(),
                 ));
+            }
+            fetcher.version = version(&first);
+            if let Some(tag) = &fetcher.version {
+                fetcher.observe = observe(tag, len);
+                if let Some(write) = &fetcher.observe {
+                    write(0, &bytes);
+                }
             }
             state.chunks.insert(0, Arc::new(bytes));
             len

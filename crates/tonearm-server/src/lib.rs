@@ -32,6 +32,7 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub scanner: Arc<Scanner>,
     pub artwork: ArtworkStore,
+    pub(crate) renditions: Arc<api::media::Renditions>,
     pub limiter: Arc<LoginLimiter>,
     /// Hash checked for unknown usernames, so login timing is the same.
     pub dummy_hash: String,
@@ -73,6 +74,7 @@ impl AppState {
             settings: Arc::new(settings),
             scanner,
             artwork,
+            renditions: Arc::default(),
             limiter: Arc::new(LoginLimiter::default()),
             dummy_hash,
             streams: Arc::default(),

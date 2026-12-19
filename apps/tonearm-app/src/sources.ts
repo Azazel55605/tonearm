@@ -100,7 +100,7 @@ function olderFolder(e: DownloadEntry, i: number, tracks: Track[]): Folder {
 /** A downloaded track that knows its folder. */
 type Placed = Track & { folder: NonNullable<Track["folder"]> };
 
-const isPlaced = (t: Track): t is Placed => t.folder !== undefined;
+const isPlaced = (t: Track): t is Placed => t.folder != null;
 
 /** The path below `parent` that `path` is in: "" for the folder itself, null outside it. */
 function below(path: string, parent: string): string | null {
@@ -135,7 +135,9 @@ function placedListing(placed: Placed[], at: FolderRef): FolderListing | null {
     if (rest === "") tracks.push(t);
     else {
       const name = rest.split("/")[0] ?? rest;
-      children.set(name, [...(children.get(name) ?? []), t]);
+      const list = children.get(name);
+      if (list) list.push(t);
+      else children.set(name, [t]);
     }
   }
   const folderOf = (path: string, name: string, list: Placed[]): Folder => ({
@@ -181,11 +183,19 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
   const index = () =>
     (data ??= load().then(({ entries, tracks }) => {
       const byId = new Map<number, Track>();
-      for (const e of entries) for (const t of tracks.get(e.key) ?? []) byId.set(t.id, t);
+      for (const e of entries)
+        for (const t of tracks.get(e.key) ?? []) {
+          const previous = byId.get(t.id);
+          if (!previous || (!isPlaced(previous) && isPlaced(t))) byId.set(t.id, t);
+        }
       const all = [...byId.values()];
       // Albums in the order they were downloaded; tracks may come from several entries.
       const albumTracks = new Map<number, Track[]>();
-      for (const t of all) albumTracks.set(t.album.id, [...(albumTracks.get(t.album.id) ?? []), t]);
+      for (const t of all) {
+        const list = albumTracks.get(t.album.id);
+        if (list) list.push(t);
+        else albumTracks.set(t.album.id, [t]);
+      }
       for (const list of albumTracks.values()) list.sort(byDiscAndTrack);
       const albums = [...albumTracks.values()].map(albumOf);
       const artists = new Map<number, Artist>();
@@ -213,7 +223,7 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
         .filter((e) => e.key.startsWith("folder:"))
         .sort((a, b) => a.key.localeCompare(b.key))
         .flatMap((e, i) => {
-          const list = (tracks.get(e.key) ?? []).filter((t) => !isPlaced(t));
+          const list = (tracks.get(e.key) ?? []).filter((t) => !byId.get(t.id)?.folder);
           return list.length ? [{ folder: olderFolder(e, i, list), tracks: list }] : [];
         });
       return {
@@ -274,9 +284,17 @@ export function offlineSource(load: () => Promise<OfflineData>): LibrarySource {
           byFolder(a, b) || a.album.name.localeCompare(b.album.name) || byDiscAndTrack(a, b),
       );
     },
-    trackFolder: () => Promise.reject(new Error(NEEDS_SERVER)),
+    trackFolder: async (id) => {
+      const folder = (await index()).placed.find((t) => t.id === id)?.folder;
+      if (!folder) throw new Error(NEEDS_SERVER);
+      return {
+        rootId: folder.rootId,
+        path: folder.path,
+        name: folder.path.split("/").at(-1) || folder.rootName,
+      };
+    },
     random: async (limit = 300) => shuffle((await index()).all).slice(0, limit),
-    lyrics: () => Promise.reject(new Error(NEEDS_SERVER)),
+    lyrics: library.lyrics,
     search: async (q) => {
       const d = await index();
       const needle = q.trim().toLocaleLowerCase();

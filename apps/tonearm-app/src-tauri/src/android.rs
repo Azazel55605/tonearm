@@ -792,3 +792,27 @@ impl OutputSession for Session {
         stage
     }
 }
+
+pub fn download_active(active: bool) {
+    let _ = with_bridge(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("downloadActive"),
+            jni_sig!((boolean)->void),
+            &[active.into()],
+        )?
+        .v()
+    });
+}
+pub fn download_allowed() -> bool {
+    with_bridge(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("downloadAllowed"),
+            jni_sig!(() -> boolean),
+            &[],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}

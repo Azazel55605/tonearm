@@ -166,7 +166,14 @@ export class FavouriteStore {
 
   ids = (scope: PlaylistScope) => this.sets[scope];
   isOn = (kind: FavouriteKind, id: number) => this.sets[scopeOf(id)][plural[kind]].has(id);
-  canChange = (id: number) => scopeOf(id) === "device" || this.apis.server !== null;
+  private offline = false;
+  setOffline(value: boolean) {
+    if (this.offline === value) return;
+    this.offline = value;
+    this.emit();
+  }
+  canChange = (id: number) =>
+    scopeOf(id) === "device" || (!this.offline && this.apis.server !== null);
   count = (scope: PlaylistScope, kind: FavouriteKind) => this.sets[scope][plural[kind]].size;
 
   async refresh(scope: PlaylistScope) {
@@ -189,6 +196,7 @@ export class FavouriteStore {
   }
 
   async toggle(kind: FavouriteKind, id: number) {
+    if (!this.canChange(id)) return;
     const api = scopeOf(id) === "server" ? this.apis.server : this.apis.device;
     if (!api) return;
     const on = !this.isOn(kind, id);

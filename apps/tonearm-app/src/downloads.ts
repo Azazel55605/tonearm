@@ -3,8 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { errorText, type Track } from "./bridge";
+import type { ConnectionMonitor } from "./connection";
 
-export type DownloadKind = "track" | "album" | "artist" | "folder" | "playlist" | "library";
+export type DownloadKind =
+  "track" | "album" | "artist" | "folder" | "playlist" | "library" | "favourites" | "mix";
 export type DownloadState = "waiting" | "downloading" | "paused" | "failed" | "done";
 
 export interface DownloadTrack {
@@ -28,13 +30,23 @@ export interface DownloadEntry {
   failure: { tracks: number; reason: string } | null;
 }
 
+export type AudioQuality = "original" | "320" | "192" | "128";
 export interface DownloadSettings {
+  offlineMode?: boolean;
+  streamQuality?: AudioQuality;
+  mobileQuality?: AudioQuality;
+  downloadQuality?: AudioQuality;
+  prefetch?: boolean;
+  cacheBytes?: number;
   /** Only transfer on Wi-Fi on Android. */
   wifiOnly: boolean;
   limitBytes: number | null;
 }
 
 export interface DownloadSnapshot {
+  generation?: number;
+  cacheUsed?: number;
+  syncError?: string | null;
   waitingWifi?: boolean;
   error?: string;
   entries: DownloadEntry[];
@@ -114,7 +126,11 @@ export class DownloadStore {
     const tracks = new Set(Object.keys(snapshot.stored).map(Number));
     const same = <T>(a: Set<T>, b: ReadonlySet<T>) =>
       a.size === b.size && [...a].every((v) => b.has(v));
-    if (!same(done, this.marks.done) || !same(tracks, this.marks.tracks))
+    if (
+      snapshot.generation !== this.s.generation ||
+      !same(done, this.marks.done) ||
+      !same(tracks, this.marks.tracks)
+    )
       this.marks = { done, tracks };
     this.publish(snapshot);
   }
@@ -130,16 +146,84 @@ export class DownloadStore {
       if (token === this.request) this.problem(e);
     }
   }
+  private syncing = false;
+  async sync(force = true) {
+    if (this.syncing || this.s.settings.offlineMode || this.s.paused) return;
+    this.syncing = true;
+    try {
+      await invoke("downloads_sync", { account: this.account, force });
+      if (force) await this.refresh();
+    } finally {
+      this.syncing = false;
+    }
+  }
+  /** Poll only a small revision while visible. Native transfers outlive the webview. */
+  watch(monitor: ConnectionMonitor) {
+    let online = false;
+    const run = () => {
+      if (!online || document.visibilityState === "hidden") return;
+      void this.sync(false).catch((e: unknown) => monitor.report(e));
+    };
+    const status = () => {
+      const next = monitor.getSnapshot().status === "online";
+      const changed = online !== next;
+      online = next;
+      if (changed) run();
+    };
+    const off = monitor.subscribe(status);
+    const settings = this.subscribe(() => {
+      const mode = this.s.settings.offlineMode;
+      if (mode !== undefined) monitor.setOfflineMode(mode);
+    });
+    status();
+    const timer = setInterval(run, 60_000);
+    document.addEventListener("visibilitychange", run);
+    window.addEventListener("online", run);
+    return () => {
+      clearInterval(timer);
+      off();
+      settings();
+      document.removeEventListener("visibilitychange", run);
+      window.removeEventListener("online", run);
+    };
+  }
   start() {
     let live = true;
+    // Completing a track and starting the next both emit a change. Coalesce
+    // those events and leave large catalog snapshots on the native side
+    // while Android has the webview in the background.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let fetching = false;
+    let dirty = false;
+    const visible = () => document.visibilityState !== "hidden";
+    const changed = () => {
+      dirty = true;
+      if (!live || fetching || timer !== undefined || !visible()) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!live || !visible()) return;
+        dirty = false;
+        fetching = true;
+        void this.refresh().finally(() => {
+          fetching = false;
+          if (dirty) changed();
+        });
+      }, 200);
+    };
+    document.addEventListener("visibilitychange", changed);
     const subs = [
       listen<string>("downloads-changed", ({ payload }) => {
-        if (live && payload === this.account) void this.refresh();
+        if (payload === this.account) changed();
       }),
       listen<{ account: string; partial: NonNullable<DownloadSnapshot["partial"]> }>(
         "download-progress",
         ({ payload }) => {
-          if (live && payload.account === this.account && this.s.partial?.id === payload.partial.id)
+          if (
+            live &&
+            visible() &&
+            payload.account === this.account &&
+            this.s.partial?.id === payload.partial.id
+          )
             this.publish({ ...this.s, partial: payload.partial });
         },
       ),
@@ -153,6 +237,8 @@ export class DownloadStore {
       });
     return () => {
       live = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", changed);
       ++this.request;
       for (const sub of subs) void sub.then((off) => off()).catch(() => {});
     };
@@ -185,9 +271,26 @@ export class DownloadStore {
   setPaused(paused: boolean) {
     this.apply({ kind: "setPaused", paused });
   }
+  clearCache() {
+    this.apply({ kind: "clearCache" });
+  }
   setSettings(patch: Partial<DownloadSettings>) {
+    if (patch.offlineMode !== undefined)
+      this.apply({ kind: "setOffline", value: patch.offlineMode });
+    if (patch.prefetch !== undefined) this.apply({ kind: "setPrefetch", value: patch.prefetch });
+    if (patch.cacheBytes !== undefined) this.apply({ kind: "setCache", bytes: patch.cacheBytes });
+    if (patch.streamQuality)
+      this.apply({ kind: "setQuality", target: "stream", quality: patch.streamQuality });
+    if (patch.mobileQuality)
+      this.apply({ kind: "setQuality", target: "mobile", quality: patch.mobileQuality });
+    if (patch.downloadQuality)
+      this.apply({ kind: "setQuality", target: "download", quality: patch.downloadQuality });
     if (patch.wifiOnly !== undefined) this.apply({ kind: "setWifiOnly", value: patch.wifiOnly });
     if (patch.limitBytes !== undefined) this.apply({ kind: "setLimit", bytes: patch.limitBytes });
+  }
+  async library() {
+    const files = await invoke<Track[]>("downloads_library", { account: this.account });
+    return new Map(files.map((track) => [track.id, track]));
   }
   playable(key: string) {
     return invoke<Track[]>("downloads_tracks", { account: this.account, key });
@@ -241,4 +344,18 @@ export function downloadKey(
     case "playlist":
       return `playlist:${item.playlist.id}`;
   }
+}
+
+/** A completed parent subscription also covers its descendants. Match whole
+ * path components so "Live" never marks "Live recordings" as downloaded. */
+export function folderSaved(marks: DownloadMarks, folder: { rootId: number; path: string }) {
+  if (marks.done.has("library")) return true;
+  const prefix = `folder:${folder.rootId}:`;
+  let path = folder.path;
+  while (path) {
+    if (marks.done.has(prefix + path)) return true;
+    const slash = path.lastIndexOf("/");
+    path = slash < 0 ? "" : path.slice(0, slash);
+  }
+  return marks.done.has(prefix);
 }

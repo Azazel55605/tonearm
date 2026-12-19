@@ -31,6 +31,7 @@ impl Client {
     /// # Errors
     /// The provider may be unavailable, unlinked or return an invalid stream.
     pub fn provider_stream(&self, id: i64) -> Result<ProviderStream> {
+        self.allowed()?;
         let url = self.url(&format!("tracks/{id}/stream"));
         let mut req = self
             .agent
@@ -66,6 +67,9 @@ impl Client {
             changed: Condvar::new(),
         });
         let fetcher = Fetcher {
+            offline: self.offline.clone(),
+            version: None,
+            observe: None,
             agent: self.agent.clone(),
             url,
             auth: self.auth(),
@@ -110,6 +114,7 @@ fn progressive(shared: &Shared, fetcher: &Fetcher, body: ureq::Body, len: u64) {
             }
         };
         let result = (|| {
+            super::allowed(&fetcher.offline)?;
             let mut reader = match response.take() {
                 Some((index, reader)) if index == target => reader,
                 _ => fetcher.range(target * CHUNK, len - 1, len)?.0.into_reader(),

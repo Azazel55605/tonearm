@@ -1,11 +1,21 @@
 //! Streaming original files and serving artwork.
 
+use std::fmt::Write as _;
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
+
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
+use tokio::sync::Mutex;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::IntoParams;
@@ -41,16 +51,178 @@ pub async fn stream(
         .await;
     }
     let row = track_row(&state, id).await?;
-    if tokio::fs::metadata(&row.path).await.is_err() {
+    let version = version(&row.path).await?;
+    serve(std::path::Path::new(&row.path), req, &version).await
+}
+
+async fn version(path: &str) -> ApiResult<String> {
+    let m = tokio::fs::metadata(path)
+        .await
+        .map_err(|_| ApiError::NotFound("file"))?;
+    if !m.is_file() {
         return Err(ApiError::NotFound("file"));
     }
+    let nanos = m
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut hash = Sha256::new();
+    hash.update(path);
+    hash.update(m.len().to_le_bytes());
+    hash.update(nanos.to_le_bytes());
+    let mut stamp = String::with_capacity(64);
+    for byte in hash.finalize() {
+        let _ = write!(stamp, "{byte:02x}");
+    }
+    Ok(stamp)
+}
+
+async fn serve(path: &std::path::Path, req: Request, version: &str) -> ApiResult<Response> {
     // ServeFile reports I/O problems as responses; its error type is Infallible.
-    let Ok(res) = ServeFile::new(&row.path).oneshot(req).await;
+    let Ok(res) = ServeFile::new(path).oneshot(req).await;
     let mut res = res.map(Body::new);
     res.headers_mut().insert(
         CACHE_CONTROL,
         HeaderValue::from_static("private, no-transform"),
     );
+    if let Ok(value) = HeaderValue::from_str(version) {
+        res.headers_mut().insert("x-tonearm-version", value);
+    }
+    Ok(res)
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Quality {
+    /// MP3 target bitrate, 128, 192 or 320 kbps.
+    kbps: u16,
+}
+
+#[derive(Debug)]
+struct Encoded {
+    version: String,
+    kbps: u16,
+    file: Arc<NamedTempFile>,
+}
+
+/// Keep the same seekable representation across range requests. The lock
+/// bounds encoder concurrency independently of original streams and casting.
+#[derive(Debug, Default)]
+pub(crate) struct Renditions {
+    files: Mutex<VecDeque<Encoded>>,
+    encode: Mutex<()>,
+}
+
+impl Renditions {
+    async fn cached(&self, stamp: &str, kbps: u16) -> Option<Arc<NamedTempFile>> {
+        let mut files = self.files.lock().await;
+        if let Some(i) = files
+            .iter()
+            .position(|f| f.version == stamp && f.kbps == kbps)
+            && let Some(hit) = files.remove(i)
+        {
+            let file = hit.file.clone();
+            files.push_back(hit);
+            return Some(file);
+        }
+        None
+    }
+
+    async fn get(&self, path: &str, stamp: &str, kbps: u16) -> ApiResult<Arc<NamedTempFile>> {
+        // Never stall range reads on an existing stream behind a new encode.
+        if let Some(hit) = self.cached(stamp, kbps).await {
+            return Ok(hit);
+        }
+        let _guard = self.encode.lock().await;
+        if let Some(hit) = self.cached(stamp, kbps).await {
+            return Ok(hit);
+        }
+        let file = Arc::new(NamedTempFile::new()?);
+        // Keep the entire file timeline. The engine already applies CUE boundaries.
+        let mut cmd = tokio::process::Command::new("ffmpeg");
+        cmd.kill_on_drop(true)
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                path,
+                "-map",
+                "0:a:0",
+                "-map_metadata",
+                "-1",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                &format!("{kbps}k"),
+                "-f",
+                "mp3",
+            ])
+            .arg(file.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let status = tokio::time::timeout(Duration::from_secs(90), cmd.status())
+            .await
+            .map_err(|_| ApiError::BadRequest("Preparing the track took too long.".into()))?
+            .map_err(|_| {
+                ApiError::BadRequest(
+                    "MP3 conversion needs FFmpeg on the server. Choose Original quality.".into(),
+                )
+            })?;
+        if !status.success()
+            || file.as_file().metadata()?.len() == 0
+            || version(path).await? != stamp
+        {
+            return Err(ApiError::BadRequest(
+                "Couldn't convert this file. Choose Original quality.".into(),
+            ));
+        }
+        let mut files = self.files.lock().await;
+        if files.len() == 8 {
+            files.pop_front();
+        }
+        files.push_back(Encoded {
+            version: stamp.into(),
+            kbps,
+            file: file.clone(),
+        });
+        Ok(file)
+    }
+}
+
+/// A seekable, size-known alternative to the original for app streams and downloads.
+#[utoipa::path(get, path = "/tracks/{id}/rendition", tag = "media", params(("id" = i64, Path), Quality),
+    responses((status = 200, description = "MP3 audio"), (status = 206, description = "Audio range"),
+              (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+    security(("bearer" = ["stream"]), ("cookie" = [])))]
+pub async fn rendition(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<Quality>,
+    req: Request,
+) -> ApiResult<Response> {
+    p.require(Scope::Stream)?;
+    if !matches!(q.kbps, 128 | 192 | 320) {
+        return Err(ApiError::BadRequest("Choose 128, 192 or 320 kbps.".into()));
+    }
+    if tonearm_core::is_provider_id(id) {
+        return Err(ApiError::NotFound("library track"));
+    }
+    let row = track_row(&s, id).await?;
+    let stamp = version(&row.path).await?;
+    let file = s.renditions.get(&row.path, &stamp, q.kbps).await?;
+    let mut res = serve(file.path(), req, &stamp).await?;
+    res.headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"));
     Ok(res)
 }
 

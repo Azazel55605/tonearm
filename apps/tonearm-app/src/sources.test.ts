@@ -154,6 +154,11 @@ describe("offline folders", () => {
     expect(top.folders[0]?.rootId).toBe(5);
   });
 
+  it("finds the original folder of an offline track without contacting the server", async () => {
+    expect(await source.trackFolder(10)).toEqual({ rootId: 3, path: "Live/2001", name: "2001" });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("rebuilds the folders inside with breadcrumbs", async () => {
     const root = await source.folders(music);
     expect(root.parents).toEqual([]);
@@ -212,6 +217,43 @@ describe("connection", () => {
     await vi.advanceTimersByTimeAsync((RETRY_DELAYS[1] ?? 0) * 1000);
     expect(monitor.getSnapshot()).toMatchObject({ status: "online", nextCheck: null });
     expect(monitor.getSnapshot().lastSeen).not.toBeNull();
+  });
+
+  it("manual offline wins over late probes, survives focus and checks on exit", async () => {
+    vi.useFakeTimers();
+    let finish!: (status: "online") => void;
+    const check = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            finish = r;
+          }),
+      )
+      .mockResolvedValue("online");
+    const monitor = new ConnectionMonitor(check);
+    const stop = monitor.start();
+    monitor.setOfflineMode(true);
+    finish("online");
+    window.dispatchEvent(new Event("focus"));
+    monitor.report("Sign in to the server again.");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(monitor.getSnapshot()).toMatchObject({
+      status: "offline",
+      offlineMode: true,
+      nextCheck: null,
+    });
+    expect(check).toHaveBeenCalledTimes(1);
+    monitor.setOfflineMode(false);
+    await monitor.tryNow();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(monitor.getSnapshot().status).toBe("online");
+    stop();
+    const restored = new ConnectionMonitor(check, Date.now, true);
+    const close = restored.start();
+    await restored.tryNow();
+    expect(check).toHaveBeenCalledTimes(2);
+    close();
   });
 
   it("checks when a library request can't reach the server, once at a time", async () => {

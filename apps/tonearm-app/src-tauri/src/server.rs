@@ -25,6 +25,8 @@ pub struct ServerInfo {
     pub url: String,
     pub username: String,
     pub role: String,
+    #[serde(default)]
+    pub offline_mode: bool,
     /// False when HTTPS certificates aren't checked (self-signed servers).
     pub check_certificate: bool,
 }
@@ -57,6 +59,7 @@ impl Connection {
             url: self.client.base_url().to_owned(),
             username: self.user.username.clone(),
             role: self.user.role.clone(),
+            offline_mode: self.client.offline(),
             check_certificate: self.client.checks_certificate(),
         }
     }
@@ -338,6 +341,7 @@ impl Server {
             offline: conn.offline,
             downloads: conn.downloads,
             local: AtomicBool::new(false),
+            cached: AtomicBool::new(false),
             bitrate: std::sync::atomic::AtomicU32::new(0),
             host: host_of(client.base_url()).to_owned(),
             client,
@@ -390,6 +394,7 @@ pub struct ServerTrack {
     offline: Arc<AtomicBool>,
     downloads: Arc<Downloads>,
     local: AtomicBool,
+    cached: AtomicBool,
     bitrate: std::sync::atomic::AtomicU32,
     client: Client,
     host: String,
@@ -399,10 +404,13 @@ pub struct ServerTrack {
 
 struct ServerStream(RangeReader);
 
-struct LiveStream(std::sync::Mutex<Box<dyn Read + Send>>);
+struct LiveStream(std::sync::Mutex<Box<dyn Read + Send>>, Client);
 
 impl Read for LiveStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.1.offline() {
+            return Ok(0);
+        }
         self.0
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -472,15 +480,19 @@ impl StreamReader for LocalFile {
 }
 impl StreamOpener for ServerTrack {
     fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>> {
-        if let Some(path) = self.downloads.file(self.id)
+        self.cached.store(false, Ordering::Relaxed);
+        self.bitrate.store(0, Ordering::Relaxed);
+        if let Some((path, q)) = self.downloads.saved(self.id)
             && let Ok(f) = fs::File::open(path)
             && let Ok(meta) = f.metadata()
         {
             self.local.store(true, Ordering::Relaxed);
+            self.bitrate
+                .store(u32::from(q.kbps().unwrap_or(0)), Ordering::Relaxed);
             return Ok(Box::new(LocalFile(f, meta.len())));
         }
         self.local.store(false, Ordering::Relaxed);
-        if self.offline.load(Ordering::Acquire) {
+        if self.client.offline() || self.offline.load(Ordering::Acquire) {
             return Err(tonearm_core::Error::UnavailableOffline);
         }
         if tonearm_core::is_provider_id(self.id) {
@@ -497,9 +509,10 @@ impl StreamOpener for ServerTrack {
                 _ => tonearm_core::Error::Decode(e.to_string()),
             })?;
             return Ok(match stream {
-                tonearm_client::ProviderStream::Live(reader) => {
-                    Box::new(LiveStream(std::sync::Mutex::new(reader)))
-                }
+                tonearm_client::ProviderStream::Live(reader) => Box::new(LiveStream(
+                    std::sync::Mutex::new(reader),
+                    self.client.clone(),
+                )),
                 tonearm_client::ProviderStream::Track(reader, bitrate) => {
                     self.bitrate
                         .store(bitrate.unwrap_or_default(), Ordering::Relaxed);
@@ -507,8 +520,18 @@ impl StreamOpener for ServerTrack {
                 }
             });
         }
+        let (quality, _) = self.downloads.streaming();
+        self.bitrate
+            .store(u32::from(quality.kbps().unwrap_or(0)), Ordering::Relaxed);
+        let cache = &self.downloads.cache;
+        if let Some(file) = cache.file(&self.client, self.id, quality) {
+            self.cached.store(true, Ordering::Relaxed);
+            return Ok(Box::new(LocalFile::new(file)?));
+        }
         self.client
-            .stream(self.id)
+            .stream_quality(self.id, quality, |version, len| {
+                cache.observe(self.id, quality, version, len)
+            })
             .map(|r| Box::new(ServerStream(r)) as Box<dyn StreamReader>)
             .map_err(|e| match e {
                 tonearm_client::ClientError::Network(_) => {
@@ -520,11 +543,47 @@ impl StreamOpener for ServerTrack {
     }
 
     fn unavailable_offline(&self) -> bool {
-        self.offline.load(Ordering::Acquire) && self.downloads.file(self.id).is_none()
+        (self.client.offline() || self.offline.load(Ordering::Acquire))
+            && self.downloads.file(self.id).is_none()
+    }
+
+    fn prefetch(&self, active: &dyn Fn() -> bool) {
+        if tonearm_core::is_provider_id(self.id)
+            || !self.downloads.streaming().1
+            || self.downloads.file(self.id).is_some()
+        {
+            return;
+        }
+        // Let the two decoder buffers fill first. Rapid skips drop the weak
+        // queue token before any extra HTTP request is sent.
+        for _ in 0..15 {
+            if !active() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let (quality, enabled) = self.downloads.streaming();
+        if enabled {
+            self.downloads
+                .cache
+                .prefetch(&self.client, self.id, quality, &|| {
+                    active()
+                        && !self.offline.load(Ordering::Acquire)
+                        && self.downloads.streaming() == (quality, true)
+                });
+        }
+    }
+
+    fn transcoding(&self) -> Option<String> {
+        let bitrate = self.bitrate.load(Ordering::Relaxed);
+        (bitrate > 0 && !tonearm_core::is_provider_id(self.id))
+            .then(|| format!("MP3 · {bitrate} kbps · 48 kHz stereo"))
     }
 
     fn extension(&self) -> Option<String> {
-        if self.live() {
+        if self.transcoding().is_some() {
+            Some("mp3".into())
+        } else if self.live() {
             None
         } else {
             self.extension.clone()
@@ -536,7 +595,7 @@ impl StreamOpener for ServerTrack {
     }
 
     fn local_original(&self) -> bool {
-        self.local.load(Ordering::Relaxed)
+        self.local.load(Ordering::Relaxed) && self.transcoding().is_none()
     }
 
     fn describe(&self) -> String {
@@ -550,6 +609,17 @@ impl StreamOpener for ServerTrack {
                 format!(" {bitrate} kbps")
             };
             format!("YouTube Music · AAC{rate} via {}", self.host)
+        } else if let Some(conversion) = self.transcoding() {
+            let from = if self.local.load(Ordering::Relaxed) {
+                "Downloaded"
+            } else if self.cached.load(Ordering::Relaxed) {
+                "Cached"
+            } else {
+                "Streamed"
+            };
+            format!("{from} · converted on the server to {conversion}")
+        } else if self.cached.load(Ordering::Relaxed) {
+            "Cached original on this device".into()
         } else if self.local_original() {
             "Downloaded original on this device".into()
         } else {
@@ -875,3 +945,7 @@ mod tests {
         assert!(s.get("albums").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "offline_tests.rs"]
+mod offline_tests;
