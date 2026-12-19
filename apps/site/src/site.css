@@ -90,7 +90,7 @@
 }
 @media (min-width: 900px) {
   .site-apps {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 24rem;
   }
 }
 .site-frame {
@@ -105,7 +105,7 @@
 }
 .site-frame--phone {
   block-size: 40rem;
-  max-inline-size: 22rem;
+  max-inline-size: 24rem;
   justify-self: center;
   inline-size: 100%;
 }
@@ -131,7 +131,7 @@
 }
 .site-phone__content {
   overflow: hidden;
-  padding: var(--ta-space-4) var(--ta-space-3);
+  padding: var(--ta-space-4) var(--ta-space-2);
 }
 @media (max-width: 899px) {
   .site-frame--desktop {
