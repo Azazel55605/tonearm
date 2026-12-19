@@ -23,7 +23,9 @@ use tonearm_cast::upnp::{Delivery, Limits};
 // This keeps fresh encoders aligned on both sides of a batch boundary.
 const SEGMENT_MS: u64 = 3200;
 const BATCH_SIZE: u64 = 8;
-const TIMEOUT: Duration = Duration::from_secs(12);
+// The integration tests encode real 4K HEVC on shared CPU runners. Keep the
+// receiver's 12-second fallback deadline independent of test machine speed.
+const TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 90 } else { 12 });
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]

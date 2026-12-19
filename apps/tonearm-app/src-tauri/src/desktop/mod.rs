@@ -164,7 +164,9 @@ pub(super) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
 
 #[tauri::command]
 pub(super) fn desktop_prefs(app: tauri::AppHandle, prefs: Preferences) -> Result<(), String> {
-    let desktop = app.state::<Desktop>();
+    let desktop = app
+        .try_state::<Desktop>()
+        .ok_or("Desktop controls aren't ready yet.")?;
     desktop
         .keep_running
         .store(prefs.keep_running, Ordering::Relaxed);

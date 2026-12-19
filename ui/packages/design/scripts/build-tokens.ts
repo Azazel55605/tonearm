@@ -541,7 +541,9 @@ function grainTile(speck: Rgba, size: number): Buffer {
     pngChunk("IHDR", ihdr),
     pngChunk("PLTE", Buffer.from([0, 0, 0, speck.r, speck.g, speck.b])),
     pngChunk("tRNS", Buffer.from([0, Math.round(speck.a * 255)])),
-    pngChunk("IDAT", deflateSync(raw, { level: 9 })),
+    // Noise doesn't compress. Store it in a single block so different zlib
+    // implementations produce the same PNG bytes for the same pixels.
+    pngChunk("IDAT", deflateSync(raw, { level: 0, chunkSize: raw.length + 64 })),
     pngChunk("IEND", Buffer.alloc(0)),
   ]);
 }
