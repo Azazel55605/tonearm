@@ -3319,11 +3319,12 @@ button.ta-crumbs__item:hover {
   color: var(--ta-color-text-tertiary);
 }
 
+/* Never shrinks: the artist beside it truncates instead, so the format stays whole. */
 .ta-album-card__badges {
   display: inline-flex;
   align-items: center;
   gap: var(--ta-space-2);
-  min-inline-size: 0;
+  flex: none;
 }
 
 /* Toasts ----------------------------------------------------------------- */
