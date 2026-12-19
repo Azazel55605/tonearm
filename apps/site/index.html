@@ -12,8 +12,15 @@
     <meta property="og:description" content="A bit-perfect music player for your own library." />
     <meta property="og:type" content="website" />
     <script>
-      if (matchMedia("(prefers-color-scheme: light)").matches)
-        document.documentElement.dataset.theme = "light";
+      (function () {
+        var q = matchMedia("(prefers-color-scheme: light)");
+        var set = function () {
+          if (q.matches) document.documentElement.dataset.theme = "light";
+          else delete document.documentElement.dataset.theme;
+        };
+        set();
+        q.addEventListener("change", set);
+      })();
     </script>
   </head>
   <body>
