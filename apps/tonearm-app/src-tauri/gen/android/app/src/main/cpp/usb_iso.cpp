@@ -256,7 +256,7 @@ void fail(JNIEnv *env, int err) {
     env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), std::strerror(err));
 }
 } // namespace
-#define USB(name) Java_io_github_azazel55605_tonearm_UsbIso_##name
+#define USB(name) Java_com_tonearm_player_UsbIso_##name
 extern "C" JNIEXPORT jint JNICALL USB(speed)(JNIEnv *, jobject, jint fd) {
     return ioctl(fd, USBDEVFS_GET_SPEED);
 }

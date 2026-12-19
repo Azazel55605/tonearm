@@ -16,29 +16,29 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 37
-    namespace = "io.github.azazel55605.tonearm"
+    namespace = "com.tonearm.player"
     defaultConfig {
         externalNativeBuild.cmake.arguments("-DANDROID_STL=c++_shared")
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "io.github.azazel55605.tonearm"
+        applicationId = "com.tonearm.player"
         minSdk = 24
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        // The Tauri Android Studio sub-build can rewrite tauri.properties
+        // between assembling the APK and bundling the AAB.
+        versionCode = providers.environmentVariable("TONEARM_ANDROID_VERSION_CODE")
+            .orElse(tauriProperties.getProperty("tauri.android.versionCode", "1")).get().toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // Cargo already strips release builds. Preserve its exact output so the
+    // signing step can reject a debug library from a concurrent Tauri build.
+    packaging.jniLibs.keepDebugSymbols.add("**/libtonearm_app_lib.so")
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {
-                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
-            }
         }
         getByName("release") {
             optimization {
@@ -63,6 +63,12 @@ android {
     externalNativeBuild.cmake {
         path = file("src/main/cpp/CMakeLists.txt")
         version = "4.1.2"
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.keepDebugSymbols.add("**/*.so")
     }
 }
 

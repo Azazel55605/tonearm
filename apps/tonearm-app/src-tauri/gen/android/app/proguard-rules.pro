@@ -21,8 +21,8 @@
 #-renamesourcefileattribute SourceFile
 
 # These methods are called by the Rust player through JNI.
--keep class io.github.azazel55605.tonearm.AudioBridge { *; }
--keep class io.github.azazel55605.tonearm.PcmStream { *; }
--keep class io.github.azazel55605.tonearm.UsbIso { *; }
--keep class io.github.azazel55605.tonearm.AAudioNative { *; }
+-keep class com.tonearm.player.AudioBridge { *; }
+-keep class com.tonearm.player.PcmStream { *; }
+-keep class com.tonearm.player.UsbIso { *; }
+-keep class com.tonearm.player.AAudioNative { *; }
 -keep class org.rustls.platformverifier.** { *; }

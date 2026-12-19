@@ -14,7 +14,7 @@ static void check(JNIEnv* env, oboe::Result result) {
     }
 }
 
-#define NATIVE(name) Java_io_github_azazel55605_tonearm_AAudioNative_##name
+#define NATIVE(name) Java_com_tonearm_player_AAudioNative_##name
 
 extern "C" JNIEXPORT jlong JNICALL NATIVE(open)(JNIEnv* env, jobject, jint device, jint rate, jint channels,
                                                 jint format, jboolean exclusive) {

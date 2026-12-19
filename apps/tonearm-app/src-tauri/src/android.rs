@@ -26,7 +26,7 @@ pub const SYSTEM: &str = "android";
 type Object = Global<JObject<'static>>;
 static BRIDGE: OnceLock<(JavaVM, Object)> = OnceLock::new();
 
-#[jni_mangle("io.github.azazel55605.tonearm.AudioBridge")]
+#[jni_mangle("com.tonearm.player.AudioBridge")]
 pub fn native_init<'a>(mut unowned: EnvUnowned<'a>, bridge: JObject<'a>, context: JObject<'a>) {
     unowned
         .with_env(|env| -> JniResult<()> {
@@ -37,7 +37,7 @@ pub fn native_init<'a>(mut unowned: EnvUnowned<'a>, bridge: JObject<'a>, context
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-#[jni_mangle("io.github.azazel55605.tonearm.AudioBridge")]
+#[jni_mangle("com.tonearm.player.AudioBridge")]
 pub fn control<'a>(
     mut unowned: EnvUnowned<'a>,
     _bridge: JObject<'a>,
@@ -52,7 +52,7 @@ pub fn control<'a>(
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-#[jni_mangle("io.github.azazel55605.tonearm.AudioBridge")]
+#[jni_mangle("com.tonearm.player.AudioBridge")]
 pub fn load_artwork<'a>(
     mut unowned: EnvUnowned<'a>,
     _bridge: JObject<'a>,
@@ -81,7 +81,7 @@ fn string(env: &Env, object: JObject<'_>) -> JniResult<String> {
     env.cast_local::<JString>(object)?.try_to_string(env)
 }
 
-#[jni_mangle("io.github.azazel55605.tonearm.AudioBridge")]
+#[jni_mangle("com.tonearm.player.AudioBridge")]
 pub fn outputs_changed<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>) {
     unowned
         .with_env(|_| -> JniResult<()> {
@@ -447,11 +447,20 @@ impl AudioOutput for AndroidOutput {
         }
         let stream = with_bridge(|env, bridge| {
             let id = env.new_string(&self.0)?;
-            let stream = env.call_method(bridge, jni_str!("open"),
-                jni_sig!((JString, int, int, int, boolean) -> io.github.azazel55605.tonearm.PcmStream),
-                &[(&id).into(), i32::try_from(f.sample_rate).unwrap_or_default().into(),
-                  i32::from(f.bit_depth).into(), i32::from(f.channels).into(),
-                  (f.encoding == SampleEncoding::PcmFloat).into()])?.l()?;
+            let stream = env
+                .call_method(
+                    bridge,
+                    jni_str!("open"),
+                    jni_sig!((JString, int, int, int, boolean) -> com.tonearm.player.PcmStream),
+                    &[
+                        (&id).into(),
+                        i32::try_from(f.sample_rate).unwrap_or_default().into(),
+                        i32::from(f.bit_depth).into(),
+                        i32::from(f.channels).into(),
+                        (f.encoding == SampleEncoding::PcmFloat).into(),
+                    ],
+                )?
+                .l()?;
             if stream.is_null() {
                 return Ok(None);
             }
