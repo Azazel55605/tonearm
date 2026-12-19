@@ -3,8 +3,14 @@ import { render, screen } from "@testing-library/react";
 import { useDemoPlayer } from "@tonearm/design/demo";
 import { Opening } from "../sections/Opening";
 import { BitPerfect } from "../sections/BitPerfect";
+import { Apps } from "../sections/Apps";
+import type { DemoPlayer } from "../Site";
 
-function WithPlayer({ section: Section }: { section: typeof Opening }) {
+function WithPlayer({
+  section: Section,
+}: {
+  section: (props: { player: DemoPlayer }) => React.ReactNode;
+}) {
   return <Section player={useDemoPlayer()} />;
 }
 
@@ -28,5 +34,17 @@ describe("BitPerfect", () => {
     expect(container.querySelectorAll(".ta-signal-panel")).toHaveLength(2);
     expect(screen.getByText("Untouched")).toBeTruthy();
     expect(screen.getByText("Changed on the way")).toBeTruthy();
+  });
+});
+
+describe("Apps", () => {
+  it("shows the desktop and phone apps with the same library", () => {
+    render(<WithPlayer section={Apps} />);
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Your library, everywhere" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("figure", { name: "The desktop app" })).toBeTruthy();
+    expect(screen.getByRole("figure", { name: "The phone app" })).toBeTruthy();
+    expect(screen.getAllByText("Quiet Machinery").length).toBeGreaterThanOrEqual(2);
   });
 });

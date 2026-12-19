@@ -133,7 +133,11 @@ function subscribe(notify: () => void) {
 }
 
 export function useMaterials() {
-  return useSyncExternalStore(subscribe, () => current);
+  return useSyncExternalStore(
+    subscribe,
+    () => current,
+    () => current,
+  );
 }
 
 /** Changes and saves material settings. */

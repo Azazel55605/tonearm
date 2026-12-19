@@ -29,5 +29,6 @@ export function useReducedMotion() {
       return () => media?.removeEventListener("change", notify);
     },
     () => !!window.matchMedia?.(motionQuery).matches,
+    () => false,
   );
 }
