@@ -10,8 +10,11 @@ Use **Browse** to test a source. Play sends audio through the server into
 your browser. Stop or close the browser panel to release the stream.
 YouTube Music and TuneIn have a shared desktop and Android playback backend.
 See the [app UI handoff](providers-app-ui.md) for search, browsing, metadata,
-artwork, lyrics and queue actions. The app screens still need wiring.
-No Music Assistant installation is required.
+artwork, lyrics and queue actions. No Music Assistant installation is required.
+
+Enable the [five additional providers](phase-12-providers.md) individually
+in the admin. They appear under **Streaming** in the desktop and Android
+apps and need no provider login. The device mixer also works offline.
 
 The server stores per-user provider IDs and metadata separately from scanned
 files. It caches cover thumbnails and retrieves lyrics on demand. A track
@@ -26,7 +29,10 @@ receiver requests, conversion and video rendering. The server stages up to
 128 MiB per track in a temporary file. Up to four inputs are reused for
 five minutes to cover repeated requests. Active receivers retain their
 files, and converted versions use the existing bounded receiver cache.
-Allow temporary space on the server. TuneIn stays live and audio-only.
+Internet Archive recordings share these four temporary slots, with a
+512 MiB limit per recording. Allow temporary space on the server. Live
+radio stays audio-only. Ambient sound is generated on demand and uses
+the existing encoder only when rendering video.
 
 ## TuneIn Radio
 
@@ -42,6 +48,21 @@ stations only offer HLS, require a subscription or block playback in a
 particular country. The server tries alternative direct streams when a
 station fails to open. Radio is live and has no seek bar in the API.
 Station subtitles reflect the directory at the time of the request.
+The live metadata endpoint also reads ICY titles when available.
+
+## Additional radio, recordings and generated sound
+
+The [expanded provider guide](phase-12-providers.md) lists collections, quality
+choices and playback calls. SUNSHINE LIVE, ORF Sound and ARD Sounds use the
+same radio handling as TuneIn. Internet Archive provides public recordings
+and live concerts, with item credits and preferred FLAC or MP3 playback.
+Ambient sound offers 34 sounds across nature, everyday environments and
+synthesis. The [catalogue guide](ambient-mixer-ui-plan.md) describes the
+additional layers, control metadata and per-sound presets.
+The [mixer contract](ambient-v2.md) covers generated stereo PCM up to
+384 kHz / 32-bit, adjustable effects, local preview and receiver limits.
+The server can stream a mix as PCM or render Listening Room or Visualizer
+video on compatible receivers.
 
 ## TIDAL
 
@@ -204,6 +225,9 @@ Use HTTPS when accessing the server over an untrusted connection.
 | `GET /{provider}/search?q=…` | read | Search just this provider |
 | `GET /search?q=…` | read | Explicitly search available app providers concurrently and return groups with individual errors |
 | `GET /{provider}/browse?kind=…` | read | Open a collection, or add `&id=…` for a category, artist, album or playlist |
+| `GET /{provider}/now-playing/{id}` | read | Latest live radio metadata and actual quality when available |
+| `GET /ambient/catalogue` | read | Control descriptions, defaults and single-layer presets for the 28 additional sounds |
+| `POST /ambient/mix` | read + stream | Register `{"name":"Waves","mix":{"ocean":70,"minutes":60}}` and return a playable item |
 | `GET /{provider}/stream/{id}` | stream | Play an item. TuneIn accepts `?prefer=mp3` for browsers without AAC |
 
 Use the tuple `provider`, `kind`, `id` as the identity of a result.

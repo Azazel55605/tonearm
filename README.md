@@ -41,6 +41,11 @@ the full or NVIDIA server container.
 See [provider setup and API](docs/providers.md) for TrueNAS settings,
 supported formats and current limits.
 
+You can also enable [SUNSHINE LIVE, ORF Sound, ARD Sounds, Internet Archive
+and Ambient sound](docs/phase-12-providers.md) in the admin. These sources
+need no provider sign-in. On desktop and Android, the 34-sound ambient mixer
+also works offline without a server.
+
 ## Online metadata
 
 In the server admin, open **Folders & scans → Online metadata**. All three

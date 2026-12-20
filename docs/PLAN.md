@@ -303,31 +303,41 @@ Phase 14 covers ReplayGain and measured loudness.
 
 ### Phase 12 — Expanded providers
 
-Extend the [provider system](providers.md) with shared live radio handling.
-Resolve M3U and PLS playlists, display station and current track metadata when
-available, retry alternate streams, and support favourites and casting. Keep
-live streams distinct from seekable recordings in the apps.
+The [provider integration](phase-12-providers.md) and the desktop, phone
+and admin screens are in place. [Device tests](testing/manual-checklist.md#expanded-providers)
+remain open. Phase 11 is deferred.
 
-- [ ] **SUNSHINE LIVE**. Browse the [station directory](https://stream.sunshine-live.de/)
-      by channel and quality, with direct MP3 and AAC playback.
-- [ ] **ORF Radiothek / ORF Sound**. Start with live stations including Ö1,
-      Ö3, FM4 and regional radio. Evaluate programme listings and replay
-      separately, respecting availability windows and regional restrictions.
-- [ ] **ARD Sounds**. Start with the broadcasters' published station streams.
-      Report [regional limits](https://hilfe.ard.de/ard-sounds/radio-und-livestreams-as/radio-livestreams-auf-drittplattformen/)
-      from the server's location. Add on-demand programmes only where the
-      broadcaster provides a supported way to use them.
-- [ ] **Internet Archive**. Search public audio and live concerts. Use
-      [item metadata](https://archive.org/developers/md-read.html) to group
-      alternate encodings of the same recording, offer FLAC and MP3 when
-      available, and exclude restricted files. Respect each item's usage terms.
-- [ ] **Ambient sound**. Generate white, pink and brown noise, ocean waves and
-      other soundscapes locally on desktop and Android, including offline.
-      Allow mixing, saved presets and a sleep timer. Generate audio on the
-      server for shared receivers. Feed the same audio into the existing
-      streaming, Listening Room video rendering and audio-reactive glow paths
-      for Chromecast and compatible UPnP screens. Keep audio-only receivers
-      working without a video encoder.
+- [x] **Shared live radio**. Resolve M3U and PLS playlists, try alternate
+      streams, separate ICY metadata from audio, and support favourites,
+      queueing and casting. Live radio stays distinct from recordings.
+- [x] **SUNSHINE LIVE**. The [station directory](https://stream.sunshine-live.de/)
+      provides 68 channels with MP3 and AAC quality choices.
+- [x] **ORF Sound**. Live Ö1, Ö3, FM4 and the nine regional stations.
+- [x] **ARD Sounds**. A curated live catalogue with broadcaster categories
+      and [regional availability](https://hilfe.ard.de/ard-sounds/radio-und-livestreams-as/radio-livestreams-auf-drittplattformen/)
+      messages based on the server's location.
+- [x] **Internet Archive**. Public audio and concerts, alternate FLAC and MP3
+      files grouped by [item metadata](https://archive.org/developers/md-read.html),
+      access checks, source attribution and usage terms.
+- [x] **Ambient sound**. Offline desktop and Android generation, six layers,
+      saved presets, the existing sleep timer, direct LAN playback and
+      server-hosted audio. Chromecast and compatible UPnP screens use the
+      existing Listening Room video, Visualizer and audio-reactive glow.
+- [x] **Expanded ambient synthesis**. Adjustable waves, rain, wind and noise,
+      three presets per layer, reproducible variations, live local preview,
+      stereo PCM up to 384 kHz / 32-bit and receiver format negotiation.
+- [x] **Expanded sound library**. The app and server generate 10 additional
+      nature sounds, 10 everyday environments and 8 synthetic sounds with
+      84 single-layer presets. The original six layers remain compatible.
+- [x] Connect the [34-sound mixer UI](ambient-mixer-ui-plan.md) to local
+      and server-hosted playback, with a searchable picker and blended covers.
+- [ ] Check preview, artwork and power warnings on phones and receivers.
+- [ ] Add combined soundscape presets, evolving scenes,
+      spatial positioning, acoustic spaces and ambient layers over music.
+      Test multichannel PCM with 5.1 first. Investigate 7.1 and Atmos separately.
+- [ ] Evaluate ORF listings and replay separately. Add broadcaster on-demand
+      programmes only where supported, respecting availability windows and
+      regional restrictions.
 
 ### Phase 13 — Cover artwork and recording identification
 

@@ -1014,3 +1014,125 @@ After connecting the [app UI](../providers-app-ui.md), check both builds.
 - [ ] Tile the desktop window to a quarter of the screen (for example in
       Hyprland or Windows Snap) and open Now playing: the cover shrinks so the
       title stays visible, and the player bar stays on screen.
+
+## Expanded providers
+
+Use the [Phase 12 UI handoff](../phase-12-providers.md) for the routes and
+native calls. These checks cover the screens and physical devices.
+
+- [ ] Upgrade a server with existing TuneIn and YouTube Music favourites.
+      Verify those still play and the five new sources start off. Enable them
+      individually. Check another user can browse without provider credentials
+      and sees only their own favourites and history.
+- [ ] On desktop and phone, play SUNSHINE LIVE as 192 kbps MP3 and 64 kbps
+      AAC. Check the actual codec and bitrate, current title changes, and
+      station identity in Favourites. Stop, change stations and reconnect.
+      Repeat on TuneIn with an M3U or PLS station and a station without titles.
+- [ ] Browse all nine ORF regions and play FM4. Open an ARD broadcaster and
+      play a station. Confirm the regional notice mentions server location.
+      Try radio on a shared Sonos and a direct receiver. Check Stop, no seek,
+      no lyric requests and no stale title after switching away.
+- [ ] Search Internet Archive and page through concerts. Open a recording
+      with both encodings and usage terms. Choose each format, seek near
+      the end, and check the artwork and source link. Cast a recording to
+      Chromecast and UPnP. Check unavailable items leave the rest usable.
+- [ ] Without a server or music folders, play each built-in sound. Save a
+      custom mix, edit it and restart. Confirm the queued sound stays the
+      same after deleting the preset. On Android check screen-off playback,
+      lock screen controls, battery use and the sleep timer. Try a direct
+      WAV-capable speaker on the LAN without an Internet connection.
+- [ ] Cast a custom server mix to a speaker with video disabled and without
+      FFmpeg. On the Google TV Streamer and Xbox test Listening Room and
+      Visualizer with glow, long seeks, pause and a second controller. Check
+      that stopping releases the encoder and no full mix file accumulates.
+- [ ] In Android Auto or the DHU browse enabled providers, open a broadcaster
+      and an Archive concert, then play and stop a station and an ambient mix.
+
+## Ambient mixer
+
+Use the [mixer handoff](../ambient-v2.md) on desktop and Android.
+
+- [ ] Open a preset saved before the mixer update and restore a queued mix
+      after restarting offline. Choose a starter for each layer while another
+      layer plays. Check that the other levels, blended artwork, quality and
+      length stay intact. Change the seed, save, reopen and seek.
+- [ ] Compare short and long wave intervals, breaking foam and undertow.
+      Listen for light and heavy rain on different surfaces, scattered drips
+      and optional thunder. Compare gust intervals and slow swells. Check
+      mono noise, cutoffs, modulation and the three noise colours.
+- [ ] Preview a local mix while playing. Drag several sliders quickly, revert,
+      seek and change output. Listen for clicks or gaps and check that the
+      timer and elapsed time continue. Change tracks during a drag and
+      confirm the next item stays unchanged.
+- [ ] On a phone, check the power warning before Play at 96, 192 and 384 kHz.
+      Compare Auto on Bluetooth and USB with explicit rates in Signal Path.
+      Test a six-layer mix with the screen off. Check CPU use, battery drain
+      and dropouts. Seek near the end of a six-hour 384 kHz mix.
+- [ ] On a capable UPnP receiver play a short 96 kHz / 24-bit mix directly
+      and from the server. Compare reported output and audible playback
+      with Chromecast and Sonos. Check that a six-hour mix retains its full
+      length when quality steps down. On Connect verify the server recipe,
+      artwork and edits after replay, including when a second client joins.
+
+## Expanded ambient sounds
+
+Use the [34-sound mixer plan](../ambient-mixer-ui-plan.md). The following
+checks need the new picker or direct calls to the native commands.
+
+- [ ] While signed out, audition all 28 additions and each sound's three
+      presets. Check variety over several minutes. Listen especially for
+      clipping, repeated patterns, abrupt transitions, overly sharp crackles
+      and whether the synthetic birds, crickets and crowd are convincing.
+- [ ] Start a fresh Mixer and add Fireplace. Compare with Fireplace on
+      Sounds. Both should play only the fire. Explicitly add White noise,
+      save and reopen to confirm that the selected noise is preserved.
+- [ ] In Fireplace, turn down Fire intensity, Embers and Pop frequency.
+      Compare the short runs of cracks and pauses in oak, pine and birch.
+      Check Wooden cabin with only the hearth enabled as well.
+- [ ] In Forest, turn down leaves and insects to hear the gaps between
+      bird calls. In Coffee shop, isolate dishes and then the espresso
+      machine. In Airplane cabin, isolate the engines, add ventilation,
+      then turbulence. Check the quiet passages on headphones and speakers.
+- [ ] Check River with the source controls at maximum at a comfortable
+      output volume. Listen for distortion. Compare surf, rain and wind
+      on speakers with a subwoofer and check for excessive low rumble.
+- [ ] Compare River → Gentle stream with Rocky rapids and Wide river.
+      Listen for individual ripples at low flow. Check Waterfall up close
+      for a steady level and compare with Across the valley.
+- [ ] In Summer night, turn down the animals and vary Warm summer breeze
+      from 0 to 100%. Save and reopen. In Pond, isolate Frogs and listen
+      for two distinct callers with pauses between calls. In Forest, solo
+      Rustling leaves and listen for flutter moving across the canopy with
+      brief contacts. Check for repetitive footsteps or paper tearing. Add
+      birdsong, then compare the wildlife in Mountain.
+- [ ] Compare Forest and Deep woods at a fixed listening volume. Mute and
+      restore Rustling leaves during a bird call. Check that birds and insects
+      stay audible through strong gusts, then sweep Tree density from 0% to
+      100% and listen for a change in overlap without a jump in volume.
+- [ ] Check Thunderstorm → Overhead for a deep impact followed by rolling
+      thunder in stereo and mono. In Dry thunder, set the interval to 90 s.
+      Listen for reflections spreading out after the central strike. Compare
+      Rolling thunder at 0% and 100%. At maximum, listen for a clean roll
+      still audible 12–16 seconds after the strike, fading into silence.
+- [ ] In Underwater, solo Current and listen for a smooth wash without a
+      regular buzz. Add bubbles and distant waves. Compare Diving with Deep
+      ocean for less treble at depth. In Cave, mute the stream and set a
+      long drip interval. Compare Limestone with Vast chamber and seek into
+      the longer reverb tail to check it against uninterrupted playback.
+- [ ] In Cave, mute Dripping water and leave Underground stream on. Move
+      Resonance from 0% through 72% to 100%. Check the stream gets more
+      spacious without a large level jump. Mute both sources for silence.
+- [ ] Play a fireplace-only recipe. Add forest and original wind. Change
+      the wood, time of day and wind settings, then preview and revert.
+      Test a level sum above 100. Mute one row, save, reopen after restart,
+      restore the level, change the seed and verify the blended cover.
+- [ ] With headphones compare green, blue and violet noise at low volume.
+      Test binaural beats with left and right channels separate and confirm
+      the headphone hint disappears when muted.
+- [ ] On Android check screen-off playback, live edits, battery use and
+      temperature at Auto and 96 kHz. Compare Signal Path and actual output
+      on USB, Bluetooth and a desktop DAC. Try a busy mix before 384 kHz.
+- [ ] Verify a new sound through provider search, on Android Auto, through
+      direct and shared WAV receivers, and in Listening Room video. Seek a
+      long way into a seeded mix from a second device. Confirm replay after
+      stopping and editing a saved preset.

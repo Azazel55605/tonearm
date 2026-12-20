@@ -1,5 +1,9 @@
 # YouTube Music and TuneIn in the desktop and Android apps
 
+See [Phase 12](phase-12-providers.md) for the additional radio services,
+live title and bitrate readings, Internet Archive and the ambient mixer.
+The types below describe the original two-provider integration.
+
 The native backend uses the existing [bridge](../apps/tonearm-app/src/bridge.ts).
 Build the updated server and app together. Enable the providers and link YouTube
 Music in [server admin](providers.md) with the same Tonearm account the app uses.
