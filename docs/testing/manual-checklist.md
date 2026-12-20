@@ -1244,3 +1244,29 @@ still need listening tests.
       8-channel WAV sinks and a stereo speaker. Check Chromecast, Sonos and video
       use stereo. Seek through long hosted WAV and CAF mixes and check
       continuous playback across range boundaries.
+
+## Govee lighting
+
+Follow the [setup guide](../lighting.md). Record the model, firmware, controller,
+output and light delay for each run. Start with one light at low brightness.
+
+- [ ] Check the LAN Control switch and discovery for H6076, H6046, H6065,
+      H6008 and H600C where available. Confirm that scanning alone leaves
+      every light unchanged. Try manual entry and a light with LAN Control off.
+- [ ] Play locally on desktop, phone and Android TV. Use the remote to enter
+      a name and IP on TV. Try a known cover, a track without art and an
+      ambient soundscape. Switch outputs, lock the phone and hide the desktop
+      window. Confirm that only assigned lights respond and Signal Path is
+      unchanged.
+- [ ] On desktop and phone, test a direct receiver separately from local
+      playback. Play a rhythmic track, compare delay at 0 and 500 ms, then
+      seek, skip and pause. Tune smoothing. Confirm a live cast without PCM
+      stays ambient.
+- [ ] On the server, check Chromecast, UPnP and a grouped Sonos room. Let a
+      second client take over, then disconnect both controllers. Compare
+      the timing against what each speaker plays. Check two simultaneous
+      receivers with different tracks and assignments.
+- [ ] Start with the light off, then repeat with RGB and warm white at
+      different brightness levels. Check restoration on pause, stop,
+      queue end, sleep timer, disabling, removal and normal host shutdown.
+      Test a lost lamp connection and UDP 4002 in use. Audio should continue.

@@ -5,6 +5,9 @@ import type {
   SavedReceiver,
   CastDisplay,
   RoomAction,
+  LightingStatus,
+  FoundLight,
+  GoveeLight,
 } from "@tonearm/design";
 /** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
  * session cookie set at login, so no token handling is needed here. */
@@ -417,6 +420,11 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       });
     },
     castDevices: () => request<SavedReceiver[]>("GET", "/cast/devices"),
+    lighting: {
+      get: () => request<LightingStatus>("GET", "/lighting"),
+      save: (lights: GoveeLight[]) => request<LightingStatus>("PUT", "/lighting", lights),
+      discover: () => request<FoundLight[]>("POST", "/lighting/discover"),
+    },
     scanCast: () => request<Receiver[]>("POST", "/cast/discover", {}),
     addCastDevice: (protocol: Protocol, address: string, name?: string) =>
       request<SavedReceiver>("POST", "/cast/devices", { protocol, address, name }),

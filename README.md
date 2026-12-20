@@ -89,6 +89,14 @@ also read or update `/api/v1/library/enrichment` and
 `/api/v1/albums/{id}/enrichment` with GET and PUT. See the server's
 `/api/v1/openapi.json` for the request bodies.
 
+## Govee lighting
+
+Enable LAN Control for each compatible light in Govee Home. Open **Settings →
+Playback → Govee lighting** for local playback and direct casts, or **Settings →
+Govee lighting** on Android TV. For shared receivers, use **Cast receivers →
+Govee lighting** in the server admin. Choose **Manage lights** to scan or add an
+IP address. [Setup, timing and troubleshooting](docs/lighting.md).
+
 ## Casting
 
 In the server admin, choose **Cast receivers → Scan server network**, then **Add**

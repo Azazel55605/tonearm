@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
+import { tvTextField } from "../tvRemote";
 import {
+  LightingSettings,
   outputSound,
   sleepRemaining,
   updateMaterials,
@@ -10,6 +12,7 @@ import {
 } from "@tonearm/design";
 import {
   appInfo,
+  lighting,
   errorText,
   outputs,
   sleep,
@@ -342,6 +345,14 @@ export function TvSettings({
       <h1 className="tv-page__title">Settings</h1>
       <Output />
       <Glow />
+      <section className="tv-settings__section">
+        <LightingSettings
+          scope="tv"
+          api={lighting}
+          editText={tvTextField}
+          targets={[{ value: "local", label: "This TV" }]}
+        />
+      </section>
       <Sleep />
       {session && !session.offlineMode && <ConnectSharing />}
       <Section id="tv-account" title={session ? "Server" : "Library"}>

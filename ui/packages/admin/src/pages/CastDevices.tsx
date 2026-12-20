@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Button,
   Glass,
+  LightingSettings,
   ReceiverAddress,
   ReceiverStatusBadge,
   SelectField,
@@ -195,6 +196,15 @@ export function CastDevices() {
           }
         />
       </Glass>
+      {saved && (
+        <Glass as="section" className="admin-panel">
+          <LightingSettings
+            api={api.lighting}
+            scope="server"
+            targets={saved.map((s) => ({ value: `receiver:${s.id}`, label: s.device.name }))}
+          />
+        </Glass>
+      )}
     </div>
   );
 }

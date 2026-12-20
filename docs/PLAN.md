@@ -400,12 +400,15 @@ remain open. Phase 11 is deferred.
 
 ### Phase 17 — Govee lighting
 
-- [ ] Discover compatible lights using the [Govee LAN API](https://app-h5.govee.com/user-manual/wlan-guide)
+- [x] Discover compatible lights using the [Govee LAN API](https://app-h5.govee.com/user-manual/wlan-guide)
       and support manual IP entry. Assign lights to playback devices or rooms.
-- [ ] Reuse artwork palettes, bass and loudness for ambient and reactive
-      lighting. Add beat timing when available. Bound the update rate, offer
-      brightness, smoothing and delay controls, and restore the previous
-      state on stop. Check timing independently for local and cast playback.
+- [x] Reuse artwork palettes, bass, loudness and bass attacks for ambient and
+      reactive lighting. Bound updates, offer per-light brightness, smoothing
+      and delay, and restore the previous state on stop. Apps follow local
+      playback and direct casts. The server follows shared receivers and
+      Sonos rooms. See [Govee lighting](lighting.md).
+- [ ] Check physical timing on each output in the [manual checklist](testing/manual-checklist.md#govee-lighting).
+      Use beat timestamps when Phase 16 supplies them.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),

@@ -8,6 +8,55 @@
   justify-self: start;
 }
 
+/* ---------- Govee lighting ---------- */
+.ta-lights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ta-lights .ta-lights {
+  padding-block-start: var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+
+.ta-lights__row,
+.ta-lights__actions,
+.ta-lights__address {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3);
+}
+
+.ta-lights__row {
+  justify-content: space-between;
+}
+
+.ta-lights__row > div,
+.ta-lights__address > div {
+  flex: 1 1 calc(var(--ta-space-16) * 3);
+  min-inline-size: 0;
+}
+
+.ta-lights__address {
+  align-items: end;
+}
+
+.ta-lights__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.ta-lights__hint {
+  margin-block-start: var(--ta-space-2);
+}
+
+.ta-lights [role="alert"] {
+  font-weight: var(--ta-font-weight-semibold);
+}
+
 /* ---------- Buttons ---------- */
 
 .ta-button {

@@ -8,6 +8,7 @@ import {
   createVisualizerHub,
   parseSignalPath,
   type EqPreset,
+  type LightingApi,
   type SignalPath,
   type SleepTimerState,
   type SoundStore,
@@ -423,6 +424,12 @@ export interface AndroidAudioReport {
     playedFrames: number;
   };
 }
+
+export const lighting: LightingApi = {
+  get: () => invoke("lighting_get"),
+  save: (lights) => invoke("lighting_save", { lights }),
+  discover: () => invoke("lighting_discover"),
+};
 
 export const outputs = {
   androidSettings: (id: string) => invoke<AndroidAudioSettings>("android_audio_settings", { id }),

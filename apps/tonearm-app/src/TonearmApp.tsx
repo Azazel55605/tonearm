@@ -111,6 +111,7 @@ import {
   Dialog,
   EmptyState,
   Glass,
+  LightingSettings,
   MiniPlayer,
   MobileNowPlaying,
   NavItem,
@@ -151,6 +152,8 @@ import {
   server,
   history,
   inTauri,
+  lighting,
+  type OutputDevice,
   type Album,
   type Artist,
   type SendMethod,
@@ -653,6 +656,7 @@ function Connected({
   const [outputVersion, setOutputVersion] = useState(0);
   const [signalOpen, setSignalOpen] = useState(false);
   const [outputName, setOutputName] = useState("…");
+  const [lightOutputs, setLightOutputs] = useState<OutputDevice[]>([]);
   const volume = useVolume(route, os === "linux" || os === "windows", outputName);
   useEffect(() => {
     let live = true;
@@ -717,7 +721,10 @@ function Connected({
     const refresh = () =>
       void outputs.list().then(
         (l) => {
-          if (live) setOutputName(l.devices.find((d) => d.id === l.selected)?.name ?? l.selected);
+          if (live) {
+            setOutputName(l.devices.find((d) => d.id === l.selected)?.name ?? l.selected);
+            setLightOutputs(l.devices);
+          }
         },
         () => {
           if (live) setOutputName("Unknown output");
@@ -1532,13 +1539,33 @@ function Connected({
             label: "Playback",
             summary: "Crossfade, the end of the queue and Tonearm Connect",
             icon: <Disc3 size={18} />,
-            keywords: "gapless fade queue connect player remote",
+            keywords:
+              "gapless fade queue connect player remote lights lighting Govee LAN ambient reactive",
             content: (
               <>
                 <CrossfadeSection>
                   <QueueEndSetting signedIn={!!info} />
                 </CrossfadeSection>
                 <ConnectPreferences signedIn={!!info} />
+                <Glass as="section" className="app-playback-settings">
+                  <LightingSettings
+                    scope="app"
+                    api={lighting}
+                    targets={[
+                      { value: "local", label: "This device · any output" },
+                      ...lightOutputs.map((d) => ({ value: `output:${d.id}`, label: d.name })),
+                      { value: "direct", label: "Any direct cast" },
+                      ...(route.target?.kind === "direct"
+                        ? [
+                            {
+                              value: `direct:${route.target.device.id}`,
+                              label: `Direct · ${route.target.device.name}`,
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                </Glass>
               </>
             ),
           },

@@ -37,6 +37,7 @@ export * from "./components/Tabs";
 export * from "./components/Volume";
 export * from "./types/player";
 export * from "./components/ReceiverAddress";
+export * from "./components/LightingSettings";
 export * from "./components/ReceiverControls";
 export * from "./components/ReceiverStatus";
 export * from "./types/signalPath";
