@@ -159,8 +159,8 @@ describe("Phase 12 sources", () => {
       status("ytmusic", ["tracks"]),
       status("tunein", ["trending"]),
       status("sunshine", ["stations"]),
-      status("orf", ["stations", "regions"]),
-      status("ard", ["stations", "broadcasters"]),
+      status("orf", ["stations", "regions", "replay", "podcasts"]),
+      status("ard", ["stations", "broadcasters", "programmes"]),
       status("archive", ["audio", "concerts"]),
       status("ambient", ["sounds"]),
     ];
@@ -178,9 +178,46 @@ describe("Phase 12 sources", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(7);
     fireEvent.click(screen.getByRole("tab", { name: "Ambient sound" }));
     expect(screen.getByText("Mixer here")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "ORF Sound" }));
+    fireEvent.click(screen.getByRole("button", { name: "Catch-up" }));
+    expect(invoke).toHaveBeenCalledWith("api_get", { path: "providers/orf/browse?kind=replay" });
+    fireEvent.click(screen.getByRole("button", { name: "Podcasts" }));
+    expect(invoke).toHaveBeenCalledWith("api_get", { path: "providers/orf/browse?kind=podcasts" });
     fireEvent.click(screen.getByRole("tab", { name: "ARD Sounds" }));
     expect(screen.getByText(/only play in their own region/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy ARD’s help link" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Programmes" }));
+    expect(invoke).toHaveBeenCalledWith("api_get", {
+      path: "providers/ard/browse?kind=programmes",
+    });
+    expect(await screen.findByText("Nothing here yet")).toBeTruthy();
+  });
+
+  it("plays the ordered ORF sections as recordings", async () => {
+    const onPlay = vi.fn();
+    const parts = [1, 2].map((n) => ({
+      provider: "orf",
+      kind: "track",
+      id: `replay-fm4-42-${n}`,
+      title: `Morning Show · ${n}/2`,
+      track: track(400 + n, { title: `Morning Show · ${n}/2`, durationMs: 53000 }),
+    }));
+    serve(() => ({ items: parts, next: null }));
+    render(
+      <ProviderScreen
+        place={{ provider: "orf", kind: "album", id: "show-fm4-42", title: "Morning Show" }}
+        {...play}
+        onPlay={onPlay}
+      />,
+    );
+    expect(screen.getByText("Programme · ORF Sound")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    expect(onPlay).toHaveBeenCalledWith(
+      parts.map((part) => part.track),
+      0,
+    );
+    expect(screen.queryByRole("button", { name: "Shuffle" })).toBeNull();
+    expect(screen.queryByText("Live")).toBeNull();
   });
 
   it("offers Choose quality in a station's menu, but not on the quality page", () => {

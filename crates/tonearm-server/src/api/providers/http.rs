@@ -124,6 +124,30 @@ impl Http {
         live: bool,
         range: Option<&HeaderValue>,
     ) -> ApiResult<reqwest::Response> {
+        self.open_checked(src, live, range)
+            .await
+            .map_err(|err| match err {
+                ApiError::Forbidden if !live => unreachable(),
+                ApiError::NotFound(_) => unreachable(),
+                other => other,
+            })
+    }
+
+    /// Preserve upstream availability and regional refusals for catch-up audio.
+    pub async fn recording(
+        &self,
+        src: &str,
+        range: Option<&HeaderValue>,
+    ) -> ApiResult<reqwest::Response> {
+        self.open_checked(src, false, range).await
+    }
+
+    async fn open_checked(
+        &self,
+        src: &str,
+        live: bool,
+        range: Option<&HeaderValue>,
+    ) -> ApiResult<reqwest::Response> {
         let mut url = Url::parse(src).map_err(|_| malformed())?;
         for _ in 0..=4 {
             if !allowed(&url, live) {
@@ -139,8 +163,11 @@ impl Http {
             let response = request.send().await.map_err(|_| unreachable())?;
             match response.status() {
                 StatusCode::OK | StatusCode::PARTIAL_CONTENT => return Ok(response),
-                StatusCode::FORBIDDEN | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS if live => {
+                StatusCode::FORBIDDEN | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS => {
                     return Err(ApiError::Forbidden);
+                }
+                StatusCode::NOT_FOUND | StatusCode::GONE => {
+                    return Err(ApiError::NotFound("recording"));
                 }
                 StatusCode::RANGE_NOT_SATISFIABLE => return Err(ApiError::RangeNotSatisfiable),
                 code if code.is_redirection() => {

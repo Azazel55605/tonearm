@@ -7,6 +7,7 @@ mod http;
 pub(crate) mod library;
 mod radio;
 pub(crate) mod receiver;
+mod replay;
 mod tidal;
 mod tunein;
 mod ytmusic;
@@ -67,6 +68,8 @@ pub(crate) struct Providers {
     http: http::Http,
     tunein: String,
     archive: String,
+    orf: String,
+    ard: String,
     radio: radio::NowPlaying,
     ambient: ambient::Readers,
     tidal: Option<tidal::Client>,
@@ -83,6 +86,8 @@ impl Providers {
             http: http::Http::new()?,
             tunein: "https://opml.radiotime.com".into(),
             archive: "https://archive.org".into(),
+            orf: "https://audioapi.orf.at".into(),
+            ard: "https://api.ardaudiothek.de".into(),
             radio: radio::NowPlaying::default(),
             ambient: ambient::Readers::default(),
             tidal: tidal::Client::from_env(),
@@ -143,8 +148,35 @@ impl Provider {
             .find(|p| p.key() == name)
             .ok_or_else(invalid)
     }
-    fn radio(self) -> bool {
+    fn live(self, id: &str) -> bool {
         matches!(self, Self::Tunein | Self::Sunshine | Self::Orf | Self::Ard)
+            && !replay::recording(self, id)
+    }
+    fn capabilities(self) -> Vec<&'static str> {
+        match self {
+            Self::Tunein => vec!["queue", "live", "artwork", "nowPlaying"],
+            Self::Sunshine => vec!["queue", "live", "nowPlaying", "quality"],
+            Self::Orf => vec![
+                "queue",
+                "live",
+                "nowPlaying",
+                "quality",
+                "replay",
+                "artwork",
+            ],
+            Self::Ard => vec![
+                "queue",
+                "live",
+                "nowPlaying",
+                "regional",
+                "replay",
+                "artwork",
+            ],
+            Self::Archive => vec!["queue", "artwork", "formats", "attribution"],
+            Self::Ambient => vec!["queue", "mix"],
+            Self::Ytmusic => vec!["queue", "artwork", "lyrics", "trackDetails"],
+            Self::Tidal => vec![],
+        }
     }
     fn label(self) -> &'static str {
         match self {
@@ -272,8 +304,18 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
     .await?;
     let (configured, linked, collections, quality) = match provider {
         Provider::Sunshine => (true, false, vec!["stations"], None),
-        Provider::Orf => (true, false, vec!["stations", "regions"], None),
-        Provider::Ard => (true, false, vec!["stations", "broadcasters"], None),
+        Provider::Orf => (
+            true,
+            false,
+            vec!["stations", "regions", "replay", "podcasts"],
+            None,
+        ),
+        Provider::Ard => (
+            true,
+            false,
+            vec!["stations", "broadcasters", "programmes"],
+            None,
+        ),
         Provider::Archive => (true, false, vec!["audio", "concerts"], None),
         Provider::Ambient => (true, false, vec!["sounds"], None),
         Provider::Tunein => {
@@ -306,15 +348,7 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
     };
     Ok(ProviderStatus {
         provider,
-        capabilities: match provider {
-            Provider::Tunein => vec!["queue", "live", "artwork", "nowPlaying"],
-            Provider::Sunshine | Provider::Orf => vec!["queue", "live", "nowPlaying", "quality"],
-            Provider::Ard => vec!["queue", "live", "nowPlaying", "regional"],
-            Provider::Archive => vec!["queue", "artwork", "formats", "attribution"],
-            Provider::Ambient => vec!["queue", "mix"],
-            Provider::Ytmusic => vec!["queue", "artwork", "lyrics", "trackDetails"],
-            Provider::Tidal => vec![],
-        },
+        capabilities: provider.capabilities(),
         enabled: account.enabled,
         configured,
         linked,
@@ -547,9 +581,8 @@ async fn find(s: &AppState, user: i64, provider: Provider, q: &str) -> ApiResult
     let page = match provider {
         Provider::Archive => archive::search(&s.providers, Some(q), false, None).await?,
         Provider::Ambient => ambient::browse(None, Some(q))?,
-        Provider::Orf | Provider::Sunshine | Provider::Ard => {
-            radio::catalogue(provider, None, Some(q))?
-        }
+        Provider::Orf | Provider::Ard => replay::search(&s.providers, provider, q).await?,
+        Provider::Sunshine => radio::catalogue(provider, None, Some(q))?,
         Provider::Tunein => tunein::search(&s.providers, q).await?,
         Provider::Tidal => tidal::search(s, user, q).await?,
         Provider::Ytmusic => ytmusic::search(s, user, q).await?,
@@ -673,6 +706,9 @@ async fn browse(
     let page = match provider {
         Provider::Archive => archive::browse(&s.providers, &query).await?,
         Provider::Ambient => ambient::browse(Some(&query), None)?,
+        Provider::Orf | Provider::Ard if replay::collection(&query) => {
+            replay::browse(&s.providers, provider, &query).await?
+        }
         Provider::Orf | Provider::Sunshine | Provider::Ard => {
             radio::catalogue(provider, Some(&query), None)?
         }
@@ -705,6 +741,9 @@ async fn stream(
     }
     enabled(&s, provider).await?;
     match provider {
+        Provider::Orf | Provider::Ard if replay::recording(provider, &id) => {
+            replay::stream(&s.providers, provider, &id, &headers).await
+        }
         Provider::Sunshine | Provider::Orf | Provider::Ard | Provider::Tunein => {
             radio::stream(
                 &s.providers,

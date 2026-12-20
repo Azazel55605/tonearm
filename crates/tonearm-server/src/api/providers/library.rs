@@ -11,7 +11,9 @@ use tonearm_core::{
     is_provider_id,
 };
 
-use super::{Provider, ProviderPage, ambient, archive, check_enabled, http, radio, ytmusic};
+use super::{
+    Provider, ProviderPage, ambient, archive, check_enabled, http, radio, replay, ytmusic,
+};
 use crate::{
     AppState, ArtworkStore,
     api::dto::{AudioFormat, Lyrics, NameRef, ProviderRef, ReplayGain, Track, TrackFolder},
@@ -65,7 +67,7 @@ fn name_id(remote: Option<&str>, fallback: i64) -> i64 {
 impl Row {
     fn track(self) -> Track {
         let provider = Provider::parse(&self.provider).unwrap_or(Provider::Ytmusic);
-        let live = provider.radio();
+        let live = provider.live(&self.remote_id);
         let label = provider.label();
         let d = self.details.0;
         let codec = d
@@ -334,6 +336,9 @@ pub(crate) async fn stream_as(
             ambient::stream(&s.providers, user, mix, format, channels, headers)?
         }
         Provider::Tidal => return Err(super::invalid()),
+        Provider::Orf | Provider::Ard if !item.live => {
+            replay::stream(&s.providers, provider, &item.id, headers).await?
+        }
         _ => radio::stream(&s.providers, provider, &item.id, true).await?,
     };
     res.headers_mut().insert(

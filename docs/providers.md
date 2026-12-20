@@ -54,7 +54,12 @@ The live metadata endpoint also reads ICY titles when available.
 
 The [expanded provider guide](phase-12-providers.md) lists collections, quality
 choices and playback calls. SUNSHINE LIVE, ORF Sound and ARD Sounds use the
-same radio handling as TuneIn. Internet Archive provides public recordings
+same live radio handling as TuneIn. ORF Sound also offers **Catch-up**
+by broadcast day and **Podcasts** by station. ARD Sounds has **Programmes**
+with shows and episodes.
+Both use [seekable recordings](phase-12-providers.md#broadcaster-recordings)
+that can expire or be unavailable at the server's location.
+Internet Archive provides public recordings
 and live concerts, with item credits and preferred FLAC or MP3 playback.
 Ambient sound offers 34 sounds across nature, everyday environments and
 synthesis. The [catalogue guide](ambient-mixer-ui-plan.md) describes the

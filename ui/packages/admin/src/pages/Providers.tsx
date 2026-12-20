@@ -38,14 +38,15 @@ const names: Record<Provider, string> = {
 /** Sources that need no account, with what turning them on offers. */
 const openSources: Partial<Record<Provider, string>> = {
   sunshine: "68 electronic music channels, live. No account needed.",
-  orf: "Ö1, Ö3, FM4 and the nine regional stations, live. No account needed.",
-  ard: "30 live stations from nine ARD broadcasters. No account needed.",
+  orf: "Live radio, catch-up and podcasts from Ö1, Ö3, FM4 and the nine regional stations. No account needed.",
+  ard: "30 live stations, plus shows and episodes on demand. No account needed.",
   archive: "Public recordings and live concerts, in FLAC or MP3. No account needed.",
   ambient: "Noise, ocean, rain and wind, made on this server for shared receivers.",
 };
 
 const collectionNames: Record<string, string> = {
   regions: "Regional",
+  replay: "Catch-up",
 };
 const collectionLabel = (kind: string) =>
   collectionNames[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -777,7 +778,7 @@ function Browser({ source }: { source: ProviderStatus }) {
             {page.items.map((item, index) => (
               <li className="admin-cast-row" key={item.kind + item.id + "-" + index}>
                 <div>
-                  <span className="ta-label">{item.live ? "Live radio" : item.kind}</span>
+                  <span className="ta-label">{item.live ? "Live radio" : itemLabel(item)}</span>
                   <p>{item.title}</p>
                   {item.subtitle && <p className="ta-secondary">{item.subtitle}</p>}
                   {item.kind === "album" && item.source?.rights && (
@@ -881,6 +882,14 @@ function Attribution({ source }: { source: NonNullable<ProviderItem["source"]> }
       </div>
     </div>
   );
+}
+
+function itemLabel(item: ProviderItem) {
+  if (item.provider === "ard" || item.provider === "orf") {
+    if (item.kind === "album") return "Programme";
+    if (item.kind === "track") return item.provider === "ard" ? "Episode" : "Recording";
+  }
+  return item.kind;
 }
 
 function ArdNotice() {

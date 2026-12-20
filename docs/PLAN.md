@@ -341,9 +341,10 @@ remain open. Phase 11 is deferred.
 - [ ] [Check physical 5.1 and 7.1 routing](testing/manual-checklist.md#soundscapes-and-surround)
       on Google TV over HDMI, a multichannel interface and a headphone
       virtualizer. Investigate Atmos passthrough with a compatible source.
-- [ ] Evaluate ORF listings and replay separately. Add broadcaster on-demand
-      programmes only where supported, respecting availability windows and
-      regional restrictions.
+- [x] **[ORF and ARD on demand](phase-12-providers.md#broadcaster-recordings)**.
+      Find ORF broadcasts by station and day. Browse ORF podcasts and
+      ARD shows and episodes. Search, queue, seek and cast recordings
+      subject to availability windows and regional restrictions.
 
 ### Phase 13 — Cover artwork and recording identification
 

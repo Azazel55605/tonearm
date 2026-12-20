@@ -382,6 +382,39 @@ describe("TV streaming", () => {
     expect(screen.getByText(/Sign in to YouTube Music in the server admin/)).toBeTruthy();
   });
 
+  it("queues all loaded ARD episodes without refetching the first page", async () => {
+    const paths: string[] = [];
+    invoke.mockImplementation(async (cmd: string, args: { path: string }) => {
+      if (cmd !== "api_get") return null;
+      paths.push(args.path);
+      const last = args.path.includes("cursor=30");
+      const episode = item("track", last ? "22" : "1", last ? "Older" : "Newer", true);
+      return { items: [{ ...episode, provider: "ard" }], next: last ? null : "30" };
+    });
+    render(
+      withTv(
+        <TvProviderPage place={{ provider: "ard", kind: "album", id: "show-7", title: "News" }} />,
+      ),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Older")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await flush();
+    expect(paths).toEqual([
+      "providers/ard/browse?kind=album&id=show-7",
+      "providers/ard/browse?kind=album&id=show-7&cursor=30",
+    ]);
+    expect(invoke).toHaveBeenCalledWith(
+      "player_load",
+      expect.objectContaining({
+        queue: [
+          expect.objectContaining({ title: "Newer" }),
+          expect.objectContaining({ title: "Older" }),
+        ],
+      }),
+    );
+  });
+
   it("loads more items on a detail page", async () => {
     invoke.mockImplementation(async (cmd: string, args: { path?: string }) => {
       if (cmd !== "api_get") return null;

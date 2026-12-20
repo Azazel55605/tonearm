@@ -1,6 +1,6 @@
 use super::*;
 
-async fn enable(f: &Fixture, provider: &str) {
+pub(super) async fn enable(f: &Fixture, provider: &str) {
     f.admin("PUT", &format!("/{provider}"), json!({"enabled":true}), 204)
         .await;
 }

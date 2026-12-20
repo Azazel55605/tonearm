@@ -3,7 +3,7 @@
 use super::{ApiResult, Provider, Source, invalid};
 use crate::api::providers::{Browse, ItemKind, ProviderItem, ProviderPage};
 
-const ORF: &[(&str, &str)] = &[
+pub(in crate::api::providers) const ORF: &[(&str, &str)] = &[
     ("oe1", "Ö1"),
     ("oe3", "Hitradio Ö3"),
     ("fm4", "FM4"),

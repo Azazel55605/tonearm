@@ -28,8 +28,10 @@ import {
   formatName,
   hasAccountSettings,
   hasQualities,
+  isBroadcaster,
   kindName,
   notReadyText,
+  placeLabel,
   providerApi,
   providerName,
   providerOn,
@@ -162,6 +164,16 @@ export function ProviderItems({
   const menu = useItemMenu();
   const favourites = useFavourites();
   const songs = songsOf(items);
+  const songLabel =
+    items[0]?.provider === "ard"
+      ? "Episodes"
+      : items[0]?.provider === "orf"
+        ? "Recordings"
+        : "Songs";
+  const groupLabel = (kind: string) =>
+    kind === "album" && isBroadcaster(items[0]?.provider)
+      ? "Programmes"
+      : collectionName(`${kind}s`);
   const unavailable = items.filter((i) => i.kind === "track" && !i.track).length;
   const stations = items.filter((i) => i.kind === "station");
   const groups = (["album", "playlist", "artist", "category"] as const)
@@ -184,10 +196,10 @@ export function ProviderItems({
     <div className="app-results app-provider-items">
       {(songs.length > 0 || unavailable > 0) &&
         section(
-          "Songs",
+          songLabel,
           <>
             {songs.length > 0 && (
-              <TrackList label={`Songs in ${label}`}>
+              <TrackList label={`${songLabel} in ${label}`}>
                 {trackRows(
                   songs,
                   currentId,
@@ -253,8 +265,8 @@ export function ProviderItems({
         )}
       {groups.map((g) =>
         section(
-          collectionName(`${g.kind}s`),
-          <AlbumGrid label={`${collectionName(`${g.kind}s`)} in ${label}`}>
+          groupLabel(g.kind),
+          <AlbumGrid label={`${groupLabel(g.kind)} in ${label}`}>
             {g.items.map((item) => (
               <AlbumCard
                 key={`${item.kind}/${item.id}`}
@@ -301,7 +313,7 @@ function ProviderBrowse({
         {pages.error}
       </p>
     );
-  if (!pages.loading && !pages.items.length)
+  if (!pages.loading && !pages.items.length && !pages.next)
     return (
       <EmptyState
         title={empty?.title ?? "Nothing here yet"}
@@ -442,7 +454,15 @@ function ProviderHome({
   const kind = collection && roots.includes(collection) ? collection : (roots[0] as string);
   return (
     <div className="app-provider-home">
-      {provider === "ard" && <ArdNotice />}
+      {provider === "ard" && kind !== "programmes" && <ArdNotice />}
+      {kind === "replay" && (
+        <p className="ta-secondary">
+          Choose a station and broadcast day. Times are local to Austria.
+        </p>
+      )}
+      {kind === "programmes" && (
+        <p className="ta-secondary">Choose an ARD channel to browse its shows and episodes.</p>
+      )}
       <div className="app-filter-options app-provider-roots" role="group" aria-label="Collections">
         {roots.map((r) => (
           <Button
@@ -509,7 +529,7 @@ export function StreamingScreen({
       hideLabel
       type="search"
       className="app-library-search"
-      placeholder="Songs, albums, artists and stations"
+      placeholder="Music, stations and programmes"
       value={query}
       onChange={(e) => onQuery(e.target.value)}
     />
@@ -601,10 +621,7 @@ export function ProviderScreen({
   return (
     <div className="app-provider-page">
       <div className="app-library-head">
-        <Head
-          label={`${kindName[place.kind as keyof typeof kindName] ?? collectionName(place.kind)} · ${providerName[place.provider]}`}
-          title={place.title}
-        >
+        <Head label={`${placeLabel(place)} · ${providerName[place.provider]}`} title={place.title}>
           {place.subtitle && <p className="ta-secondary">{place.subtitle}</p>}
         </Head>
         {playable && songs.length > 0 && (
@@ -616,13 +633,20 @@ export function ProviderScreen({
             >
               Play
             </Button>
-            <Button icon={<Shuffle size={16} />} onClick={() => play.onPlay(shuffled(songs), 0)}>
-              Shuffle
-            </Button>
+            {place.provider !== "orf" && (
+              <Button icon={<Shuffle size={16} />} onClick={() => play.onPlay(shuffled(songs), 0)}>
+                Shuffle
+              </Button>
+            )}
           </div>
         )}
       </div>
-      {place.provider === "ard" && <ArdNotice />}
+      {place.provider === "ard" && !playable && <ArdNotice />}
+      {isBroadcaster(place.provider) && playable && (
+        <p className="ta-secondary">
+          Replays can expire. Availability depends on your server’s location.
+        </p>
+      )}
       {archive && (source || formats.length > 1) && (
         <div className="app-archive-head">
           {formats.length > 1 && shownFormat && (
@@ -646,12 +670,17 @@ export function ProviderScreen({
         headings={place.kind === "artist"}
         onLoaded={playable || archive ? setItems : undefined}
         empty={
-          archive
+          place.provider === "orf" && place.kind === "category"
             ? {
-                title: "No files to play",
-                body: "This recording has no public audio files Tonearm can play.",
+                title: "No recordings available",
+                body: "Try a different station or broadcast day. Only completed broadcasts are listed.",
               }
-            : undefined
+            : archive
+              ? {
+                  title: "No files to play",
+                  body: "This recording has no public audio files Tonearm can play.",
+                }
+              : undefined
         }
         {...play}
       />

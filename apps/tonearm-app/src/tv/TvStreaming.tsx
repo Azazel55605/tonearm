@@ -10,6 +10,7 @@ import {
   collectionName,
   kindName,
   notReadyText,
+  placeLabel,
   providerApi,
   providerName,
   providerOn,
@@ -86,20 +87,29 @@ function useProviderPages(place: ProviderPlace) {
 }
 
 /** Songs as rows, then stations and containers as tiles, then Load more. */
-function ProviderItems({ place, focusFirst }: { place: ProviderPlace; focusFirst: boolean }) {
+function ProviderItems({
+  place,
+  focusFirst,
+  pages,
+}: {
+  place: ProviderPlace;
+  focusFirst: boolean;
+  pages: ReturnType<typeof useProviderPages>;
+}) {
   const { push, say, playback } = useTv();
   const [menu, openMenu] = useTrackMenu();
-  const pages = useProviderPages(place);
   if (pages.error && !pages.items.length) {
     return <TvError message={pages.error} retry={pages.retry} />;
   }
   if (pages.loading && !pages.items.length) return <p className="tv-hint">Loading…</p>;
   const songs = pages.items.flatMap((i) => (i.kind === "track" && i.track ? [i.track] : []));
   const tiles = pages.items.filter((i) => i.kind !== "track" && (i.kind !== "station" || i.track));
-  if (!songs.length && !tiles.length) {
+  if (!songs.length && !tiles.length && !pages.next) {
     return (
       <p className="tv-empty">
-        {place.title} is empty on {providerName[place.provider]}.
+        {place.provider === "orf" && place.kind === "category"
+          ? "No replays available. Try another broadcast day."
+          : `${place.title} is empty on ${providerName[place.provider]}.`}
       </p>
     );
   }
@@ -173,6 +183,11 @@ function ProviderItems({ place, focusFirst }: { place: ProviderPlace; focusFirst
   );
 }
 
+function RootItems({ place }: { place: ProviderPlace }) {
+  const pages = useProviderPages(place);
+  return <ProviderItems place={place} focusFirst={false} pages={pages} />;
+}
+
 function ProviderHome({ status }: { status: ProviderStatus }) {
   const provider = status.provider as AppProvider;
   const roots = status.collections;
@@ -203,11 +218,7 @@ function ProviderHome({ status }: { status: ProviderStatus }) {
           ))}
         </div>
       )}
-      <ProviderItems
-        key={kind}
-        place={{ provider, kind, title: collectionName(kind) }}
-        focusFirst={false}
-      />
+      <RootItems key={kind} place={{ provider, kind, title: collectionName(kind) }} />
     </>
   );
 }
@@ -308,17 +319,11 @@ export function TvStreaming({ session }: { session: ServerInfo | null | undefine
 /** An album, playlist, artist or radio category from a streaming service. */
 export function TvProviderPage({ place }: { place: ProviderPlace }) {
   const { say } = useTv();
-  const playable = place.kind === "album" || place.kind === "playlist";
-  const label = kindName[place.kind as keyof typeof kindName] ?? collectionName(place.kind);
-  const playAll = () =>
-    providerApi
-      .browse(place.provider, place.kind, place.id)
-      .then((page) => {
-        const songs = page.items.flatMap((i) => (i.kind === "track" && i.track ? [i.track] : []));
-        if (!songs.length) throw new Error("Nothing here can be played.");
-        return tvPlayer.play(songs, 0);
-      })
-      .catch((e: unknown) => say(errorText(e)));
+  const pages = useProviderPages(place);
+  const songs = pages.items.flatMap((i) => (i.kind === "track" && i.track ? [i.track] : []));
+  const playable = (place.kind === "album" || place.kind === "playlist") && songs.length > 0;
+  const label = placeLabel(place);
+  const playAll = () => tvPlayer.play(songs, 0).catch((e: unknown) => say(errorText(e)));
   return (
     <div className="tv-collection">
       <aside className="tv-collection__head">
@@ -349,7 +354,7 @@ export function TvProviderPage({ place }: { place: ProviderPlace }) {
         )}
       </aside>
       <div className="tv-scroll tv-collection__rows tv-provider__rows">
-        <ProviderItems place={place} focusFirst={!playable} />
+        <ProviderItems place={place} focusFirst={!playable} pages={pages} />
       </div>
     </div>
   );

@@ -115,6 +115,9 @@ const collectionNames: Record<string, string> = {
   presets: "Presets",
   stations: "Stations",
   regions: "Regional",
+  replay: "Catch-up",
+  podcasts: "Podcasts",
+  programmes: "Programmes",
   broadcasters: "Broadcasters",
   audio: "Audio",
   concerts: "Concerts",
@@ -134,6 +137,15 @@ export const kindName: Record<ProviderItemKind, string> = {
 };
 
 export const isAppProvider = (p: string): p is AppProvider => appProviders.has(p);
+
+export const isBroadcaster = (p: string | undefined) => p === "orf" || p === "ard";
+
+/** Replays reuse album navigation and the regular queue. */
+export function placeLabel(place: ProviderPlace) {
+  if (place.kind === "album" && isBroadcaster(place.provider)) return "Programme";
+  if (place.kind === "category" && place.provider === "orf") return "On demand";
+  return kindName[place.kind as ProviderItemKind] ?? collectionName(place.kind);
+}
 
 /** Turned on by an admin and set up on the server. */
 export const providerOn = (s: ProviderStatus) =>

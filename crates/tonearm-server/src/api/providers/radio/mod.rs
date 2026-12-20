@@ -11,7 +11,7 @@ use axum::{
     http::{HeaderValue, header},
     response::Response,
 };
-pub(super) use catalogue::catalogue;
+pub(super) use catalogue::{ORF, catalogue};
 pub(super) use icy::NowPlaying;
 use icy::{Icy, Playing};
 use std::{
@@ -29,7 +29,7 @@ pub(crate) async fn now(
     Path((provider, id)): Path<(Provider, String)>,
 ) -> ApiResult<Json<Playing>> {
     p.require(Scope::Read)?;
-    if !provider.radio() || !valid_id(&id) {
+    if !provider.live(&id) || !valid_id(&id) {
         return Err(invalid());
     }
     enabled(&s, provider).await?;

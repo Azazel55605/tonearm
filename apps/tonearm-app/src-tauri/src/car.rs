@@ -581,6 +581,7 @@ impl<'a> Catalog<'a> {
                         "liked" => "Liked music".into(),
                         "local" => "Local radio".into(),
                         "presets" => "Presets".into(),
+                        "replay" => "Catch-up".into(),
                         _ => {
                             let mut s = kind.to_owned();
                             if let Some(c) = s.get_mut(..1) {

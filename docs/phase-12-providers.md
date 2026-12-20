@@ -31,8 +31,8 @@ omit the new rows. Local generation is independent of these switches.
 | Provider ID | Display name | Root collections in `collections` | Child requests |
 | --- | --- | --- | --- |
 | `sunshine` | SUNSHINE LIVE | `stations` | `kind=quality&id=live`, using the station ID |
-| `orf` | ORF Sound | `stations`, `regions` | `kind=quality&id=fm4` |
-| `ard` | ARD Sounds | `stations`, `broadcasters` | `kind=category&id=wdr`, using the category ID |
+| `orf` | ORF Sound | `stations`, `regions`, `replay`, `podcasts` | `kind=quality&id=fm4` for live radio. Open a station under Catch-up for broadcast days or Podcasts for shows. |
+| `ard` | ARD Sounds | `stations`, `broadcasters`, `programmes` | `kind=category&id=wdr` for live radio. Open a channel under Programmes for shows. |
 | `archive` | Internet Archive | `audio`, `concerts` | `kind=album&id=…&format=flac` or `format=mp3` |
 | `ambient` | Ambient sound | `sounds` | `POST providers/ambient/mix` for a custom track |
 
@@ -70,8 +70,8 @@ under ARD Sounds. These are selected public live streams, including published
 [NDR](https://www.ndr.de/service/Die-Radio-Livestream-Links%2Clivestreams101.html)
 links. Availability can change. Show the [ARD regional notice](https://hilfe.ard.de/ard-sounds/radio-und-livestreams-as/radio-livestreams-auf-drittplattformen/)
 on the ARD page. The broadcaster sees the server's location. A failure can
-also mean a station is offline. ORF and ARD replay, schedules and podcasts
-are outside this live catalogue.
+also mean a station is offline. The separate recording collections below
+use the same provider switches and need no additional account.
 
 Play a station directly for automatic quality. When the source advertises
 `quality`, open the child page with the original station ID. The items
@@ -112,6 +112,59 @@ Stop. The server follows bounded M3U and PLS playlists, filters out ICY
 metadata from the audio, and tries alternate direct MP3/AAC sources. During
 playback it can switch only to the same codec. HLS-only, authenticated and
 region-blocked streams may be unavailable.
+
+## Broadcaster recordings
+
+The server advertises `replay` and `artwork` alongside the existing live
+capabilities. Start in Streaming on the desktop, phone or TV, in Android
+Auto's provider list, or in the admin provider browser.
+
+- **ORF Sound → Catch-up** starts at `providers/orf/browse?kind=replay`.
+  Choose one of the 12 stations, a broadcast day and a programme. Each
+  `category` opens with its own returned ID. The calendar covers today and
+  the preceding 30 days. [ORF Sound](https://sound.orf.at/) groups some
+  overnight programmes with the previous broadcast day. The schedule shows
+  Austrian airtime. Only completed, unexpired broadcasts marked on demand
+  and free of geo protection are listed. Each programme opens as an
+  `album`. Play queues its published sections in order. Tonearm preserves
+  ORF's cuts and identifies each section by its start time.
+- **ORF Sound → Podcasts** starts at `providers/orf/browse?kind=podcasts`.
+  Choose a channel and a show. The server pages the available podcast
+  episodes in groups of 30 and looks up the current MP3 enclosure by
+  episode GUID at playback. A podcast can expire independently of a
+  broadcast with the same title.
+- **ARD Sounds → Programmes** starts at `providers/ard/browse?kind=programmes`.
+  The [ARD catalogue](https://api.ardaudiothek.de/docs/) supplies channels
+  (`category`), shows (`album`) and episodes (`track`). Use the returned
+  `next` cursor to load older episodes. A page covers up to 30 entries
+  before availability filtering. An empty page can still have a cursor.
+  Published HTTPS MP3 streams are supported. Download-only entries,
+  future episodes and expired links are excluded.
+- Streaming search covers live stations, ORF broadcasts, podcasts and
+  ARD shows and episodes. This opt-in search sends the query to the
+  enabled broadcasters. A search outage leaves matching local station
+  entries available. Normal file library searches stay local.
+
+Follow each item's `kind` and opaque `id` with the usual browse request.
+For playback use `track` in the apps or the authenticated `stream` link
+in admin. The track is a finite MP3 with `provider.live: false`, duration
+and artwork when available. Skip polling live metadata. Queueing, seeking,
+favourites, history and casting use the usual provider track APIs.
+
+Favourites save a reference. Tonearm checks current metadata before
+opening playback or serving a new range. A withdrawn or expired recording
+can return 409. A refused media request can return 502 with a location
+message. Tonearm uses the server's network location and never substitutes
+a live stream. The receiver path stages finite audio temporarily, subject
+to the same 512 MiB and 90-second preparation limits as Internet Archive.
+Recordings cannot be saved as offline downloads.
+
+The opt-in test browses both catalogues, decodes a sample of each type
+of recording and compares overlapping MP3 byte ranges.
+
+```sh
+cargo test --locked -p tonearm-server --lib recordings::public_replays -- --ignored --nocapture
+```
 
 ## Internet Archive
 

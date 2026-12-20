@@ -17,6 +17,8 @@ use crate::{auth, config, router};
 
 #[path = "expanded_tests.rs"]
 mod expanded;
+#[path = "replay/tests.rs"]
+mod recordings;
 #[path = "ytmusic/tests.rs"]
 mod youtube;
 
@@ -60,6 +62,8 @@ impl Fixture {
         });
         let providers = Arc::get_mut(&mut state.providers).unwrap();
         providers.tunein.clone_from(&origin);
+        providers.orf.clone_from(&origin);
+        providers.ard.clone_from(&origin);
         providers.tidal = Some(tidal::Client::fixture(&origin));
         Self {
             app: router(state.clone()),
@@ -185,6 +189,8 @@ async fn service(uri: Uri, headers: HeaderMap, body: String) -> Response {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let reply = match uri.path() {
+        "/radiothek/api/2.0/search/" => json!({"payload":[]}),
+        "/search" => json!({"data":{"search":{"items":{"nodes":[]},"programSets":{"nodes":[]}}}}),
         "/Search.ashx" if query.contains("query=indie%26rock") => {
             json!({"head":{"status":"200"},"body":[{"children":[
             {"type":"audio","text":"Station","guide_id":"s42","current_track":"Artist","image":"http://cdn.tunein.com/station.png","bitrate":"128","genre":"Jazz","URL":"http://127.0.0.1/private"},
@@ -280,6 +286,8 @@ fn cdn(
     providers.tidal = Some(tidal::Client::fixture(&f.state.providers.tunein));
     providers.tunein.clone_from(&f.state.providers.tunein);
     providers.archive = "https://cdn.test".into();
+    providers.orf = "https://cdn.test".into();
+    providers.ard = "https://cdn.test".into();
     providers
         .http
         .use_test_cdn(listener.local_addr().unwrap(), cert.cert.der());

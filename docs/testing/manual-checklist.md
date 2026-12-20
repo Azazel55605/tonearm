@@ -1032,6 +1032,16 @@ native calls. These checks cover the screens and physical devices.
       play a station. Confirm the regional notice mentions server location.
       Try radio on a shared Sonos and a direct receiver. Check Stop, no seek,
       no lyric requests and no stale title after switching away.
+- [ ] In ORF Sound → Catch-up, open yesterday on FM4 or Ö3, pick a
+      multi-part show and play it. Check artwork, airtime, part order,
+      pause and seek. Reopen a favourite and check an expired broadcast
+      fails cleanly. Open Podcasts → Ö1 → Ö1 Journale and play an episode.
+      Switch back to live radio and check live titles.
+- [ ] In ARD Sounds → Programmes, browse a channel and a show. Load older
+      episodes, play one, seek, and find the same episode in Streaming
+      search. Check its heart and history. Try both broadcasters in admin,
+      on a phone, desktop, Android TV and Android Auto. Cast a recording to
+      a shared and a direct receiver, and check duration and seeking.
 - [ ] Search Internet Archive and page through concerts. Open a recording
       with both encodings and usage terms. Choose each format, seek near
       the end, and check the artwork and source link. Cast a recording to

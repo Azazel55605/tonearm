@@ -41,7 +41,7 @@ import {
   type FolderRef,
   type Track,
 } from "./bridge";
-import { providerName, sourceOf, type ProviderPlace } from "./providers";
+import { isBroadcaster, providerName, sourceOf, type ProviderPlace } from "./providers";
 import { ArchiveAttribution } from "./Attribution";
 import { useAnalysis } from "./analysis";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
@@ -340,7 +340,7 @@ export function menuActions(
     if (h.openProvider && streamed.albumId) {
       const id = streamed.albumId;
       go.push({
-        label: "Go to album",
+        label: isBroadcaster(streamed.provider) ? "Go to programme" : "Go to album",
         icon: <Disc3 size={16} />,
         onSelect: () =>
           h.openProvider?.({ provider: streamed.provider, kind: "album", id, title: t.album.name }),

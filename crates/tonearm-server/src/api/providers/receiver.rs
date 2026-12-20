@@ -11,6 +11,7 @@ use tokio::{io::AsyncWriteExt, sync::Mutex};
 use super::{
     Provider, check_enabled, http,
     library::{self, Context},
+    replay,
 };
 use crate::{
     ArtworkStore,
@@ -74,9 +75,16 @@ impl Inputs {
                 },
                 512,
             ),
+            Provider::Orf | Provider::Ard if !info.live => {
+                (format!("{}-{user}-{}", info.provider, info.id), ".mp3", 512)
+            }
             _ => return Err(ApiError::NotFound("recording")),
         };
         if let Some(entry) = slot.as_ref().filter(|e| e.id == id && e.session == session) {
+            // Staging must not extend a broadcaster's catch-up window.
+            if replay::recording(provider, &info.id) {
+                replay::resolve(&ctx.providers, provider, &info.id).await?;
+            }
             return Ok(entry.file.clone());
         }
         let file = Arc::new(
