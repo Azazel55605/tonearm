@@ -1,7 +1,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::Duration;
 
 use tempfile::TempDir;
@@ -115,17 +114,35 @@ fn envelope(glow: Glow, fps: u32) -> (f32, u32) {
     }
 }
 
-// Ambient sound brings its own opacity track (see `ambient_glow`): one gray
-// byte per frame, already aligned to this batch.
-fn ambient_glow_filter(stream: &Stream) -> String {
+// Ambient sound brings its own opacity as a third input channel (see
+// `ambient_glow`), held for each video frame. Read it with the same meter as
+// music, at full scale, so it lands on the same frames.
+fn ambient_glow_source(stream: &Stream, lead: u64) -> String {
+    let (_, _, fps) = stream.settings.quality.dimensions();
+    let (_, side) = stream
+        .assets
+        .glow_area(stream.settings.quality.dimensions().0);
+    let samples = 48_000 / u64::from(fps);
+    let skip = lead % samples;
+    let warmup = lead / samples;
+    format!(
+        "[0:a:0]asplit[keep][meter];\
+        [meter]pan=mono|c0=c2,atrim=start_sample={skip},asetpts=N/SR/TB,apad=pad_len={samples},\
+        showvolume=r={fps}:w=256:h=4:b=0:f=0:t=0:v=0:m=p:p=1:ds=lin:c=0xffffffff,\
+        scale=1:1:flags=area,format=gray,trim=start_frame={warmup},\
+        setpts=PTS-STARTPTS,scale={side}:{side}:flags=neighbor,setsar=1[mask];\
+        [keep]pan=stereo|c0=c0|c1=c1,"
+    )
+}
+
+fn ambient_glow_filter(stream: &Stream, frames: u64) -> String {
     let (width, _, _) = stream.settings.quality.dimensions();
     let (x, side) = stream.assets.glow_area(width);
     format!(
         ",anull[program];\
-        [3:v]setpts=PTS-STARTPTS,scale={side}:{side}:flags=neighbor,setsar=1[mask];\
         [2:v]scale={side}:{side}:out_color_matrix=bt709:out_range=tv,format=yuva420p,\
-        loop=loop=-1:size=1:start=0,setpts=N[bright];\
-        [bright][mask]alphamerge=shortest=1[halo];[room][halo]overlay={x}:0[base];[program]anull"
+        loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[bright];\
+        [bright][mask]alphamerge[halo];[room][halo]overlay={x}:0[base];[program]anull"
     )
 }
 
@@ -167,13 +184,19 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
     // Scale the still once, before looping it. This also handles a CPU
     // fallback after a 4K scene has already been painted for the GPU.
     let glow = stream.settings.glow != Glow::Off;
+    let ambient = glow && matches!(stream.input, super::Input::Ambient(_));
     let base = if glow { "room" } else { "base" };
+    let audio = if ambient {
+        ambient_glow_source(stream, lead)
+    } else {
+        "[0:a:0]".into()
+    };
     let mut graph = format!(
         "[1:v]scale={w}:{h}:out_color_matrix=bt709:out_range=tv,format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[{base}];\
-        [0:a:0]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.1,atrim=end_sample={samples},asetpts=N/SR/TB-{lead}"
+        {audio}aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.1,atrim=end_sample={samples},asetpts=N/SR/TB-{lead}"
     );
-    if glow && matches!(stream.input, super::Input::Ambient(_)) {
-        graph.push_str(&ambient_glow_filter(stream));
+    if ambient {
+        graph.push_str(&ambient_glow_filter(stream, frames));
     } else if glow {
         graph.push_str(&glow_filter(stream, frames, lead));
     }
@@ -322,16 +345,18 @@ impl Batch {
         if let Backend::Vaapi(node) = backend {
             cmd.arg("-vaapi_device").arg(node);
         }
-        audio_input(&mut cmd, stream, start - preroll);
+        // Ambient sound is generated as the encoder reads it.
+        let source = ambient_source(stream, start - preroll, length + preroll).await?;
+        audio_input(
+            &mut cmd,
+            stream,
+            start - preroll,
+            source.as_ref().map(super::ambient_glow::Source::channels),
+        );
         let framerate = fps.to_string();
         cmd.args(["-framerate", &framerate, "-i", "room.ppm"]);
         if stream.settings.glow != Glow::Off {
             cmd.args(["-framerate", &framerate, "-i", "glow.ppm"]);
-            if let Some(mask) = ambient_mask(stream, dir.path(), start, length).await? {
-                cmd.args(["-f", "rawvideo", "-pix_fmt", "gray", "-video_size", "1x1"])
-                    .args(["-framerate", &framerate, "-i"])
-                    .arg(mask);
-            }
         }
         cmd.arg("-filter_complex")
             .arg(filters(stream, start, length, preroll, backend))
@@ -379,12 +404,12 @@ impl Batch {
             .arg(format!("{start}ms"));
         Self::output(&mut cmd, dir.path(), first, dash);
         let mut child = cmd.spawn()?;
-        if let super::Input::Ambient(mix) = &stream.input {
+        if let Some(source) = source {
             let input = child
                 .stdin
                 .take()
                 .ok_or_else(|| io::Error::other("Missing ambient input."))?;
-            tokio::spawn(feed(input, mix.clone(), start - preroll, length + preroll));
+            tokio::spawn(feed(input, source));
         }
         // Reap the process when a batch finishes, even if the TV is paused.
         let worker = tokio::spawn(async move { child.wait().await });
@@ -422,30 +447,25 @@ impl Batch {
 }
 
 /// Writes the halo's opacity track for an ambient batch; see `ambient_glow`.
-async fn ambient_mask(
+async fn ambient_source(
     stream: &Stream,
-    dir: &Path,
-    start: u64,
-    length: u64,
-) -> io::Result<Option<PathBuf>> {
+    begin: u64,
+    ms: u64,
+) -> io::Result<Option<super::ambient_glow::Source>> {
     let super::Input::Ambient(mix) = &stream.input else {
         return Ok(None);
     };
-    let mix = **mix;
     let (_, _, fps) = stream.settings.quality.dimensions();
-    let frames = (length * u64::from(fps)).div_ceil(1000);
-    let (decay, _) = envelope(stream.settings.glow, fps);
-    let levels = tokio::task::spawn_blocking(move || {
-        super::ambient_glow::levels(&mix, start, frames, fps, decay)
-    })
-    .await
-    .map_err(io::Error::other)??;
-    let mask = dir.join("glow.gray");
-    tokio::fs::write(&mask, levels).await?;
-    Ok(Some(mask))
+    let halo =
+        (stream.settings.glow != Glow::Off).then(|| (fps, envelope(stream.settings.glow, fps).0));
+    let mix = **mix;
+    tokio::task::spawn_blocking(move || super::ambient_glow::Source::new(&mix, begin, ms, halo))
+        .await
+        .map_err(io::Error::other)?
+        .map(Some)
 }
 
-fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64) {
+fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64, channels: Option<u8>) {
     match &stream.input {
         super::Input::File(path) => {
             cmd.arg("-ss")
@@ -455,7 +475,9 @@ fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64) {
         }
         super::Input::Ambient(_) => {
             cmd.stdin(Stdio::piped())
-                .args(["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "pipe:0"]);
+                .args(["-f", "s16le", "-ar", "48000", "-ac"])
+                .arg(channels.unwrap_or(2).to_string())
+                .args(["-i", "pipe:0"]);
         }
     }
 }
@@ -464,29 +486,20 @@ fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64) {
 // generation on a seek, a failed encoder or a released grant.
 async fn feed(
     mut input: tokio::process::ChildStdin,
-    mix: Arc<tonearm_core::ambient::Mix>,
-    start: u64,
-    ms: u64,
+    mut source: super::ambient_glow::Source,
 ) -> io::Result<()> {
-    use std::io::{Read, Seek, SeekFrom};
     use tokio::io::AsyncWriteExt;
-    use tonearm_core::ambient::{FRAME, HEADER, RATE, Wave};
-    let per_ms = FRAME * u64::from(RATE) / 1000;
-    let mut wave = Box::new(Wave::new(*mix).map_err(io::Error::other)?);
-    wave.seek(SeekFrom::Start(HEADER + start * per_ms))?;
-    let mut remaining = ms * per_ms;
-    while remaining > 0 {
-        let n = usize::try_from(remaining.min(65_536)).map_err(io::Error::other)?;
+    loop {
         let (next, data) = tokio::task::spawn_blocking(move || {
-            let mut chunk = vec![0; n];
-            wave.read_exact(&mut chunk)?;
-            Ok::<_, io::Error>((wave, chunk))
+            let data = source.read()?;
+            Ok::<_, io::Error>((source, data))
         })
         .await
         .map_err(io::Error::other)??;
-        wave = next;
+        if data.is_empty() {
+            return Ok(());
+        }
+        source = next;
         input.write_all(&data).await?;
-        remaining -= data.len() as u64;
     }
-    Ok(())
 }
