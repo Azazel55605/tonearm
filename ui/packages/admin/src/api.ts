@@ -47,7 +47,8 @@ export interface EnrichmentSummary {
   review: AlbumMatch[];
 }
 
-export type Provider = "tunein" | "tidal" | "ytmusic";
+export type Provider =
+  "tunein" | "tidal" | "ytmusic" | "sunshine" | "orf" | "ard" | "archive" | "ambient";
 export type TidalQuality = "high" | "lossless" | "max";
 export type YouTubeQuality = "normal" | "high";
 export interface ProviderStatus {
@@ -59,6 +60,7 @@ export interface ProviderStatus {
   username: string | null;
   quality: TidalQuality | YouTubeQuality | null;
   collections: string[];
+  capabilities?: string[];
 }
 export interface DeviceLogin {
   loginId: string;
@@ -78,8 +80,13 @@ export interface ProviderItem {
   artwork: string | null;
   live: boolean;
   stream: string | null;
+  /** Stations: the qualities on offer. Internet Archive: the recording's encodings. */
+  formats?: string[];
+  /** Internet Archive attribution. */
+  source?: { url: string; rights: string | null; license: string | null };
 }
-export type ProviderQuery = { q: string } | { kind: string; id?: string; cursor?: string };
+export type ProviderQuery =
+  { q: string; cursor?: string } | { kind: string; id?: string; cursor?: string; format?: string };
 export interface ProviderPage {
   items: ProviderItem[];
   next: string | null;

@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, CirclePlay, Disc3, Play, Radio, Search } from "lucide-react";
+import {
+  Archive,
+  ArrowLeft,
+  ChevronRight,
+  CirclePlay,
+  Disc3,
+  Play,
+  Radio,
+  Search,
+  Waves,
+} from "lucide-react";
 import { Button, Glass, SelectField, TextField } from "@tonearm/design";
 import {
   api,
@@ -14,10 +24,66 @@ import {
   type YouTubeQuality,
 } from "../api";
 
-const names = { tunein: "TuneIn Radio", tidal: "TIDAL", ytmusic: "YouTube Music" };
+const names: Record<Provider, string> = {
+  tunein: "TuneIn Radio",
+  tidal: "TIDAL",
+  ytmusic: "YouTube Music",
+  sunshine: "SUNSHINE LIVE",
+  orf: "ORF Sound",
+  ard: "ARD Sounds",
+  archive: "Internet Archive",
+  ambient: "Ambient sound",
+};
+
+/** Sources that need no account, with what turning them on offers. */
+const openSources: Partial<Record<Provider, string>> = {
+  sunshine: "68 electronic music channels, live. No account needed.",
+  orf: "Ö1, Ö3, FM4 and the nine regional stations, live. No account needed.",
+  ard: "30 live stations from nine ARD broadcasters. No account needed.",
+  archive: "Public recordings and live concerts, in FLAC or MP3. No account needed.",
+  ambient: "Noise, ocean, rain and wind, made on this server for shared receivers.",
+};
+
+const collectionNames: Record<string, string> = {
+  regions: "Regional",
+};
+const collectionLabel = (kind: string) =>
+  collectionNames[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+
+const ARD_NOTICE_URL =
+  "https://hilfe.ard.de/ard-sounds/radio-und-livestreams-as/radio-livestreams-auf-drittplattformen/";
+
+function SourceIcon({ id }: { id: Provider }) {
+  if (id === "tidal") return <Disc3 size={22} />;
+  if (id === "ytmusic") return <CirclePlay size={22} />;
+  if (id === "archive") return <Archive size={22} />;
+  if (id === "ambient") return <Waves size={22} />;
+  return <Radio size={22} />;
+}
+
+/** The first thing that plays: an item in the first collection, or inside its first container. */
+async function firstPlayable(source: ProviderStatus): Promise<ProviderItem> {
+  const kind = source.collections[0];
+  if (!kind) throw new Error("This source has nothing to browse.");
+  const page = await api.providerItems(source.provider, { kind });
+  const direct = page.items.find((i) => i.stream);
+  if (direct) return direct;
+  for (const container of page.items.filter((i) => !i.stream).slice(0, 3)) {
+    const inner = await api.providerItems(source.provider, {
+      kind: container.kind,
+      id: container.id,
+    });
+    const found = inner.items.find((i) => i.stream);
+    if (found) return found;
+  }
+  throw new Error("Nothing here can be played right now.");
+}
 
 function message(err: unknown) {
-  return err instanceof ApiError ? err.message : "Couldn't reach this provider.";
+  if (err instanceof ApiError) return err.message;
+  // Our own errors, e.g. from Test playback; fetch failures are TypeErrors.
+  if (err instanceof Error && err.constructor === Error) return err.message;
+  return "Couldn't reach this provider.";
 }
 
 export function Providers({ userId }: { userId?: number }) {
@@ -78,6 +144,9 @@ function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps
   const id = source.provider;
   const radio = id === "tunein";
   const tidal = id === "tidal";
+  /** No account, link or quality forms. */
+  const about = openSources[id];
+  const [testing, setTesting] = useState<ProviderItem | null>(null);
   const [username, setUsername] = useState(source.username ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -144,18 +213,22 @@ function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps
       setUsername("");
       setLogin(null);
     });
-  const account = radio
-    ? (source.username ?? "Public stations")
-    : source.linked
-      ? (source.username ?? "Account linked")
-      : source.access === "catalog"
-        ? "Catalogue only"
-        : "Link an account to listen";
+  const account = about
+    ? id === "ambient"
+      ? "Generated audio"
+      : "Public access"
+    : radio
+      ? (source.username ?? "Public stations")
+      : source.linked
+        ? (source.username ?? "Account linked")
+        : source.access === "catalog"
+          ? "Catalogue only"
+          : "Link an account to listen";
   return (
     <Glass as="section" className="admin-panel" aria-labelledby={id + "-title"}>
       <div className="admin-cast-row">
         <div className="admin-provider-title">
-          {radio ? <Radio size={22} /> : tidal ? <Disc3 size={22} /> : <CirclePlay size={22} />}
+          <SourceIcon id={id} />
           <div>
             <h2 className="ta-title" id={id + "-title"}>
               {names[id]}
@@ -170,6 +243,19 @@ function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps
           </div>
         </div>
         <div className="admin-row admin-row--start">
+          {about && source.access === "playback" && (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void change(async () => {
+                  setTesting(null);
+                  setTesting(await firstPlayable(source));
+                })
+              }
+            >
+              Test playback
+            </Button>
+          )}
           {(source.access === "catalog" || source.access === "playback") && (
             <Button aria-expanded={expanded} onClick={toggle}>
               {expanded ? "Close browser" : "Browse"}
@@ -183,6 +269,7 @@ function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps
                   await api.enableProvider(id, !source.enabled);
                   if (source.enabled) {
                     setLogin(null);
+                    setTesting(null);
                     if (expanded) toggle();
                   }
                 })
@@ -195,6 +282,11 @@ function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps
         </div>
       </div>
 
+      {about && <p className="ta-secondary">{about}</p>}
+      {id === "ard" && source.enabled && <ArdNotice />}
+      {testing && source.enabled && (
+        <Listen key={testing.stream} item={testing} stop={() => setTesting(null)} />
+      )}
       {radio && !source.enabled && (
         <p className="ta-secondary">
           Search live stations, browse by genre or listen to your public presets.
@@ -559,7 +651,14 @@ function TidalLogin({
   );
 }
 
-type Results = ProviderPage & { label: string; query: ProviderQuery };
+type Results = ProviderPage & {
+  label: string;
+  query: ProviderQuery;
+  /** Internet Archive: where the album comes from. */
+  source: ProviderItem["source"];
+  /** Internet Archive: the encodings on offer, FLAC first. */
+  formats: string[];
+};
 
 function Browser({ source }: { source: ProviderStatus }) {
   const [term, setTerm] = useState("");
@@ -568,12 +667,31 @@ function Browser({ source }: { source: ProviderStatus }) {
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState<ProviderItem | null>(null);
   const page = pages.at(-1);
-  const load = async (label: string, query: ProviderQuery, nested = false) => {
+  /** `replace`: the same page again, e.g. in another format. `from`: the item opened. */
+  const load = async (
+    label: string,
+    query: ProviderQuery,
+    nested = false,
+    replace = false,
+    from?: ProviderItem,
+  ) => {
     setBusy(true);
     setError("");
     try {
       const data = await api.providerItems(source.provider, query);
-      setPages([...(nested ? pages : []), { label, query, ...data }]);
+      const formats = [...new Set(data.items.flatMap((i) => i.formats ?? []))].sort((a, b) =>
+        a === "flac" ? -1 : b === "flac" ? 1 : a.localeCompare(b),
+      );
+      const archive = source.provider === "archive";
+      const previous = replace ? pages.at(-1) : undefined;
+      const next: Results = {
+        label,
+        query,
+        ...data,
+        source: from?.source ?? previous?.source ?? data.items.find((i) => i.source)?.source,
+        formats: archive && "kind" in query && query.kind === "album" ? formats : [],
+      };
+      setPages([...(nested ? (replace ? pages.slice(0, -1) : pages) : []), next]);
     } catch (err) {
       setError(message(err));
     } finally {
@@ -601,7 +719,7 @@ function Browser({ source }: { source: ProviderStatus }) {
       {source.collections.length > 0 && (
         <div className="admin-row admin-row--start">
           {source.collections.map((kind) => {
-            const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+            const label = collectionLabel(kind);
             return (
               <Button
                 size="sm"
@@ -641,6 +759,20 @@ function Browser({ source }: { source: ProviderStatus }) {
             <h3 className="ta-title">{page.label}</h3>
           </div>
           {page.items.length === 0 && <p className="ta-secondary">No results.</p>}
+          {page.source && <Attribution source={page.source} />}
+          {page.formats.length > 1 && "kind" in page.query && (
+            <SelectField
+              label="Preferred format"
+              hint="FLAC is lossless. MP3 is smaller."
+              value={page.query.format ?? page.formats[0] ?? ""}
+              disabled={busy}
+              options={page.formats.map((f) => ({ value: f, label: f.toUpperCase() }))}
+              onChange={(e) => {
+                if ("kind" in page.query)
+                  void load(page.label, { ...page.query, format: e.target.value }, true, true);
+              }}
+            />
+          )}
           <ul className="admin-provider-items" role="list">
             {page.items.map((item, index) => (
               <li className="admin-cast-row" key={item.kind + item.id + "-" + index}>
@@ -648,6 +780,9 @@ function Browser({ source }: { source: ProviderStatus }) {
                   <span className="ta-label">{item.live ? "Live radio" : item.kind}</span>
                   <p>{item.title}</p>
                   {item.subtitle && <p className="ta-secondary">{item.subtitle}</p>}
+                  {item.kind === "album" && item.source?.rights && (
+                    <p className="ta-secondary">{item.source.rights}</p>
+                  )}
                 </div>
                 {item.stream ? (
                   <Button
@@ -666,7 +801,9 @@ function Browser({ source }: { source: ProviderStatus }) {
                     icon={<ChevronRight size={16} />}
                     aria-label={"Open " + item.title}
                     disabled={busy}
-                    onClick={() => void load(item.title, { kind: item.kind, id: item.id }, true)}
+                    onClick={() =>
+                      void load(item.title, { kind: item.kind, id: item.id }, true, false, item)
+                    }
                   >
                     Open
                   </Button>
@@ -679,8 +816,7 @@ function Browser({ source }: { source: ProviderStatus }) {
               <Button
                 disabled={busy}
                 onClick={() => {
-                  if (page.next && "kind" in page.query)
-                    void load(page.label, { ...page.query, cursor: page.next }, true);
+                  if (page.next) void load(page.label, { ...page.query, cursor: page.next }, true);
                 }}
               >
                 Next page
@@ -726,5 +862,35 @@ function Listen({ item, stop }: { item: ProviderItem; stop: () => void }) {
         </p>
       )}
     </div>
+  );
+}
+
+function Attribution({ source }: { source: NonNullable<ProviderItem["source"]> }) {
+  return (
+    <div className="admin-stack">
+      {source.rights && <p className="ta-secondary">{source.rights}</p>}
+      <div className="admin-row admin-row--start">
+        <a href={source.url} target="_blank" rel="noreferrer">
+          View on Internet Archive
+        </a>
+        {source.license && (
+          <a href={source.license} target="_blank" rel="noreferrer">
+            License
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ArdNotice() {
+  return (
+    <p className="ta-secondary">
+      Some stations only play in their own region, and the broadcaster sees this server’s location.
+      A station that doesn’t start may also be off the air.{" "}
+      <a href={ARD_NOTICE_URL} target="_blank" rel="noreferrer">
+        About regional availability
+      </a>
+    </p>
   );
 }

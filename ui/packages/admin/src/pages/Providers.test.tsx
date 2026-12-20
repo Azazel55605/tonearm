@@ -344,4 +344,99 @@ describe("Server providers", () => {
     fireEvent.click(restart);
     expect(await screen.findByText("Expires in 5:00")).toBeTruthy();
   });
+
+  it("tests public sources without account forms and picks an Internet Archive format", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        calls.push(path);
+        if (path.endsWith("/providers"))
+          return Response.json(
+            ["orf", "archive", "ambient"].map((provider) => ({
+              provider,
+              configured: true,
+              enabled: true,
+              linked: false,
+              quality: null,
+              username: null,
+              access: "playback",
+              collections:
+                provider === "orf" ? ["stations"] : provider === "archive" ? ["audio"] : ["sounds"],
+            })),
+          );
+        if (path.includes("/orf/browse?kind=stations"))
+          return Response.json({
+            items: [
+              {
+                provider: "orf",
+                kind: "station",
+                id: "fm4",
+                title: "FM4",
+                live: true,
+                stream: "/api/v1/providers/orf/stream/fm4",
+              },
+            ],
+            next: null,
+          });
+        if (path.includes("/archive/browse?kind=audio"))
+          return Response.json({
+            items: [
+              {
+                provider: "archive",
+                kind: "album",
+                id: "gd1977.sbd",
+                title: "Live 1977",
+                live: false,
+                stream: null,
+                source: {
+                  url: "https://archive.org/details/gd1977.sbd",
+                  rights: null,
+                  license: null,
+                },
+              },
+            ],
+            next: null,
+          });
+        if (path.includes("/archive/browse?kind=album"))
+          return Response.json({
+            items: [
+              {
+                provider: "archive",
+                kind: "track",
+                id: "t1",
+                title: path.includes("format=mp3") ? "Scarlet (MP3)" : "Scarlet",
+                live: false,
+                stream: "/api/v1/providers/archive/stream/t1",
+                formats: ["flac", "mp3"],
+              },
+            ],
+            next: null,
+          });
+        return new Response(null, { status: 204 });
+      }),
+    );
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    render(<Providers />);
+    expect((await screen.findAllByText("Public access")).length).toBe(2);
+    expect(screen.getByText("Generated audio")).toBeTruthy();
+    expect(screen.queryByLabelText(/username|cookie/i)).toBeNull();
+    const [orfTest] = screen.getAllByRole("button", { name: "Test playback" });
+    fireEvent.click(orfTest as HTMLElement);
+    expect(await screen.findByLabelText("FM4")).toBeTruthy();
+    const browse = screen.getAllByRole("button", { name: "Browse" })[1] as HTMLElement;
+    fireEvent.click(browse);
+    fireEvent.click(await screen.findByRole("button", { name: "Audio" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Live 1977" }));
+    await screen.findByText("Scarlet");
+    expect(screen.getByRole("link", { name: "View on Internet Archive" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: "Preferred format" }));
+    fireEvent.click(screen.getByRole("option", { name: "MP3", hidden: true }));
+    await screen.findByText("Scarlet (MP3)");
+    expect(calls.some((c) => c.includes("kind=album&id=gd1977.sbd&format=mp3"))).toBe(true);
+    // Back still returns to the search results, not the FLAC page.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByText("Live 1977");
+  });
 });
