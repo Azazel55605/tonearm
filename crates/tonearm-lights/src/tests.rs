@@ -1,5 +1,5 @@
 use super::*;
-use effect::Lamp;
+use effect::{Lamp, STEP_MS as S};
 use protocol::{Command, Reply, Rgb, Snapshot, parse};
 
 const IP: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 43);
@@ -101,7 +101,7 @@ fn ambient_delays_then_holds_an_artwork_color_and_restores_rgb() {
     let mut lamp = Lamp::default();
     let mut light = light(IP);
     light.mode = Mode::Ambient;
-    light.delay_ms = 250;
+    light.delay_ms = u16::try_from(2 * S).unwrap();
     let input = frame(0, 0.0);
     let wanted = Some((&light, &input));
     assert_eq!(lamp.tick(0, wanted), Some(Command::Status));
@@ -111,14 +111,14 @@ fn ambient_delays_then_holds_an_artwork_color_and_restores_rgb() {
         color: GREEN,
         color_tem_in_kelvin: 0,
     });
-    assert_eq!(lamp.tick(125, wanted), None);
-    assert_eq!(lamp.tick(250, wanted), Some(Command::Color(RED, 0)));
-    assert_eq!(lamp.tick(374, wanted), None);
-    assert_eq!(lamp.tick(375, wanted), Some(Command::Brightness(60)));
-    assert_eq!(lamp.tick(500, Some((&light, &frame(500, 1.0)))), None);
-    assert_eq!(lamp.tick(625, None), Some(Command::Color(GREEN, 0)));
-    assert_eq!(lamp.tick(750, None), Some(Command::Brightness(30)));
-    assert_eq!(lamp.tick(875, None), None);
+    assert_eq!(lamp.tick(S, wanted), None);
+    assert_eq!(lamp.tick(2 * S, wanted), Some(Command::Color(RED, 0)));
+    assert_eq!(lamp.tick(3 * S - 1, wanted), None);
+    assert_eq!(lamp.tick(3 * S, wanted), Some(Command::Brightness(60)));
+    assert_eq!(lamp.tick(4 * S, Some((&light, &frame(4 * S, 1.0)))), None);
+    assert_eq!(lamp.tick(5 * S, None), Some(Command::Color(GREEN, 0)));
+    assert_eq!(lamp.tick(6 * S, None), Some(Command::Brightness(30)));
+    assert_eq!(lamp.tick(7 * S, None), None);
     assert!(lamp.finished());
 }
 
@@ -137,14 +137,17 @@ fn smoothing_attenuates_a_bass_attack_and_seek_discards_delayed_frames() {
             color: RED,
             color_tem_in_kelvin: 0,
         });
-        lamp.tick(125, sample);
-        let Some(Command::Brightness(value)) = lamp.tick(250, Some((&entry, &frame(250, 1.0))))
+        lamp.tick(S, sample);
+        let Some(Command::Brightness(value)) = lamp.tick(2 * S, Some((&entry, &frame(2 * S, 1.0))))
         else {
             panic!("expected an attack")
         };
         entry.delay_ms = 500;
-        assert_eq!(lamp.tick(375, Some((&entry, &quiet))), None);
-        assert_eq!(lamp.tick(875, Some((&entry, &frame(50_000, 1.0)))), None);
+        assert_eq!(lamp.tick(3 * S, Some((&entry, &quiet))), None);
+        assert_eq!(
+            lamp.tick(3 * S + 500, Some((&entry, &frame(50_000, 1.0)))),
+            None
+        );
         value
     };
     assert_eq!(reaction(0), 60);
@@ -165,21 +168,48 @@ fn failed_send_retries_and_restore_eventually_releases_the_socket() {
         color: GREEN,
         color_tem_in_kelvin: 0,
     });
-    lamp.drive(125, sample, |_| false);
+    lamp.drive(S, sample, |_| false);
     assert!(lamp.error.is_some());
     let mut commands = Vec::new();
-    lamp.drive(250, sample, |cmd| {
+    lamp.drive(2 * S, sample, |cmd| {
         commands.push(cmd);
         true
     });
     assert_eq!(commands, [Command::Color(RED, 0)]);
     assert!(lamp.error.is_none());
     for tick in 3..=6 {
-        lamp.drive(125 * tick, None, |cmd| {
+        lamp.drive(S * tick, None, |cmd| {
             commands.push(cmd);
             false
         });
     }
     assert!(lamp.finished());
     assert_eq!(commands[1..], [Command::Color(GREEN, 0); 3]);
+}
+
+#[test]
+fn loud_music_still_uses_most_of_the_brightness_range() {
+    // Mastered music keeps bass within the top fifth of the meter's range.
+    let mut lamp = Lamp::default();
+    let entry = light(IP);
+    let quiet = frame(0, 0.75);
+    assert_eq!(lamp.tick(0, Some((&entry, &quiet))), Some(Command::Status));
+    lamp.capture(Snapshot {
+        on_off: 1,
+        brightness: 30,
+        color: RED,
+        color_tem_in_kelvin: 0,
+    });
+    let mut seen = Vec::new();
+    for step in 1..=40 {
+        let energy = if step % 4 == 0 { 0.9 } else { 0.75 };
+        let now = step * S;
+        if let Some(Command::Brightness(v)) = lamp.tick(now, Some((&entry, &frame(now, energy)))) {
+            seen.push(v);
+        }
+    }
+    let late = &seen[seen.len() / 2..];
+    let (low, high) = (late.iter().min().unwrap(), late.iter().max().unwrap());
+    assert!(*high >= 55, "hits reach near full brightness: {seen:?}");
+    assert!(*low <= 15, "gaps between hits fall dark: {seen:?}");
 }

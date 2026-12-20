@@ -4,7 +4,8 @@ use crate::{
 };
 use std::collections::VecDeque;
 
-const STEP_MS: u64 = 125;
+/// One command per lamp per step: about ten changes a second.
+pub(crate) const STEP_MS: u64 = 100;
 const PROBE_MS: u64 = 600;
 const RETRY_MS: u64 = 15_000;
 
@@ -33,6 +34,8 @@ struct Response {
     history: VecDeque<(u64, Frame)>,
     previous: Option<(u64, i64, u64)>,
     mean: Option<f32>,
+    /// The track's recent quietest and loudest bass, for an adaptive range.
+    range: Option<(f32, f32)>,
     level: Option<f32>,
 }
 
@@ -66,11 +69,26 @@ impl Response {
         {
             let bass = levels.bass.clamp(0.0, 1.0);
             let loud = levels.loudness.clamp(0.0, 1.0);
-            let mean = self.mean.get_or_insert(bass);
+            // Levels map −60…0 dB, so most music sits in the top quarter.
+            // Stretch the track's own recent range instead: extremes are taken
+            // at once and relax over roughly ten seconds.
+            let (low, high) = self.range.get_or_insert((bass, bass));
+            *low = if bass < *low {
+                bass
+            } else {
+                *low + (bass - *low) * 0.01
+            };
+            *high = if bass > *high {
+                bass
+            } else {
+                *high + (bass - *high) * 0.01
+            };
+            let punch = ((bass - *low) / (*high - *low).max(0.05)).clamp(0.0, 1.0);
+            let mean = self.mean.get_or_insert(punch);
             // Follow actual bass attacks. BPM alone doesn't give the beat phase.
-            let beat = ((bass - *mean) * 4.0).clamp(0.0, 1.0);
-            *mean += (bass - *mean) * 0.15;
-            fraction = (0.18 + 0.30 * loud + 0.32 * bass + 0.35 * beat).clamp(0.0, 1.0);
+            let beat = ((punch - *mean) * 3.0).clamp(0.0, 1.0);
+            *mean += (punch - *mean) * 0.1;
+            fraction = (0.06 + 0.14 * loud + 0.45 * punch + 0.45 * beat).clamp(0.0, 1.0);
         }
         let value = self.level.get_or_insert(fraction);
         let smooth = f32::from(light.smoothing) / 100.0;
