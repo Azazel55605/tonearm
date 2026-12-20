@@ -77,3 +77,33 @@ describe("Live stations", () => {
     expect(screen.getByRole("tab", { name: "Queue" }).getAttribute("aria-selected")).toBe("true");
   });
 });
+
+describe("Generated sound", () => {
+  it("shows its settings in place of lyrics on both Now playing screens", () => {
+    const track = demoPlaylist[0] as NowPlayingTrack;
+    const shared = {
+      track,
+      playing: true,
+      position: 1,
+      signalPath: demoBitPerfectPath,
+      lyrics: null,
+      soundSettings: <p>Fireplace controls</p>,
+      details: demoDetails(track),
+      queue: null,
+      onSeek: () => {},
+      onClose: () => {},
+    };
+    render(<MobileNowPlaying {...shared} onPlayPause={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Lyrics" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sound settings" }));
+    expect(screen.getByText("Fireplace controls")).toBeTruthy();
+    cleanup();
+    // A tab left on Lyrics opens the sound settings instead.
+    render(<NowPlayingView {...shared} tab="lyrics" onTabChange={() => {}} />);
+    expect(screen.queryByRole("tab", { name: "Lyrics" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Sound settings" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByText("Fireplace controls")).toBeTruthy();
+  });
+});

@@ -878,6 +878,10 @@ button.ta-player-bar__output:hover {
   border-radius: var(--ta-radius-lg);
   overflow: hidden;
 }
+/* The mini player clips its contents: rings go inside its buttons. */
+.ta-mini-player :focus-visible {
+  outline-offset: -2px;
+}
 
 .ta-mini-player__expand {
   flex: 1;
@@ -1734,6 +1738,11 @@ button.ta-crumbs__item:hover {
     color var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
 }
 
+/* The tab list scrolls and has a small inset: keep the ring inside it. */
+.ta-tabs__tab:focus-visible {
+  outline-offset: 1px;
+}
+
 .ta-tabs__tab:hover {
   color: var(--ta-color-text-primary);
 }
@@ -1776,6 +1785,9 @@ button.ta-crumbs__item:hover {
 .ta-tabs__panel {
   min-block-size: 0;
   overflow: auto;
+  /* Room for focus rings on content at the panel's edges; the layout doesn't move. */
+  margin: calc(-1 * var(--ta-focus-room));
+  padding: var(--ta-focus-room);
   border-radius: var(--ta-radius-sm);
 }
 
@@ -3404,6 +3416,7 @@ button.ta-crumbs__item:hover {
 /* ---------- Sound: EQ, crossfeed, crossfade ---------- */
 
 .ta-segmented {
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -3413,6 +3426,7 @@ button.ta-crumbs__item:hover {
 }
 .ta-segmented__item {
   position: relative;
+  z-index: 1;
   cursor: pointer;
   padding: var(--ta-space-1) var(--ta-space-3);
   border-radius: var(--ta-radius-pill);
@@ -3425,6 +3439,29 @@ button.ta-crumbs__item:hover {
 .ta-segmented__item[data-on] {
   background: var(--ta-color-line-strong);
   color: var(--ta-color-text-primary);
+}
+.ta-segmented__indicator {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-strong);
+  transition:
+    transform var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid),
+    inline-size var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid),
+    block-size var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid);
+  pointer-events: none;
+}
+.ta-segmented[data-indicator] .ta-segmented__item[data-on] {
+  background: transparent;
+}
+.ta-segmented__item:hover {
+  color: var(--ta-color-text-primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ta-segmented__indicator {
+    transition: none;
+  }
 }
 .ta-segmented__item input {
   position: absolute;
@@ -3709,7 +3746,10 @@ button.ta-crumbs__item:hover {
   gap: var(--ta-space-4);
   overflow-x: auto;
   scroll-snap-type: x proximity;
-  padding-block-end: var(--ta-space-2);
+  /* Room for focus rings on the cards; the layout doesn't move. */
+  margin: calc(-1 * var(--ta-focus-room));
+  padding: var(--ta-focus-room) var(--ta-focus-room) calc(var(--ta-space-2) + var(--ta-focus-room));
+  scroll-padding-inline: var(--ta-focus-room);
 }
 .ta-scroll-row > * {
   scroll-snap-align: start;

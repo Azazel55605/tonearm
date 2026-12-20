@@ -37,6 +37,11 @@ export interface ArtworkProps {
   className?: string;
   /** Adds the soft glow of the artwork's own colours beneath it. */
   glow?: boolean;
+  /**
+   * A different image for the glow, e.g. a still frame of an animated cover,
+   * so the blurred copy isn't redrawn every frame. Defaults to the cover.
+   */
+  glowSrc?: string | undefined;
   /** Eagerly prepare the visible cover and its adjacent swipe targets. */
   loading?: "eager" | "lazy";
   /** view-transition-name, so the cover can morph between views. Must be unique on screen. */
@@ -50,6 +55,7 @@ export function Artwork({
   size,
   className,
   glow = false,
+  glowSrc,
   loading = "lazy",
   transitionName,
 }: ArtworkProps) {
@@ -67,7 +73,7 @@ export function Artwork({
         ...(transitionName ? { viewTransitionName: transitionName } : {}),
       }}
     >
-      {glow && <img className="ta-artwork__glow" src={url} alt="" aria-hidden="true" />}
+      {glow && <img className="ta-artwork__glow" src={glowSrc ?? url} alt="" aria-hidden="true" />}
       <img
         className="ta-artwork__image"
         src={url}

@@ -6,7 +6,14 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { AudioLines, ChevronDown, ListMusic, Info, MicVocal } from "lucide-react";
+import {
+  AudioLines,
+  ChevronDown,
+  ListMusic,
+  Info,
+  MicVocal,
+  SlidersHorizontal,
+} from "lucide-react";
 import type { ArtPalette } from "../art/palette";
 import { artStyle } from "../art/palette";
 import type { Lyrics, TrackDetailsData } from "../types/player";
@@ -37,7 +44,7 @@ import type { VisualizerSource } from "../visualizer/types";
 import { Visualizer } from "../visualizer/Visualizer";
 import { useReactiveGlow } from "../visualizer/glow";
 
-export type NowPlayingTab = "lyrics" | "queue" | "details" | "signal" | "visualizer";
+export type NowPlayingTab = "lyrics" | "sound" | "queue" | "details" | "signal" | "visualizer";
 
 interface Shared {
   track: NowPlayingTrack;
@@ -56,6 +63,11 @@ interface Shared {
   position: number;
   signalPath: SignalPath;
   lyrics: Lyrics | null;
+  /**
+   * Generated sound (ambient): its settings take the place of lyrics, as a tab
+   * on desktop and a sheet on phones.
+   */
+  soundSettings?: ReactNode;
   details: TrackDetailsData;
   /** The queue view, rendered by the caller (it owns the queue state). */
   queue: ReactNode;
@@ -109,6 +121,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
     position,
     signalPath,
     lyrics,
+    soundSettings,
     details,
     queue,
     onSeek,
@@ -159,28 +172,34 @@ export function NowPlayingView(props: NowPlayingViewProps) {
         <Tabs
           label="Track information"
           value={
-            (!hasVisualizer && tab === "visualizer") || (track.live && tab === "lyrics")
-              ? "queue"
-              : tab
+            soundSettings && tab === "lyrics"
+              ? "sound"
+              : (!hasVisualizer && tab === "visualizer") ||
+                  (track.live && tab === "lyrics") ||
+                  (!soundSettings && tab === "sound")
+                ? "queue"
+                : tab
           }
           onChange={onTabChange}
           tabs={[
-            // A live station has no lyrics.
-            ...(track.live
-              ? []
-              : [
-                  {
-                    id: "lyrics" as const,
-                    label: "Lyrics",
-                    content: (
-                      <LyricsView
-                        lyrics={lyrics}
-                        positionMs={position * 1000}
-                        onSeek={(ms) => onSeek(ms / 1000)}
-                      />
-                    ),
-                  },
-                ]),
+            // A live station has no lyrics; generated sound has its settings instead.
+            ...(soundSettings
+              ? [{ id: "sound" as const, label: "Sound settings", content: soundSettings }]
+              : track.live
+                ? []
+                : [
+                    {
+                      id: "lyrics" as const,
+                      label: "Lyrics",
+                      content: (
+                        <LyricsView
+                          lyrics={lyrics}
+                          positionMs={position * 1000}
+                          onSeek={(ms) => onSeek(ms / 1000)}
+                        />
+                      ),
+                    },
+                  ]),
             { id: "queue", label: "Queue", content: queue },
             {
               id: "details",
@@ -338,12 +357,12 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
   const { track, playing, position, signalPath, lyrics, details, queue, onSeek, onClose, onPull } =
     props;
   const [face, setFace] = useState<"cover" | "lyrics" | "visualizer">("cover");
-  // A live station has no lyrics: the cover shows instead.
-  const showLyrics = face === "lyrics" && !track.live;
+  // A live station has no lyrics, and generated sound has settings instead: the cover shows.
+  const showLyrics = face === "lyrics" && !track.live && !props.soundSettings;
   const showVisualizer = face === "visualizer";
-  const showCover = face === "cover" || (face === "lyrics" && !!track.live);
+  const showCover = face === "cover" || (face === "lyrics" && !showLyrics);
   const toggle = (next: "lyrics" | "visualizer") => setFace((f) => (f === next ? "cover" : next));
-  const [sheet, setSheet] = useState<"queue" | "details" | "signal" | null>(null);
+  const [sheet, setSheet] = useState<"queue" | "details" | "signal" | "sound" | null>(null);
   const coverStrip = useRef<HTMLDivElement>(null);
   const coverBox = useRef<HTMLDivElement>(null);
   const { motionTilt, glow } = useMaterials();
@@ -561,13 +580,21 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           {props.volume}
         </div>
         <div className="ta-np-mobile__actions">
-          {!track.live && (
+          {props.soundSettings ? (
             <IconButton
-              label="Lyrics"
-              icon={<MicVocal size={20} />}
-              pressed={showLyrics}
-              onClick={() => toggle("lyrics")}
+              label="Sound settings"
+              icon={<SlidersHorizontal size={20} />}
+              onClick={() => setSheet("sound")}
             />
+          ) : (
+            !track.live && (
+              <IconButton
+                label="Lyrics"
+                icon={<MicVocal size={20} />}
+                pressed={showLyrics}
+                onClick={() => toggle("lyrics")}
+              />
+            )
           )}
           {props.visualizer !== undefined && (
             <IconButton
@@ -600,6 +627,17 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
       >
         {sheet === "queue" && queue}
       </Dialog>
+      {props.soundSettings && (
+        <Dialog
+          open={sheet === "sound"}
+          onClose={() => setSheet(null)}
+          title="Sound settings"
+          variant="sheet"
+          swipeToClose
+        >
+          {sheet === "sound" && props.soundSettings}
+        </Dialog>
+      )}
       <Dialog
         open={sheet === "details"}
         onClose={() => setSheet(null)}

@@ -25,6 +25,12 @@ body {
   color: var(--ta-color-text-primary);
 }
 
+:root {
+  /* How far the widest focus ring reaches past its element. Scrolling containers
+     keep this much room inside their edges, so rings aren't cut off. */
+  --ta-focus-room: calc(2px + var(--ta-space-1));
+}
+
 :focus-visible {
   outline: 2px solid var(--ta-color-accent-default);
   outline-offset: 3px;

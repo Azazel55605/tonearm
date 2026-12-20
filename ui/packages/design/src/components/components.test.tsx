@@ -9,6 +9,7 @@ import { SignalPathPanel, SignalTrace } from "./SignalPath";
 import { StatusBadge } from "./Status";
 import { ToastRegion } from "./Toast";
 import { ArtMosaic } from "./Library";
+import { Artwork } from "./Artwork";
 import { ReorderableList } from "./Queue";
 import { PlayerFlyout, signalSummary } from "./PlayerFlyout";
 import { PlayerBar } from "./Player";
@@ -265,5 +266,18 @@ describe("signalSummary", () => {
   it("gives the overall status and the format that reaches the output", () => {
     expect(signalSummary(path).status).toBe("modified");
     expect(signalSummary({ stages: [] })).toEqual({ status: "unknown", format: null });
+  });
+});
+
+describe("Artwork", () => {
+  it("can draw the glow from a different image than the cover", () => {
+    const { container } = render(
+      <Artwork src="moving.svg" glowSrc="still.svg" seed="x" alt="Cover" glow />,
+    );
+    expect(container.querySelector(".ta-artwork__glow")?.getAttribute("src")).toBe("still.svg");
+    expect(screen.getByAltText("Cover").getAttribute("src")).toBe("moving.svg");
+    cleanup();
+    render(<Artwork src="cover.svg" seed="x" alt="Cover" glow />);
+    expect(document.querySelector(".ta-artwork__glow")?.getAttribute("src")).toBe("cover.svg");
   });
 });
