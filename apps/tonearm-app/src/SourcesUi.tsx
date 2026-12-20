@@ -13,6 +13,7 @@ import {
   Settings as SettingsIcon,
   ShieldAlert,
   Trash2,
+  Waves,
 } from "lucide-react";
 import { useDownloadStore } from "./downloads";
 import type { ServerInfo } from "./bridge";
@@ -331,7 +332,8 @@ export function ScanNotice() {
 }
 
 /** What the device library shows before it has music, or null once it does. */
-export function useDeviceEmpty(): ReactNode {
+/** `onAmbient`: ambient sound needs no folders, so the empty library offers it. */
+export function useDeviceEmpty(onAmbient?: () => void): ReactNode {
   const s = useDevice();
   const store = useDeviceStore();
   if (!s.loaded) return null;
@@ -350,13 +352,20 @@ export function useDeviceEmpty(): ReactNode {
       title="Add a folder with music"
       body="Choose the folders where your music is stored. Tonearm reads them here and never changes your files."
       action={
-        <Button
-          variant="primary"
-          icon={<FolderPlus size={16} />}
-          onClick={() => void store?.act({ kind: "addFolder" })}
-        >
-          Add folder
-        </Button>
+        <>
+          <Button
+            variant="primary"
+            icon={<FolderPlus size={16} />}
+            onClick={() => void store?.act({ kind: "addFolder" })}
+          >
+            Add folder
+          </Button>
+          {onAmbient && (
+            <Button icon={<Waves size={16} />} onClick={onAmbient}>
+              Play ambient sound
+            </Button>
+          )}
+        </>
       }
     />
   );

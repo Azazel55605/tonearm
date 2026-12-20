@@ -26,7 +26,7 @@ import {
   TextField,
   type QueueItem,
 } from "@tonearm/design";
-import { artUrl, errorText, onDevice, server, type Track } from "./bridge";
+import { artUrl, trackArt, errorText, onDevice, server, type Track } from "./bridge";
 import { downloadKey, useDownloadMarks, useDownloadStore, useDownloads } from "./downloads";
 import { useItemMenu, shuffled } from "./ItemMenu";
 import { useNoticeStore } from "./notices";
@@ -653,8 +653,6 @@ export function PlaylistsScreen({
   const marks = useDownloadMarks();
   const newButton = actions && (
     <Button
-      variant="primary"
-      size={mobile ? "sm" : "md"}
       icon={<Plus size={16} />}
       onClick={() => actions.create(scope)}
       disabled={!editable}
@@ -667,7 +665,7 @@ export function PlaylistsScreen({
     <>
       <div className="app-library-head">
         <div className="app-library-head__title">
-          <Head label={scopeLabel[scope]} title="Playlists" />
+          <Head label={picker ? undefined : scopeLabel[scope]} title="Playlists" />
           {!mobile && picker}
         </div>
         <div className="app-library-head__tools">{newButton}</div>
@@ -827,7 +825,7 @@ export function PlaylistScreen({
           title: t.title,
           artist: t.artist.name,
           album: t.album.name,
-          artUrl: artUrl(t.artworkId, 96),
+          artUrl: trackArt(t, 96),
           durationSec: t.durationMs / 1000,
           note: missing ? "Not downloaded" : undefined,
           unplayable: missing,

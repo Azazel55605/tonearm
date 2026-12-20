@@ -1,6 +1,7 @@
 /** The You tab and its pages: favourites, history, stats, mixes and smart playlists. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  CalendarDays,
   ChartNoAxesColumn,
   Download,
   Heart,
@@ -10,6 +11,7 @@ import {
   Plus,
   Shuffle,
   Trash2,
+  Waves,
 } from "lucide-react";
 import {
   AlbumCard,
@@ -123,6 +125,7 @@ export function YouScreen({
   onStats,
   onMix,
   onNewSmart,
+  onAmbient,
   playlists,
 }: {
   /** The user's name and server, or "This device". */
@@ -136,6 +139,8 @@ export function YouScreen({
   onStats: () => void;
   onMix: (m: MixSummary) => void;
   onNewSmart: () => void;
+  /** Opens the ambient sound mixer, which works without a server. */
+  onAmbient?: () => void;
   /** The playlist grid with New playlist. */
   playlists: ReactNode;
 }) {
@@ -164,6 +169,14 @@ export function YouScreen({
           meta={week.data ? `${listeningLength(week.data.listenedMs)} this week` : undefined}
           onOpen={onStats}
         />
+        {onAmbient && (
+          <ShortcutTile
+            icon={<Waves size={20} />}
+            title="Ambient sound"
+            meta="Works offline"
+            onOpen={onAmbient}
+          />
+        )}
       </ShortcutRow>
       <section aria-labelledby="you-mixes" className="app-you__section">
         <h2 id="you-mixes" className="ta-title">
@@ -510,7 +523,6 @@ export function HistoryScreen({
     <>
       <PageHead title="History" picker={picker}>
         <Button
-          variant="ghost"
           icon={<Trash2 size={16} />}
           disabled={!api || plays.length === 0}
           onClick={() => setConfirm(true)}
@@ -614,7 +626,7 @@ export function StatsScreen({
     <>
       <PageHead title="Stats" picker={picker}>
         {onRecap && (
-          <Button size="sm" onClick={onRecap}>
+          <Button icon={<CalendarDays size={16} />} onClick={onRecap}>
             Annual recap
           </Button>
         )}

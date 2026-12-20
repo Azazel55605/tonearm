@@ -1,10 +1,10 @@
 /**
- * YouTube Music and TuneIn through the server. Browsing uses opaque provider
- * IDs; the tracks they return carry numeric Tonearm IDs for playback, hearts
- * and history. See docs/providers-app-ui.md.
+ * Streaming services and radio through the server. Browsing uses opaque
+ * provider IDs; the tracks they return carry numeric Tonearm IDs for playback,
+ * hearts and history. See docs/providers-app-ui.md and docs/phase-12-providers.md.
  */
 import { useCallback, useEffect, useState } from "react";
-import { server, type AppProvider, type Track } from "./bridge";
+import { server, type AmbientPreset, type AppProvider, type Track } from "./bridge";
 
 export type { AppProvider } from "./bridge";
 
@@ -35,6 +35,16 @@ export interface ProviderItem {
   stream: string | null;
   /** Null for containers, and for songs and stations that can't be played. */
   track: Track | null;
+  /** Stations: the qualities on offer. Internet Archive: the recording's encodings. */
+  formats?: string[];
+  /** Internet Archive attribution. */
+  source?: ArchiveSource;
+}
+
+export interface ArchiveSource {
+  url: string;
+  rights: string | null;
+  license: string | null;
 }
 
 export interface ProviderPage {
@@ -55,12 +65,39 @@ export interface ProviderPlace {
   id?: string | undefined;
   title: string;
   subtitle?: string | null | undefined;
+  /** Internet Archive albums: the preferred encoding, e.g. `flac` or `mp3`. */
+  format?: string | undefined;
+  /** Internet Archive albums: shown even when no file can be played. */
+  source?: ArchiveSource | undefined;
 }
 
 export const providerName: Record<AppProvider, string> = {
   ytmusic: "YouTube Music",
   tunein: "TuneIn Radio",
+  sunshine: "SUNSHINE LIVE",
+  orf: "ORF Sound",
+  ard: "ARD Sounds",
+  archive: "Internet Archive",
+  ambient: "Ambient sound",
 };
+
+const appProviders = new Set<string>(Object.keys(providerName));
+
+/** Only these have per-account settings; the others need no account. */
+export const hasAccountSettings = (p: AppProvider) => p === "ytmusic" || p === "tunein";
+
+/** Live radio whose stations can be opened at a chosen quality. */
+export const hasQualities = (p: AppProvider) => p === "sunshine" || p === "orf";
+
+/** ARD stations can be limited to their region, as seen from the server. */
+export const ARD_NOTICE_URL =
+  "https://hilfe.ard.de/ard-sounds/radio-und-livestreams-as/radio-livestreams-auf-drittplattformen/";
+
+/** `mp3-192` → `MP3 192 kbps`; `flac` → `FLAC`. */
+export function formatName(format: string) {
+  const [codec, rate] = format.split("-");
+  return rate ? `${codec?.toUpperCase()} ${rate} kbps` : format.toUpperCase();
+}
 
 const collectionNames: Record<string, string> = {
   tracks: "Songs",
@@ -74,6 +111,13 @@ const collectionNames: Record<string, string> = {
   talk: "Talk",
   sports: "Sports",
   presets: "Presets",
+  stations: "Stations",
+  regions: "Regional",
+  broadcasters: "Broadcasters",
+  audio: "Audio",
+  concerts: "Concerts",
+  sounds: "Sounds",
+  quality: "Quality",
 };
 export const collectionName = (kind: string) =>
   collectionNames[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -87,7 +131,7 @@ export const kindName: Record<ProviderItemKind, string> = {
   category: "Category",
 };
 
-export const isAppProvider = (p: string): p is AppProvider => p === "ytmusic" || p === "tunein";
+export const isAppProvider = (p: string): p is AppProvider => appProviders.has(p);
 
 /** Turned on by an admin and set up on the server. */
 export const providerOn = (s: ProviderStatus) =>
@@ -108,12 +152,19 @@ export const providerApi = {
   statuses: () => server.get<ProviderStatus[]>("providers"),
   search: (q: string) =>
     server.get<SearchGroup[]>("providers/search?" + new URLSearchParams({ q: searchTerm(q) })),
-  browse: (provider: AppProvider, kind: string, id?: string, cursor?: string) => {
+  browse: (provider: AppProvider, kind: string, id?: string, cursor?: string, format?: string) => {
     const params = new URLSearchParams({ kind });
     if (id) params.set("id", id);
     if (cursor) params.set("cursor", cursor);
+    if (format) params.set("format", format);
     return server.get<ProviderPage>(`providers/${provider}/browse?${params}`);
   },
+  /** What a live station is playing. Reading it doesn't start a stream. */
+  live: (provider: AppProvider, id: string) =>
+    server.get<LiveInfo>(`providers/${provider}/now-playing/${encodeURIComponent(id)}`),
+  /** A server track for a mix, for shared receivers and other players. */
+  hostMix: (preset: AmbientPreset) =>
+    server.send<ProviderItem>("POST", "providers/ambient/mix", preset),
   saveAccount: (provider: AppProvider, change: { quality?: string; username?: string }) =>
     server.send<null>("PUT", `providers/${provider}/account`, change),
   unlink: (provider: AppProvider) => server.send<null>("DELETE", `providers/${provider}/account`),
@@ -144,3 +195,96 @@ export function useProviderStatuses(account: string | null) {
   const list = state && state.account === account ? state.list : null;
   return { list, refresh };
 }
+
+/** A live station's current reading; every value can be null. */
+export interface LiveInfo {
+  station: string | null;
+  streamTitle: string | null;
+  artist: string | null;
+  title: string | null;
+  codec: "MP3" | "AAC" | null;
+  bitrateKbps: number | null;
+  /** Unix milliseconds. */
+  updatedAt: number | null;
+}
+
+const LIVE_POLL_MS = 12_000;
+
+/**
+ * What the current live station is playing, read every 12 s while the app is
+ * visible. A reply for an earlier station or account is dropped.
+ */
+export function useLiveInfo(track: Track | null, account: string | null) {
+  const ref = track?.provider?.live ? track.provider : null;
+  const key = ref && account ? JSON.stringify([account, ref.provider, ref.id]) : null;
+  const [state, setState] = useState<{ key: string; info: LiveInfo } | null>(null);
+  const provider = ref?.provider;
+  const id = ref?.id;
+  useEffect(() => {
+    if (!key || !provider || id === undefined) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      providerApi
+        .live(provider, id)
+        .then(
+          (info) => {
+            if (live) setState({ key, info });
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          if (live && !document.hidden) timer = setTimeout(read, LIVE_POLL_MS);
+        });
+    };
+    const visible = () => {
+      if (!document.hidden) read();
+    };
+    read();
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [key, provider, id]);
+  return state && state.key === key ? state.info : null;
+}
+
+/**
+ * The title line for a live station: the artist and title when known, then
+ * the stream title. The station name stays in the second line.
+ */
+export function liveLines(stationName: string, info: LiveInfo | null) {
+  const title = info?.title?.trim();
+  const artist = info?.artist?.trim();
+  const stream = info?.streamTitle?.trim();
+  const quality =
+    info?.codec || info?.bitrateKbps
+      ? [info.codec, info.bitrateKbps ? `${info.bitrateKbps} kbps` : null].filter(Boolean).join(" ")
+      : null;
+  if (title && artist) return { title, artist: `${artist} · ${stationName}`, quality };
+  if (title || stream) return { title: (title || stream) as string, artist: stationName, quality };
+  return { title: stationName, artist: null, quality };
+}
+
+/**
+ * Internet Archive attribution for tracks seen while browsing, so Info can
+ * show it later. Kept for this session only.
+ */
+const sources = new Map<number, ArchiveSource>();
+export function rememberSources(items: ProviderItem[]) {
+  for (const item of items) {
+    if (!item.track || !item.source) continue;
+    sources.delete(item.track.id);
+    sources.set(item.track.id, item.source);
+  }
+  while (sources.size > 2000) {
+    const oldest = sources.keys().next().value;
+    if (oldest === undefined) break;
+    sources.delete(oldest);
+  }
+}
+export const sourceOf = (trackId: number) => sources.get(trackId);

@@ -745,7 +745,7 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-library-tabs .ta-tabs__panel {
-  padding-block-start: var(--ta-space-3);
+  padding-block-start: calc(var(--ta-space-3) + var(--ta-focus-room));
 }
 
 .app-toolbar {
@@ -987,9 +987,13 @@ html[data-tv] .app-connect .app-form {
   block-size: 100%;
   overflow: hidden auto;
   overscroll-behavior-x: contain;
-  padding: var(--ta-space-1) var(--browse-inset-end)
+  padding: var(--ta-focus-room) var(--browse-inset-end)
     calc(var(--app-dock-height) + var(--ta-space-4)) var(--browse-inset-start);
   scroll-padding-block-end: var(--app-dock-height);
+}
+/* The swipe viewport clips: a page's own ring goes inside its edges. */
+.app-browse-page:focus-visible {
+  outline-offset: -2px;
 }
 .app-library-mobile .app-search-results {
   transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
@@ -2155,7 +2159,7 @@ html[data-tv] .app-connect .app-form {
   gap: var(--ta-space-3);
 }
 .app-provider-tabs > .ta-tabs__panel {
-  padding-block-start: 0;
+  padding-block-start: var(--ta-focus-room);
 }
 .app-mobile .app-provider-page > .app-library-head {
   display: grid;
@@ -2420,4 +2424,513 @@ html[data-tv] .app-connect .app-form {
 }
 :root[data-theme="light"] .app-qr__ink {
   fill: var(--ta-color-text-max);
+}
+
+/* Radio, Internet Archive and ambient sound ------------------------------ */
+/* Seven services: the tab list scrolls sideways instead of widening the page. */
+.app-provider-tabs-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+.app-provider-tabs.ta-tabs {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-provider-tabs > .ta-tabs__list {
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--ta-space-2);
+}
+.app-provider-notice,
+.app-attribution {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-1);
+  max-inline-size: 60ch;
+}
+.app-provider-notice p,
+.app-attribution p {
+  margin: 0;
+}
+.app-attribution {
+  padding-block-start: var(--ta-space-2);
+}
+.app-attribution__rights {
+  overflow-wrap: anywhere;
+}
+.app-attribution__rights .ta-label {
+  margin-inline-end: var(--ta-space-1);
+}
+.app-attribution__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-1);
+}
+.app-copy-link.ta-button {
+  margin-inline-start: calc(-1 * var(--ta-space-2));
+}
+.app-archive-head {
+  display: grid;
+  gap: var(--ta-space-3);
+  justify-items: start;
+}
+.app-archive-head > .ta-field {
+  min-inline-size: min(100%, calc(4 * var(--ta-space-16)));
+}
+
+.app-ambient-page {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+}
+.app-ambient-page > .app-head {
+  margin-block-end: 0;
+}
+/* Your mix on the left; on wide screens the picker or one sound's settings on the right. */
+.app-ambient {
+  display: grid;
+  align-items: start;
+  gap: var(--ta-space-6);
+  max-inline-size: calc(20 * var(--ta-space-16));
+  min-inline-size: 0;
+}
+.app-ambient[data-layout="wide"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(7 * var(--ta-space-16))), 1fr));
+}
+.app-ambient__main {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-5);
+  min-inline-size: 0;
+}
+.app-ambient__head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: var(--ta-space-3) var(--ta-space-4);
+}
+.app-ambient__cover {
+  grid-row: span 2;
+  align-self: start;
+  inline-size: calc(2 * var(--ta-space-16));
+  block-size: calc(2 * var(--ta-space-16));
+  border-radius: var(--ta-radius-md);
+}
+.app-ambient__name {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.app-ambient__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.app-mobile .app-ambient__cover {
+  grid-row: auto;
+  inline-size: var(--ta-space-20);
+  block-size: var(--ta-space-20);
+}
+.app-mobile .app-ambient__files {
+  grid-column: 1 / -1;
+}
+.app-ambient__mix,
+.app-ambient__more {
+  display: grid;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.app-ambient__mix h2 {
+  margin: 0;
+}
+.app-ambient__rows {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Art, name, level, value, then mute, settings and remove. */
+.app-ambient__row {
+  display: grid;
+  grid-template-columns:
+    var(--ta-space-8) minmax(calc(1.5 * var(--ta-space-16)), calc(2.5 * var(--ta-space-16)))
+    minmax(0, 1fr) calc(var(--ta-space-10) + var(--ta-space-2));
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+  min-block-size: var(--ta-layout-touch-target);
+}
+.app-ambient__row-art {
+  inline-size: var(--ta-space-8);
+  block-size: var(--ta-space-8);
+  border-radius: var(--ta-radius-xs);
+}
+.app-ambient__row-name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-ambient__row[data-muted] .app-ambient__row-name,
+.app-ambient__row[data-muted] .app-ambient__value {
+  color: var(--ta-color-text-tertiary);
+}
+.app-ambient__row[data-muted] .app-ambient__row-art {
+  opacity: 0.5;
+}
+.app-ambient__row-notice {
+  grid-column: 3 / span 2;
+}
+/* Narrow lists (phones, side panels): name and buttons on one line, the level slider under them. */
+@container (max-width: 34rem) {
+  .app-ambient__row {
+    grid-template-columns: var(--ta-space-8) minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .app-ambient__row > .ta-slider,
+  .app-ambient__row-notice {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+.app-ambient__value {
+  min-inline-size: 5ch;
+  text-align: end;
+  color: var(--ta-color-text-secondary);
+}
+.app-ambient__options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--ta-space-3);
+}
+.app-ambient__options > .ta-field {
+  inline-size: calc(4 * var(--ta-space-16));
+  max-inline-size: 100%;
+}
+.app-ambient__variation {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+}
+.app-ambient__disclosure {
+  justify-self: start;
+}
+.app-ambient__disclosure[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.app-ambient__inspection {
+  display: grid;
+  gap: var(--ta-space-1);
+  max-inline-size: 70ch;
+}
+.app-ambient__inspection p,
+.app-ambient__more > p,
+.app-ambient__output,
+.app-ambient__note {
+  margin: 0;
+}
+.app-ambient__warning {
+  color: var(--ta-color-text-primary);
+}
+.app-ambient__playbar {
+  display: grid;
+  gap: var(--ta-space-2);
+  padding: var(--ta-space-3) var(--ta-space-4);
+  border-radius: var(--ta-radius-lg);
+}
+/* Phones: Play stays in reach, just above the tab bar. */
+.app-mobile .app-ambient__playbar {
+  position: sticky;
+  inset-block-end: calc(var(--app-dock-height) + var(--ta-space-2));
+  z-index: 1;
+}
+.app-ambient__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-ambient__sleep {
+  margin-inline-start: auto;
+}
+.app-ambient__options > .app-ambient__sleep {
+  margin-inline-start: 0;
+}
+/* The side pane stays in view while the mix scrolls; its list scrolls on its own. */
+.app-ambient__pane {
+  position: sticky;
+  inset-block-start: 0;
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 8 * var(--ta-space-4));
+  min-block-size: calc(6 * var(--ta-space-16));
+  min-inline-size: 0;
+  padding: var(--ta-space-4);
+  border-radius: var(--ta-radius-lg);
+}
+.app-ambient__editor {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-3);
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.app-ambient__editor-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ta-space-2);
+}
+.app-ambient__editor h2 {
+  margin: 0;
+}
+.app-ambient-picker {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  flex: 1;
+  gap: var(--ta-space-3);
+  min-block-size: 0;
+}
+.app-ambient-picker__list {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* Room for focus rings on the rows. */
+  margin-inline: calc(-1 * var(--ta-focus-room));
+  padding-inline: var(--ta-focus-room);
+}
+/* In the phone sheet the sheet itself scrolls. */
+.app-ambient-sheet .app-ambient-picker__list {
+  overflow: visible;
+}
+.app-ambient-sheet.ta-dialog {
+  block-size: 88dvh;
+}
+.app-ambient-picker__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(2.25 * var(--ta-space-16)), 1fr));
+  gap: var(--ta-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-ambient-picker__sound {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.app-ambient-picker__sound > img {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-md);
+}
+.app-ambient-picker__name {
+  display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-ambient-picker__name .ta-tertiary {
+  font-size: var(--ta-font-size-small);
+}
+.app-ambient-picker__sound > .ta-button {
+  justify-self: start;
+}
+.app-ambient-saved__groups {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-ambient-saved__groups h3 {
+  margin: 0;
+}
+.app-ambient-saved {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-ambient-saved > li {
+  display: grid;
+  grid-template-columns: var(--ta-space-12) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.app-ambient-saved img {
+  inline-size: var(--ta-space-12);
+  block-size: var(--ta-space-12);
+  border-radius: var(--ta-radius-sm);
+}
+.app-ambient-saved__text {
+  display: grid;
+  min-inline-size: 0;
+}
+.app-ambient-saved__text .ta-tertiary {
+  font-size: var(--ta-font-size-small);
+}
+.app-ambient-tabs {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+}
+/* Sounds: one sound at a time, a tap to play. */
+.app-ambient-sounds {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+}
+/* Category on the left, search on the right, as in the library header. */
+.app-ambient-sounds__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
+.app-ambient-sounds__search {
+  flex: 0 1 22rem;
+  min-inline-size: min(100%, 14rem);
+}
+.app-ambient-sounds__toolbar > .app-tool-reveal {
+  flex-basis: 100%;
+}
+.app-ambient-sounds__toolbar:has(> .app-tool-reveal) {
+  row-gap: 0;
+}
+.app-tool-reveal .app-ambient-sounds__search {
+  margin-block: var(--ta-space-2) 0;
+}
+.app-ambient-sounds__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(2.5 * var(--ta-space-16)), 1fr));
+  gap: var(--ta-space-4) var(--ta-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-mobile .app-ambient-sounds__grid {
+  grid-template-columns: repeat(auto-fill, minmax(calc(2 * var(--ta-space-16)), 1fr));
+}
+.app-ambient-sounds__sound {
+  position: relative;
+  min-inline-size: 0;
+}
+.app-ambient-sounds__play {
+  display: grid;
+  gap: var(--ta-space-1);
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.app-ambient-sounds__play img {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  margin-block-end: var(--ta-space-1);
+  border-radius: var(--ta-radius-md);
+  transition: scale var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.app-ambient-sounds__play:hover img {
+  scale: 1.02;
+}
+.app-ambient-sounds__play:focus-visible {
+  outline: none;
+}
+.app-ambient-sounds__play:focus-visible img,
+.app-ambient-sounds__sound[data-playing] img {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+.app-ambient-sounds__name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-ambient-sounds__state {
+  font-size: var(--ta-font-size-small);
+}
+.app-ambient-sounds__sound[data-playing] .app-ambient-sounds__state {
+  color: var(--ta-color-text-secondary);
+}
+/* The settings button sits on the cover's corner. */
+.app-ambient-sounds__settings {
+  position: absolute;
+  inset-block-start: var(--ta-space-2);
+  inset-inline-end: var(--ta-space-2);
+}
+.app-ambient-sounds__options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-3);
+}
+.app-ambient-sounds__options > .ta-field {
+  inline-size: calc(3 * var(--ta-space-16));
+  max-inline-size: 100%;
+}
+.app-ambient-sounds__options > .ta-field:has(select, [role="combobox"]) {
+  inline-size: calc(4 * var(--ta-space-16));
+}
+/* Phones: length, quality and the sleep timer on one line. */
+.app-mobile .app-ambient-sounds__options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.app-mobile .app-ambient-sounds__options > .ta-field {
+  inline-size: auto;
+}
+.app-ambient-sounds__options > .app-ambient__sleep {
+  margin-inline-start: 0;
+}
+.app-ambient-sounds__editor,
+.app-ambient-now {
+  display: grid;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.app-ambient-now h3 {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ambient-sounds__play img {
+    transition: none;
+  }
+}
+/* One sound's settings, in the side pane on wide screens or in a sheet on phones. */
+.app-ambient__panel {
+  display: grid;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.app-ambient__control {
+  display: grid;
+  grid-template-columns:
+    minmax(calc(2 * var(--ta-space-16)), auto) minmax(0, 1fr)
+    minmax(calc(var(--ta-space-16) + var(--ta-space-4)), auto);
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-block-size: var(--ta-layout-touch-target);
+}
+.app-ambient__control-name {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.app-mobile .app-ambient__control {
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 0;
+}
+.app-mobile .app-ambient__control-name {
+  grid-column: 1 / -1;
+}
+.app-ambient__panel > .ta-field {
+  max-inline-size: calc(5 * var(--ta-space-16));
+}
+.app-mobile .app-provider-tabs > .ta-tabs__list {
+  scrollbar-width: none;
 }

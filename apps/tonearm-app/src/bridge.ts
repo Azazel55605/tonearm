@@ -1,5 +1,7 @@
 /** Calls into the Rust side when running inside Tauri; reports that it isn't otherwise. */
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { ambientCover } from "./ambientArt";
+import type { Control } from "./ambientMix";
 import { listen } from "@tauri-apps/api/event";
 import {
   createVisualizerHub,
@@ -134,11 +136,18 @@ export interface Track {
    */
   folder?: TrackFolder;
   artworkId: number | null;
-  /** Streamed from YouTube Music or TuneIn; file and device tracks leave it out. */
+  /** Streamed through a server provider; file and device tracks leave it out. */
   provider?: ProviderRef;
+  /**
+   * Ambient sound generated on this device. Its negative ID encodes the mix;
+   * it never goes into a server queue as it is.
+   */
+  ambient?: AmbientMix;
+  /** Ambient sound at a demanding quality: why it can use more battery or data. */
+  ambientWarning?: string | null;
 }
 
-export type AppProvider = "ytmusic" | "tunein";
+export type AppProvider = "ytmusic" | "tunein" | "sunshine" | "orf" | "ard" | "archive" | "ambient";
 /** Where a streamed track comes from. The strings are opaque provider IDs. */
 export interface ProviderRef {
   provider: AppProvider;
@@ -149,6 +158,8 @@ export interface ProviderRef {
   albumId: string | null;
   explicit: boolean | null;
   lyricsAvailable: boolean | null;
+  /** A server ambient mix: its recipe, for the cover and the mixer. */
+  ambient?: AmbientMix;
 }
 
 /** Where a server track's file is: its library folder and the path inside it. */
@@ -332,6 +343,12 @@ export function artUrl(id: number | null | undefined, size = 512): string | unde
   return id == null ? undefined : convertFileSrc(`${id}/${size}`, "art");
 }
 
+/** A track's cover; ambient sound gets one drawn from its mix. */
+export function trackArt(t: Track, size = 512): string | undefined {
+  const mix = t.ambient ?? t.provider?.ambient;
+  return mix ? ambientCover(mix) : artUrl(t.artworkId, size);
+}
+
 export type AndroidAudioMode = "auto" | "shared" | "hires" | "aaudio";
 export type BluetoothPolicy = "system" | "match" | "highest";
 export interface AndroidBluetoothSettings {
@@ -445,6 +462,163 @@ export function queueTracks(tracks: Track[], withMetadata: boolean) {
       }));
 }
 
+export type AmbientLayer = "white" | "pink" | "brown" | "ocean" | "rain" | "wind";
+export type AmbientQuality = "auto" | "standard" | "high" | "hiRes" | "ultra" | "custom";
+export interface Pcm {
+  sampleRate: number;
+  bitDepth: number;
+}
+/** White, pink and brown noise. Cuts are 20–20,000 Hz, or 0 for off. */
+export interface NoiseSettings {
+  /** 0 white, 50 pink, 100 brown; null keeps the layer's own colour. */
+  colour: number | null;
+  lowCutHz: number;
+  highCutHz: number;
+  width: number;
+  modulation: number;
+  /** Seconds, 1–60. */
+  period: number;
+}
+export interface OceanSettings {
+  /** Seconds between waves, 3–30. */
+  interval: number;
+  /** Seconds per wave, 1–15. */
+  duration: number;
+  strength: number;
+  irregularity: number;
+  foam: number;
+  undertow: number;
+  distance: number;
+  movement: number;
+}
+export type RainSurface = "water" | "leaves" | "window" | "roof" | "pavement";
+export interface RainSettings {
+  intensity: number;
+  dropSize: number;
+  variation: number;
+  surface: RainSurface;
+  droplets: number;
+  drips: number;
+  /** Mean seconds between drips, 1–60. */
+  dripInterval: number;
+  distance: number;
+  thunder: number;
+}
+export type WindEnvironment = "open" | "trees" | "mountain" | "buildings";
+export interface WindSettings {
+  strength: number;
+  gustStrength: number;
+  /** Seconds between gusts, 2–60. */
+  interval: number;
+  /** Seconds per gust, 1–20. */
+  duration: number;
+  swell: number;
+  turbulence: number;
+  whistling: number;
+  movement: number;
+  environment: WindEnvironment;
+}
+export type AmbientCategory = "nature" | "everyday" | "synthetic";
+/** One added sound beyond the original six: its level and its controls' values. */
+export type SoundValues = { level: number } & Record<string, number | string>;
+/** Added sounds by ID. A missing ID isn't in the mix; an empty object uses its defaults. */
+export type ExtraLayers = Record<string, Partial<SoundValues>>;
+/** A sound beyond the original six, as the app's catalogue describes it. */
+export interface SoundDefinition {
+  id: string;
+  name: string;
+  category: AmbientCategory;
+  /** It only works as intended on headphones (binaural beats). */
+  headphones: boolean;
+  defaults: SoundValues;
+  controls: Control[];
+  presets: { name: string; values: SoundValues }[];
+}
+
+/** Everything beyond the levels. Amounts are whole numbers from 0 to 100. */
+export interface AmbientSettings extends Pcm {
+  version: 2;
+  quality: AmbientQuality;
+  /** 0–4,294,967,295; the same seed plays the same variation. */
+  seed: number;
+  white: NoiseSettings;
+  pink: NoiseSettings;
+  brown: NoiseSettings;
+  ocean: OceanSettings;
+  rain: RainSettings;
+  wind: WindSettings;
+  /** Sounds beyond the original six; left out when there are none. */
+  layers?: ExtraLayers;
+}
+/** What may be sent: any part of the settings, the backend fills in the rest. */
+export type AmbientSettingsDraft = Partial<
+  Omit<AmbientSettings, AmbientLayer | "layers"> & {
+    layers: ExtraLayers;
+  } & {
+    [K in AmbientLayer]: Partial<AmbientSettings[K]>;
+  }
+>;
+
+/** Levels from 0 to 100 (missing is 0) and a length of 1–360 minutes (60 if missing). */
+export interface AmbientMix {
+  white?: number;
+  pink?: number;
+  brown?: number;
+  ocean?: number;
+  rain?: number;
+  wind?: number;
+  minutes?: number;
+  /** Left out when every setting is the default. */
+  settings?: AmbientSettingsDraft;
+}
+
+export interface AmbientCatalogue {
+  builtins: AmbientPreset[];
+  saved: AmbientPreset[];
+  defaults: AmbientSettings;
+  /** Three starting points for each layer. */
+  layerPresets: Record<AmbientLayer, AmbientPreset[]>;
+  rates: number[];
+  bitDepths: number[];
+  qualities: AmbientQuality[];
+  /** Android, including TV. */
+  mobile: boolean;
+  /** The other sounds; missing on older app versions, which only have the six. */
+  sounds?: SoundDefinition[];
+}
+
+/** What a draft would cost, without queueing anything. */
+export interface AmbientInspection {
+  automatic: boolean;
+  mobile: boolean;
+  /** Requested on this device; Auto reports its opening preference. */
+  format: Pcm;
+  warning: string | null;
+  server: { format: Pcm; bitrateKbps: number; byteLength: number; container: "wav" | "caf" };
+  receiver: Pcm;
+  activeLayers?: number;
+  totalLevel?: number;
+  headphonesRecommended?: boolean;
+}
+export interface AmbientPreset {
+  name: string;
+  mix: AmbientMix;
+}
+
+/** Generated sound. Presets are kept on this device and work offline and signed out. */
+export const ambient = {
+  get: () => invoke<AmbientCatalogue>("ambient_get"),
+  inspect: (mix: AmbientMix) => invoke<AmbientInspection>("ambient_inspect", { mix }),
+  /** Plays edits on the local ambient track `id`; null goes back to its queued mix. */
+  preview: (id: number, mix: AmbientMix | null) =>
+    invoke<undefined>("ambient_preview", { id, mix }),
+  /** Replaces a preset with the same name; returns the saved presets. */
+  save: (preset: AmbientPreset) => invoke<AmbientPreset[]>("ambient_save", { preset }),
+  remove: (name: string) => invoke<AmbientPreset[]>("ambient_delete", { name }),
+  /** A track for this device or a direct receiver. */
+  track: (preset: AmbientPreset) => invoke<Track>("ambient_track", { preset }),
+};
+
 /** Plays of this device's queue are recorded by the app; it needs each track's text and length. */
 export const history = {
   get: () => invoke<{ paused: boolean } | null>("history_get"),
@@ -454,13 +628,16 @@ export const history = {
     Promise.resolve()
       .then(() =>
         invoke<undefined>("history_remember", {
-          tracks: tracks.map((t) => ({
-            id: t.id,
-            title: t.title,
-            artist: t.artist.name,
-            album: t.album.name,
-            durationMs: Math.max(0, Math.round(t.durationMs)),
-          })),
+          // Ambient sound leaves no play records.
+          tracks: tracks
+            .filter((t) => !t.ambient)
+            .map((t) => ({
+              id: t.id,
+              title: t.title,
+              artist: t.artist.name,
+              album: t.album.name,
+              durationMs: Math.max(0, Math.round(t.durationMs)),
+            })),
         }),
       )
       .catch(() => undefined),

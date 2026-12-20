@@ -281,7 +281,7 @@ export function ReceiversScreen({
   };
   return (
     <>
-      <Head label="Playback" title="Receivers" />
+      <Head title="Receivers" />
       <p className="ta-secondary app-measure">
         Receivers play on their own. Choose one to play there, or to control what it&apos;s playing.
       </p>

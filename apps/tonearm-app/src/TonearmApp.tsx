@@ -101,6 +101,7 @@ import {
   Palette,
   AppWindow,
   ShieldCheck,
+  Waves,
 } from "lucide-react";
 import {
   AmbientBackdrop,
@@ -137,7 +138,7 @@ import {
 } from "@tonearm/design";
 import {
   appInfo,
-  artUrl,
+  trackArt,
   deviceLibrary,
   engineVisualizer,
   errorText,
@@ -154,6 +155,7 @@ import {
   type Artist,
   type SendMethod,
   type ServerInfo,
+  type AmbientPreset,
   type Track,
 } from "./bridge";
 import { Diagnostics } from "./Diagnostics";
@@ -207,7 +209,17 @@ import { useSleepTimer } from "./sleep";
 import { cast } from "./castBridge";
 import { useCastPlayer } from "./useCastPlayer";
 import { useVolume, VolumeSheetButton } from "./useVolume";
-import { providerOn, useProviderStatuses, type ProviderPlace } from "./providers";
+import {
+  liveLines,
+  providerOn,
+  useLiveInfo,
+  useProviderStatuses,
+  type LiveInfo,
+  type ProviderPlace,
+} from "./providers";
+import { AmbientPanel, AmbientScreen, presetOf } from "./Ambient";
+import { AmbientNowSettings } from "./AmbientNow";
+import { ambientCover } from "./ambientArt";
 import { ProviderScreen, StreamingScreen, StreamingSettings } from "./Streaming";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
@@ -236,7 +248,8 @@ type Screen =
   | { kind: "recap" }
   | { kind: "mixes" }
   | { kind: "mix"; id: string; scope: PlaylistScope }
-  | { kind: "provider"; place: ProviderPlace };
+  | { kind: "provider"; place: ProviderPlace }
+  | { kind: "ambient"; preset?: AmbientPreset | undefined };
 
 /** Root pages that show the same page for the other library when the picker changes. */
 type RootKind = "playlists" | "you" | "favourites" | "history" | "stats" | "mixes";
@@ -297,6 +310,22 @@ const nothingPlaying: NowPlayingTrack = {
   durationSec: 0,
 };
 
+/** A live station shows what it's playing, with the station name kept beside it. */
+function withLiveInfo(
+  np: NowPlayingTrack,
+  t: Track | null,
+  info: LiveInfo | null,
+): NowPlayingTrack {
+  if (!t?.provider?.live || !info) return np;
+  const lines = liveLines(t.title, info);
+  return {
+    ...np,
+    title: lines.title,
+    artist: lines.artist ?? np.artist,
+    album: lines.quality ?? np.album,
+  };
+}
+
 function nowPlaying(t: Track | null): NowPlayingTrack {
   if (!t) return nothingPlaying;
   return {
@@ -304,7 +333,7 @@ function nowPlaying(t: Track | null): NowPlayingTrack {
     title: t.title,
     artist: t.artist.name,
     album: t.album.name,
-    artUrl: artUrl(t.artworkId, 768),
+    artUrl: trackArt(t, 768),
     durationSec: t.durationMs / 1000,
     live: !!t.provider?.live,
   };
@@ -379,7 +408,7 @@ const QueueList = memo(function QueueList({
       title: t.title,
       artist: t.artist.name,
       album: t.album.name,
-      artUrl: artUrl(t.artworkId, 96),
+      artUrl: trackArt(t, 96),
       durationSec: t.durationMs / 1000,
     });
     return {
@@ -494,13 +523,20 @@ function Connected({
   const streaming = !!info && choice === "streaming" && source.kind === "server" && streamingOn;
   const trackSource = (id: number) => (onDevice(id) ? sources.device : sources.remote);
   const backOnline = useBackOnline();
-  const deviceEmpty = useDeviceEmpty();
   const local = usePlayer(android);
   const reachability = useConnectionMonitor();
   useEffect(() => {
     if (local.skippedOffline) reachability?.report("Can't reach the server");
   }, [local.skippedOffline, reachability]);
   const { p, route } = useCastPlayer(local, os === "linux" || os === "windows");
+  // Live preview changes a local ambient track playing here, never a receiver's.
+  const castingTo = route.target?.device.name ?? null;
+  const playingId = !route.target && p.current?.ambient ? p.current.id : null;
+  const playingTitle = p.current?.title ?? "";
+  const ambientPlaying = useMemo(
+    () => (playingId === null ? null : { id: playingId, title: playingTitle }),
+    [playingId, playingTitle],
+  );
   const notices = useNoticeStore();
   const openRoom = useActiveRoom();
   useEffect(() => {
@@ -533,7 +569,8 @@ function Connected({
         : undefined,
     [playlistActions],
   );
-  const track = nowPlaying(p.current);
+  const liveInfo = useLiveInfo(p.current, info ? account : null);
+  const track = withLiveInfo(nowPlaying(p.current), p.current, liveInfo);
   const fallbackArt = useMemo(
     () => generatedCover(`${track.artist} — ${track.album}`),
     [track.artist, track.album],
@@ -546,11 +583,18 @@ function Connected({
   const [savedBindings, setBindings] = useRemembered("tonearm.shortcuts", defaultBindings);
   const bindings = { ...defaultBindings, ...savedBindings };
   useDocumentArtPalette(palette);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const narrow = useMediaQuery(android && !window.__tonearmTV ? androidPhoneQuery : narrowQuery);
   const sleepTimer = useSleepTimer();
-  const sleepButton = sleepTimer ? (
-    <SleepTimer state={sleepTimer.state} onChoose={sleepTimer.choose} sheet={narrow} />
-  ) : undefined;
+  const sleepState = sleepTimer?.state;
+  const sleepChoose = sleepTimer?.choose;
+  const sleepButton = useMemo(
+    () =>
+      sleepState && sleepChoose ? (
+        <SleepTimer state={sleepState} onChoose={sleepChoose} sheet={narrow} />
+      ) : undefined,
+    [sleepState, sleepChoose, narrow],
+  );
   // Screens opened from another (an album from the library or search) stack up,
   // so Back returns to where you were. The library stays mounted underneath.
   const [stack, setStack] = useState<Screen[]>([{ kind: "library" }]);
@@ -632,9 +676,12 @@ function Connected({
   const streamed = p.current?.provider;
   // Streamed music has no local analysis; a live station has no lyrics.
   const analysis = useAnalysis(
-    info && sources.remote.kind === "server" && !streamed ? trackId : undefined,
+    info && sources.remote.kind === "server" && !streamed && !p.current?.ambient
+      ? trackId
+      : undefined,
   );
-  const liveStation = !!streamed?.live;
+  // Live stations and ambient sound have no lyrics.
+  const liveStation = !!streamed?.live || !!p.current?.ambient;
   const waveform = analysis?.status === "ready" ? analysis.waveform : undefined;
   // Lyrics for the current track, from its tags or a .lrc file on the server.
   useEffect(() => {
@@ -699,6 +746,7 @@ function Connected({
       setStack([s]);
       setNowOpen(false);
     });
+  const deviceEmpty = useDeviceEmpty(() => root({ kind: "ambient" }));
   const push = useCallback(
     (s: Screen) =>
       navigate(() => {
@@ -896,8 +944,13 @@ function Connected({
   const views = roomAvailable && (
     <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
   );
+  // Ambient sound moves in the Listening Room, unless the system asks for less motion.
+  const ambientMix = p.current?.ambient ?? p.current?.provider?.ambient;
+  const movingCover =
+    room && ambientMix && !reducedMotion ? ambientCover(ambientMix, true) : undefined;
   const roomView = room && (
     <ListeningRoom
+      movingCover={movingCover}
       p={p}
       track={track}
       position={positionSec}
@@ -1060,6 +1113,33 @@ function Connected({
       ),
     [source, actions],
   );
+  // The server's Ambient sound tab opens the same mixer as This device.
+  const currentTrack = p.current;
+  const ambientTab = useMemo(
+    () => (
+      <AmbientPanel
+        sleepTimer={sleepButton}
+        onPlay={actions.playTracks}
+        playing={ambientPlaying}
+        castingTo={castingTo}
+        narrow={narrow}
+        current={currentTrack}
+      />
+    ),
+    [sleepButton, actions.playTracks, ambientPlaying, castingTo, narrow, currentTrack],
+  );
+  // Ambient sound shows its settings where lyrics would be. TV leaves them out for now.
+  const ambientNow = p.current && presetOf(p.current) && (
+    <AmbientNowSettings
+      track={p.current}
+      local={!route.target && !!p.current.ambient}
+      onPlay={actions.playTracks}
+      onOpenMixer={(preset) => {
+        toggleNow(false);
+        push({ kind: "ambient", preset });
+      }}
+    />
+  );
   const libraryEl = streaming ? (
     <StreamingPage
       statuses={providers.list}
@@ -1069,6 +1149,7 @@ function Connected({
       query={query}
       onQuery={setQuery}
       onOpen={openPlace}
+      ambient={ambientTab}
       currentId={currentId}
       onPlay={actions.playTracks}
       onQueue={actions.enqueue}
@@ -1289,6 +1370,7 @@ function Connected({
         onStats={() => push({ kind: "stats" })}
         onMix={(m) => openMix(m.id)}
         onNewSmart={() => setSmartEditing(null)}
+        onAmbient={() => push({ kind: "ambient" })}
         playlists={
           <PlaylistsPage
             key={playlistScope}
@@ -1393,6 +1475,17 @@ function Connected({
       />
     ) : screen.kind === "downloads" ? (
       <DownloadsPage onPlay={actions.playTracks} />
+    ) : screen.kind === "ambient" ? (
+      <AmbientScreen
+        key={JSON.stringify(screen.preset ?? null)}
+        initial={screen.preset}
+        sleepTimer={sleepButton}
+        onPlay={actions.playTracks}
+        playing={ambientPlaying}
+        castingTo={castingTo}
+        narrow={narrow}
+        current={p.current}
+      />
     ) : screen.kind === "settings" ? (
       <Settings
         narrow={narrow}
@@ -1603,6 +1696,7 @@ function Connected({
     openAlbum: goAlbum,
     openArtist: goArtist,
     openProvider: openPlace,
+    openAmbient: (t: Track) => push({ kind: "ambient", preset: presetOf(t) }),
     favourite: (kind, id) => favouriteOf(favouriteStore, kind, id),
     showFolder: (at) => {
       root({ kind: "library" });
@@ -1651,12 +1745,13 @@ function Connected({
                 seeking={p.seekTargetMs !== null}
                 buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                 track={track}
-                favourite={p.current ? currentHeart : undefined}
+                favourite={p.current && !p.current.ambient ? currentHeart : undefined}
                 palette={palette}
                 playing={p.playing}
                 position={positionSec}
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
+                soundSettings={ambientNow || undefined}
                 details={{ ...trackDetails(p.current), analysis }}
                 queue={
                   <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
@@ -1837,6 +1932,12 @@ function Connected({
                     />
                   )}
                   <NavItem
+                    icon={<Waves size={18} />}
+                    label="Ambient sound"
+                    active={!nowOpen && screen.kind === "ambient"}
+                    onSelect={() => root({ kind: "ambient" })}
+                  />
+                  <NavItem
                     icon={<Activity size={18} />}
                     label="Diagnostics"
                     active={!nowOpen && screen.kind === "diagnostics"}
@@ -1858,7 +1959,7 @@ function Connected({
                 waveform={waveform}
                 buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                 track={track}
-                favourite={p.current ? currentHeart : undefined}
+                favourite={p.current && !p.current.ambient ? currentHeart : undefined}
                 playing={p.playing}
                 shuffle={p.shuffle}
                 onShuffle={p.toggleShuffle}
@@ -1893,12 +1994,13 @@ function Connected({
                 sleepTimer={sleepButton}
                 visualizer={room ? undefined : visualizer}
                 track={track}
-                favourite={p.current ? currentHeart : undefined}
+                favourite={p.current && !p.current.ambient ? currentHeart : undefined}
                 palette={palette}
                 playing={p.playing}
                 position={positionSec}
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
+                soundSettings={ambientNow || undefined}
                 details={{ ...trackDetails(p.current), analysis }}
                 queue={
                   <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />

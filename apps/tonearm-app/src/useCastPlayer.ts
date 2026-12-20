@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { castVideoLabel, castAudioLabel } from "@tonearm/design";
 import { errorText, history, library, player as native, type Track } from "./bridge";
 import { cast, type Command, type Snapshot, type Target } from "./castBridge";
+import { providerApi } from "./providers";
 import { safePath, type Player } from "./usePlayer";
 import { connect, type Adjustment, type ConnectTarget, type SavedQueue } from "./connectBridge";
 
@@ -32,6 +33,31 @@ function missingTrack(id: number): Track {
     fileName: "",
     artworkId: null,
   };
+}
+
+/**
+ * Ambient sound made on this device has a local ID that a shared queue can't
+ * play. Shared receivers and other players get the same mix as a server track.
+ * Direct receivers are served by this app and keep the local track.
+ */
+export async function forTarget(t: Target, tracks: Track[]): Promise<Track[]> {
+  if (t.kind === "direct" || !tracks.some((track) => track.ambient)) return tracks;
+  return Promise.all(
+    tracks.map(async (track) => {
+      if (!track.ambient) return track;
+      const mix = track.ambient;
+      const item = await providerApi.hostMix({ name: track.title, mix }).catch((e: unknown) => {
+        // Never drop sounds quietly: a server from before the new sounds can't make them.
+        if (Object.keys(mix.settings?.layers ?? {}).length)
+          throw new Error(
+            `${errorText(e)} Playing the newer ambient sounds here needs a server update. They still play on this device.`,
+          );
+        throw e;
+      });
+      if (!item.track) throw new Error("The server couldn’t make this ambient sound.");
+      return item.track;
+    }),
+  );
 }
 
 export function useCastPlayer(local: Player, desktop = false) {
@@ -185,10 +211,11 @@ export function useCastPlayer(local: Player, desktop = false) {
           : await cast.join(t);
       // Play here / Take over: an idle receiver starts this app's queue, even if paused here.
       if (t.kind !== "connect" && !previous && local.queue.length && !s.queue.length) {
-        remember(local.queue);
+        const tracks = await forTarget(t, local.queue);
+        remember(tracks);
         s = await cast.command(
           t,
-          { type: "load", ids: local.queue.map((track) => track.id), index: local.index },
+          { type: "load", ids: tracks.map((track) => track.id), index: local.index },
           s.revision,
           s.sessionId,
         );
@@ -302,10 +329,24 @@ export function useCastPlayer(local: Player, desktop = false) {
   const localFile = target.kind === "direct" && (s?.queue[s.index] ?? 0) < 0;
   const transport =
     target.kind === "shared" ? "Streamed from the server" : "Streamed through this app";
-  const playTracks = (tracks: Track[], index: number) => {
-    remember(tracks);
-    send({ type: "load", ids: tracks.map((t) => t.id), index }, true);
+  /** Runs `then` with tracks this output can play; an output change meanwhile drops it. */
+  const prepared = (tracks: Track[], then: (ready: Track[]) => void) => {
+    if (!tracks.some((t) => t.ambient)) return then(tracks);
+    const t = target;
+    void forTarget(t, tracks).then(
+      (ready) => {
+        if (selected.current === t) then(ready);
+      },
+      (e: unknown) => {
+        if (selected.current === t) setError(errorText(e));
+      },
+    );
   };
+  const playTracks = (tracks: Track[], index: number) =>
+    prepared(tracks, (ready) => {
+      remember(ready);
+      send({ type: "load", ids: ready.map((t) => t.id), index }, true);
+    });
   const p: Player = {
     ...local,
     ready: !!s,
@@ -376,10 +417,11 @@ export function useCastPlayer(local: Player, desktop = false) {
     next: () => send({ type: "next" }, true),
     previous: () => send({ type: "previous" }, true),
     seek: (sec) => send({ type: "seek", positionMs: Math.max(0, Math.round(sec * 1000)) }, true),
-    enqueue: (tracks, where) => {
-      remember(tracks);
-      send({ type: "insert", ids: tracks.map((t) => t.id), next: where === "next" });
-    },
+    enqueue: (tracks, where) =>
+      prepared(tracks, (ready) => {
+        remember(ready);
+        send({ type: "insert", ids: ready.map((t) => t.id), next: where === "next" });
+      }),
     removeAt: (index) => send({ type: "remove", index }, true),
     move: (from, to) => send({ type: "move", from, to }, true),
     jump: (index) => send({ type: "jump", index }, true),

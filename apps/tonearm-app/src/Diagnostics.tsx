@@ -95,7 +95,6 @@ export function Diagnostics({
   return (
     <div className="diag">
       <header className="app-head">
-        <span className="ta-label">Testing</span>
         <h1 className="ta-headline">Diagnostics</h1>
         <p className="ta-secondary">
           What this device and webview support, and a check that the Rust side is reachable.

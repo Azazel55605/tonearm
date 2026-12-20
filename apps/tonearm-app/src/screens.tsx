@@ -74,6 +74,7 @@ import {
 } from "@tonearm/design";
 import {
   artUrl,
+  trackArt,
   errorText,
   formatBadge,
   outputs,
@@ -118,7 +119,7 @@ export function Head({
   title,
   children,
 }: {
-  label?: string;
+  label?: string | undefined;
   title: string;
   children?: ReactNode;
 }) {
@@ -149,7 +150,7 @@ export function trackRows(
         tiles && (
           <Artwork
             className="app-track-cover"
-            src={artUrl(t.artworkId, 192)}
+            src={trackArt(t, 192)}
             seed={`${t.albumArtist.name} — ${t.album.name}`}
             alt=""
           />
@@ -401,6 +402,7 @@ export const LibraryScreen = memo(function LibraryScreen({
   const search = (
     <TextField
       label="Search the library"
+      hideLabel
       type="search"
       className="app-library-search"
       placeholder="Artists, albums and tracks"
@@ -546,13 +548,14 @@ export const LibraryScreen = memo(function LibraryScreen({
     <>
       <div className="app-library-head">
         <div className="app-library-head__title">
-          <Head label={sourceLabel} title="Library" />
+          {/* The switch beside the title already says which library this is. */}
+          <Head label={sourcePicker ? undefined : sourceLabel} title="Library" />
           {sourcePicker}
         </div>
         <div className="app-library-head__tools">
           {downloadsButton}
           {onShuffleLibrary && !empty && (
-            <Button variant="ghost" icon={<Shuffle size={16} />} onClick={onShuffleLibrary}>
+            <Button icon={<Shuffle size={16} />} onClick={onShuffleLibrary}>
               {shuffleLabel}
             </Button>
           )}
@@ -1698,7 +1701,7 @@ export function DevicesScreen({
 }) {
   return (
     <>
-      <Head label="Playback" title="Output device" />
+      <Head title="Output device" />
       <OutputList
         android={android}
         dsd={dsd}
@@ -1732,7 +1735,7 @@ export function OutputHub({
 }) {
   return (
     <>
-      <Head label="Playback" title="Output" />
+      <Head title="Output" />
       <ul className="app-devices app-output-hub" aria-label="Output">
         <li>
           <button type="button" className="app-device" onClick={onDevice}>

@@ -9,6 +9,8 @@ import {
   ListMusic,
   ListPlus,
   Pencil,
+  Gauge,
+  SlidersHorizontal,
   UserPlus,
   Users,
   LogOut,
@@ -30,6 +32,7 @@ import {
 } from "@tonearm/design";
 import {
   artUrl,
+  trackArt,
   errorText,
   formatBadge,
   type Album,
@@ -38,7 +41,8 @@ import {
   type FolderRef,
   type Track,
 } from "./bridge";
-import { providerName, type ProviderPlace } from "./providers";
+import { providerName, sourceOf, type ProviderPlace } from "./providers";
+import { ArchiveAttribution } from "./Attribution";
 import { useAnalysis } from "./analysis";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
@@ -64,7 +68,8 @@ import {
 
 export type MenuItem =
   /** `list` and `index`: Play starts at this track in the list it was opened from. */
-  | { kind: "track"; track: Track; list?: Track[]; index?: number }
+  /** `quality`: a live station's page of qualities, for Choose quality. */
+  | { kind: "track"; track: Track; list?: Track[]; index?: number; quality?: ProviderPlace }
   | { kind: "album"; album: Album }
   | { kind: "artist"; artist: Artist }
   | { kind: "folder"; folder: Folder }
@@ -90,6 +95,8 @@ export interface MenuHandlers {
   showFolder: (at: FolderRef) => void;
   /** Opens a YouTube Music album or artist for a streamed track. */
   openProvider?: (place: ProviderPlace) => void;
+  /** Opens the ambient mixer with this sound's mix, to change or save it. */
+  openAmbient?: (track: Track) => void;
   /** Starts downloading; returns why it can't, if it can't. */
   download?: (item: MenuItem, tracks: Track[]) => Promise<void> | void;
   removeDownload?: (key: string) => void;
@@ -140,7 +147,9 @@ export function trackDetails(t: Track | null): TrackDetailsData {
       // A streamed track's file name is only a decoder hint.
       path: t?.provider
         ? `Streamed from ${providerName[t.provider.provider]}`
-        : (t?.fileName ?? ""),
+        : t?.ambient
+          ? "Made on this device"
+          : (t?.fileName ?? ""),
       codec: t?.format.codec.toUpperCase() ?? "",
       container: t?.fileName.split(".").pop()?.toUpperCase() ?? "",
       sizeBytes: t?.fileSize ?? 0,
@@ -160,7 +169,7 @@ export function describe(item: MenuItem) {
       return {
         title: t.title,
         subtitle: `${t.artist.name} · ${t.album.name}`,
-        art: artUrl(t.artworkId, 192),
+        art: trackArt(t, 192),
         artworkId: t.artworkId,
         seed: `${t.albumArtist.name} — ${t.album.name}`,
       };
@@ -287,12 +296,47 @@ export function menuActions(
     },
   ];
 
+  // Ambient sound made on this device: no library pages, hearts, downloads or
+  // playlists. Saving it as a preset takes the heart's place.
+  if (item.kind === "track" && item.track.ambient) {
+    const t = item.track;
+    return [
+      play,
+      [
+        ...(h.openAmbient
+          ? [
+              {
+                label: "Change or save in the mixer",
+                icon: <SlidersHorizontal size={16} />,
+                onSelect: () => h.openAmbient?.(t),
+              },
+            ]
+          : []),
+        { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
+      ],
+    ];
+  }
+
   // Streamed tracks: provider links instead of library pages; no files,
   // downloads or file playlists.
   const streamed = item.kind === "track" ? item.track.provider : undefined;
   if (item.kind === "track" && streamed) {
     const t = item.track;
     const go: MenuAction[] = [];
+    // A server ambient mix: its recipe opens in the mixer; hearts and history still work.
+    if (h.openAmbient && streamed.ambient)
+      go.push({
+        label: "Change or save in the mixer",
+        icon: <SlidersHorizontal size={16} />,
+        onSelect: () => h.openAmbient?.(t),
+      });
+    const quality = item.quality;
+    if (h.openProvider && quality)
+      go.push({
+        label: "Choose quality",
+        icon: <Gauge size={16} />,
+        onSelect: () => h.openProvider?.(quality),
+      });
     if (h.openProvider && streamed.albumId) {
       const id = streamed.albumId;
       go.push({
@@ -549,8 +593,16 @@ const length = (ms: number) => formatDuration(ms / 1000);
 function TrackInfo({ track }: { track: Track }) {
   const source = useLibrarySource();
   // Streamed music has no local analysis.
-  const analysis = useAnalysis(source.kind === "offline" || track.provider ? undefined : track.id);
-  return <TrackDetails details={{ ...trackDetails(track), analysis }} />;
+  const analysis = useAnalysis(
+    source.kind === "offline" || track.provider || track.ambient ? undefined : track.id,
+  );
+  const attribution = track.provider?.provider === "archive" ? sourceOf(track.id) : undefined;
+  return (
+    <>
+      <TrackDetails details={{ ...trackDetails(track), analysis }} />
+      {attribution && <ArchiveAttribution source={attribution} />}
+    </>
+  );
 }
 
 /** What the Info dialog shows for an item. */

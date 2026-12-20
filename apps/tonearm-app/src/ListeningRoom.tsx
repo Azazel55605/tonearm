@@ -93,6 +93,7 @@ export function ListeningRoom({
   desktop,
   narrow,
   volume,
+  movingCover,
   close,
 }: {
   p: Player;
@@ -103,6 +104,8 @@ export function ListeningRoom({
   desktop: boolean;
   narrow: boolean;
   volume?: VolumeModel | null;
+  /** A moving cover for ambient sound; only the room shows one. */
+  movingCover?: string | undefined;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -156,10 +159,12 @@ export function ListeningRoom({
           />
         ) : (
           <Artwork
-            src={track.artUrl}
+            src={movingCover ?? track.artUrl}
             seed={`${track.artist} — ${track.album}`}
             alt={`Cover of ${track.album}`}
             glow
+            // The glow uses the still cover: a blurred moving one would redraw every frame.
+            glowSrc={movingCover ? track.artUrl : undefined}
             className="app-room__art"
           />
         )}

@@ -1,7 +1,8 @@
 /**
- * The Streaming library: YouTube Music and TuneIn through the server, beside
- * the Server and This device libraries. Music here is streamed only: no
- * downloads, file playlists or folders. See docs/providers-app-ui.md.
+ * The Streaming library: streaming services, radio, the Internet Archive and
+ * ambient sound through the server, beside the Server and This device
+ * libraries. Music here is streamed only: no downloads, file playlists or
+ * folders. See docs/providers-app-ui.md and docs/phase-12-providers.md.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Play, Radio, Search as SearchIcon, Shuffle } from "lucide-react";
@@ -20,13 +21,19 @@ import {
 import { artUrl, errorText, type Track } from "./bridge";
 import { useItemMenu } from "./ItemMenu";
 import { useFavourites } from "./listening";
+import { ArchiveAttribution, CopyLink } from "./Attribution";
 import {
+  ARD_NOTICE_URL,
   collectionName,
+  formatName,
+  hasAccountSettings,
+  hasQualities,
   kindName,
   providerApi,
   providerName,
   providerOn,
   providerReady,
+  rememberSources,
   type AppProvider,
   type ProviderItem,
   type ProviderPlace,
@@ -62,11 +69,25 @@ const placeOf = (item: ProviderItem): ProviderPlace => ({
   id: item.id,
   title: item.title,
   subtitle: item.subtitle,
+  ...(item.source ? { source: item.source } : {}),
 });
+
+/** ARD stations can be limited to their region, as seen from the server. */
+function ArdNotice() {
+  return (
+    <div className="app-provider-notice">
+      <p className="ta-secondary">
+        Some ARD stations only play in their own region, and the broadcaster sees where your server
+        is. A station that doesn’t start may also be off the air.
+      </p>
+      <CopyLink url={ARD_NOTICE_URL} label="Copy ARD’s help link" />
+    </div>
+  );
+}
 
 /** Pages of a place, appended with Load more. Restarts when the place changes. */
 function useProviderPages(place: ProviderPlace) {
-  const key = JSON.stringify([place.provider, place.kind, place.id ?? null]);
+  const key = JSON.stringify([place.provider, place.kind, place.id ?? null, place.format ?? null]);
   const [state, setState] = useState<{
     key: string;
     items: ProviderItem[];
@@ -82,9 +103,10 @@ function useProviderPages(place: ProviderPlace) {
   const at = cursor?.key === key ? cursor.value : undefined;
   useEffect(() => {
     let live = true;
-    providerApi.browse(place.provider, place.kind, place.id, at).then(
+    providerApi.browse(place.provider, place.kind, place.id, at, place.format).then(
       (page) => {
         if (!live) return;
+        rememberSources(page.items);
         setState((s) =>
           s.key === key
             ? {
@@ -105,7 +127,7 @@ function useProviderPages(place: ProviderPlace) {
     return () => {
       live = false;
     };
-  }, [key, at, place.provider, place.kind, place.id]);
+  }, [key, at, place.provider, place.kind, place.id, place.format]);
   const shown = current ?? { items: [], next: null, error: null, loading: true };
   return {
     ...shown,
@@ -123,12 +145,15 @@ export function ProviderItems({
   onOpen,
   headings = false,
   label,
+  qualityPage = false,
   currentId,
   onPlay,
   onQueue,
 }: PlayProps & {
   items: ProviderItem[];
   onOpen: OpenPlace;
+  /** Stations here are already a chosen quality. */
+  qualityPage?: boolean;
   /** Names each group: titles on an artist page, small labels under a service in search. */
   headings?: boolean | "small";
   label: string;
@@ -190,6 +215,11 @@ export function ProviderItems({
           <AlbumGrid label={`Stations in ${label}`}>
             {stations.map((s) => {
               const track = s.track;
+              // Played directly a station picks its quality; this page lets people choose.
+              const quality: ProviderPlace | undefined =
+                !qualityPage && hasQualities(s.provider) && s.formats?.length
+                  ? { provider: s.provider, kind: "quality", id: s.id, title: s.title }
+                  : undefined;
               return (
                 <AlbumCard
                   key={s.id}
@@ -202,7 +232,17 @@ export function ProviderItems({
                   }}
                   onMenu={
                     menu && track
-                      ? (at) => menu.open({ kind: "track", track, list: [track], index: 0 }, at)
+                      ? (at) =>
+                          menu.open(
+                            {
+                              kind: "track",
+                              track,
+                              list: [track],
+                              index: 0,
+                              ...(quality ? { quality } : {}),
+                            },
+                            at,
+                          )
                       : undefined
                   }
                 />
@@ -236,20 +276,22 @@ function ProviderBrowse({
   onOpen,
   headings,
   onLoaded,
+  empty,
   ...play
 }: PlayProps & {
   place: ProviderPlace;
   onOpen: OpenPlace;
   headings?: boolean | undefined;
-  /** The songs loaded so far, for Play and Shuffle. */
-  onLoaded?: ((songs: Track[]) => void) | undefined;
+  /** The items loaded so far, for Play, Shuffle and the format choice. */
+  onLoaded?: ((items: ProviderItem[]) => void) | undefined;
+  empty?: { title: string; body: string } | undefined;
 }) {
   const pages = useProviderPages(place);
   const reported = useRef<ProviderItem[] | null>(null);
   useEffect(() => {
     if (onLoaded && reported.current !== pages.items) {
       reported.current = pages.items;
-      onLoaded(songsOf(pages.items));
+      onLoaded(pages.items);
     }
   }, [onLoaded, pages.items]);
   if (pages.error && !pages.items.length)
@@ -261,8 +303,8 @@ function ProviderBrowse({
   if (!pages.loading && !pages.items.length)
     return (
       <EmptyState
-        title="Nothing here yet"
-        body={`${place.title} is empty on ${providerName[place.provider]}.`}
+        title={empty?.title ?? "Nothing here yet"}
+        body={empty?.body ?? `${place.title} is empty on ${providerName[place.provider]}.`}
       />
     );
   return (
@@ -272,6 +314,7 @@ function ProviderBrowse({
         onOpen={onOpen}
         headings={headings ?? false}
         label={place.title}
+        qualityPage={place.kind === "quality"}
         {...play}
       />
       {pages.loading && <p className="ta-secondary app-provider-note">Loading…</p>}
@@ -381,18 +424,22 @@ function ProviderHome({
   collection,
   onCollection,
   onOpen,
+  ambient,
   ...play
 }: PlayProps & {
   status: ProviderStatus;
   collection: string | undefined;
   onCollection: (kind: string) => void;
   onOpen: OpenPlace;
+  ambient?: ReactNode;
 }) {
   const provider = status.provider as AppProvider;
   if (!providerReady(status))
     return (
       <EmptyState icon={<Radio size={22} />} title="Not ready yet" body={notReadyText(status)} />
     );
+  // The same mixer as on This device; it plays through the server when the output needs it.
+  if (provider === "ambient" && ambient) return <div className="app-provider-home">{ambient}</div>;
   const roots = status.collections;
   if (!roots.length)
     return (
@@ -404,6 +451,7 @@ function ProviderHome({
   const kind = collection && roots.includes(collection) ? collection : (roots[0] as string);
   return (
     <div className="app-provider-home">
+      {provider === "ard" && <ArdNotice />}
       <div className="app-filter-options app-provider-roots" role="group" aria-label="Collections">
         {roots.map((r) => (
           <Button
@@ -436,8 +484,11 @@ export function StreamingScreen({
   query,
   onQuery,
   onOpen,
+  ambient,
   ...play
 }: PlayProps & {
+  /** The ambient mixer, shown in the Ambient sound tab. */
+  ambient?: ReactNode;
   /** Null while loading. */
   statuses: ProviderStatus[] | null;
   picker: ReactNode;
@@ -453,6 +504,14 @@ export function StreamingScreen({
   const [collections, setCollections] = useState<Partial<Record<AppProvider, string>>>({});
   const current =
     available.find((s) => s.provider === tab) ?? available.find(providerReady) ?? available[0];
+  // Seven services don't fit a phone: keep the chosen one in view.
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const currentProvider = current?.provider;
+  useEffect(() => {
+    tabsRef.current
+      ?.querySelector<HTMLElement>('.ta-tabs__tab[aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [currentProvider]);
   const search = (
     <TextField
       label="Search streaming services"
@@ -471,33 +530,36 @@ export function StreamingScreen({
       <EmptyState
         icon={<Radio size={22} />}
         title="No streaming services yet"
-        body="An admin can turn on YouTube Music and TuneIn Radio in the server admin, under Streaming."
+        body="An admin can turn on streaming services, radio, the Internet Archive and ambient sound in the server admin, under Streaming."
       />
     ) : query.trim() ? (
       <StreamingSearch query={query} onOpen={onOpen} {...play} />
     ) : (
-      <Tabs<AppProvider>
-        label="Streaming services"
-        className="app-library-tabs app-provider-tabs"
-        value={current.provider as AppProvider}
-        onChange={setTab}
-        tabs={available.map((s) => {
-          const id = s.provider as AppProvider;
-          return {
-            id,
-            label: providerName[id],
-            content: (
-              <ProviderHome
-                status={s}
-                collection={collections[id]}
-                onCollection={(kind) => setCollections((c) => ({ ...c, [id]: kind }))}
-                onOpen={onOpen}
-                {...play}
-              />
-            ),
-          };
-        })}
-      />
+      <div ref={tabsRef} className="app-provider-tabs-wrap">
+        <Tabs<AppProvider>
+          label="Streaming services"
+          className="app-library-tabs app-provider-tabs"
+          value={current.provider as AppProvider}
+          onChange={setTab}
+          tabs={available.map((s) => {
+            const id = s.provider as AppProvider;
+            return {
+              id,
+              label: providerName[id],
+              content: (
+                <ProviderHome
+                  status={s}
+                  collection={collections[id]}
+                  onCollection={(kind) => setCollections((c) => ({ ...c, [id]: kind }))}
+                  onOpen={onOpen}
+                  ambient={ambient}
+                  {...play}
+                />
+              ),
+            };
+          })}
+        />
+      </div>
     );
   if (narrow)
     return (
@@ -515,7 +577,7 @@ export function StreamingScreen({
     <div className="app-streaming">
       <div className="app-library-head">
         <div className="app-library-head__title">
-          <Head label="Streaming" title="Library" />
+          <Head title="Library" />
           {picker}
         </div>
         {current && <div className="app-library-head__tools">{search}</div>}
@@ -534,8 +596,17 @@ export function ProviderScreen({
   place: ProviderPlace;
   onOpen: OpenPlace;
 }) {
-  const [songs, setSongs] = useState<Track[]>([]);
+  const [items, setItems] = useState<ProviderItem[]>([]);
+  const [format, setFormat] = useState<string | undefined>(place.format);
+  const songs = songsOf(items);
   const playable = place.kind === "album" || place.kind === "playlist";
+  const archive = place.provider === "archive" && place.kind === "album";
+  const source = place.source ?? items.find((i) => i.source)?.source;
+  // FLAC first, as the server prefers it.
+  const formats = [...new Set(items.flatMap((i) => i.formats ?? []))].sort((a, b) =>
+    a === "flac" ? -1 : b === "flac" ? 1 : a.localeCompare(b),
+  );
+  const shownFormat = format ?? formats[0];
   return (
     <div className="app-provider-page">
       <div className="app-library-head">
@@ -560,11 +631,37 @@ export function ProviderScreen({
           </div>
         )}
       </div>
+      {place.provider === "ard" && <ArdNotice />}
+      {archive && (source || formats.length > 1) && (
+        <div className="app-archive-head">
+          {formats.length > 1 && shownFormat && (
+            <SelectField
+              label="Preferred format"
+              hint="Applies to songs you play or queue from now on."
+              value={shownFormat}
+              options={formats.map((f) => ({
+                value: f,
+                label: f === "mp3" ? "MP3 · smaller" : formatName(f),
+              }))}
+              onChange={(e) => setFormat(e.target.value)}
+            />
+          )}
+          {source && <ArchiveAttribution source={source} />}
+        </div>
+      )}
       <ProviderBrowse
-        place={place}
+        place={format ? { ...place, format } : place}
         onOpen={onOpen}
         headings={place.kind === "artist"}
-        onLoaded={playable ? setSongs : undefined}
+        onLoaded={playable || archive ? setItems : undefined}
+        empty={
+          archive
+            ? {
+                title: "No files to play",
+                body: "This recording has no public audio files Tonearm can play.",
+              }
+            : undefined
+        }
         {...play}
       />
     </div>
@@ -685,7 +782,10 @@ export function StreamingSettings({
   statuses: ProviderStatus[] | null;
   onSaved: () => void;
 }) {
-  const on = (statuses ?? []).filter(providerOn);
+  // The other sources need no account.
+  const on = (statuses ?? []).filter(
+    (s) => providerOn(s) && hasAccountSettings(s.provider as AppProvider),
+  );
   if (!on.length) return null;
   return (
     <Glass as="section" className="app-playback-settings" aria-labelledby="streaming-title">

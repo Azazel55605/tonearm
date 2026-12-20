@@ -337,7 +337,7 @@ export function ConnectScreen({
   const resume = data?.resume;
   return (
     <>
-      <Head label="Playback" title="Tonearm Connect" />
+      <Head title="Tonearm Connect" />
       <p className="ta-secondary app-measure">
         Play on your other phones and computers, or control what they play. They need Tonearm
         Connect turned on in Settings.
