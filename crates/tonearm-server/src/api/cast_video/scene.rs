@@ -480,3 +480,74 @@ fn background(assets: &Assets, art: Option<&RgbImage>, display: Display) -> io::
     }
     ppm(&assets.path().join("room.ppm"), &bg)
 }
+
+/// Ambient sound has no artwork file. Paint the app's still cover for the
+/// mix: the average colour, a soft light for each sound in its place and the
+/// label of the loudest one. The app's moving patterns are left out.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub(super) fn ambient_cover(mix: &tonearm_core::ambient::Mix) -> Option<Vec<u8>> {
+    use tonearm_core::ambient::look;
+    const SIZE: u32 = 600;
+    let weights = look::weights(mix);
+    let (top, _) = *weights.first()?;
+    let mut mean = [0.0_f32; 3];
+    for &(id, weight) in &weights {
+        for (m, c) in mean.iter_mut().zip(look::tint(id)) {
+            *m += f32::from(c) * weight;
+        }
+    }
+    let single = weights.len() == 1;
+    // The loudest sound is drawn last, on top.
+    let lights: Vec<_> = weights
+        .iter()
+        .rev()
+        .map(|&(id, weight)| {
+            let at = if single {
+                [200.0, 200.0]
+            } else {
+                look::spot(id)
+            };
+            let radius = if single {
+                300.0
+            } else {
+                150.0 + 230.0 * weight
+            };
+            (at, radius, 0.45 + 0.5 * weight, look::tint(id))
+        })
+        .collect();
+    let label = look::tint(top).map(|c| (f32::from(c) * 1.15).min(255.0));
+    let centre = rgb(COLOR_BASE_PLINTH_DEEP).0.map(f32::from);
+    let image = RgbImage::from_fn(SIZE, SIZE, |x, y| {
+        let (cx0, cy0) = (
+            (x as f32 + 0.5) * 400.0 / SIZE as f32,
+            (y as f32 + 0.5) * 400.0 / SIZE as f32,
+        );
+        let along = (cx0 + cy0) / 800.0;
+        let mut px = mean.map(|m| m * (0.62 + (0.2 - 0.62) * along));
+        for &([cx, cy], radius, opacity, tint) in &lights {
+            let dist = (cx0 - cx).hypot(cy0 - cy);
+            if dist < radius {
+                let amount = opacity * (1.0 - dist / radius);
+                for (p, c) in px.iter_mut().zip(tint) {
+                    *p += (f32::from(c) - *p) * amount;
+                }
+            }
+        }
+        let dist = (cx0 - 200.0).hypot(cy0 - 200.0);
+        if dist < 3.0 {
+            px = centre;
+        } else if dist < 22.0 {
+            for (p, c) in px.iter_mut().zip(label) {
+                *p += (c - *p) * 0.9;
+            }
+        }
+        Rgb(px.map(|p| p.round().clamp(0.0, 255.0) as u8))
+    });
+    let mut png = io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}

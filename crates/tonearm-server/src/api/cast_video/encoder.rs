@@ -105,18 +105,37 @@ fn color(c: Rgba) -> String {
     format!("0x{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
+/// Per-frame decay and smoothing of the halo.
+fn envelope(glow: Glow, fps: u32) -> (f32, u32) {
+    match (glow, fps) {
+        (Glow::Lively, 60) => (0.82, 2),
+        (Glow::Lively, _) => (0.67, 1),
+        (_, 60) => (0.88, 6),
+        (_, _) => (0.77, 3),
+    }
+}
+
+// Ambient sound brings its own opacity track (see `ambient_glow`): one gray
+// byte per frame, already aligned to this batch.
+fn ambient_glow_filter(stream: &Stream) -> String {
+    let (width, _, _) = stream.settings.quality.dimensions();
+    let (x, side) = stream.assets.glow_area(width);
+    format!(
+        ",anull[program];\
+        [3:v]setpts=PTS-STARTPTS,scale={side}:{side}:flags=neighbor,setsar=1[mask];\
+        [2:v]scale={side}:{side}:out_color_matrix=bt709:out_range=tv,format=yuva420p,\
+        loop=loop=-1:size=1:start=0,setpts=N[bright];\
+        [bright][mask]alphamerge=shortest=1[halo];[room][halo]overlay={x}:0[base];[program]anull"
+    )
+}
+
 // Two stills contain the resting and fully lit sleeve. Use the area of a
 // white RMS meter as a one-pixel opacity signal. Only the small halo region
 // needs compositing, with no live blur or per-frame artwork scaling.
 fn glow_filter(stream: &Stream, frames: u64, lead: u64) -> String {
     let (width, _, fps) = stream.settings.quality.dimensions();
     let (x, side) = stream.assets.glow_area(width);
-    let (decay, smooth) = match (stream.settings.glow, fps) {
-        (Glow::Lively, 60) => (0.82, 2),
-        (Glow::Lively, _) => (0.67, 1),
-        (_, 60) => (0.88, 6),
-        (_, _) => (0.77, 3),
-    };
+    let (decay, smooth) = envelope(stream.settings.glow, fps);
     // Warm up the envelope from preceding samples on seeks and batch
     // boundaries. Keep only complete video frames before the cut.
     let samples = 48_000 / u64::from(fps);
@@ -153,7 +172,9 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
         "[1:v]scale={w}:{h}:out_color_matrix=bt709:out_range=tv,format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[{base}];\
         [0:a:0]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.1,atrim=end_sample={samples},asetpts=N/SR/TB-{lead}"
     );
-    if glow {
+    if glow && matches!(stream.input, super::Input::Ambient(_)) {
+        graph.push_str(&ambient_glow_filter(stream));
+    } else if glow {
         graph.push_str(&glow_filter(stream, frames, lead));
     }
     if stream.settings.mode == VideoMode::Visualizer {
@@ -270,7 +291,7 @@ impl Batch {
         }
     }
 
-    pub(super) fn start(stream: &Stream, backend: &Backend, first: u64) -> io::Result<Self> {
+    pub(super) async fn start(stream: &Stream, backend: &Backend, first: u64) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         let quality = stream.settings.quality;
         let (_, _, fps) = quality.dimensions();
@@ -306,6 +327,11 @@ impl Batch {
         cmd.args(["-framerate", &framerate, "-i", "room.ppm"]);
         if stream.settings.glow != Glow::Off {
             cmd.args(["-framerate", &framerate, "-i", "glow.ppm"]);
+            if let Some(mask) = ambient_mask(stream, dir.path(), start, length).await? {
+                cmd.args(["-f", "rawvideo", "-pix_fmt", "gray", "-video_size", "1x1"])
+                    .args(["-framerate", &framerate, "-i"])
+                    .arg(mask);
+            }
         }
         cmd.arg("-filter_complex")
             .arg(filters(stream, start, length, preroll, backend))
@@ -393,6 +419,30 @@ impl Batch {
             }
         }
     }
+}
+
+/// Writes the halo's opacity track for an ambient batch; see `ambient_glow`.
+async fn ambient_mask(
+    stream: &Stream,
+    dir: &Path,
+    start: u64,
+    length: u64,
+) -> io::Result<Option<PathBuf>> {
+    let super::Input::Ambient(mix) = &stream.input else {
+        return Ok(None);
+    };
+    let mix = **mix;
+    let (_, _, fps) = stream.settings.quality.dimensions();
+    let frames = (length * u64::from(fps)).div_ceil(1000);
+    let (decay, _) = envelope(stream.settings.glow, fps);
+    let levels = tokio::task::spawn_blocking(move || {
+        super::ambient_glow::levels(&mix, start, frames, fps, decay)
+    })
+    .await
+    .map_err(io::Error::other)??;
+    let mask = dir.join("glow.gray");
+    tokio::fs::write(&mask, levels).await?;
+    Ok(Some(mask))
 }
 
 fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64) {

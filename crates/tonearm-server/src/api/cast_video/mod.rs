@@ -1,5 +1,6 @@
 //! Seekable, server-rendered Cast video. Each grant owns one scene and one
 //! active encoder. Split audio/video also retains a batch for lagging requests.
+mod ambient_glow;
 mod dash;
 pub(super) mod dlna;
 mod encoder;
@@ -199,6 +200,17 @@ pub(super) async fn prepare(
         }
     };
     let (cover, lyrics, analysis) = tokio::join!(cover, lyrics, analysis);
+    // The apps draw ambient covers from the mix; paint the same one here.
+    let cover = match (cover, &track.ambient) {
+        (None, Some(mix)) => {
+            let mix = **mix;
+            tokio::task::spawn_blocking(move || scene::ambient_cover(&mix))
+                .await
+                .ok()
+                .flatten()
+        }
+        (cover, _) => cover,
+    };
     let waveform = analysis
         .and_then(|a| serde_json::from_value(a["waveform"].clone()).ok())
         .unwrap_or_default();
@@ -370,8 +382,11 @@ impl Stream {
                     *previous = Some(old);
                 }
             }
-            *current =
-                Some(encoder::Batch::start(self, &self.backend, index).map_err(|e| e.to_string())?);
+            *current = Some(
+                encoder::Batch::start(self, &self.backend, index)
+                    .await
+                    .map_err(|e| e.to_string())?,
+            );
         }
         let batch = current.as_mut().ok_or("Missing Cast encoder.")?;
         let result = tokio::time::timeout(self.segment_timeout, batch.read(index, kind))

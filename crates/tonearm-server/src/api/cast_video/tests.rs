@@ -591,3 +591,56 @@ async fn ambient_video_uses_real_pcm_for_glow_and_visualizer_without_a_file() {
         }
     }
 }
+
+#[tokio::test]
+async fn ambient_halo_moves_with_the_sound_and_has_a_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = tonearm_core::ambient::Mix {
+        ocean: 80,
+        minutes: 1,
+        ..Default::default()
+    };
+    let mut track = generated_source(&dir, "anullsrc=d=1");
+    track.ambient = Some(Arc::new(mix));
+    track.description.duration_ms = mix.duration_ms();
+    let mut scene = scene();
+    scene.lines.clear();
+    scene.cover = scene::ambient_cover(&mix);
+    let png = image::load_from_memory(scene.cover.as_deref().unwrap())
+        .unwrap()
+        .into_rgb8();
+    // Ocean's light fills a single-sound cover: blue outweighs red.
+    let px = png.get_pixel(150, 150);
+    assert!(px[2] > px[0] + 40, "{px:?}");
+    let settings = Display {
+        quality: Quality::Hd,
+        mode: VideoMode::ListeningRoom,
+        glow: Glow::Lively,
+        encoder: Encoder::Software,
+        ..Display::default()
+    };
+    let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+        .await
+        .unwrap();
+    let file = dir.path().join("segment.ts");
+    std::fs::write(&file, stream.segment(3).await.unwrap()).unwrap();
+    // A patch of the halo just left of the sleeve, in every frame.
+    let pixels = extract(
+        &file,
+        &[
+            "-vf",
+            "crop=16:16:400:292,extractplanes=y",
+            "-f",
+            "rawvideo",
+        ],
+    );
+    let means: Vec<u32> = pixels
+        .as_chunks::<256>()
+        .0
+        .iter()
+        .map(|f| f.iter().map(|&v| u32::from(v)).sum::<u32>() / 256)
+        .collect();
+    assert!(means.len() > 60);
+    let (low, high) = (means.iter().min().unwrap(), means.iter().max().unwrap());
+    assert!(high - low >= 6, "the halo barely moves: {low}..{high}");
+}
