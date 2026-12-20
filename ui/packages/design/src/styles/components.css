@@ -49,17 +49,33 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ta-lights__light {
+.ta-light-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-3);
   min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
+  overflow-wrap: anywhere;
 }
 
-.ta-lights__light > legend {
-  padding: 0;
+.ta-light-controls__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
+
+.ta-light-controls__head > div {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.ta-light-controls__head .ta-segmented {
+  flex: 0 0 auto;
+}
+
+.ta-light-controls [role="alert"] {
+  font-weight: var(--ta-font-weight-semibold);
 }
 
 .ta-lights__hint {

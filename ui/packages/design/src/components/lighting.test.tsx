@@ -102,6 +102,7 @@ it("controls only the receiver's lights and keeps changes made elsewhere", async
   let status: LightingStatus = {
     lights: [
       light("10.0.0.5", "Left lamp", "receiver:6"),
+      light("10.0.0.6", "Right lamp", "receiver:6"),
       light("10.0.0.7", "Hall strip", "receiver:4"),
     ],
     activity: { "10.0.0.5": { state: "syncing", error: null } },
@@ -116,33 +117,45 @@ it("controls only the receiver's lights and keeps changes made elsewhere", async
     }),
   };
   render(<LightControls api={api} targets={["receiver:6"]} />);
-  expect(await screen.findByText("Left lamp")).toBeTruthy();
-  expect(screen.queryByText("Hall strip")).toBeNull();
-  expect(screen.getByText("Following playback")).toBeTruthy();
+  expect(await screen.findByText("2 lights · Following playback")).toBeTruthy();
+  expect(screen.queryByText(/Hall strip/)).toBeNull();
 
-  // Someone else renames the other light before this change is saved.
+  // Someone else renames the other receiver's light before this change is saved.
   status = {
     ...status,
-    lights: [status.lights[0] as GoveeLight, { ...light("10.0.0.7", "Hall", "receiver:4") }],
+    lights: [...status.lights.slice(0, 2), light("10.0.0.7", "Hall", "receiver:4")],
   };
   fireEvent.click(screen.getByRole("radio", { name: "Reactive" }));
   await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
   expect(api.save.mock.calls[0]?.[0]).toEqual([
     { ...light("10.0.0.5", "Left lamp", "receiver:6"), mode: "reactive" },
+    { ...light("10.0.0.6", "Right lamp", "receiver:6"), mode: "reactive" },
     light("10.0.0.7", "Hall", "receiver:4"),
   ]);
 
   vi.useFakeTimers();
-  fireEvent.change(screen.getByLabelText("Brightness"), { target: { value: "80" } });
-  fireEvent.change(screen.getByLabelText("Brightness"), { target: { value: "95" } });
+  fireEvent.change(screen.getByLabelText("Light brightness"), { target: { value: "80" } });
+  fireEvent.change(screen.getByLabelText("Light brightness"), { target: { value: "95" } });
   expect(api.save).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(400);
   vi.useRealTimers();
   await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
-  expect(api.save.mock.calls[1]?.[0][0]).toMatchObject({ mode: "reactive", brightness: 95 });
+  const saved = api.save.mock.calls[1]?.[0] ?? [];
+  expect(saved.map((l) => [l.mode, l.brightness])).toEqual([
+    ["reactive", 95],
+    ["reactive", 95],
+    ["ambient", 50],
+  ]);
 
+  fireEvent.change(screen.getByLabelText("Light smoothing"), { target: { value: "20" } });
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(3));
+  expect(api.save.mock.calls[2]?.[0].map((l) => l.smoothing)).toEqual([20, 20, 65]);
+
+  fireEvent.click(screen.getByRole("radio", { name: "Ambient" }));
+  await waitFor(() => expect(screen.queryByLabelText("Light smoothing")).toBeNull());
+  expect(screen.getByLabelText("Light brightness")).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Off" }));
-  await waitFor(() => expect(screen.queryByLabelText("Brightness")).toBeNull());
+  await waitFor(() => expect(screen.queryByLabelText("Light brightness")).toBeNull());
 });
 
 it("shows nothing for a receiver without lights", async () => {

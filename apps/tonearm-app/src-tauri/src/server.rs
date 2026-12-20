@@ -322,10 +322,12 @@ impl Server {
                 (
                     "PUT" | "DELETE",
                     "providers/ytmusic/account" | "providers/tunein/account"
-                )
+                ) | ("PUT", "lighting")
             )
         {
             // Provider linking and global configuration stay in server admin.
+            // The receiver page's light controls save the server's lights; the
+            // server only accepts that from an admin.
         } else if tonearm_listening::is_listening_path(path) {
             tonearm_listening::request(method, path, body.cloned()).map_err(|e| e.to_string())?;
         } else {
@@ -1036,6 +1038,23 @@ mod tests {
         let s = Server::load(dir.path());
         assert_eq!(s.info(), None);
         assert!(s.get("albums").is_err());
+    }
+
+    #[test]
+    fn receiver_light_controls_may_save_the_servers_lights() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Server::load(dir.path());
+        // Allowed through: it only fails for want of a server.
+        assert_eq!(
+            s.send("PUT", "lighting", Some(&serde_json::json!([]))),
+            Err("Connect to a server first.".into())
+        );
+        for (method, path) in [("POST", "lighting/discover"), ("DELETE", "lighting")] {
+            assert_ne!(
+                s.send(method, path, None),
+                Err("Connect to a server first.".into())
+            );
+        }
     }
 }
 

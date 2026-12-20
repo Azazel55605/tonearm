@@ -418,20 +418,20 @@ export function LightingSettings(props: Props) {
 }
 
 /**
- * Quick controls for the lights that follow one receiver: mode and brightness.
- * Shows nothing when no light is assigned to any of `targets`. Each change is
- * applied to the latest saved settings, so edits elsewhere are kept.
+ * Quick controls for the lights that follow one receiver: one mode, brightness
+ * and smoothing for all of them. Shows nothing when no light is assigned to any
+ * of `targets`. Each change is applied to the latest saved settings, so edits
+ * made elsewhere are kept.
  */
 export function LightControls({ api, targets }: { api: LightingApi; targets: string[] }) {
   const [status, setStatus] = useState<LightingStatus | null>(null);
-  const [draft, setDraft] = useState<Record<string, Partial<GoveeLight>>>({});
+  const [draft, setDraft] = useState<Partial<GoveeLight> | null>(null);
   const [error, setError] = useState("");
   const timer = useRef<number | undefined>(undefined);
   const heading = useId();
-  const pending = Object.keys(draft).length > 0;
   const key = targets.join("\n");
   useEffect(() => {
-    if (pending) return;
+    if (draft) return;
     let live = true;
     const update = () =>
       void api.get().then(
@@ -450,71 +450,86 @@ export function LightControls({ api, targets }: { api: LightingApi; targets: str
       live = false;
       window.clearInterval(poll);
     };
-  }, [api, key, pending]);
+  }, [api, key, draft]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const save = async (changes: Record<string, Partial<GoveeLight>>) => {
+  const mine = (status?.lights ?? []).filter((l) => targets.includes(l.target));
+  const [only] = mine;
+  if (!only) return error ? <p role="alert">{error}</p> : null;
+  const first = { ...only, ...draft };
+
+  const save = async (patch: Partial<GoveeLight>) => {
     setError("");
     try {
       const latest = await api.get();
       setStatus(
         await api.save(
-          latest.lights.map((l) => (changes[l.address] ? { ...l, ...changes[l.address] } : l)),
+          latest.lights.map((l) => (targets.includes(l.target) ? { ...l, ...patch } : l)),
         ),
       );
     } catch (e) {
       setError(message(e));
     } finally {
-      setDraft({});
+      setDraft(null);
     }
   };
-  const change = (address: string, patch: Partial<GoveeLight>, wait: number) => {
-    setDraft((d) => {
-      const next = { ...d, [address]: { ...d[address], ...patch } };
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => void save(next), wait);
-      return next;
-    });
+  const change = (patch: Partial<GoveeLight>, wait: number) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void save(next), wait);
   };
 
-  const mine = (status?.lights ?? [])
-    .filter((l) => targets.includes(l.target))
-    .map((l) => ({ ...l, ...draft[l.address] }));
-  if (mine.length === 0) return error ? <p role="alert">{error}</p> : null;
+  const activity = mine.map((l) => status?.activity[l.address]).filter((a) => a != null);
+  const problem = activity.find((a) => a.error)?.error;
+  const state = problem ?? (activity[0] && states[activity[0].state]);
+  const names = mine.length === 1 ? only.name : `${mine.length} lights`;
   return (
-    <section className="ta-lights" aria-labelledby={heading}>
-      <h2 id={heading} className="ta-title">
-        Lights
-      </h2>
-      {mine.map((l) => {
-        const active = status?.activity[l.address];
-        return (
-          <fieldset key={l.address} className="ta-lights__light">
-            <legend>
-              <strong>{l.name}</strong>
-            </legend>
-            {active && (
-              <p role="status" className="ta-secondary">
-                {active.error ?? states[active.state]}
-              </p>
-            )}
-            <Segmented
-              label={`Lighting mode for ${l.name}`}
-              options={modes}
-              value={l.mode}
-              onChange={(mode) => change(l.address, { mode }, 0)}
-            />
-            {l.mode !== "off" && (
-              <LightSlider
-                label="Brightness"
-                min={1}
-                value={l.brightness}
-                onChange={(brightness) => change(l.address, { brightness }, 400)}
-              />
-            )}
-          </fieldset>
-        );
-      })}
+    <section className="ta-light-controls" aria-labelledby={heading}>
+      <div className="ta-light-controls__head">
+        <div>
+          <h2 id={heading} className="ta-title">
+            Lights
+          </h2>
+          <p className="ta-secondary">
+            {names}
+            {state && ` · ${state}`}
+          </p>
+        </div>
+        <Segmented
+          label="Lighting mode"
+          options={modes}
+          value={first.mode}
+          onChange={(mode) => change({ mode }, 0)}
+        />
+      </div>
+      {first.mode !== "off" && (
+        <div className="ta-room-row">
+          <span className="ta-secondary">Brightness</span>
+          <Slider
+            label="Light brightness"
+            min={1}
+            max={100}
+            value={first.brightness}
+            valueText={`${first.brightness}%`}
+            onChange={(brightness) => change({ brightness }, 400)}
+          />
+          <span className="ta-data">{first.brightness}%</span>
+        </div>
+      )}
+      {first.mode === "reactive" && (
+        <div className="ta-room-row">
+          <span className="ta-secondary">Smoothing</span>
+          <Slider
+            label="Light smoothing"
+            max={100}
+            value={first.smoothing}
+            valueText={`${first.smoothing}%`}
+            onChange={(smoothing) => change({ smoothing }, 400)}
+          />
+          <span className="ta-data">{first.smoothing}%</span>
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );
