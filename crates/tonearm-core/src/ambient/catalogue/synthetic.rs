@@ -2,6 +2,17 @@ use super::{AMOUNT, Control, Deserialize, Kind, Serialize, Values, Variation, sl
 
 choices!(Chord { Fifth => "fifth", Minor => "minor", Major => "major" });
 choices!(Material { Bamboo => "bamboo", Glass => "glass", Metal => "metal" });
+choices!(SpaceStyle { Hybrid => "hybrid", Cinematic => "cinematic", Dark => "dark" });
+
+impl SpaceStyle {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Serde passes a field reference to skip_serializing_if"
+    )]
+    fn is_hybrid(&self) -> bool {
+        *self == Self::Hybrid
+    }
+}
 
 sound!(Green, "Green noise", 69, {
     centre: u16 = 500, "Centre frequency", slider(200, 1500, "Hz");
@@ -74,11 +85,13 @@ sound!(Chimes, "Wind chimes", 60, {
 ]);
 
 sound!(Space, "Deep space", 68, {
+    #[serde(skip_serializing_if = "SpaceStyle::is_hybrid")]
+    style: SpaceStyle = SpaceStyle::Hybrid, "Style", SpaceStyle::CONTROL;
     depth: u8 = 70, "Depth", AMOUNT;
     shimmer: u8 = 44, "Shimmer", AMOUNT;
     drift: u8 = 58, "Drift", AMOUNT;
 } [
-    "Dark matter" { depth: 93, shimmer: 12 },
-    "Nebula" { depth: 41, shimmer: 81, drift: 68 },
+    "Dark matter" { style: SpaceStyle::Dark, depth: 93, shimmer: 29 },
+    "Nebula" { style: SpaceStyle::Cinematic, depth: 52, shimmer: 81, drift: 68 },
     "Slow orbit" { drift: 15, depth: 62 },
 ]);

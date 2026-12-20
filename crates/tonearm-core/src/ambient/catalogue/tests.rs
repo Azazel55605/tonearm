@@ -36,7 +36,12 @@ fn catalogue_has_playable_unique_sounds_presets_and_controls() {
         let values = &desc["defaults"];
         assert_eq!(recipe(sound.id, &json!({})), mix);
         assert_eq!(recipe(sound.id, values), mix);
-        assert_eq!(json!(mix)["settings"]["layers"][sound.id], *values);
+        let mut stored = json!(mix)["settings"]["layers"][sound.id].take();
+        if sound.id == "space" {
+            assert!(stored.get("style").is_none());
+            stored["style"] = json!("hybrid");
+        }
+        assert_eq!(stored, *values);
         assert_eq!(values.as_object().unwrap().len(), sound.controls.len() + 1);
         let pcm = samples(mix);
         assert!(pcm.iter().any(|s| s.unsigned_abs() > 1000), "{name} silent");
@@ -92,6 +97,7 @@ fn partial_mixes_keep_muted_settings_and_reject_invalid_recipes() {
         json!({"fireplace":{"level":101}}),
         json!({"forest":{"time":"midnight"}}),
         json!({"binaural":{"beat":0}}),
+        json!({"space":{"style":"unknown"}}),
         json!({"fan":{"blades":1}}),
         json!({"cave":{"interval":0}}),
         json!({"rain":{"intensity":25}}),
@@ -230,6 +236,53 @@ fn coloured_noise_spectra_remain_distinct() {
     let violet = brightness(recipe("violet", &json!({})));
     assert!(low < high && high < white && white < blue && blue < violet);
     assert!((2.9..3.1).contains(&violet));
+}
+
+#[test]
+fn deep_space_preserves_old_snapshot_ids_and_exposes_all_styles() {
+    // Both the server track key and the device snapshot depend on these
+    // exact bytes. Existing recipes use Hybrid without adding a field.
+    let old = r#"{"level":37,"depth":76,"shimmer":22,"drift":15}"#;
+    let space: super::Space = serde_json::from_str(old).unwrap();
+    assert_eq!(space.style, super::SpaceStyle::Hybrid);
+    assert_eq!(serde_json::to_string(&space).unwrap(), old);
+    for (preset, style) in super::Space::presets()
+        .into_iter()
+        .zip(["dark", "cinematic", "hybrid"])
+    {
+        let values = json!(preset.values);
+        assert_eq!(values["style"], style);
+        let mix = recipe("space", &values);
+        assert_eq!(serde_json::from_value::<Mix>(json!(mix)).unwrap(), mix);
+    }
+}
+
+#[test]
+fn hybrid_space_blends_both_styles_without_losing_the_bass_in_mono() {
+    let hybrid = recipe("space", &json!({}));
+    let cinematic = recipe("space", &json!({"style":"cinematic"}));
+    let dark = recipe("space", &json!({"style":"dark"}));
+    for ((a, b), mix) in samples(cinematic)
+        .into_iter()
+        .zip(samples(dark))
+        .zip(samples(hybrid))
+    {
+        let expected = f64::from(a + b) * std::f64::consts::FRAC_1_SQRT_2;
+        assert!((f64::from(mix) - expected).abs() < 1.3);
+    }
+    // Sample half-second windows around the orbit. A phase-shifted bass
+    // can lose most of its power when a single speaker sums both ears.
+    for mix in [hybrid, cinematic, dark] {
+        for start in (0..8400).step_by(375) {
+            let (_, side) = stereo_energy(mix, start..start + 47);
+            assert!(side < 0.4, "lost {side:.2} of the mix in mono");
+        }
+    }
+    let windows = || (0..8400).step_by(7);
+    let (music, width) = stereo_energy(cinematic, windows());
+    let (rumble, _) = stereo_energy(dark, windows());
+    assert!(width > 0.05 && (0.4..2.).contains(&(music / rumble)));
+    assert!(brightness(cinematic) > 2. * brightness(dark));
 }
 
 #[test]

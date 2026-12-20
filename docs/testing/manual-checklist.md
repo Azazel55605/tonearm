@@ -1155,6 +1155,11 @@ checks need the new picker or direct calls to the native commands.
 - [ ] With headphones compare green, blue and violet noise at low volume.
       Test binaural beats with left and right channels separate and confirm
       the headphone hint disappears when muted.
+- [ ] In Deep space, switch Style at a fixed level. Listen for slow chord
+      changes in Cinematic, low swells and distant signals in Dark, and
+      both together in Hybrid. Check the bass stays present in mono.
+      Compare Nebula, Dark matter and Slow orbit. Sweep Drift and seek
+      during a swell. Reopen an older mix and check it selects Hybrid.
 - [ ] On Android check screen-off playback, live edits, battery use and
       temperature at Auto and 96 kHz. Compare Signal Path and actual output
       on USB, Bluetooth and a desktop DAC. Try a busy mix before 384 kHz.

@@ -1,5 +1,7 @@
 use super::{TAU, Voice, band, drift, pct, roll};
-use crate::ambient::catalogue::{Binaural, Bowls, Chimes, Chord, Drone, Green, Material, Space};
+use crate::ambient::catalogue::{Binaural, Bowls, Chimes, Chord, Drone, Green, Material};
+
+mod space;
 
 impl Voice<'_> {
     /// A shared mid and opposite side keep perceived level stable with width.
@@ -150,31 +152,5 @@ impl Voice<'_> {
                 }
             },
         );
-    }
-
-    pub(super) fn space(&mut self, s: Space) {
-        let depth = pct(s.depth);
-        let velocity = 0.049 + 0.28 * pct(s.drift);
-        let shimmer = pct(s.shimmer);
-        for (i, hz) in [36., 54., 108., 216., 323.6, 432., 648.3]
-            .into_iter()
-            .enumerate()
-        {
-            let key = self.key(3 + i as u64);
-            let phase = TAU * roll(key) + self.ch as f64 * 0.17;
-            let gain = if i < 3 {
-                0.085 * depth
-            } else {
-                0.037 * shimmer
-            };
-            self.oscillator(
-                |t| hz * t + 5.4 * (t * velocity + phase).sin(),
-                |t| gain * (0.58 + 0.42 * (t * velocity * 0.73 + phase).sin()),
-            );
-        }
-        self.events(11, 7., 5.2, 0.93, |v, h| {
-            let hz = 550. + 720. * h.draw(5);
-            v.sweep(h.at, 5.2, hz, hz * 0.48, h.gain * shimmer * 0.023);
-        });
     }
 }

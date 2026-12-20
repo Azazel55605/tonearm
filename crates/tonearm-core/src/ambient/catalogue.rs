@@ -72,14 +72,14 @@ macro_rules! choices {
 
 macro_rules! sound {
     ($name:ident, $title:literal, $level:literal,
-        { $($field:ident : $ty:ty = $default:expr, $label:literal, $kind:expr;)+ }
+        { $($(#[$attr:meta])* $field:ident : $ty:ty = $default:expr, $label:literal, $kind:expr;)+ }
         [ $($preset:literal { $($key:ident : $value:expr),+ }),+ $(,)? ]
     ) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(default, deny_unknown_fields)]
         pub struct $name {
             pub level: u8,
-            $(pub $field: $ty,)+
+            $($(#[$attr])* pub $field: $ty,)+
         }
         impl Default for $name {
             fn default() -> Self {
@@ -91,6 +91,15 @@ macro_rules! sound {
             pub(super) const CONTROLS: &'static [Control] = &[
                 $(Control { key: stringify!($field), label: $label, kind: $kind },)+
             ];
+            // The editor needs every value, including defaults omitted
+            // from saved recipes to preserve existing snapshot IDs.
+            pub(super) fn catalogue_values<S: serde::Serializer>(self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeStruct;
+                let mut values = serializer.serialize_struct(stringify!($name), Self::CONTROLS.len() + 1)?;
+                values.serialize_field("level", &self.level)?;
+                $(values.serialize_field(stringify!($field), &self.$field)?;)+
+                values.end()
+            }
             pub(super) fn valid(&self) -> bool {
                 self.level <= 100 $(&& $kind.accepts(u16::from(self.$field)))+
             }
@@ -122,10 +131,17 @@ macro_rules! register {
             pub $field: Option<$name>,)+)+
         }
 
-        #[derive(Debug, Clone, Copy, Serialize)]
-        #[serde(untagged)]
+        #[derive(Debug, Clone, Copy)]
         pub(super) enum Values {
             $($($name($name),)+)+
+        }
+
+        impl Serialize for Values {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                match *self {
+                    $($(Self::$name(values) => values.catalogue_values(serializer),)+)+
+                }
+            }
         }
 
         impl Layers {
