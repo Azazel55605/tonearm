@@ -4,7 +4,8 @@ The [34-sound mixer](ambient-mixer-ui-plan.md) extends the original six
 controls with optional `settings.layers`, a sound picker and preset metadata.
 The native app and server accept the same recipe. The device page and
 Streaming tab share [AmbientMixer](../apps/tonearm-app/src/Ambient.tsx).
-Hosted mixes need the updated server.
+Hosted mixes need the updated server. The [soundscapes guide](ambient-soundscapes.md)
+describes the optional `settings.scene`, preset list and music overlay calls.
 
 ## Where the controls go
 
@@ -151,10 +152,10 @@ presets. The backend rejects invalid fields and unknown settings versions.
 
 Use `ambient_inspect` on a valid draft when the quality or length changes.
 No queue entry or server item is created. Show `warning` when present. It
-appears above 48 kHz or above 24 bits. The same text is available as
+appears for surround, above 48 kHz or above 24 bits. The same text is available as
 `track.ambientWarning` after `ambient_track`. An example warning follows.
 
-> Higher quality uses more processing power and can drain your phone battery faster. Streaming from a server also uses more data.
+> Higher quality and surround sound use more processing power and can drain your phone battery faster. Streaming from a server also uses more data.
 
 `format` is the requested local format. Auto reports its opening preference.
 Explicit settings change the synthesis rate and precision directly. The
@@ -165,13 +166,15 @@ does not guarantee DAC, Android mixer or Bluetooth transmission at that rate.
 16-bit there. `byteLength` is the amount for a complete PCM stream, including
 the header. Local generation uses no network and saves no rendered audio.
 Long streams exceeding the WAV size limit use seekable CAF. For example,
-six hours at 384 kHz / 32-bit yields 66.36 GB if streamed in full.
+six hours at 384 kHz / 32-bit yields 66.36 GB in stereo or 199.07 GB
+in 5.1 or 265.42 GB in 7.1 if streamed in full.
 
 `receiver` estimates a conservative stereo WAV profile without advertised
 limits. Direct and hosted receivers negotiate the actual rate and precision
 at playback. Chromecast and ordinary Sonos WAV playback use at most
 48 kHz / 16-bit with default limits. Configured UPnP receivers can use
-higher settings. Longer sessions can step down to fit a single WAV. Show
+higher settings. Six- and eight-channel WAV require explicit receiver support.
+Longer sessions can step down to fit a single WAV. Show
 the active receiver's `audioOutput` for the negotiated result. Listening Room
 and Visualizer video continue to use a 48 kHz source and AAC audio.
 
@@ -189,7 +192,8 @@ and cancel pending callbacks when the track or target changes.
   position, output and sleep timer intact. Seeking retains the preview.
 - Send `preview(id, null)` on Revert or when abandoning the editor. Stop any
   trailing slider callback first. A stale ID is ignored by the engine.
-- Preview changes levels, layer controls and the seed. Length and quality
+- Preview changes levels, layer controls, the seed and scene settings.
+  Changing the layout can reopen the output. Length and quality
   take effect on the next Play. Save stores the draft. Pressing Play makes
   a fresh queue snapshot. A preview never alters saved or queued recipes.
 - A silent draft fails validation. Keep the previous preview or revert it,

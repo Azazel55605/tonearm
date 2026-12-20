@@ -192,9 +192,10 @@ The snippets show separate actions. Run only the chosen action. The native
 commands take `{preset}`. The HTTP POST body is the preset itself. The POST
 needs read and stream permissions and the server's `ambient` switch enabled.
 It returns a single `ProviderItem` with a server track. Server browsing
-`providers/ambient/browse?kind=sounds` returns all 34 built-in server tracks.
+`providers/ambient/browse?kind=sounds` returns 34 individual sounds and 16 soundscapes.
 Use `ambient_get` locally or `GET providers/ambient/catalogue` for the new
-control descriptors. No server is needed for local playback.
+control descriptors and eight editable [soundscapes](ambient-soundscapes.md).
+No server is needed for local playback.
 
 - Levels are integers from 0 to 100. Omitted layers are silent. Additional
   layers present in `settings.layers` inherit their default level. At least one
@@ -219,7 +220,7 @@ control descriptors. No server is needed for local playback.
   mix: track.ambient}` and replace the local item with the returned positive
   track before sending the queue. Keep server IDs for favourites and history.
   The server exposes the recipe as `track.provider.ambient`.
-- Local sound is generated directly in stereo at the selected precision.
+- Local sound is generated in stereo, 5.1 or 7.1 at the selected precision.
   The server streams WAV or, for streams larger than the WAV size limit,
   seekable CAF. Direct and hosted receivers receive WAV within their
   limits. No full audio file is written. Audio-only playback needs no encoder.

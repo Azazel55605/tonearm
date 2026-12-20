@@ -44,7 +44,10 @@ supported formats and current limits.
 You can also enable [SUNSHINE LIVE, ORF Sound, ARD Sounds, Internet Archive
 and Ambient sound](docs/phase-12-providers.md) in the admin. These sources
 need no provider sign-in. On desktop and Android, the 34-sound ambient mixer
-also works offline without a server.
+also works offline without a server. [Soundscapes](docs/ambient-soundscapes.md)
+combine moving layers and room reflections in 16 editable presets.
+Music and ambient sounds support stereo, 5.1 and 7.1 PCM. Listen to a
+scene on Android TV or add one behind music on desktop and phones.
 
 ## Online metadata
 

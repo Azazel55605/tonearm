@@ -332,9 +332,15 @@ remain open. Phase 11 is deferred.
 - [x] Connect the [34-sound mixer UI](ambient-mixer-ui-plan.md) to local
       and server-hosted playback, with a searchable picker and blended covers.
 - [ ] Check preview, artwork and power warnings on phones and receivers.
-- [ ] Add combined soundscape presets, evolving scenes,
-      spatial positioning, acoustic spaces and ambient layers over music.
-      Test multichannel PCM with 5.1 first. Investigate 7.1 and Atmos separately.
+- [x] **[Soundscapes](ambient-soundscapes.md)**. Sixteen combined presets,
+      evolving levels, moving sources, acoustic spaces, local backgrounds over
+      music and surround rendering for individual sounds.
+- [x] Automatic 7.1, 5.1 and stereo selection for PCM music and ambient
+      playback, with per-output limits. Android TV can encode 5.1 as AC-3
+      in real time for compatible HDMI outputs.
+- [ ] [Check physical 5.1 and 7.1 routing](testing/manual-checklist.md#soundscapes-and-surround)
+      on Google TV over HDMI, a multichannel interface and a headphone
+      virtualizer. Investigate Atmos passthrough with a compatible source.
 - [ ] Evaluate ORF listings and replay separately. Add broadcaster on-demand
       programmes only where supported, respecting availability windows and
       regional restrictions.

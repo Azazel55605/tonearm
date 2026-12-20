@@ -59,8 +59,10 @@ and live concerts, with item credits and preferred FLAC or MP3 playback.
 Ambient sound offers 34 sounds across nature, everyday environments and
 synthesis. The [catalogue guide](ambient-mixer-ui-plan.md) describes the
 additional layers, control metadata and per-sound presets.
-The [mixer contract](ambient-v2.md) covers generated stereo PCM up to
+The [mixer contract](ambient-v2.md) covers generated PCM up to
 384 kHz / 32-bit, adjustable effects, local preview and receiver limits.
+The [soundscapes guide](ambient-soundscapes.md) covers scene presets, stereo,
+5.1 and 7.1 playback, receiver support and ambient backgrounds over music.
 The server can stream a mix as PCM or render Listening Room or Visualizer
 video on compatible receivers.
 

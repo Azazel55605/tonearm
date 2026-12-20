@@ -179,11 +179,11 @@ const updated = {
 
 ### Server and admin
 
-`GET /api/v1/providers/ambient/catalogue` returns `{sounds}` for an enabled
+`GET /api/v1/providers/ambient/catalogue` returns `{sounds, soundscapes}` for an enabled
 provider with read access. It does not create tracks. The same 28 definitions
 are available locally without this request. The existing
-`GET /api/v1/providers/ambient/browse?kind=sounds` returns all 34 playable
-starters. Search uses `GET /api/v1/providers/ambient/search?q=forest`.
+`GET /api/v1/providers/ambient/browse?kind=sounds` returns all 34 sounds
+and 16 combinations. Search uses `GET /api/v1/providers/ambient/search?q=forest`.
 A custom mix uses `POST /api/v1/providers/ambient/mix` with the preset JSON
 above and read plus stream access. A hosted track carries its recipe at
 `track.provider.ambient`. If a server predates the catalogue, retain local
@@ -219,10 +219,10 @@ silently drop layers.
       [manual checklist](testing/manual-checklist.md#expanded-ambient-sounds).
       Use the existing token system for layout, colours and motion.
 
-## Later work
+## Soundscapes
 
-Keep combined soundscape presets, time-based evolution, per-layer positioning,
-acoustic spaces and mixing over ordinary music for the next round. The current
-generator outputs stereo. Multichannel PCM needs separate channel mapping
-and device checks, starting with the available 5.1 setup. Treat 7.1 and Atmos
-as separate follow-up investigations.
+The [soundscape controls and recipe](ambient-soundscapes.md) extend this
+mixer. The Soundscapes category plays combinations or opens them for
+editing. Room and motion and Play over
+music expand in the mixer. Each sound's editor includes Position where
+applicable. On TV, open Ambient sound to play a scene or change Auto surround.

@@ -1167,3 +1167,70 @@ checks need the new picker or direct calls to the native commands.
       direct and shared WAV receivers, and in Listening Room video. Seek a
       long way into a seeded mix from a second device. Confirm replay after
       stopping and editing a saved preset.
+
+## Soundscapes and surround
+
+See the [soundscapes guide](../ambient-soundscapes.md) for the controls
+and playback routes. Use a comfortable low volume for the channel test.
+
+In an isolated PipeWire graph, Tonearm played a 48 kHz / 16-bit 5.1 WAV
+into a six-channel virtual sink. After aligning the start, the monitor
+recording matched every input sample on all six channels. Night train
+used six channels there and rendered directly to two on the stereo sink.
+A second run with a 7.1 speaker check matched all eight channels sample
+for sample. Night train reached all eight channels. Replaying the same
+7.1 file through virtual 5.1 and stereo sinks routed all eight test calls
+to the expected speakers. Night train rendered directly for each sink.
+An eight-port 5.1.2 virtual sink selected 5.1 and left height rendering
+to the system. Physical speaker placement and headphone virtualization
+still need listening tests.
+
+- [ ] On a 7.1 PCM route, play a speaker identification file at low volume.
+      Check side and back pairs separately, centre and LFE. Limit that
+      output to 5.1 and check both left calls reach the left surround and
+      both right calls reach the right surround. Repeat in stereo. Restore
+      Auto during playback and check the position and Signal Path.
+- [ ] Change the output, then return to it after restarting. Check that the
+      channel limit, EQ and crossfeed remain independent for each device.
+      Play stereo music under Auto and 7.1 and confirm it stays stereo.
+- [ ] Open Sounds → Soundscapes. Play a combination, search by layer, open
+      it for editing, and save a copy. Play a single sound on a surround
+      route and check rear ambience. Verify binaural beats stay stereo.
+
+- [ ] Scan a 48 kHz, six-channel 5.1 PCM speaker identification file into
+      a library. Check front left, centre, front right, surround right,
+      surround left and LFE individually. The supplied test announces
+      the bass check through the centre before three quiet LFE pulses.
+      Check the receiving device's PCM format and any bass management.
+- [ ] On the Google TV Streamer over HDMI, open Tonearm directly. Under
+      Ambient sound → Soundscapes, enable Auto surround and start Night train. Check
+      the TV playback line, HDMI receiver, pause and seek. Reopen the app
+      and check the preference. Try the same scene on a stereo route.
+- [ ] With an HDMI sink advertising stereo PCM and AC-3 5.1, use Auto and
+      confirm **Modified · AC-3 5.1 · 48 kHz**. Check the active Tonearm
+      track in `adb shell dumpsys media.audio_flinger` and the receiver's
+      input display. Listen to the speaker identification file at low
+      volume. Check each speaker and the LFE pulses individually.
+- [ ] Let Hidden chamber play for ten minutes. Listen for interruptions
+      and check underruns. Seek, pause, skip and stop. Check that the old
+      scene is silent after a seek or change. Switch to Bluetooth, then
+      return to HDMI. Try a native 5.1 PCM output and confirm it skips
+      AC-3. Turn Auto surround off and select the scene again for stereo.
+- [ ] On a laptop select the multichannel audio interface, verify the
+      speaker labels, then switch to headphones and back during playback.
+      With a virtualizer select its multichannel input. Compare its spatial
+      output with direct stereo at matched listening levels.
+- [ ] In the desktop and phone mixer, solo one layer. Move it around
+      the listener, near and far, and across the rear boundary. Compare
+      Dry, Studio, Hall and Cavern at zero and medium reverb. Change the
+      cycle and evolution, then seek, preview, revert, save and reload.
+      Check the cover, older presets, binaural isolation and power warning.
+- [ ] Apply a scene over music. Sweep the background level to zero and
+      back. Pause, skip, seek, change output, play DSD and an ambient
+      track, then return to music. Check the Signal Path step and verify
+      bit-perfect playback returns when the background is removed from
+      an otherwise unprocessed path. Restart and confirm it stays off.
+- [ ] Compare direct and server-managed UPnP with explicit 6- and
+      8-channel WAV sinks and a stereo speaker. Check Chromecast, Sonos and video
+      use stereo. Seek through long hosted WAV and CAF mixes and check
+      continuous playback across range boundaries.
