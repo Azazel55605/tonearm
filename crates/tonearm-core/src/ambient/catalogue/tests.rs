@@ -11,8 +11,8 @@ fn recipe(id: &str, values: &Value) -> Mix {
         .unwrap()
 }
 
-fn samples(mix: Mix) -> Vec<i32> {
-    let mut r = Renderer::new(mix, Format::HIGH).unwrap();
+fn samples(mix: &Mix) -> Vec<i32> {
+    let mut r = Renderer::new(*mix, Format::HIGH).unwrap();
     let mut data = [0; BLOCK * 2];
     let mut excerpt = Vec::new();
     for frame in (0..256).step_by(5) {
@@ -43,7 +43,7 @@ fn catalogue_has_playable_unique_sounds_presets_and_controls() {
         }
         assert_eq!(stored, *values);
         assert_eq!(values.as_object().unwrap().len(), sound.controls.len() + 1);
-        let pcm = samples(mix);
+        let pcm = samples(&mix);
         assert!(pcm.iter().any(|s| s.unsigned_abs() > 1000), "{name} silent");
         assert!(!rendered.contains(&pcm), "{name} duplicates another sound");
         rendered.push(pcm);
@@ -120,7 +120,7 @@ fn partial_mixes_keep_muted_settings_and_reject_invalid_recipes() {
         ..super::Forest::default()
     });
     assert_eq!(m.validate().unwrap(), m);
-    assert_eq!(samples(m), samples(old));
+    assert_eq!(samples(&m), samples(&old));
     assert_eq!(json!(m)["settings"]["layers"]["forest"]["birds"], 64);
     assert!(json!(old).get("settings").is_none());
     m.settings.layers = super::Layers::default();
@@ -168,13 +168,13 @@ fn additional_layers_participate_in_the_same_gain_normalisation() {
         rain: 100,
         ..forest
     };
-    let blended = samples(both);
-    for ((a, b), c) in samples(rain).iter().zip(samples(forest)).zip(&blended) {
+    let blended = samples(&both);
+    for ((a, b), c) in samples(&rain).iter().zip(samples(&forest)).zip(&blended) {
         assert!((a + b - 2 * c).abs() <= 2);
     }
     let mut variation = both;
     variation.settings.seed = 12;
-    assert_ne!(samples(variation), blended);
+    assert_ne!(samples(&variation), blended);
 }
 
 #[test]
@@ -209,8 +209,8 @@ fn binaural_tones_keep_each_ear_at_the_selected_frequency() {
 
 // Relative power in the first difference distinguishes progressively
 // brighter noise from the more correlated midrange of green noise.
-fn brightness(m: Mix) -> f64 {
-    let mut renderer = Renderer::new(m, Format::HIGH).unwrap();
+fn brightness(m: &Mix) -> f64 {
+    let mut renderer = Renderer::new(*m, Format::HIGH).unwrap();
     let mut energy = 0.;
     let mut delta = 0.;
     let mut last = 0.;
@@ -229,11 +229,11 @@ fn brightness(m: Mix) -> f64 {
 
 #[test]
 fn coloured_noise_spectra_remain_distinct() {
-    let low = brightness(recipe("green", &json!({"centre":300})));
-    let high = brightness(recipe("green", &json!({"centre":1350})));
-    let white = brightness(Mix::presets()[0].1);
-    let blue = brightness(recipe("blue", &json!({})));
-    let violet = brightness(recipe("violet", &json!({})));
+    let low = brightness(&recipe("green", &json!({"centre":300})));
+    let high = brightness(&recipe("green", &json!({"centre":1350})));
+    let white = brightness(&Mix::presets()[0].1);
+    let blue = brightness(&recipe("blue", &json!({})));
+    let violet = brightness(&recipe("violet", &json!({})));
     assert!(low < high && high < white && white < blue && blue < violet);
     assert!((2.9..3.1).contains(&violet));
 }
@@ -262,10 +262,10 @@ fn hybrid_space_blends_both_styles_without_losing_the_bass_in_mono() {
     let hybrid = recipe("space", &json!({}));
     let cinematic = recipe("space", &json!({"style":"cinematic"}));
     let dark = recipe("space", &json!({"style":"dark"}));
-    for ((a, b), mix) in samples(cinematic)
+    for ((a, b), mix) in samples(&cinematic)
         .into_iter()
-        .zip(samples(dark))
-        .zip(samples(hybrid))
+        .zip(samples(&dark))
+        .zip(samples(&hybrid))
     {
         let expected = f64::from(a + b) * std::f64::consts::FRAC_1_SQRT_2;
         assert!((f64::from(mix) - expected).abs() < 1.3);
@@ -274,15 +274,15 @@ fn hybrid_space_blends_both_styles_without_losing_the_bass_in_mono() {
     // can lose most of its power when a single speaker sums both ears.
     for mix in [hybrid, cinematic, dark] {
         for start in (0..8400).step_by(375) {
-            let (_, side) = stereo_energy(mix, start..start + 47);
+            let (_, side) = stereo_energy(&mix, start..start + 47);
             assert!(side < 0.4, "lost {side:.2} of the mix in mono");
         }
     }
     let windows = || (0..8400).step_by(7);
-    let (music, width) = stereo_energy(cinematic, windows());
-    let (rumble, _) = stereo_energy(dark, windows());
+    let (music, width) = stereo_energy(&cinematic, windows());
+    let (rumble, _) = stereo_energy(&dark, windows());
     assert!(width > 0.05 && (0.4..2.).contains(&(music / rumble)));
-    assert!(brightness(cinematic) > 2. * brightness(dark));
+    assert!(brightness(&cinematic) > 2. * brightness(&dark));
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn silence_between_events_is_not_filled_by_an_unrelated_noise_source() {
         ),
         ("space", json!({"depth":0, "shimmer":0})),
     ] {
-        let data = samples(recipe(id, &controls));
+        let data = samples(&recipe(id, &controls));
         assert!(data.iter().all(|&v| v == 0), "{id} has a noise floor");
     }
 }
@@ -339,7 +339,7 @@ fn ambient_details_are_not_masked_by_broadband_hiss() {
         ("airplane", 0.01),
         ("cabin", 0.025),
     ] {
-        let ratio = brightness(recipe(id, &json!({})));
+        let ratio = brightness(&recipe(id, &json!({})));
         assert!(ratio < limit, "{id} has too much broadband energy: {ratio}");
     }
 }
@@ -389,8 +389,8 @@ fn fast_river_keeps_headroom_when_all_sources_are_at_full_level() {
 
 // Measure total energy and the fraction in the stereo difference. A louder
 // copy of a dry source must not pass as a wider, reflected sound.
-fn stereo_energy(mix: Mix, blocks: impl Iterator<Item = u64>) -> (f64, f64) {
-    let mut renderer = Renderer::new(mix, Format::HIGH).unwrap();
+fn stereo_energy(mix: &Mix, blocks: impl Iterator<Item = u64>) -> (f64, f64) {
+    let mut renderer = Renderer::new(*mix, Format::HIGH).unwrap();
     let mut pcm = [0; 2 * BLOCK];
     let (mut total, mut side) = (0., 0.);
     for block in blocks {
@@ -445,8 +445,8 @@ fn cafe_conversations_overlap_without_swallowing_their_rhythm() {
     let mix = recipe("coffeeShop", &json!({"machine":0, "dishes":0}));
     // Measure the voices alone. A master volume cut cannot reduce this
     // ratio, and the nearby dishes should still have a much sharper edge.
-    let voices = brightness(mix);
-    let dishes = brightness(recipe("coffeeShop", &json!({"machine":0,"chatter":0})));
+    let voices = brightness(&mix);
+    let dishes = brightness(&recipe("coffeeShop", &json!({"machine":0,"chatter":0})));
     assert!(
         (0.0013..0.0032).contains(&voices),
         "vocal brightness {voices}"
@@ -457,7 +457,7 @@ fn cafe_conversations_overlap_without_swallowing_their_rhythm() {
     // between phrases, while isolated vowels punch through the crowd.
     let mut power = [0.; 64];
     for (i, value) in (0u64..).zip(&mut power) {
-        *value = stereo_energy(mix, i * 12..(i + 1) * 12).0;
+        *value = stereo_energy(&mix, i * 12..(i + 1) * 12).0;
     }
     power.sort_by(f64::total_cmp);
     let contrast = power[57] / power[6];
@@ -489,7 +489,7 @@ fn cafe_keeps_the_counter_audible_when_the_room_fills_up() {
         // Sample 45 s at matching times. Neither group should dominate,
         // even at the higher talker count and voice level of Lunch rush.
         let blocks = (0..150).map(|i| i * 14_400 / BLOCK as u64);
-        let ratio = stereo_energy(voices, blocks.clone()).0 / stereo_energy(counter, blocks).0;
+        let ratio = stereo_energy(&voices, blocks.clone()).0 / stereo_energy(&counter, blocks).0;
         assert!(
             (0.5..1.25).contains(&ratio),
             "voice to counter power {ratio}"
@@ -518,7 +518,7 @@ fn quiet_cafe_tables_do_not_all_fall_silent_between_replies() {
 fn library_contacts_are_dry_without_a_bass_note_or_full_band_hiss() {
     for (pages, typing) in [(100, 0), (0, 100)] {
         let mix = recipe("library", &json!({"room":0,"typing":typing,"pages":pages}));
-        let ratio = brightness(mix);
+        let ratio = brightness(&mix);
         assert!(
             (0.045..0.17).contains(&ratio),
             "pages {pages}, typing {typing}: {ratio}"
@@ -554,9 +554,9 @@ fn a_page_turn_moves_across_the_book_then_settles() {
 #[test]
 fn windscreen_drops_stand_out_above_muffled_wet_tyres() {
     let car = |road: &str, rain: u8| recipe("car", &json!({"surface":road,"rain":rain,"engine":0}));
-    let dry = brightness(car("asphalt", 0));
-    let spray = brightness(car("wet", 0));
-    let rain = brightness(car("wet", 100));
+    let dry = brightness(&car("asphalt", 0));
+    let spray = brightness(&car("wet", 0));
+    let rain = brightness(&car("wet", 100));
     assert!(spray > 1.5 * dry && spray < 0.004);
     assert!(
         rain > 5. * spray && rain < 0.011,
@@ -578,8 +578,8 @@ fn spaceship_presets_change_the_spectrum_and_stereo_image() {
     let pod = preset("Sleep pod");
     // Console tones carry well above the drive. The pod has a wider
     // diffuse field than the shared low-frequency drive in the engine room.
-    assert!(brightness(bridge) > 2. * brightness(room).max(brightness(pod)));
-    let width = |mix| stereo_energy(mix, (0..1200).step_by(9)).1;
+    assert!(brightness(&bridge) > 2. * brightness(&room).max(brightness(&pod)));
+    let width = |mix| stereo_energy(&mix, (0..1200).step_by(9)).1;
     assert!(width(pod) > 2. * width(room));
 }
 
@@ -587,8 +587,8 @@ fn spaceship_presets_change_the_spectrum_and_stereo_image() {
 fn forest_leaves_have_bright_contacts_with_quiet_gaps() {
     let leaves = recipe("forest", &json!({"birds":0, "insects":0}));
     // Keep the short contacts, but leave room for the broader flutter.
-    assert!((0.14..0.20).contains(&brightness(leaves)));
-    assert!(stereo_energy(leaves, 0..375).1 > 0.10);
+    assert!((0.14..0.20).contains(&brightness(&leaves)));
+    assert!(stereo_energy(&leaves, 0..375).1 > 0.10);
     let mut renderer = Renderer::new(leaves, Format::HIGH).unwrap();
     let mut pcm = [0; 2 * BLOCK];
     let mut energy = [0.; 375];
@@ -617,7 +617,7 @@ fn forest_rustles_leave_room_for_birdsong_and_insects() {
         wildlife.settings.layers.forest.as_mut().unwrap().leaves = 0;
 
         let blocks = (0..4200).step_by(21);
-        stereo_energy(leaves, blocks.clone()).0 / stereo_energy(wildlife, blocks).0
+        stereo_energy(&leaves, blocks.clone()).0 / stereo_energy(&wildlife, blocks).0
     };
     let forest = recipe("forest", &json!({}));
     let deep = super::Forest::presets()
@@ -634,7 +634,7 @@ fn forest_rustles_leave_room_for_birdsong_and_insects() {
 fn tree_density_changes_leaf_overlap_without_a_volume_jump() {
     let energy = |density: u8| {
         let mix = recipe("forest", &json!({"density":density,"birds":0,"insects":0}));
-        stereo_energy(mix, (0..4200).step_by(21)).0
+        stereo_energy(&mix, (0..4200).step_by(21)).0
     };
     assert!((0.7..1.4).contains(&(energy(100) / energy(0))));
 }
@@ -643,13 +643,13 @@ fn tree_density_changes_leaf_overlap_without_a_volume_jump() {
 fn underwater_keeps_detail_while_depth_damps_the_highs() {
     // Increasing depth damps both the steady current and the bubble clouds.
     let bubbles = |depth: u8| {
-        brightness(recipe(
+        brightness(&recipe(
             "underwater",
             &json!({"current":0, "waves":0, "depth":depth}),
         ))
     };
     assert!(bubbles(96) < 0.5 * bubbles(10));
-    let submerged = brightness(recipe("underwater", &json!({})));
+    let submerged = brightness(&recipe("underwater", &json!({})));
     assert!((0.00025..0.0005).contains(&submerged));
 }
 
@@ -685,12 +685,12 @@ fn pond_has_two_separate_callers_and_quiet_intervals() {
 fn summer_breeze_is_adjustable_separately_from_wildlife() {
     let mut old = json!({"crickets":0, "cicadas":0, "frogs":0, "owls":0});
     let breeze = recipe("summerNight", &old);
-    let pcm = samples(breeze);
+    let pcm = samples(&breeze);
     assert!(pcm.iter().any(|&v| v != 0));
     old["breeze"] = json!(20);
     assert_eq!(breeze, recipe("summerNight", &old));
     old["breeze"] = json!(100);
-    assert_ne!(pcm, samples(recipe("summerNight", &old)));
+    assert_ne!(pcm, samples(&recipe("summerNight", &old)));
 }
 
 #[test]
@@ -730,7 +730,7 @@ fn resonance_opens_up_the_underground_stream_even_with_drips_off() {
             "cave",
             &json!({"drips":0,"stream":76,"resonance":resonance}),
         );
-        stereo_energy(mix, (0..2720).step_by(34))
+        stereo_energy(&mix, (0..2720).step_by(34))
     };
     let (dry, narrow) = stream(0);
     let (_, mid) = stream(72);
@@ -773,7 +773,7 @@ fn dry_thunder_has_early_stereo_returns_without_a_rain_bed() {
     );
     // The impact is mostly centred. Reflected energy should already be
     // present before the long stereo roll takes over.
-    let (_, side) = stereo_energy(mix, 106..185);
+    let (_, side) = stereo_energy(&mix, 106..185);
     assert!((0.03..0.25).contains(&side));
     let mut r = Renderer::new(mix, Format::HIGH).unwrap();
     let mut pcm = [0; 2 * BLOCK];

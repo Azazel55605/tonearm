@@ -5,6 +5,7 @@ use tonearm_core::sound::{Crossfeed, SoundSettings};
 
 use super::crossfeed::Bs2b;
 use super::eq::Eq;
+use super::overlay::Overlay;
 use crate::decode::Block;
 use crate::process::Quantizer;
 
@@ -163,6 +164,7 @@ impl Volume {
 /// The output-format EQ, stereo crossfeed and gain, followed by a single quantizer.
 #[derive(Debug)]
 pub struct Chain {
+    pub overlay: Overlay,
     format: AudioFormat,
     filters: Filters,
     previous: Option<Filters>,
@@ -227,6 +229,7 @@ impl Chain {
     #[must_use]
     pub fn new(format: AudioFormat) -> Self {
         Self {
+            overlay: Overlay::default(),
             format,
             filters: Filters::default(),
             previous: None,
@@ -310,7 +313,8 @@ impl Chain {
 
     #[must_use]
     pub fn active(&self) -> bool {
-        self.filters.active()
+        self.overlay.active()
+            || self.filters.active()
             || self.previous.is_some()
             || self.sleep.is_some()
             || self.volume.active()
@@ -331,11 +335,13 @@ impl Chain {
             } else {
                 0
             };
-            len.min(filter.max(self.volume.remaining as usize * usize::from(self.format.channels)))
+            let frames = self.overlay.frames().max(self.volume.remaining as usize);
+            len.min(filter.max(frames.saturating_mul(usize::from(self.format.channels))))
         }
     }
 
     pub fn process(&mut self, buf: &mut [f64]) -> Block {
+        self.report_changed |= self.overlay.process(buf);
         if let Some(mut old) = self.previous.take() {
             let n = buf.len().min(self.ramp_samples());
             self.transition.clear();
@@ -399,6 +405,9 @@ impl Chain {
                 .map(Filters::describe)
                 .unwrap_or_default()
         };
+        if let Some(layer) = self.overlay.description() {
+            parts.insert(0, layer);
+        }
         if fading {
             parts.insert(0, "Crossfade".into());
         }

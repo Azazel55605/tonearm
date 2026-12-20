@@ -74,6 +74,7 @@ fn an_inactive_chain_leaves_every_sample_untouched() {
         SoundSettings {
             eq: Some(builtin_presets()[0].clone()),
             crossfeed: Crossfeed::Off,
+            ..SoundSettings::default()
         },
     ] {
         let (output, events) = play(&path, settings);
@@ -99,6 +100,7 @@ fn an_active_chain_is_reported_and_changes_the_samples() {
         SoundSettings {
             eq: Some(eq("Presence", 4.0, true)),
             crossfeed: Crossfeed::Medium,
+            ..SoundSettings::default()
         },
     );
     assert_ne!(output.log().int, samples);
@@ -145,6 +147,7 @@ fn auto_headroom_protects_a_full_scale_sine_at_the_boost_frequency() {
         SoundSettings {
             eq: Some(preset),
             crossfeed: Crossfeed::Strong,
+            ..SoundSettings::default()
         },
     );
     let stage = last_path(&events)
@@ -176,6 +179,7 @@ fn clipping_is_reported() {
         SoundSettings {
             eq: Some(eq("Hot", 12.0, false)),
             crossfeed: Crossfeed::Off,
+            ..SoundSettings::default()
         },
     );
     let summary = last_path(&events)

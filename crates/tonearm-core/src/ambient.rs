@@ -6,10 +6,12 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 pub mod catalogue;
 mod presets;
+mod scene;
 mod settings;
 mod synth;
-pub use catalogue::{Layers, sounds};
+pub use catalogue::{Layers, Positions, sounds};
 pub use presets::layer_presets;
+pub use scene::{Layout, Position, Room, Soundscape, soundscapes};
 pub use settings::{
     DEPTHS, Environment, Format, Noise, Ocean, Quality, RATES, Rain, Settings, Surface, Wind,
 };
@@ -181,6 +183,7 @@ pub fn is_local(id: i64) -> bool {
 pub struct Wave {
     renderer: Renderer,
     format: Format,
+    channels: u8,
     pos: u64,
     length: u64,
     header: Vec<u8>,
@@ -189,6 +192,11 @@ pub struct Wave {
 }
 
 impl Wave {
+    // WAVE and CAF order FL FR FC LFE BL BR [SL SR].
+    fn speaker_mask(channels: u8) -> u32 {
+        if channels == 8 { 0x63f } else { 0x3f }
+    }
+
     /// Standard audio used by the video encoder.
     /// # Errors
     /// The mix must have valid settings.
@@ -198,21 +206,51 @@ impl Wave {
     /// # Errors
     /// The mix and the selected stereo PCM format must be valid.
     pub fn with_format(mix: Mix, format: Format) -> Result<Self, &'static str> {
+        Self::with_channels(mix, format, 2)
+    }
+
+    /// Render for a negotiated layout. Video and legacy callers explicitly
+    /// retain stereo, even for a recipe that requests surround playback.
+    /// # Errors
+    /// The mix and PCM format must be valid, with two, six or eight channels.
+    pub fn with_channels(mix: Mix, format: Format, channels: u8) -> Result<Self, &'static str> {
+        if !matches!(channels, 2 | 6 | 8) {
+            return Err("Choose stereo, 5.1 or 7.1 for ambient playback.");
+        }
         let renderer = Renderer::new(mix, format)?;
-        let bytes = format.frame_bytes();
-        let size = format.frames(mix.minutes) * bytes;
-        let width = u16::from(format.bit_depth / 8) * 2;
+        let length = format.stream_len_for(mix.minutes, channels);
+        let size = format.frames(mix.minutes) * format.frame_bytes_for(channels);
+        let width = u16::from(format.bit_depth / 8) * u16::from(channels);
         let rate = format.sample_rate;
-        let mut h = Vec::with_capacity(68);
-        if format.fits_wav(mix.minutes) {
+        let mut h = Vec::with_capacity(92);
+        if format.fits_wav_for(mix.minutes, channels) {
             let n = u32::try_from(size).map_err(|_| "Invalid WAV length.")?;
             h.extend_from_slice(b"RIFF");
-            h.extend_from_slice(&(n + 36).to_le_bytes());
-            h.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+            h.extend_from_slice(
+                &u32::try_from(length - 8)
+                    .map_err(|_| "Invalid WAV length.")?
+                    .to_le_bytes(),
+            );
+            h.extend_from_slice(b"WAVEfmt ");
+            if channels >= 6 {
+                h.extend_from_slice(&40u32.to_le_bytes());
+                h.extend_from_slice(&0xfffeu16.to_le_bytes()); // WAVE_FORMAT_EXTENSIBLE
+            } else {
+                h.extend_from_slice(&16u32.to_le_bytes());
+                h.extend_from_slice(&1u16.to_le_bytes()); // WAVE_FORMAT_PCM
+            }
+            h.extend_from_slice(&u16::from(channels).to_le_bytes());
             h.extend_from_slice(&rate.to_le_bytes());
             h.extend_from_slice(&(rate * u32::from(width)).to_le_bytes());
             h.extend_from_slice(&width.to_le_bytes());
             h.extend_from_slice(&u16::from(format.bit_depth).to_le_bytes());
+            if channels >= 6 {
+                h.extend_from_slice(&22u16.to_le_bytes());
+                h.extend_from_slice(&u16::from(format.bit_depth).to_le_bytes());
+                h.extend_from_slice(&Self::speaker_mask(channels).to_le_bytes());
+                // KSDATAFORMAT_SUBTYPE_PCM, with little-endian GUID fields.
+                h.extend_from_slice(b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71");
+            }
             h.extend_from_slice(b"data");
             h.extend_from_slice(&n.to_le_bytes());
         } else {
@@ -220,19 +258,33 @@ impl Wave {
             h.extend_from_slice(&32u64.to_be_bytes());
             h.extend_from_slice(&f64::from(rate).to_be_bytes());
             h.extend_from_slice(b"lpcm");
-            for field in [2, u32::from(width), 1, 2, u32::from(format.bit_depth)] {
+            for field in [
+                2,
+                u32::from(width),
+                1,
+                u32::from(channels),
+                u32::from(format.bit_depth),
+            ] {
                 h.extend_from_slice(&field.to_be_bytes());
+            }
+            if channels >= 6 {
+                h.extend_from_slice(b"chan");
+                h.extend_from_slice(&12u64.to_be_bytes());
+                h.extend_from_slice(&(1u32 << 16).to_be_bytes()); // UseChannelBitmap
+                h.extend_from_slice(&Self::speaker_mask(channels).to_be_bytes());
+                h.extend_from_slice(&0u32.to_be_bytes());
             }
             h.extend_from_slice(b"data");
             h.extend_from_slice(&(size + 4).to_be_bytes());
             h.extend_from_slice(&0u32.to_be_bytes());
         }
-        debug_assert_eq!(format.stream_len(mix.minutes), size + h.len() as u64);
+        debug_assert_eq!(length, size + h.len() as u64);
         Ok(Self {
             renderer,
             format,
+            channels,
             pos: 0,
-            length: size + h.len() as u64,
+            length,
             header: h,
             pcm: vec![0; BLOCK * usize::from(width)],
             cached: None,
@@ -251,13 +303,28 @@ impl Wave {
         if self.cached == Some(index) {
             return;
         }
-        let mut block = [0_i32; BLOCK * 2];
-        self.renderer.render(index * BLOCK as u64, &mut block);
+        let start = index * BLOCK as u64;
+        if self.channels == 8 {
+            let mut block = [0; BLOCK * 8];
+            self.renderer.render_71(start, &mut block);
+            self.pack(&block);
+        } else if self.channels == 6 {
+            let mut block = [0; BLOCK * 6];
+            self.renderer.render_surround(start, &mut block);
+            self.pack(&block);
+        } else {
+            let mut block = [0; BLOCK * 2];
+            self.renderer.render(start, &mut block);
+            self.pack(&block);
+        }
+        self.cached = Some(index);
+    }
+
+    fn pack(&mut self, block: &[i32]) {
         let width = usize::from(self.format.bit_depth / 8);
         for (frame, x) in self.pcm.chunks_exact_mut(width).zip(block) {
             frame.copy_from_slice(&x.to_le_bytes()[..width]);
         }
-        self.cached = Some(index);
     }
 }
 impl Read for Wave {
@@ -299,6 +366,9 @@ impl Seek for Wave {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod wave_tests;
 
 #[cfg(test)]
 mod legacy_tests {

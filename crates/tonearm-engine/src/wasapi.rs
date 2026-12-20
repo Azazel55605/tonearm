@@ -109,7 +109,7 @@ fn wave(stored: usize, valid: usize, float: bool, rate: u32, channels: u16) -> W
         },
         rate as usize,
         usize::from(channels),
-        None,
+        (channels == 8).then_some(0x63f),
     )
 }
 
@@ -317,6 +317,9 @@ fn pick_format(
                         f.channels,
                     ))
                     .ok()
+                    .filter(|format| {
+                        crate::output::supports_positions(format.get_dwchannelmask(), f.channels)
+                    })
             })
             .ok_or_else(|| {
                 format!(
@@ -348,6 +351,21 @@ fn mixer_format(format: &WaveFormat) -> Option<AudioFormat> {
     })
 }
 
+/// A shared-mode client may accept a layout that the Windows mixer
+/// would silently collapse onto fewer speakers.
+fn shared_mix(client: &wasapi::AudioClient, channels: u16) -> Result<Option<AudioFormat>, String> {
+    let Ok(format) = client.get_mixformat() else {
+        return Ok(None);
+    };
+    if matches!(channels, 6 | 8)
+        && (format.get_nchannels() < channels
+            || !crate::output::supports_positions(format.get_dwchannelmask(), channels))
+    {
+        return Err("The shared mix format lacks the requested speaker positions.".into());
+    }
+    Ok(mixer_format(&format))
+}
+
 /// Opens the device, then feeds it from the buffer until told to quit.
 fn run(
     shared: &Arc<Shared>,
@@ -362,10 +380,7 @@ fn run(
     let mix = if exclusive {
         None
     } else {
-        client
-            .get_mixformat()
-            .ok()
-            .and_then(|format| mixer_format(&format))
+        shared_mix(&client, f.channels)?
     };
     let format = pick_format(&client, exclusive, f, float)?;
     let stored = usize::from(format.get_bitspersample());

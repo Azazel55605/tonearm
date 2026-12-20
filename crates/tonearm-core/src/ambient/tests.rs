@@ -161,9 +161,9 @@ fn receiver_quality_respects_the_length_and_target() {
 fn weather_controls_change_their_own_events() {
     // Compare the same seed at the same times. Small, sparse windows catch
     // both short drops and slower changes in the gust and surf envelopes.
-    fn changed_windows(before: Mix, after: Mix) -> usize {
-        let mut a = Renderer::new(before, Format::STANDARD).unwrap();
-        let mut b = Renderer::new(after, Format::STANDARD).unwrap();
+    fn changed_windows(before: &Mix, after: &Mix) -> usize {
+        let mut a = Renderer::new(*before, Format::STANDARD).unwrap();
+        let mut b = Renderer::new(*after, Format::STANDARD).unwrap();
         let mut left = [0; 2 * BLOCK];
         let mut right = [0; 2 * BLOCK];
         (0..160)
@@ -179,27 +179,27 @@ fn weather_controls_change_their_own_events() {
     let beach = presets[3].1;
     let mut fast = beach;
     fast.settings.ocean.interval = 5;
-    assert!(changed_windows(beach, fast) > 0);
+    assert!(changed_windows(&beach, &fast) > 0);
     let mut foamy = fast;
     foamy.settings.ocean.foam = 100;
-    assert!(changed_windows(fast, foamy) > 0);
+    assert!(changed_windows(&fast, &foamy) > 0);
 
     let rain = presets[4].1;
     let mut drippy = rain;
     drippy.settings.rain.drips = 80;
     drippy.settings.rain.drip_interval = 2;
-    assert!((1..80).contains(&changed_windows(rain, drippy)));
+    assert!((1..80).contains(&changed_windows(&rain, &drippy)));
     let mut heavy = rain;
     heavy.settings.rain.intensity = 92;
-    assert_eq!(changed_windows(rain, heavy), 160);
+    assert_eq!(changed_windows(&rain, &heavy), 160);
 
     let wind = presets[5].1;
     let mut sharp = wind;
     sharp.settings.wind.swell = 5;
-    assert!(changed_windows(wind, sharp) > 0);
+    assert!(changed_windows(&wind, &sharp) > 0);
     let mut frequent = sharp;
     frequent.settings.wind.interval = 3;
-    assert!(changed_windows(sharp, frequent) > 0);
+    assert!(changed_windows(&sharp, &frequent) > 0);
 }
 
 #[test]

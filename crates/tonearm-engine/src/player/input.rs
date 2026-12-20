@@ -16,17 +16,19 @@ pub(super) struct Generated {
     renderer: Renderer,
     original: Mix,
     latest: Mix,
+    negotiated: bool,
     position: u64,
     end: Option<u64>,
 }
 
 impl Generated {
-    fn new(mix: Mix, f: Format) -> Result<Self> {
-        let renderer = Renderer::new(mix, f).map_err(|why| Error::InvalidInput(why.into()))?;
+    fn new(mix: &Mix, f: Format) -> Result<Self> {
+        let renderer = Renderer::new(*mix, f).map_err(|why| Error::InvalidInput(why.into()))?;
         Ok(Self {
             renderer,
-            original: mix,
-            latest: mix,
+            original: *mix,
+            latest: *mix,
+            negotiated: false,
             position: 0,
             end: None,
             info: SourceInfo {
@@ -35,7 +37,7 @@ impl Generated {
                 format: AudioFormat {
                     sample_rate: f.sample_rate,
                     bit_depth: f.bit_depth,
-                    channels: 2,
+                    channels: u16::from(mix.channels()),
                     encoding: SampleEncoding::PcmInt,
                 },
                 total_frames: Some(f.frames(mix.minutes)),
@@ -55,23 +57,54 @@ impl Generated {
         }
         let offset = usize::try_from(self.position % BLOCK as u64).ok()?;
         let n = (BLOCK - offset).min(usize::try_from(remain).unwrap_or(usize::MAX));
-        let mut pcm = [0; BLOCK * 2];
-        self.renderer
-            .render(self.position - offset as u64, &mut pcm);
+        let start = self.position - offset as u64;
         self.position += n as u64;
-        Some(Block::Int(pcm[offset * 2..(offset + n) * 2].to_vec()))
+        Some(Block::Int(if self.info.format.channels == 8 {
+            let mut pcm = [0; BLOCK * 8];
+            self.renderer.render_71(start, &mut pcm);
+            pcm[offset * 8..(offset + n) * 8].to_vec()
+        } else if self.info.format.channels == 6 {
+            let mut pcm = [0; BLOCK * 6];
+            self.renderer.render_surround(start, &mut pcm);
+            pcm[offset * 6..(offset + n) * 6].to_vec()
+        } else {
+            let mut pcm = [0; BLOCK * 2];
+            self.renderer.render(start, &mut pcm);
+            pcm[offset * 2..(offset + n) * 2].to_vec()
+        }))
     }
 }
 
 impl Input {
-    pub fn generated(mix: Mix) -> Result<Self> {
+    pub fn generated(mix: &Mix) -> Result<Self> {
         Ok(Self::Generated(Box::new(Generated::new(
             mix,
             mix.settings.format(Format::HIGH),
         )?)))
     }
-    pub fn automatic(&self) -> bool {
-        matches!(self, Self::Generated(g) if g.original.settings.quality==Quality::Auto)
+    /// Ask again only on a new route or a layout edit, never on every
+    /// block after a successful stereo fallback.
+    pub fn ambient_request(&self, reset: bool) -> Option<AudioFormat> {
+        let Self::Generated(g) = self else {
+            return None;
+        };
+        if g.negotiated && !reset {
+            return None;
+        }
+        let f = g.original.settings.format(Format::HIGH);
+        Some(AudioFormat {
+            sample_rate: f.sample_rate,
+            bit_depth: f.bit_depth,
+            channels: u16::from(g.latest.channels()),
+            encoding: SampleEncoding::PcmInt,
+        })
+    }
+
+    pub fn ambient_channels(&self) -> Option<u16> {
+        match self {
+            Self::Generated(g) => Some(u16::from(g.latest.channels())),
+            Self::File(_) => None,
+        }
     }
     /// Output negotiation can change the sample rate. Rebuild only the
     /// synthesis clock, retaining the current time and preview.
@@ -79,6 +112,11 @@ impl Input {
         let Self::Generated(g) = self else {
             return Ok(());
         };
+        g.negotiated = true;
+        g.info.format.channels = accepted.channels;
+        if g.original.settings.quality != Quality::Auto {
+            return Ok(());
+        }
         let f = Format {
             sample_rate: accepted.sample_rate,
             bit_depth: if accepted.encoding == SampleEncoding::PcmFloat {
@@ -92,18 +130,23 @@ impl Input {
             return Ok(());
         }
         let convert = |n: u64| (n * u64::from(f.sample_rate)).div_ceil(u64::from(old.sample_rate));
-        let mut new = Generated::new(g.latest, f)?;
+        let mut new = Generated::new(&g.latest, f)?;
         new.original = g.original;
+        new.info.format.channels = accepted.channels;
+        new.negotiated = true;
         new.position = convert(g.position);
         new.end = g.end.map(convert);
         **g = new;
         Ok(())
     }
-    pub fn preview(&mut self, mix: Option<Mix>) {
+    pub fn preview(&mut self, mix: Option<&Mix>) {
         if let Self::Generated(g) = self {
-            let mut sound = mix.unwrap_or(g.original);
+            let mut sound = mix.copied().unwrap_or(g.original);
             sound.minutes = g.original.minutes;
             if g.renderer.preview(sound).is_ok() {
+                if g.latest.channels() != sound.channels() {
+                    g.negotiated = false;
+                }
                 g.latest = sound;
             }
         }

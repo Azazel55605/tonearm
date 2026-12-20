@@ -28,11 +28,16 @@ pub fn describe(format: &AudioFormat) -> String {
     } else {
         format!("{khz:.1} kHz")
     };
-    match format.encoding {
+    let detail = match format.encoding {
         tonearm_core::signal_path::SampleEncoding::PcmInt => {
             format!("{}-bit / {rate}", format.bit_depth)
         }
         _ => rate,
+    };
+    match format.channels {
+        6 => format!("{detail} · 5.1"),
+        8 => format!("{detail} · 7.1"),
+        _ => detail,
     }
 }
 
@@ -134,6 +139,10 @@ mod tests {
             ..f
         };
         assert_eq!(describe(&g), "24-bit / 96 kHz");
+        assert_eq!(
+            describe(&AudioFormat { channels: 8, ..g }),
+            "24-bit / 96 kHz · 7.1"
+        );
         assert_eq!(codec_name("pcm_s24le"), "PCM");
         assert_eq!(codec_name("flac"), "FLAC");
     }

@@ -141,8 +141,45 @@ pub trait OutputSession: Send {
     fn signal_path_stage(&self) -> Stage;
 }
 
+/// Only claim the standard surround positions. Eight ports could also
+/// describe 5.1.2 or front-wide speakers. A zero mask is unspecified.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn supports_positions(mask: u32, channels: u16) -> bool {
+    mask == 0
+        || match channels {
+            8 => mask & 0x63f == 0x63f,
+            6 => mask & 0x3f == 0x3f || mask & 0x60f == 0x60f,
+            _ => true,
+        }
+}
+
+/// Map named ALSA and PipeWire ports to WAVE positions. Pro audio
+/// interfaces exposing only numbered ports can still use their native order.
+#[cfg(target_os = "linux")]
+pub(crate) fn speaker_mask<'a>(labels: impl Iterator<Item = &'a str>) -> u32 {
+    labels.fold(0, |mask, name| {
+        mask | match name {
+            "FL" => 1,
+            "FR" => 2,
+            "FC" => 4,
+            "LFE" | "LFE1" => 8,
+            "RL" => 16,
+            "RR" => 32,
+            "SL" => 512,
+            "SR" => 1024,
+            _ => 0,
+        }
+    })
+}
+
 /// A device the engine can play to.
 pub trait AudioOutput: Send {
+    /// A shared mixer may accept a surround stream while the routed device
+    /// explicitly advertises stereo only. Unknown routes are probed by opening.
+    fn supports_surround(&self, _channels: u16) -> bool {
+        true
+    }
+
     /// Opens a stream.
     ///
     /// # Errors

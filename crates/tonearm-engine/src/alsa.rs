@@ -8,7 +8,7 @@
 //! accepted. Other ALSA devices (`default`, `plughw:`, PipeWire's ALSA plugin)
 //! may convert, so their Output stage is `Unknown` rather than `BitPerfect`.
 
-use alsa::pcm::{Access, Format, HwParams, PCM};
+use alsa::pcm::{Access, Chmap, ChmapPosition, Format, HwParams, PCM};
 use alsa::{Direction, ValueOr};
 use tonearm_core::Error;
 use tonearm_core::signal_path::{
@@ -168,6 +168,45 @@ fn pack(container: Format, bits: u8, samples: Samples<'_>, out: &mut Vec<u8>) {
     }
 }
 
+/// HDMI and USB interfaces can advertise different orders. Keep the
+/// engine in WAVE order and route the packed samples at the last step.
+fn surround_order(map: &Chmap, channels: usize) -> Option<Vec<usize>> {
+    // ALSA's short labels also handle driver-specific positions that
+    // cannot be converted into ChmapPosition by the Rust bindings.
+    let labels = map.to_string();
+    let mut positions = labels.split_ascii_whitespace();
+    let mut seen = [false; 8];
+    let mut order = vec![0; channels];
+    for channel in &mut order {
+        *channel = match positions.next()? {
+            "FL" => 0,
+            "FR" => 1,
+            "FC" => 2,
+            "LFE" => 3,
+            "SL" if channels == 8 => 6,
+            "SR" if channels == 8 => 7,
+            "RL" | "SL" => 4,
+            "RR" | "SR" => 5,
+            _ => return None,
+        };
+        if std::mem::replace(&mut seen[*channel], true) {
+            return None;
+        }
+    }
+    positions.next().is_none().then_some(order)
+}
+
+fn route_surround(bytes: &mut [u8], frame_bytes: usize, order: &[usize]) {
+    let width = frame_bytes / order.len();
+    let mut original = [0; 32];
+    for frame in bytes.chunks_exact_mut(frame_bytes) {
+        original[..frame_bytes].copy_from_slice(frame);
+        for (sample, channel) in frame.chunks_exact_mut(width).zip(order) {
+            sample.copy_from_slice(&original[channel * width..(channel + 1) * width]);
+        }
+    }
+}
+
 struct AlsaSession {
     pcm: PCM,
     device: String,
@@ -176,6 +215,7 @@ struct AlsaSession {
     reported_rate: Option<u32>,
     reported_format: Option<Format>,
     reported_channels: Option<u32>,
+    surround: Option<Vec<usize>>,
     buffer_frames: Option<i64>,
     can_pause: bool,
     underruns: u64,
@@ -273,7 +313,26 @@ impl AudioOutput for AlsaOutput {
         let buffer_frames = current.as_ref().and_then(|h| h.get_buffer_size().ok());
         let can_pause = current.as_ref().is_some_and(HwParams::can_pause);
         drop(current);
+        let surround = if matches!(f.channels, 6 | 8) {
+            use ChmapPosition::{FC, FL, FR, LFE, RL, RR, SL, SR};
+            let n = usize::from(f.channels);
+            let _ = pcm.set_chmap(&Chmap::from(&[FL, FR, FC, LFE, RL, RR, SL, SR][..n]));
+            let map = pcm.get_chmap().ok();
+            if let Some(map) = &map {
+                let mask = crate::output::speaker_mask(map.to_string().split_ascii_whitespace());
+                if !crate::output::supports_positions(mask, f.channels) {
+                    return Err(Error::UnsupportedFormat(
+                        "ALSA reports a different speaker layout.".into(),
+                    ));
+                }
+            }
+            map.and_then(|m| surround_order(&m, n))
+                .filter(|order| !order.iter().copied().eq(0..n))
+        } else {
+            None
+        };
         let session = AlsaSession {
+            surround,
             reported_format,
             reported_channels,
             buffer_frames,
@@ -316,6 +375,16 @@ impl OutputSession for AlsaSession {
         let frame_bytes = usize::try_from(self.pcm.frames_to_bytes(1))
             .unwrap_or(1)
             .max(1);
+        if let Some(order) = self.surround.as_deref() {
+            if !frame_bytes.is_multiple_of(order.len())
+                || !(2..=4).contains(&(frame_bytes / order.len()))
+            {
+                return Err(Error::UnsupportedFormat(
+                    "Unexpected surround sample size".into(),
+                ));
+            }
+            route_surround(&mut bytes, frame_bytes, order);
+        }
         let mut offset = 0;
         let io = self.pcm.io_bytes();
         let result = loop {
@@ -431,6 +500,34 @@ impl OutputSession for AlsaSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surround_follows_hardware_order_without_changing_samples() {
+        use ChmapPosition::{FC, FL, FR, LFE, RL, RR, SL, SR};
+        let map = Chmap::from(&[FL, FR, RL, RR, FC, LFE][..]);
+        let order = surround_order(&map, 6).unwrap();
+        assert_eq!(order, [0, 1, 4, 5, 2, 3]);
+        let mut bytes = vec![];
+        pack(
+            Format::S243LE,
+            24,
+            Samples::Int(&[1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16]),
+            &mut bytes,
+        );
+        route_surround(&mut bytes, 18, &order);
+        let mut expected = vec![];
+        pack(
+            Format::S243LE,
+            24,
+            Samples::Int(&[1, 2, 5, 6, 3, 4, 11, 12, 15, 16, 13, 14]),
+            &mut expected,
+        );
+        assert_eq!(bytes, expected);
+        let map = Chmap::from(&[FL, FR, FC, LFE, SL, SR][..]);
+        assert_eq!(surround_order(&map, 6), Some(vec![0, 1, 2, 3, 4, 5]));
+        let wide = Chmap::from(&[FL, FR, RL, RR, FC, LFE, SL, SR][..]);
+        assert_eq!(surround_order(&wide, 8).unwrap(), [0, 1, 4, 5, 2, 3, 6, 7]);
+    }
 
     #[test]
     fn packing_only_shifts() {

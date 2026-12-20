@@ -1,6 +1,6 @@
 //! Optional layers. The wire keys, controls, validation and single-sound
 //! presets share one definition. Rendering only visits enabled layers.
-use super::{Mix, Settings};
+use super::{Mix, Position, Settings};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize)]
@@ -122,8 +122,40 @@ pub use everyday::*;
 pub use nature::*;
 pub use synthetic::*;
 
+// Keep the set of position keys identical to the mixer. Fixed slots keep
+// recipes Copy and avoid map allocations while rendering or previewing.
+macro_rules! positions {
+    ($($field:ident = $id:literal,)+) => {
+        #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct Positions {
+            $(#[serde(rename = $id, skip_serializing_if = "Position::is_centre")]
+            pub $field: Position,)+
+        }
+
+        impl Positions {
+            pub(super) fn get(&self, id: &str) -> Position {
+                match id {
+                    $($id => self.$field,)+
+                    _ => Position::default(),
+                }
+            }
+
+            pub(super) fn valid(&self) -> bool {
+                $(self.$field.valid() &&)+ self.binaural.is_centre()
+            }
+        }
+    };
+}
+
 macro_rules! register {
     ($($category:literal { $($field:ident: $name:ident = $id:literal,)+ })+) => {
+        positions! {
+            white = "white", pink = "pink", brown = "brown",
+            ocean = "ocean", rain = "rain", wind = "wind",
+            $($($field = $id,)+)+
+        }
+
         #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(default, deny_unknown_fields)]
         pub struct Layers {

@@ -11,6 +11,9 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+tonearm-ac3 = { path = "crates/tonearm-ac3" }
+rustfft = "=6.4.1"
+oxideav-core = "=0.1.43"
 tonearm-cast = { path = "crates/tonearm-cast" }
 prost = "0.14.4"
 if-addrs = "0.15.0"
@@ -91,6 +94,9 @@ opt-level = 2
 
 [profile.dev.package.tonearm-engine]
 opt-level = 2
+
+[profile.dev.package.tonearm-ac3]
+opt-level = 3
 
 [profile.dev.package.rubato]
 opt-level = 2

@@ -4,3 +4,4 @@ pub(crate) mod chain;
 mod crossfeed;
 mod eq;
 pub(crate) mod fade;
+pub(crate) mod overlay;

@@ -22,6 +22,7 @@ use crate::process::{Converter, choose_format};
 use crate::report;
 use crate::sound::chain::Chain;
 use crate::sound::fade::{FadeCheck, FadeMix, fade_frames};
+use crate::sound::overlay::Overlay;
 
 /// Where a track's audio comes from.
 #[derive(Clone)]
@@ -94,6 +95,12 @@ pub enum PlaybackState {
 /// Something for the player to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Blend a session-only soundscape with music on the local output.
+    /// A missing mix or zero level restores the dry path.
+    SetAmbientOverlay {
+        mix: Option<Box<Mix>>,
+        level: u8,
+    },
     /// Audition layer edits on the current soundscape without changing the saved queue.
     PreviewAmbient {
         id: String,
@@ -381,6 +388,23 @@ struct Sink {
 }
 
 impl Sink {
+    /// Once the real route is known, render directly for its speakers.
+    /// Explicit quality settings keep their precision; Auto follows the DAC.
+    fn adapt_ambient(&mut self, cur: &mut Current) -> tonearm_core::Result<()> {
+        let before = cur.decoder.info().format;
+        cur.decoder.adapt(self.accepted)?;
+        let source = cur.decoder.info().format;
+        cur.start_frame = (cur.start_frame * u64::from(source.sample_rate))
+            .div_ceil(u64::from(before.sample_rate));
+        if source != self.source {
+            self.converter = (source != self.accepted)
+                .then(|| Converter::new(source, self.accepted))
+                .transpose()?;
+            self.source = source;
+        }
+        Ok(())
+    }
+
     fn write(&mut self, block: &Block, tap: &crate::analysis::Tap) -> tonearm_core::Result<()> {
         if self.chain.active() {
             self.chain.check_volume()?;
@@ -514,6 +538,8 @@ struct Engine {
     stop_after: Option<StopPoint>,
     /// Holds the ramp between closing one output and opening its replacement.
     pending_sleep: Option<crate::sound::chain::SleepFade>,
+    /// The live chain owns this while an output is open.
+    pending_overlay: Overlay,
     fade: Option<(Current, FadeMix)>,
     tap: Arc<crate::analysis::Tap>,
     output: Box<dyn AudioOutput>,
@@ -552,6 +578,7 @@ impl Engine {
             crossfade: None,
             stop_after: None,
             pending_sleep: None,
+            pending_overlay: Overlay::default(),
             fade: None,
             output,
             events,
@@ -586,7 +613,7 @@ impl Engine {
                     .as_ref()
                     .is_some_and(|k| k.session.release_on_stop())
             {
-                self.sink.take();
+                let _ = self.close_sink(false);
             } else if let Some(k) = self.sink.as_mut() {
                 let _ = k.session.set_paused(s == PlaybackState::Paused);
             }
@@ -625,14 +652,25 @@ impl Engine {
         }
     }
 
-    fn change_output(&mut self, output: Box<dyn AudioOutput>) {
-        if let Some(mut old) = self.sink.take()
-            && self.state == PlaybackState::Playing
-        {
-            let _ = old.drain(&self.tap);
-            self.pending_sleep = old.chain.sleep_fade();
+    fn close_sink(&mut self, drain: bool) -> tonearm_core::Result<()> {
+        if let Some(mut old) = self.sink.take() {
+            let result = if drain {
+                let result = old.drain(&self.tap);
+                self.pending_sleep = old.chain.sleep_fade();
+                result
+            } else {
+                Ok(())
+            };
+            self.tap.clear();
+            self.pending_overlay = old.chain.overlay;
+            self.pending_overlay.bind(None);
+            result?;
         }
-        self.tap.clear();
+        Ok(())
+    }
+
+    fn change_output(&mut self, output: Box<dyn AudioOutput>) {
+        let _ = self.close_sink(self.state == PlaybackState::Playing);
         self.last_position_ms = None;
         self.output = output;
     }
@@ -668,7 +706,7 @@ impl Engine {
                     .saturating_add(ms_to_frames(ms, format.sample_rate)),
             )?;
         }
-        let block = if play {
+        let mut block = if play {
             Some(
                 current
                     .decoder
@@ -682,7 +720,23 @@ impl Engine {
             return Err(Error::Device("Playback request expired.".into()));
         }
         if play {
-            self.ensure_session(format)?;
+            if let Some(request) = current.decoder.ambient_request(true) {
+                self.ensure_session(request)?;
+                self.sink
+                    .as_mut()
+                    .expect("open output")
+                    .adapt_ambient(&mut current)?;
+                let accepted = current.decoder.info().format;
+                if accepted != format {
+                    // The validation block belongs to the old layout or clock.
+                    current
+                        .decoder
+                        .seek(current.start_frame + ms_to_frames(ms, accepted.sample_rate))?;
+                    block = current.decoder.next_block()?;
+                }
+            } else {
+                self.ensure_session(format)?;
+            }
         }
         self.flush();
         self.queue = queue;
@@ -779,11 +833,12 @@ impl Engine {
                 }
             }
             Command::StopAfter(point) => self.stop_after = point,
+            Command::SetAmbientOverlay { mix, level } => self.set_overlay(mix, level),
             Command::PreviewAmbient { id, mix } => {
                 if self.queue.get(self.index).is_some_and(|t| t.id == id)
                     && let Some(cur) = &mut self.current
                 {
-                    cur.decoder.preview(mix.map(|m| *m));
+                    cur.decoder.preview(mix.as_deref());
                 }
             }
             Command::SleepFade => self.sleep_fade(),
@@ -881,11 +936,40 @@ impl Engine {
         }
     }
 
+    fn set_overlay(&mut self, mix: Option<Box<Mix>>, level: u8) {
+        if let Some(error) = mix.as_deref().and_then(|m| m.validate().err()) {
+            self.emit(Event::Error {
+                index: None,
+                message: error.into(),
+            });
+            return;
+        }
+        let overlay = self
+            .sink
+            .as_mut()
+            .map_or(&mut self.pending_overlay, |k| &mut k.chain.overlay);
+        overlay.set(mix, level, self.state == PlaybackState::Playing);
+        self.report();
+    }
+
     fn set_sound(&mut self, settings: SoundSettings) {
         if self.sound == settings {
             return;
         }
-        if let Some(sink) = &mut self.sink {
+        if self.sound.channels != settings.channels
+            && self.sink.as_ref().is_some_and(|s| {
+                s.source.channels >= 6
+                    || self
+                        .current
+                        .as_ref()
+                        .and_then(|cur| cur.decoder.ambient_channels())
+                        .is_some_and(|n| n >= 6)
+            })
+        {
+            // Reopen at the next block just like a physical route change.
+            let _ = self.close_sink(self.state == PlaybackState::Playing);
+            self.last_position_ms = None;
+        } else if let Some(sink) = &mut self.sink {
             sink.chain.update(&settings);
         }
         self.sound = settings;
@@ -1259,6 +1343,7 @@ impl Engine {
             self.emit(Event::Stopped(StopReason::SleepFade));
         }
         self.current = Some(cur);
+        self.bind_overlay();
         self.last_position_ms = None;
         self.emit(Event::Track {
             index: self.index,
@@ -1266,6 +1351,17 @@ impl Engine {
         });
         self.report();
         self.prepare_next();
+    }
+
+    fn bind_overlay(&mut self) {
+        if let Some(sink) = &mut self.sink {
+            let music = self.queue.get(self.index).is_some_and(|t| match &t.source {
+                TrackSource::Ambient(_) => false,
+                TrackSource::Stream(stream) => !stream.ambient(),
+                TrackSource::File(_) => true,
+            });
+            sink.chain.overlay.bind(music.then_some(sink.accepted));
+        }
     }
 
     /// Starts opening the track after the current one.
@@ -1340,13 +1436,96 @@ impl Engine {
         {
             let spec = &self.queue[self.index];
             let processing = processing_stage(k, self.fade.is_some());
-            self.emit(Event::SignalPath(report::build(
+            let mut path = report::build(
                 &spec.source,
                 cur.decoder.info(),
                 processing,
                 k.session.as_ref(),
-            )));
+            );
+            if let Some(requested) = cur.decoder.ambient_channels()
+                && let Some(decoder) = path
+                    .stages
+                    .iter_mut()
+                    .find(|s| s.kind == StageKind::Decoder)
+            {
+                let channels = k.source.channels;
+                if channels == 8 {
+                    decoder.summary.push_str(" · 7.1 PCM");
+                } else if channels == 6 {
+                    decoder.summary.push_str(" · 5.1 PCM");
+                } else if requested >= 6 {
+                    decoder.summary.push_str(" · stereo fallback");
+                }
+                if requested > channels {
+                    decoder.status = StageStatus::Modified;
+                    decoder.notes.push(format!(
+                        "Rendered for the active {channels}-channel output and speaker settings."
+                    ));
+                }
+            }
+            self.emit(Event::SignalPath(path));
         }
+    }
+
+    /// Try all usable depths and rates before falling back to fewer speakers.
+    fn open_layout(
+        &mut self,
+        format: AudioFormat,
+    ) -> tonearm_core::Result<(Box<dyn OutputSession>, String)> {
+        let request = |format| OutputRequest {
+            format,
+            exclusive: true,
+        };
+        match self.output.open(request(format)) {
+            Ok(session) => Ok((session, String::new())),
+            Err(tonearm_core::Error::UnsupportedFormat(why)) => {
+                let target = self
+                    .output
+                    .capabilities(format.channels)
+                    .and_then(|caps| choose_format(format, &caps))
+                    .filter(|target| *target != format)
+                    .ok_or_else(|| tonearm_core::Error::UnsupportedFormat(why.clone()))?;
+                Ok((self.output.open(request(target))?, why))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn open_output(
+        &mut self,
+        mut format: AudioFormat,
+    ) -> tonearm_core::Result<(Box<dyn OutputSession>, String)> {
+        use tonearm_core::signal_path::SampleEncoding::{PcmFloat, PcmInt};
+        let source = format.channels;
+        if !matches!(source, 6 | 8) || !matches!(format.encoding, PcmInt | PcmFloat) {
+            return self.open_layout(format);
+        }
+        let limit = u16::from(self.sound.channels.limit());
+        for channels in [8, 6, 2] {
+            if channels > source.min(limit)
+                || (channels > 2 && !self.output.supports_surround(channels))
+            {
+                continue;
+            }
+            format.channels = channels;
+            match self.open_layout(format) {
+                Ok((session, mut reason)) => {
+                    if channels < source {
+                        reason = if limit < source && channels == limit {
+                            format!("The output profile limits playback to {channels} channels.")
+                        } else {
+                            format!("The route accepted {channels} of {source} channels.")
+                        };
+                    }
+                    return Ok((session, reason));
+                }
+                Err(error) if channels > 2 => {
+                    tracing::debug!(%error, channels, "retrying with fewer speakers");
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("stereo is always attempted")
     }
 
     /// Makes sure an output for `format` is open: as it is if the device takes
@@ -1359,29 +1538,8 @@ impl Engine {
         {
             return Ok(());
         }
-        if let Some(mut old) = self.sink.take() {
-            let drained = old.drain(&self.tap);
-            self.tap.clear();
-            drained?;
-            self.pending_sleep = old.chain.sleep_fade();
-        }
-        let request = |format| OutputRequest {
-            format,
-            exclusive: true,
-        };
-        let (session, reason) = match self.output.open(request(format)) {
-            Ok(session) => (session, String::new()),
-            Err(tonearm_core::Error::UnsupportedFormat(why)) => {
-                let target = self
-                    .output
-                    .capabilities(format.channels)
-                    .and_then(|caps| choose_format(format, &caps))
-                    .filter(|target| *target != format)
-                    .ok_or_else(|| tonearm_core::Error::UnsupportedFormat(why.clone()))?;
-                (self.output.open(request(target))?, why)
-            }
-            Err(error) => return Err(error),
-        };
+        self.close_sink(true)?;
+        let (session, reason) = self.open_output(format)?;
         let accepted = session.accepted_format();
         let converter = (accepted != format)
             .then(|| Converter::new(format, accepted))
@@ -1393,6 +1551,7 @@ impl Engine {
         if let Some(fade) = self.pending_sleep.take() {
             chain.resume_sleep_fade(fade, SLEEP_FADE_SECONDS * u64::from(accepted.sample_rate));
         }
+        chain.overlay = std::mem::take(&mut self.pending_overlay);
         self.sink = Some(Sink {
             chain,
             scratch: Vec::new(),
@@ -1412,7 +1571,16 @@ impl Engine {
                 )
             },
         });
-        self.report();
+        self.bind_overlay();
+        // Generated sources adapt to the accepted layout immediately
+        // after opening. Only publish the final path from negotiate_ambient.
+        if !self
+            .current
+            .as_ref()
+            .is_some_and(|cur| matches!(cur.decoder, Input::Generated(_)))
+        {
+            self.report();
+        }
         Ok(())
     }
 
@@ -1522,8 +1690,7 @@ impl Engine {
         if matches!(e, tonearm_core::Error::Device(_)) {
             // A disconnected device can fail before the platform reports its removal.
             // Keep the decoder and queue ready for Play on the replacement output.
-            self.sink.take();
-            self.tap.clear();
+            let _ = self.close_sink(false);
             self.set_state(PlaybackState::Paused);
         } else {
             self.current = None;
@@ -1531,37 +1698,24 @@ impl Engine {
         }
     }
 
-    /// Auto starts at 48/24. On a constrained device generate at the
-    /// accepted rate directly, including after a route change.
+    /// Unlike files we can render generated sources directly for the
+    /// available speakers, avoiding a downmix even after stereo fallback.
     fn negotiate_ambient(&mut self) -> tonearm_core::Result<()> {
         let Some(cur) = &self.current else {
             return Ok(());
         };
-        if !cur.decoder.automatic() || self.fade.is_some() {
+        if !matches!(cur.decoder, Input::Generated(_)) || self.fade.is_some() {
             return Ok(());
         }
-        let format = cur.decoder.info().format;
         let reset = self.sink.as_ref().is_none_or(|s| s.session.needs_reopen());
-        self.ensure_session(if reset {
-            AudioFormat {
-                sample_rate: 48_000,
-                bit_depth: 24,
-                ..format
-            }
-        } else {
-            format
-        })?;
+        let Some(request) = cur.decoder.ambient_request(reset) else {
+            return Ok(());
+        };
+        self.ensure_session(request)?;
         let sink = self.sink.as_mut().expect("open output");
         let cur = self.current.as_mut().expect("current sound");
-        cur.decoder.adapt(sink.accepted)?;
-        let source = cur.decoder.info().format;
-        if source != sink.source {
-            sink.converter = (source != sink.accepted)
-                .then(|| Converter::new(source, sink.accepted))
-                .transpose()?;
-            sink.source = source;
-            self.report();
-        }
+        sink.adapt_ambient(cur)?;
+        self.report();
         Ok(())
     }
 
@@ -1718,7 +1872,7 @@ fn moved_index(index: usize, from: usize, to: usize) -> usize {
 
 fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     let (mut decoder, buffer) = match &spec.source {
-        TrackSource::Ambient(mix) => (Input::generated(**mix)?, None),
+        TrackSource::Ambient(mix) => (Input::generated(mix)?, None),
         TrackSource::File(path) => (Input::File(Box::new(Decoder::open_file(path)?)), None),
         TrackSource::Stream(opener) => {
             let reader = opener.open()?;
@@ -1975,6 +2129,12 @@ mod output_tests {
                 })
                 .unwrap();
             let sink = engine.sink.as_mut().unwrap();
+            if matches!(encoding, Dsd | Dop) {
+                sink.chain
+                    .overlay
+                    .set(Some(Box::new(Mix::presets()[0].1)), 100, false);
+                sink.chain.overlay.bind(Some(sink.accepted));
+            }
             assert!(processing_stage(sink, false).is_none());
             if encoding == PcmFloat {
                 let samples = vec![0.124_999_99, -0.500_000_06, 1.01, -0.0];
@@ -2094,14 +2254,297 @@ mod stop_tests {
         }
     }
 
-    fn ambient_track(mix: Mix) -> TrackSpec {
+    fn ambient_track(mix: &Mix) -> TrackSpec {
         TrackSpec {
             id: "room".into(),
-            source: TrackSource::Ambient(Box::new(mix)),
+            source: TrackSource::Ambient(Box::new(*mix)),
             start_ms: 0,
             end_ms: None,
             album_id: None,
         }
+    }
+
+    struct StereoOnly {
+        out: MemoryOutput,
+        probe: bool,
+        attempts: usize,
+    }
+
+    impl AudioOutput for StereoOnly {
+        fn supports_surround(&self, _channels: u16) -> bool {
+            self.probe
+        }
+
+        fn capabilities(&mut self, channels: u16) -> Option<crate::process::Capabilities> {
+            self.out.capabilities(channels)
+        }
+
+        fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
+            if request.format.channels == 6 {
+                self.attempts += 1;
+                assert!(self.probe && self.attempts == 1, "unexpected 5.1 probe");
+                return Err(tonearm_core::Error::UnsupportedFormat("Only stereo".into()));
+            }
+            self.out.open(request)
+        }
+    }
+
+    #[test]
+    fn surround_renders_discrete_pcm_and_falls_back_once_per_output() {
+        use tonearm_core::ambient::{BLOCK, Format, Layout, Renderer};
+        let out = MemoryOutput::new();
+        let (mut player, events) = engine(&out);
+        let mut mix = Mix::presets()[0].1;
+        mix.settings.scene.layout = Layout::Surround51;
+        let mut renderer = Renderer::new(mix, Format::HIGH).unwrap();
+        let mut six = [0; BLOCK * 6];
+        let mut two = [0; BLOCK * 2];
+        player.load(vec![ambient_track(&mix)], 0, true);
+        player.pump();
+        renderer.render_surround(0, &mut six);
+        assert_eq!(out.log().opened[0].channels, 6);
+        assert_eq!(out.log().int, six);
+        assert!(events.try_iter().any(|e| matches!(e, Event::SignalPath(p)
+            if p.stages.iter().any(|s| s.summary.contains("5.1 PCM")))));
+
+        let stereo = MemoryOutput::new();
+        player.change_output(Box::new(StereoOnly {
+            out: stereo.clone(),
+            probe: true,
+            attempts: 0,
+        }));
+        for i in 1..=3 {
+            player.pump();
+            renderer.render(i * BLOCK as u64, &mut two);
+            assert!(stereo.log().int.ends_with(&two));
+        }
+        assert_eq!(stereo.log().opened.len(), 1);
+        assert_eq!(stereo.log().opened[0].channels, 2);
+        let mut fallback = false;
+        for event in events.try_iter() {
+            if let Event::SignalPath(path) = event {
+                assert!(!path.stages.iter().any(|s| s.summary.contains("Downmixed")));
+                fallback |= path.stages.iter().any(|s| {
+                    s.status == StageStatus::Modified && s.summary.contains("stereo fallback")
+                });
+            }
+        }
+        assert!(fallback);
+        player.change_output(Box::new(out.clone()));
+        player.pump();
+        renderer.render_surround(4 * BLOCK as u64, &mut six);
+        assert_eq!(out.log().opened[1].channels, 6);
+        assert!(out.log().int.ends_with(&six));
+    }
+
+    #[test]
+    fn auto_scene_follows_speaker_limits_without_restarting() {
+        use tonearm_core::ambient::{BLOCK, Format, Layout, Renderer};
+        let out = MemoryOutput::new();
+        let (mut player, events) = engine(&out);
+        let mut mix = Mix::presets()[0].1;
+        mix.settings.scene.layout = Layout::Auto;
+        let mut renderer = Renderer::new(mix, Format::HIGH).unwrap();
+        player.load(vec![ambient_track(&mix)], 0, true);
+        player.pump();
+        let mut eight = [0; BLOCK * 8];
+        renderer.render_71(0, &mut eight);
+        assert_eq!(out.log().int, eight);
+        assert!(events.try_iter().any(|e| matches!(e, Event::SignalPath(p)
+            if p.stages.iter().any(|s| s.summary.contains("7.1 PCM")))));
+        let mut change = |channels| {
+            player.set_sound(SoundSettings {
+                channels,
+                ..SoundSettings::default()
+            });
+            player.pump();
+        };
+        change(Layout::Surround51);
+        let mut six = [0; BLOCK * 6];
+        renderer.render_surround(BLOCK as u64, &mut six);
+        assert!(out.log().int.ends_with(&six));
+        change(Layout::Stereo);
+        let mut two = [0; BLOCK * 2];
+        renderer.render(2 * BLOCK as u64, &mut two);
+        assert!(out.log().int.ends_with(&two));
+        change(Layout::Auto);
+        renderer.render_71(3 * BLOCK as u64, &mut eight);
+        assert!(out.log().int.ends_with(&eight));
+        assert_eq!(
+            out.log()
+                .opened
+                .iter()
+                .map(|f| f.channels)
+                .collect::<Vec<_>>(),
+            [8, 6, 2, 8]
+        );
+    }
+
+    #[test]
+    fn surround_wave_stays_bit_perfect_or_folds_every_channel_into_stereo() {
+        for channels in [6, 8] {
+            check_speaker_wave(channels);
+        }
+    }
+
+    fn check_speaker_wave(channels: usize) {
+        use std::io::Read;
+        use tonearm_core::ambient::{Format, Wave};
+        // Same WAVEFORMATEXTENSIBLE header as the server stream,
+        // followed by one isolated hit per speaker.
+        let mut bytes = vec![0; 68];
+        Wave::with_channels(
+            Mix::presets()[0].1,
+            Format::STANDARD,
+            u8::try_from(channels).unwrap(),
+        )
+        .unwrap()
+        .read_exact(&mut bytes)
+        .unwrap();
+        let mask: u32 = if channels == 8 { 0x63f } else { 0x3f };
+        assert_eq!(bytes[40..44], mask.to_le_bytes());
+        let mut samples = vec![0; channels * channels * 1000];
+        for i in 0..channels {
+            samples[i * channels * 1000 + i] = 30_000_i16;
+        }
+        let data = u32::try_from(samples.len() * 2).unwrap();
+        bytes[4..8].copy_from_slice(&(60 + data).to_le_bytes());
+        bytes[64..68].copy_from_slice(&data.to_le_bytes());
+        bytes.extend(samples.iter().flat_map(|x| x.to_le_bytes()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("speakers.wav");
+        std::fs::write(&path, bytes).unwrap();
+
+        let native = MemoryOutput::new();
+        let (mut player, events) = engine(&native);
+        player.load(vec![TrackSpec::file("check", &path)], 0, true);
+        play_until_still(&mut player);
+        assert_eq!(
+            native.log().int,
+            samples.into_iter().map(i32::from).collect::<Vec<_>>()
+        );
+        assert!(events.try_iter().any(|e| matches!(e, Event::SignalPath(p)
+            if p.overall() == StageStatus::BitPerfect)));
+        let stereo = MemoryOutput::new();
+        player.change_output(Box::new(StereoOnly {
+            out: stereo.clone(),
+            probe: false,
+            attempts: 0,
+        }));
+        player.load(vec![TrackSpec::file("check", &path)], 0, true);
+        play_until_still(&mut player);
+        let log = stereo.log();
+        assert_eq!(log.opened.len(), 1);
+        assert_eq!(log.opened[0].channels, 2);
+        assert_eq!(log.int.len(), channels * 1000 * 2);
+        for (i, chunk) in log.int.as_chunks::<2000>().0.iter().enumerate() {
+            let left = matches!(i, 0 | 2 | 3 | 4 | 6);
+            let right = matches!(i, 1 | 2 | 3 | 5 | 7);
+            assert_eq!(chunk[0] > 4_000, left);
+            assert_eq!(chunk[1] > 4_000, right);
+            assert!(chunk[2..].iter().all(|v| v.abs() <= 1));
+        }
+        assert!(events.try_iter().any(|e| matches!(e, Event::SignalPath(p)
+            if p.stages.iter().any(|s| s.status == StageStatus::Modified && s.summary.contains(if channels == 6 {"5.1 PCM to stereo"} else {"7.1 PCM to stereo"})))));
+    }
+
+    #[test]
+    fn restoring_a_surround_scene_renders_the_first_block_for_the_actual_route() {
+        use tonearm_core::ambient::{BLOCK, Format, Layout, Renderer};
+        let out = MemoryOutput::limited(crate::process::Capabilities {
+            rates: vec![44_100],
+            int_bits: vec![16],
+            float: false,
+        });
+        let (mut player, _) = engine(&out);
+        player.change_output(Box::new(StereoOnly {
+            out: out.clone(),
+            probe: false,
+            attempts: 0,
+        }));
+        let mut mix = Mix::presets()[0].1;
+        mix.settings.scene.layout = Layout::Surround51;
+        player
+            .restore(
+                vec![ambient_track(&mix)],
+                0,
+                5_120,
+                true,
+                false,
+                Repeat::Off,
+                std::time::Instant::now() + std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+        let mut stereo = [0; BLOCK * 2];
+        let format = Format {
+            sample_rate: 44_100,
+            bit_depth: 16,
+        };
+        Renderer::new(mix, format)
+            .unwrap()
+            .render(225_792, &mut stereo);
+        assert_eq!(out.log().int, stereo);
+        assert_eq!(out.log().opened[0].channels, 2);
+    }
+
+    #[test]
+    fn overlay_clock_follows_music_across_tracks_and_pauses_but_skips_scenes() {
+        use tonearm_core::ambient::{BLOCK, Format, Renderer};
+        let out = MemoryOutput::new();
+        let (mut player, events) = engine(&out);
+        let mix = Mix::presets()[0].1;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("music.wav");
+        // The odd length leaves part of an ambient block for the next track.
+        let samples = vec![0x7f_ffff; 3 * BLOCK];
+        write_wav(&path, 48_000, 24, 2, &samples);
+        player.handle(Command::SetAmbientOverlay {
+            mix: Some(Box::new(mix)),
+            level: 100,
+        });
+        player.load(
+            vec![
+                TrackSpec::file("first", &path),
+                TrackSpec::file("second", &path),
+            ],
+            0,
+            true,
+        );
+        player.pump();
+        player.handle(Command::Pause);
+        player.handle(Command::Play);
+        play_until_still(&mut player);
+        assert_eq!(out.log().opened.len(), 1);
+        assert!(events.try_iter().any(|e| matches!(e, Event::SignalPath(p)
+            if p.stages.iter().any(|s| s.status == StageStatus::Modified && s.summary.contains("Ambient sound: 100%")))));
+        let music = out.log().int;
+        assert_eq!(music.len(), samples.len() * 2);
+        let mut renderer = Renderer::new(
+            mix,
+            Format {
+                sample_rate: 48_000,
+                bit_depth: 32,
+            },
+        )
+        .unwrap();
+        for (i, chunk) in music.as_chunks::<{ BLOCK * 2 }>().0.iter().enumerate() {
+            let mut pcm = [0; BLOCK * 2];
+            renderer.render((i * BLOCK) as u64, &mut pcm);
+            for (&actual, ambient) in chunk.iter().zip(pcm) {
+                let expected = f64::from(0x7f_ffff).midpoint(f64::from(ambient) / 256.);
+                assert!((f64::from(actual) - expected).abs() < 2.);
+            }
+        }
+        player.load(vec![ambient_track(&mix)], 0, true);
+        player.pump();
+        let mut plain = [0; BLOCK * 2];
+        Renderer::new(mix, Format::HIGH)
+            .unwrap()
+            .render(0, &mut plain);
+        assert!(out.log().int.ends_with(&plain));
+        player.load(vec![TrackSpec::file("third", &path)], 0, true);
+        play_until_still(&mut player);
+        assert!(!out.log().int.ends_with(&samples));
     }
 
     #[test]
@@ -2118,7 +2561,7 @@ mod stop_tests {
             .find(|(name, _)| *name == "Fireplace")
             .unwrap()
             .1;
-        player.load(vec![ambient_track(mix)], 0, true);
+        player.load(vec![ambient_track(&mix)], 0, true);
         player.pump();
         let data = |m, n| {
             let mut pcm = [0; BLOCK * 2];
@@ -2180,7 +2623,7 @@ mod stop_tests {
         mix.settings.quality = Quality::Custom;
         mix.settings.sample_rate = 384_000;
         mix.settings.bit_depth = 32;
-        player.load(vec![ambient_track(mix)], 0, true);
+        player.load(vec![ambient_track(&mix)], 0, true);
         player.handle(Command::Seek(mix.duration_ms() - 1000));
         play_until_still(&mut player);
         assert_eq!(out.log().int.len(), 768_000);

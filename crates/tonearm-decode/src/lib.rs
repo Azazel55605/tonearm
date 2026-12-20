@@ -61,6 +61,10 @@ pub trait StreamOpener: Send + Sync {
     fn live(&self) -> bool {
         false
     }
+    /// Server-generated soundscapes already contain the ambient layers.
+    fn ambient(&self) -> bool {
+        false
+    }
     /// Can an outage skip this unopened entry? Device files and completed downloads remain playable.
     fn unavailable_offline(&self) -> bool {
         false

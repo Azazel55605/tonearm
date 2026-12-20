@@ -3,7 +3,7 @@
 //!
 //! [`choose_format`] picks the closest format a device supports, and
 //! [`Converter`] turns decoded blocks into it: sample-rate conversion with
-//! rubato's FFT resampler (fixed ratio, high quality), float-to-integer and
+//! rubato's FFT resampler (fixed ratio, high quality), stereo downmix, float-to-integer and
 //! bit-depth reduction with TPDF dither. Anything it does is reported as a
 //! `Modified` Processing stage. When the device takes the source format,
 //! none of this runs.
@@ -203,7 +203,7 @@ impl std::fmt::Debug for Converter {
 }
 
 impl Converter {
-    /// A converter from `from` to `to` (same channel count).
+    /// A converter from `from` to `to` (same channel count or surround fold-down).
     ///
     /// # Errors
     /// Fails if the resampler can't be built for these rates.
@@ -220,7 +220,8 @@ impl Converter {
             ));
         }
         if from.channels == 0
-            || from.channels != to.channels
+            || (from.channels != to.channels
+                && !matches!((from.channels, to.channels), (6 | 8, 2) | (8, 6)))
             || from.sample_rate == 0
             || to.sample_rate == 0
         {
@@ -228,7 +229,7 @@ impl Converter {
                 "Unsupported output channel count or sample rate".into(),
             ));
         }
-        let channels = usize::from(from.channels);
+        let channels = usize::from(to.channels);
         let resampler = if from.sample_rate == to.sample_rate {
             None
         } else {
@@ -295,17 +296,59 @@ impl Converter {
 
     /// Like [`Converter::process`], but appends unquantized samples to `out`.
     pub fn process_f64(&mut self, block: &Block, out: &mut Vec<f64>) {
+        self.process_samples(block.samples(), out);
+    }
+
+    /// Also accept borrowed PCM rendered directly into a fixed-size buffer.
+    pub(crate) fn process_samples(&mut self, samples: crate::Samples<'_>, out: &mut Vec<f64>) {
         let mut input = std::mem::take(&mut self.pending);
-        to_f64(block.samples(), self.from.bit_depth, &mut input);
-        self.frames_in += (block.len() / self.channels) as u64;
-        self.run(input, false, out);
+        let start = input.len();
+        to_f64(samples, self.from.bit_depth, &mut input);
+        self.feed(input, start, out);
     }
 
     /// Feeds an equal-power mix into the resampler without quantizing it at the source depth.
     pub(crate) fn process_mix(&mut self, mixed: &[f64], out: &mut Vec<f64>) {
         let mut input = std::mem::take(&mut self.pending);
+        let start = input.len();
         input.extend_from_slice(mixed);
-        self.frames_in += (mixed.len() / self.channels) as u64;
+        self.feed(input, start, out);
+    }
+
+    fn feed(&mut self, mut input: Vec<f64>, start: usize, out: &mut Vec<f64>) {
+        // The resampler's pending prefix already has the output channel
+        // count. Fold only the appended frames, before any rate conversion.
+        if self.from.channels != self.to.channels {
+            use std::f64::consts::FRAC_1_SQRT_2 as SIDE;
+            // WAVE order FL, FR, FC, LFE, BL, BR, SL, SR. Combine back and
+            // side per ear, with headroom even for fully correlated channels.
+            let n = usize::from(self.from.channels);
+            let frames = (input.len() - start) / n;
+            for i in 0..frames {
+                let src = start + i * n;
+                let dst = start + i * self.channels;
+                if self.channels == 6 {
+                    let l = input[src + 4].midpoint(input[src + 6]);
+                    let r = input[src + 5].midpoint(input[src + 7]);
+                    input.copy_within(src..src + 4, dst);
+                    input[dst + 4] = l;
+                    input[dst + 5] = r;
+                } else {
+                    let common = input[src + 2] * SIDE + input[src + 3] * 0.5;
+                    let scale = 1. / (1.5 + SIDE + if n == 8 { 1. } else { SIDE });
+                    for ear in 0..2 {
+                        let rear = if n == 8 {
+                            input[src + 4 + ear].midpoint(input[src + 6 + ear])
+                        } else {
+                            input[src + 4 + ear] * SIDE
+                        };
+                        input[dst + ear] = (input[src + ear] + common + rear) * scale;
+                    }
+                }
+            }
+            input.truncate(start + frames * self.channels);
+        }
+        self.frames_in += ((input.len() - start) / self.channels) as u64;
         self.run(input, false, out);
     }
 
@@ -394,6 +437,11 @@ impl Converter {
     pub fn stage(&self, reason: &str) -> Stage {
         let (from, to) = (self.from, self.to);
         let mut what = Vec::new();
+        if from.channels != to.channels {
+            let input = if from.channels == 8 { "7.1" } else { "5.1" };
+            let output = if to.channels == 6 { "5.1" } else { "stereo" };
+            what.push(format!("downmixed {input} PCM to {output}"));
+        }
         if from.sample_rate != to.sample_rate {
             what.push(format!("resampled to {}", describe_rate(to.sample_rate)));
         }
@@ -420,6 +468,7 @@ impl Converter {
         if to.encoding == SampleEncoding::PcmInt
             && (from.encoding == SampleEncoding::PcmFloat
                 || from.sample_rate != to.sample_rate
+                || from.channels != to.channels
                 || to.bit_depth < from.bit_depth)
         {
             stage
@@ -457,6 +506,48 @@ mod tests {
             rates: rates.to_vec(),
             int_bits: bits.to_vec(),
             float,
+        }
+    }
+
+    #[test]
+    fn seven_one_folds_back_and_side_together_on_each_side_only() {
+        let from = AudioFormat {
+            channels: 8,
+            ..fmt(48_000, 32, SampleEncoding::PcmFloat)
+        };
+        let to = AudioFormat {
+            channels: 6,
+            ..from
+        };
+        let mut converter = Converter::new(from, to).unwrap();
+        let mut folded = vec![];
+        converter.process_mix(
+            &[
+                1., 0.5, -0.5, 0.25, 1., 0., 0., -1., 0., 0., 0., 0., 1., -1., 1., -1.,
+            ],
+            &mut folded,
+        );
+        assert_eq!(
+            folded,
+            [1., 0.5, -0.5, 0.25, 0.5, -0.5, 0., 0., 0., 0., 1., -1.]
+        );
+    }
+
+    #[test]
+    fn surround_downmix_keeps_a_partial_resampler_buffer_and_rejects_dsd() {
+        let mut from = fmt(96_000, 32, SampleEncoding::PcmFloat);
+        from.channels = 6;
+        let to = fmt(48_000, 32, SampleEncoding::PcmFloat);
+        let mut converter = Converter::new(from, to).unwrap();
+        let mut mixed = vec![];
+        for _ in 0..7 {
+            converter.process_mix(&vec![1.; 6 * 317], &mut mixed);
+        }
+        converter.flush_f64(&mut mixed);
+        assert_eq!(mixed.len(), (7 * 317 / 2) * 2);
+        assert!(mixed[500..1500].iter().all(|v| (v - 1.).abs() < 0.001));
+        for encoding in [SampleEncoding::Dsd, SampleEncoding::Dop] {
+            assert!(Converter::new(AudioFormat { encoding, ..from }, to).is_err());
         }
     }
 

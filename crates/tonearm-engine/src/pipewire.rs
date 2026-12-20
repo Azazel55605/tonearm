@@ -145,6 +145,37 @@ enum Ctl {
 /// Named playback sinks currently advertised by the PipeWire registry. Node names remain
 /// usable across reconnects, while the numeric object IDs are assigned on every connection.
 pub fn sinks() -> Option<Vec<(String, String)>> {
+    let mut list: Vec<_> = outputs(false)?.sinks.into_values().collect();
+    list.sort();
+    Some(list)
+}
+
+#[derive(Default)]
+struct Outputs {
+    sinks: std::collections::HashMap<u32, (String, String)>,
+    inputs: std::collections::HashMap<u32, Vec<String>>,
+    default: Option<String>,
+}
+
+impl Outputs {
+    /// A multichannel stream can open on a stereo node. Check the actual
+    /// playback ports so we can synthesize for that node directly. An
+    /// opaque or inactive node without visible ports is still worth probing.
+    fn surround(&self, target: Option<&str>, channels: u16) -> bool {
+        let name = target.or(self.default.as_deref());
+        self.sinks
+            .iter()
+            .find(|(_, (node, _))| Some(node.as_str()) == name)
+            .and_then(|(id, _)| self.inputs.get(id))
+            .is_none_or(|labels| {
+                let mask = crate::output::speaker_mask(labels.iter().map(String::as_str));
+                labels.len() >= usize::from(channels)
+                    && crate::output::supports_positions(mask, channels)
+            })
+    }
+}
+
+fn outputs(lookup_default: bool) -> Option<Outputs> {
     use std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -153,52 +184,84 @@ pub fn sinks() -> Option<Vec<(String, String)>> {
     let mainloop = pw::main_loop::MainLoopRc::new(None).ok()?;
     let context = pw::context::ContextRc::new(&mainloop, None).ok()?;
     let core = context.connect_rc(None).ok()?;
-    let registry = core.get_registry().ok()?;
-    let nodes = Rc::new(RefCell::new(Vec::new()));
+    let registry = core.get_registry_rc().ok()?;
+    let nodes = Rc::new(RefCell::new(Outputs::default()));
     let list = nodes.clone();
+    let bind = registry.clone();
+    let default_listener = RefCell::new(None);
     let _registry = registry
         .add_listener_local()
         .global(move |g| {
-            let Some(p) = g.props else { return };
+            let Some(p) = g.props.as_ref() else { return };
             if p.get("media.class") == Some("Audio/Sink")
                 && let Some(name) = p.get("node.name")
             {
-                list.borrow_mut().push((
-                    name.to_owned(),
-                    p.get("node.description")
-                        .or_else(|| p.get("node.nick"))
-                        .unwrap_or(name)
-                        .to_owned(),
-                ));
+                list.borrow_mut().sinks.insert(
+                    g.id,
+                    (
+                        name.to_owned(),
+                        p.get("node.description")
+                            .or_else(|| p.get("node.nick"))
+                            .unwrap_or(name)
+                            .to_owned(),
+                    ),
+                );
+            } else if p.get("port.direction") == Some("in")
+                && let Some(label) = p.get("audio.channel")
+                && let Some(id) = p.get("node.id").and_then(|s| s.parse().ok())
+            {
+                list.borrow_mut()
+                    .inputs
+                    .entry(id)
+                    .or_default()
+                    .push(label.to_owned());
+            } else if lookup_default
+                && p.get("metadata.name") == Some("default")
+                && let Ok(proxy) = bind.bind::<pw::metadata::Metadata, _>(g)
+            {
+                let result = list.clone();
+                let listener = proxy
+                    .add_listener_local()
+                    .property(move |subject, key, _, value| {
+                        if subject == 0 && key == Some("default.audio.sink") {
+                            result.borrow_mut().default = value
+                                .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+                                .and_then(|v| v["name"].as_str().map(str::to_owned));
+                        }
+                        0
+                    })
+                    .register();
+                default_listener.replace(Some((listener, proxy)));
             }
         })
         .register();
-    let done = Rc::new(Cell::new(false));
+    let done = Rc::new(Cell::new(None));
     let finished = done.clone();
-    let seq = core.sync(0).ok()?;
     let _core = core
         .add_listener_local()
         .done(move |id, reply| {
-            if id == pw::core::PW_ID_CORE && reply == seq {
-                finished.set(true);
+            if id == pw::core::PW_ID_CORE {
+                finished.set(Some(reply));
             }
         })
         .register();
     let end = Instant::now() + Duration::from_millis(450);
-    while !done.get() && Instant::now() < end {
-        if mainloop
-            .loop_()
-            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(50)))
-            < 0
-        {
-            return None;
+    // The metadata binding is made during registry enumeration. Its
+    // properties arrive on a second round trip to the same daemon.
+    for _ in 0..=u8::from(lookup_default) {
+        let seq = core.sync(0).ok()?;
+        while done.get() != Some(seq) {
+            if Instant::now() >= end
+                || mainloop
+                    .loop_()
+                    .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(50)))
+                    < 0
+            {
+                return None;
+            }
         }
     }
-    done.get().then(|| {
-        let mut out = nodes.take();
-        out.sort();
-        out
-    })
+    Some(nodes.take())
 }
 
 /// Plays through PipeWire, to the default sink or a named target node.
@@ -246,6 +309,11 @@ fn device_error(e: impl std::fmt::Display) -> Error {
 }
 
 impl AudioOutput for PipeWireOutput {
+    fn supports_surround(&self, channels: u16) -> bool {
+        outputs(self.target.is_none())
+            .is_none_or(|list| list.surround(self.target.as_deref(), channels))
+    }
+
     fn open(&mut self, request: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
         let f = request.format;
         let wire = Wire::for_format(f)?;
@@ -334,6 +402,25 @@ fn format_pod(f: AudioFormat, wire: Wire) -> Result<Vec<u8>, pw::Error> {
     info.set_format(wire.spa());
     info.set_rate(f.sample_rate);
     info.set_channels(u32::from(f.channels));
+    if matches!(f.channels, 6 | 8) {
+        // Label the ports so the graph can route them to a physical
+        // sink or a virtual surround processor even if its order differs.
+        use spa::sys as s;
+        let mut positions = [0; s::SPA_AUDIO_MAX_CHANNELS as usize];
+        positions[..6].copy_from_slice(&[
+            s::SPA_AUDIO_CHANNEL_FL,
+            s::SPA_AUDIO_CHANNEL_FR,
+            s::SPA_AUDIO_CHANNEL_FC,
+            s::SPA_AUDIO_CHANNEL_LFE,
+            s::SPA_AUDIO_CHANNEL_RL,
+            s::SPA_AUDIO_CHANNEL_RR,
+        ]);
+        if f.channels == 8 {
+            positions[6] = s::SPA_AUDIO_CHANNEL_SL;
+            positions[7] = s::SPA_AUDIO_CHANNEL_SR;
+        }
+        info.set_position(positions);
+    }
     Ok(spa::pod::serialize::PodSerializer::serialize(
         std::io::Cursor::new(Vec::new()),
         &spa::pod::Value::Object(spa::pod::Object {
@@ -594,6 +681,91 @@ impl Drop for PipeWireSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_sink_takes_priority_over_default_and_unknown_is_probed() {
+        let ports = |names: &str| {
+            names
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let mut outputs = Outputs {
+            sinks: [
+                (32, ("headset".to_owned(), "Headset".to_owned())),
+                (40, ("virtualizer".to_owned(), "Headphones".to_owned())),
+            ]
+            .into(),
+            inputs: [(32, ports("FL FR")), (40, ports("FL FR FC LFE RL RR"))].into(),
+            default: Some("headset".into()),
+        };
+        assert!(!outputs.surround(None, 6));
+        assert!(outputs.surround(Some("virtualizer"), 6));
+        assert!(outputs.surround(Some("unknown"), 6));
+        outputs.default = Some("virtualizer".into());
+        assert!(outputs.surround(None, 6));
+        assert!(!outputs.surround(Some("headset"), 6));
+        assert!(!outputs.surround(None, 8));
+        outputs
+            .inputs
+            .insert(40, ports("FL FR FC LFE SL SR TFL TFR"));
+        assert!(!outputs.surround(None, 8));
+        assert!(outputs.surround(None, 6));
+        outputs.inputs.insert(40, ports("FL FR FC LFE RL RR SL SR"));
+        assert!(outputs.surround(None, 8));
+        outputs
+            .inputs
+            .insert(40, ports("AUX0 AUX1 AUX2 AUX3 AUX4 AUX5 AUX6 AUX7"));
+        assert!(outputs.surround(None, 8));
+        outputs.inputs.clear();
+        assert!(outputs.surround(Some("headset"), 6));
+    }
+
+    #[test]
+    fn surround_ports_match_the_pcm_order() {
+        let format = AudioFormat {
+            sample_rate: 48_000,
+            bit_depth: 16,
+            channels: 6,
+            encoding: SampleEncoding::PcmInt,
+        };
+        let bytes = format_pod(format, Wire::S16).unwrap();
+        let mut raw = spa::param::audio::AudioInfoRaw::new();
+        raw.parse(spa::pod::Pod::from_bytes(&bytes).unwrap())
+            .unwrap();
+        let eight = format_pod(
+            AudioFormat {
+                channels: 8,
+                ..format
+            },
+            Wire::S16,
+        )
+        .unwrap();
+        let mut wide = spa::param::audio::AudioInfoRaw::new();
+        wide.parse(spa::pod::Pod::from_bytes(&eight).unwrap())
+            .unwrap();
+        assert_eq!(wide.channels(), 8);
+        assert_eq!(&wide.position()[..6], &raw.position()[..6]);
+        assert_eq!(
+            &wide.position()[6..8],
+            &[
+                spa::sys::SPA_AUDIO_CHANNEL_SL,
+                spa::sys::SPA_AUDIO_CHANNEL_SR
+            ]
+        );
+        assert_eq!(raw.channels(), 6);
+        assert_eq!(
+            &raw.position()[..6],
+            &[
+                spa::sys::SPA_AUDIO_CHANNEL_FL,
+                spa::sys::SPA_AUDIO_CHANNEL_FR,
+                spa::sys::SPA_AUDIO_CHANNEL_FC,
+                spa::sys::SPA_AUDIO_CHANNEL_LFE,
+                spa::sys::SPA_AUDIO_CHANNEL_RL,
+                spa::sys::SPA_AUDIO_CHANNEL_RR,
+            ]
+        );
+    }
 
     #[test]
     fn packing_keeps_sample_values() {

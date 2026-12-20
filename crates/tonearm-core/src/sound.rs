@@ -83,10 +83,41 @@ impl Crossfeed {
     }
 }
 
+/// Upper bound, never a request to synthesize missing music channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeakerLayout {
+    #[default]
+    Auto,
+    Stereo,
+    Surround51,
+    Surround71,
+}
+
+impl SpeakerLayout {
+    pub fn limit(self) -> u8 {
+        match self {
+            Self::Stereo => 2,
+            Self::Surround51 => 6,
+            Self::Auto | Self::Surround71 => 8,
+        }
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Serde passes a field reference"
+    )]
+    fn automatic(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
 /// What one output does to the sound.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputSound {
+    #[serde(default, skip_serializing_if = "SpeakerLayout::automatic")]
+    pub channels: SpeakerLayout,
     /// Preset id, or `None` for no EQ.
     pub preset: Option<String>,
     #[serde(default)]
@@ -137,6 +168,7 @@ pub struct SoundStore {
 /// What the engine applies for the current output.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SoundSettings {
+    pub channels: SpeakerLayout,
     pub eq: Option<EqPreset>,
     pub crossfeed: Crossfeed,
 }
@@ -308,6 +340,7 @@ impl SoundStore {
         SoundSettings {
             eq,
             crossfeed: o.crossfeed,
+            channels: o.channels,
         }
     }
 }
@@ -449,6 +482,14 @@ mod tests {
             Some("Headphone correction")
         );
         assert_eq!(usb.crossfeed, Crossfeed::Medium);
+        assert_eq!(usb.channels, SpeakerLayout::Auto);
+        let id = "pw:node:speakers";
+        store.outputs.get_mut(id).unwrap().channels = SpeakerLayout::Surround71;
+        let json = serde_json::to_value(store).unwrap();
+        assert_eq!(json["outputs"][id]["channels"], "surround71");
+        let store: SoundStore = serde_json::from_value(json).unwrap();
+        assert_eq!(store.resolve(id).channels, SpeakerLayout::Surround71);
+        assert_eq!(store.resolve("hw:CARD=DAC"), usb);
         let speakers = store.resolve("pw:node:speakers");
         assert_eq!(
             speakers.eq.as_ref().map(|p| p.id.as_str()),

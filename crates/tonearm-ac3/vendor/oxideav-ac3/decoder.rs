@@ -1,0 +1,1 @@
+pub const SAMPLES_PER_FRAME: u32 = 1536;

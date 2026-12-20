@@ -3229,6 +3229,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideav-core"
+version = "0.1.43"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce90bfbe978dfc46d0c98d137b7c4566ac8eaae8c9209585eb53a8aedb0ef53c"
+dependencies = [
+ "bytemuck",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pango"
 version = "0.22.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5601,6 +5612,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "tonearm-ac3"
+version = "0.1.0"
+dependencies = [
+ "oxideav-core",
+ "rustfft",
+ "tempfile",
+ "tonearm-core",
+]
+
+[[package]]
 name = "tonearm-app"
 version = "0.1.0"
 dependencies = [
@@ -5622,6 +5643,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "tokio",
+ "tonearm-ac3",
  "tonearm-cast",
  "tonearm-client",
  "tonearm-core",
@@ -5706,6 +5728,7 @@ dependencies = [
  "pipewire",
  "realfft",
  "rubato",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tonearm-core",

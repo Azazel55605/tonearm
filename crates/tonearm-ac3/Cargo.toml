@@ -1,0 +1,20 @@
+[package]
+name = "tonearm-ac3"
+description = "Real-time AC-3 5.1 output for HDMI."
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tonearm-core.workspace = true
+oxideav-core.workspace = true
+rustfft.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

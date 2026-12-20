@@ -9,6 +9,7 @@
 use super::{BLOCK, Environment, Format, Mix, Noise, Ocean, Rain, Surface, Wind};
 use std::f64::consts::TAU;
 
+mod spatial;
 mod voices;
 
 type Plane = [f64; BLOCK];
@@ -435,9 +436,9 @@ fn balance(ch: usize, pan: f64) -> f64 {
     (1. + if ch == 0 { -pan } else { pan }).sqrt()
 }
 
-fn block(m: Mix, hz: u32, start: u64) -> [Plane; 2] {
+fn stereo(m: &Mix, hz: u32, start: u64) -> [Plane; 2] {
     let scene = Scene::new(start, hz, m.settings.seed);
-    let s = m.settings;
+    let s = &m.settings;
     let mut out = [[0.; BLOCK]; 2];
     let total = m.total_level();
     let norm = f64::from(total.max(100)) / 100.;
@@ -477,6 +478,8 @@ pub struct Renderer {
     format: Format,
     target: Option<(Mix, u64)>,
     pending: Option<Mix>,
+    bus: spatial::Bus,
+    preview_bus: spatial::Bus,
 }
 
 impl Renderer {
@@ -491,6 +494,8 @@ impl Renderer {
             format,
             target: None,
             pending: None,
+            bus: spatial::Bus::default(),
+            preview_bus: spatial::Bus::default(),
         })
     }
 
@@ -502,6 +507,7 @@ impl Renderer {
     }
 
     pub fn finish_transition(&mut self) {
+        self.bus.reset();
         if let Some((mix, _)) = self.target.take() {
             self.mix = mix;
         }
@@ -512,31 +518,50 @@ impl Renderer {
 
     /// Full stereo blocks are aligned to the start of the programme.
     pub fn render(&mut self, start: u64, output: &mut [i32; BLOCK * 2]) {
+        self.channels::<2>(start, output);
+    }
+
+    /// Discrete 5.1 PCM in FL, FR, FC, LFE, BL, BR order. The caller
+    /// chooses the layout after negotiating with the output device.
+    pub fn render_surround(&mut self, start: u64, output: &mut [i32; BLOCK * 6]) {
+        self.channels::<6>(start, output);
+    }
+
+    /// Discrete 7.1 PCM in FL, FR, FC, LFE, BL, BR, SL, SR order.
+    pub fn render_71(&mut self, start: u64, output: &mut [i32; BLOCK * 8]) {
+        self.channels::<8>(start, output);
+    }
+
+    fn channels<const N: usize>(&mut self, start: u64, output: &mut [i32]) {
         let hz = self.format.sample_rate;
         if self.target.is_none()
             && let Some(mix) = self.pending.take()
             && mix != self.mix
         {
             self.target = Some((mix, start));
+            self.preview_bus.transition(&self.bus, start);
         }
-        let mut audio = block(self.mix, hz, start);
+        let mut audio = [[0.; BLOCK]; N];
+        self.bus.render(&self.mix, hz, start, &mut audio);
         if let Some((mix, from)) = self.target {
             let fade = u64::from(hz) * 90 / 1000;
-            let next = block(mix, hz, start);
-            for (i, pair) in output.as_chunks_mut::<2>().0.iter().enumerate() {
+            let mut next = [[0.; BLOCK]; N];
+            self.preview_bus.render(&mix, hz, start, &mut next);
+            for i in 0..BLOCK {
                 let w = smooth((start + i as u64).saturating_sub(from) as f64 / fade as f64);
-                for ch in 0..pair.len() {
+                for ch in 0..N {
                     audio[ch][i] += (next[ch][i] - audio[ch][i]) * w;
                 }
             }
             if start + BLOCK as u64 >= from + fade {
                 self.mix = mix;
                 self.target = None;
+                std::mem::swap(&mut self.bus, &mut self.preview_bus);
             }
         }
         let peak = ((1u64 << (self.format.bit_depth - 1)) - 1) as f64;
-        for (i, pair) in output.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            for ch in 0..2 {
+        for (i, pair) in output.as_chunks_mut::<N>().0.iter_mut().enumerate() {
+            for ch in 0..N {
                 pair[ch] = (audio[ch][i].clamp(-1., 1.) * peak).round() as i32;
             }
         }

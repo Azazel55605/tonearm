@@ -19,6 +19,7 @@ audioadapter-buffers.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa.workspace = true
 pipewire = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 wasapi.workspace = true
@@ -27,7 +28,7 @@ wasapi.workspace = true
 # Test signals and exact WAV/FLAC writers for other crates' tests.
 testing = []
 # Native PipeWire output (Linux; needs libpipewire-0.3 headers and clang).
-pipewire = ["dep:pipewire"]
+pipewire = ["dep:pipewire", "dep:serde_json"]
 
 [dev-dependencies]
 tempfile.workspace = true

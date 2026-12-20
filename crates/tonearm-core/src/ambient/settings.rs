@@ -1,6 +1,6 @@
 //! Version two keeps the original six level keys. Unspecified parameters
 //! inherit the same defaults in the app, the relay and the server.
-use super::{Layers, Mix};
+use super::{Layers, Mix, Soundscape};
 use serde::{Deserialize, Serialize};
 
 pub const RATES: &[u32] = &[
@@ -102,6 +102,8 @@ options!(Settings {
     wind: Wind = Wind::default(),
     #[serde(skip_serializing_if = "Layers::is_empty")]
     layers: Layers = Layers::default(),
+    #[serde(skip_serializing_if = "Soundscape::is_default")]
+    scene: Soundscape = Soundscape::default(),
 });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,11 +129,19 @@ impl Format {
     }
     #[must_use]
     pub fn frame_bytes(self) -> u64 {
-        u64::from(self.bit_depth / 8) * 2
+        self.frame_bytes_for(2)
+    }
+    #[must_use]
+    pub fn frame_bytes_for(self, channels: u8) -> u64 {
+        u64::from(self.bit_depth / 8) * u64::from(channels)
     }
     #[must_use]
     pub fn kbps(self) -> u32 {
-        self.sample_rate * 2 * u32::from(self.bit_depth) / 1000
+        self.kbps_for(2)
+    }
+    #[must_use]
+    pub fn kbps_for(self, channels: u8) -> u32 {
+        self.sample_rate * u32::from(channels) * u32::from(self.bit_depth) / 1000
     }
     #[must_use]
     pub fn frames(self, minutes: u16) -> u64 {
@@ -139,16 +149,30 @@ impl Format {
     }
     #[must_use]
     pub fn stream_len(self, minutes: u16) -> u64 {
-        let header = if self.fits_wav(minutes) {
-            super::HEADER
+        self.stream_len_for(minutes, 2)
+    }
+    #[must_use]
+    pub fn stream_len_for(self, minutes: u16, channels: u8) -> u64 {
+        let header = if self.fits_wav_for(minutes, channels) {
+            Self::wav_header(channels)
+        } else if channels >= 6 {
+            92 // CAF with a channel layout chunk
         } else {
             68
         };
-        self.frames(minutes) * self.frame_bytes() + header
+        self.frames(minutes) * self.frame_bytes_for(channels) + header
     }
     #[must_use]
     pub fn fits_wav(self, minutes: u16) -> bool {
-        u32::try_from(self.frames(minutes) * self.frame_bytes() + 36).is_ok()
+        self.fits_wav_for(minutes, 2)
+    }
+    #[must_use]
+    pub fn fits_wav_for(self, minutes: u16, channels: u8) -> bool {
+        let data = self.frames(minutes) * self.frame_bytes_for(channels);
+        u32::try_from(data + Self::wav_header(channels) - 8).is_ok()
+    }
+    fn wav_header(channels: u8) -> u64 {
+        if channels >= 6 { 68 } else { super::HEADER }
     }
 }
 
@@ -159,6 +183,7 @@ impl Settings {
 
     pub(super) fn validate(self) -> Result<(), &'static str> {
         self.layers.validate()?;
+        self.scene.validate()?;
         if self.version != 2 {
             return Err("Unknown ambient mix version.");
         }
@@ -247,8 +272,7 @@ impl Settings {
 }
 
 impl Mix {
-    /// Classic WAV only for network receivers. Keep the requested duration,
-    /// reducing precision or rate as needed to respect the negotiated limits.
+    /// Assume stereo when the receiver has not advertised its channel layout.
     #[must_use]
     pub fn receiver_format(
         self,
@@ -256,6 +280,20 @@ impl Mix {
         max_depth: Option<u8>,
         cast: bool,
     ) -> Format {
+        self.receiver_stream(max_rate, max_depth, cast, 2).0
+    }
+
+    /// Receivers need a single seekable WAV. Preserve the requested duration
+    /// first, then the channel layout, then rate and precision. A long mix
+    /// may fit in stereo only, even at the lowest supported rate and depth.
+    #[must_use]
+    pub fn receiver_stream(
+        self,
+        max_rate: Option<u32>,
+        max_depth: Option<u8>,
+        cast: bool,
+        wav_channels: u8,
+    ) -> (Format, u8) {
         let ceiling = max_rate
             .unwrap_or(48_000)
             .min(if cast { 48_000 } else { 384_000 });
@@ -264,20 +302,27 @@ impl Mix {
             sample_rate: ceiling,
             bit_depth: depth,
         });
-        for &rate in RATES.iter().rev() {
-            if rate > ceiling.min(requested.sample_rate) {
+        for channels in [8, 6, 2] {
+            if channels > 2 && (cast || channels > wav_channels.min(self.channels())) {
                 continue;
             }
-            for &bits in DEPTHS.iter().rev() {
-                let f = Format {
-                    sample_rate: rate,
-                    bit_depth: bits,
-                };
-                if bits <= depth.min(requested.bit_depth) && f.fits_wav(self.minutes) {
-                    return f;
+            for &rate in RATES.iter().rev() {
+                if rate > ceiling.min(requested.sample_rate) {
+                    continue;
+                }
+                for &bits in DEPTHS.iter().rev() {
+                    let f = Format {
+                        sample_rate: rate,
+                        bit_depth: bits,
+                    };
+                    if bits <= depth.min(requested.bit_depth)
+                        && f.fits_wav_for(self.minutes, channels)
+                    {
+                        return (f, channels);
+                    }
                 }
             }
         }
-        Format::STANDARD
+        (Format::STANDARD, 2)
     }
 }
