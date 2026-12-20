@@ -1,0 +1,240 @@
+//! Random-access primitives for the additional layers. Phase and event
+//! envelopes use the absolute sample clock, including on an HTTP range seek.
+use super::{BLOCK, Plane, Scene, TAU, balance, band, drift, noise, pct, roll, smooth};
+use crate::ambient::catalogue::Values;
+mod everyday;
+mod fire;
+mod nature;
+mod synthetic;
+
+pub(super) fn render(scene: &Scene, stereo: &mut [Plane; 2], id: &str, level: f64, sound: Values) {
+    // Separate random sequences by wire name, independent of catalogue order.
+    let seed = id.bytes().fold(scene.seed ^ 0x43f2_c845_225b_15a3, |n, b| {
+        (n ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    for (ch, out) in stereo.iter_mut().enumerate() {
+        let mut v = Voice {
+            scene,
+            out,
+            seed,
+            ch,
+            level,
+        };
+        match sound {
+            Values::Fireplace(s) => v.fireplace(s),
+            Values::Forest(s) => v.forest(s),
+            Values::River(s) => v.river(s),
+            Values::Waterfall(s) => v.waterfall(s),
+            Values::Thunderstorm(s) => v.thunderstorm(s),
+            Values::SummerNight(s) => v.summer_night(s),
+            Values::Snowstorm(s) => v.snowstorm(s),
+            Values::Mountain(s) => v.mountain(s),
+            Values::Underwater(s) => v.underwater(s),
+            Values::Cave(s) => v.cave(s),
+            Values::CoffeeShop(s) => v.coffee_shop(s),
+            Values::Train(s) => v.train(s),
+            Values::Airplane(s) => v.airplane(s),
+            Values::Car(s) => v.car(s),
+            Values::City(s) => v.city(s),
+            Values::Library(s) => v.library(s),
+            Values::Fan(s) => v.fan(s),
+            Values::Cabin(s) => v.cabin(s),
+            Values::Vinyl(s) => v.vinyl(s),
+            Values::Spaceship(s) => v.spaceship(s),
+            Values::Green(s) => v.green(s),
+            Values::Blue(s) => v.bright_noise(s.width, s.movement, false),
+            Values::Violet(s) => v.bright_noise(s.width, s.movement, true),
+            Values::Binaural(s) => v.binaural(s),
+            Values::Drone(s) => v.drone(s),
+            Values::Bowls(s) => v.bowls(s),
+            Values::Chimes(s) => v.chimes(s),
+            Values::Space(s) => v.space(s),
+        }
+    }
+}
+
+struct Voice<'a> {
+    scene: &'a Scene,
+    out: &'a mut Plane,
+    seed: u64,
+    ch: usize,
+    level: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Hit {
+    at: f64,
+    key: u64,
+    gain: f64,
+}
+
+impl Hit {
+    fn draw(self, which: u64) -> f64 {
+        roll(self.key.wrapping_add(which))
+    }
+}
+
+impl Voice<'_> {
+    fn key(&self, stream: u64) -> u64 {
+        self.seed ^ stream.wrapping_mul(0x632b_e59b_d9b4_e019)
+    }
+
+    fn filtered(
+        &mut self,
+        stream: u64,
+        gain: impl Fn(f64) -> f64,
+        spectrum: impl Fn(f64) -> (f64, bool),
+    ) {
+        let key = self.key(stream) ^ ((self.ch as u64) << 56);
+        let a = gain(self.scene.start) * self.level;
+        let b = gain(self.scene.end) * self.level;
+        if a == 0. && b == 0. {
+            return;
+        }
+        self.scene.filtered_bed(self.out, key, spectrum, a, b);
+    }
+
+    /// Concentrate a sound around the octaves its source excites. Differencing
+    /// the knots keeps the bass out of the higher bands. Fall off steeply above
+    /// the top octave so e.g. a vent doesn't hiss all the way up to Nyquist.
+    fn texture(&mut self, stream: u64, hz: std::ops::Range<f64>, gain: impl Fn(f64) -> f64) {
+        self.filtered(stream, gain, |f| {
+            let weight = (f / hz.start).min(1.).powi(2) * (hz.end / f).min(1.).powi(3);
+            (weight, true)
+        });
+    }
+
+    /// Evaluate a modulated oscillator without evaluating sin for every sample.
+    /// The phase function returns cycles, never a wrapped angle.
+    fn oscillator(&mut self, phase: impl Fn(f64) -> f64, gain: impl Fn(f64) -> f64) {
+        let (start, end) = (self.scene.start, self.scene.end);
+        let mut amp = gain(start) * self.level;
+        let step = (gain(end) * self.level - amp) / BLOCK as f64;
+        if amp == 0. && step == 0. {
+            return;
+        }
+        let cycles = phase(start);
+        let (mut y, mut x) = (TAU * cycles).sin_cos();
+        let (sin, cos) = (TAU * (phase(end) - cycles) / BLOCK as f64).sin_cos();
+        for sample in self.out.iter_mut() {
+            *sample += amp * y;
+            (x, y) = (x * cos - y * sin, y * cos + x * sin);
+            amp += step;
+        }
+    }
+
+    fn tone(&mut self, hz: f64, amp: f64) {
+        self.oscillator(|t| t * hz, |_| amp);
+    }
+
+    /// One onset per slot, with independent time, position and velocity.
+    /// Revisit only slots whose tails could still be audible in this block.
+    fn events(
+        &mut self,
+        stream: u64,
+        period: f64,
+        tail: f64,
+        jitter: f64,
+        play: impl FnMut(&mut Self, Hit),
+    ) {
+        self.events_after(stream, period, tail, jitter, 0., play);
+    }
+
+    /// Move the lookup window back by one reflection's travel time. The
+    /// callback sees the original hit, including its time and position.
+    fn events_after(
+        &mut self,
+        stream: u64,
+        period: f64,
+        tail: f64,
+        jitter: f64,
+        delay: f64,
+        mut play: impl FnMut(&mut Self, Hit),
+    ) {
+        let start = self.scene.start - delay;
+        let stop = self.scene.end - delay;
+        let first = ((start - tail) / period).floor() as i64 - 1;
+        let end = (stop / period).floor() as i64;
+        let seed = self.key(stream);
+        for slot in first..=end {
+            let key = seed.wrapping_add((slot as u64).wrapping_mul(64));
+            let offset = if slot == 0 { period.min(1.6) } else { period };
+            let at = slot as f64 * period + roll(key) * jitter * offset;
+            if at >= stop || at + tail <= start {
+                continue;
+            }
+            let pan = noise(key.wrapping_add(1)) * 0.77;
+            let gain = (0.56 + 0.44 * roll(key.wrapping_add(2))) * balance(self.ch, pan);
+            play(self, Hit { at, key, gain });
+        }
+    }
+
+    /// Only evaluate a transient over the portion intersecting this block.
+    fn transient(&mut self, at: f64, length: f64, amp: f64, mut signal: impl FnMut(f64) -> f64) {
+        if amp == 0. || at >= self.scene.end || at + length <= self.scene.start {
+            return;
+        }
+        let scale = amp * self.level;
+        let first = ((at - self.scene.start) * self.scene.rate).ceil().max(0.) as usize;
+        let end = (((at + length - self.scene.start) * self.scene.rate).ceil() as usize).min(BLOCK);
+        if first >= end {
+            return;
+        }
+        let mut t = (self.scene.frame + first as u64) as f64 / self.scene.rate - at;
+        for value in &mut self.out[first..end] {
+            *value += scale * signal(t.max(0.));
+            t += 1. / self.scene.rate;
+        }
+    }
+
+    /// Struck, exponentially decaying partial with a short attack and
+    /// a smooth release. Keep a single voice cheap even at high rates.
+    fn ring(&mut self, at: f64, hz: f64, tau: f64, amp: f64) {
+        let length = 6. * tau;
+        if amp == 0. || at >= self.scene.end || at + length <= self.scene.start {
+            return;
+        }
+        let age = (self.scene.start - at).max(0.);
+        let first = ((at - self.scene.start) * self.scene.rate).ceil().max(0.) as usize;
+        let dt = 1. / self.scene.rate;
+        let t0 = (self.scene.start - at + first as f64 * dt).max(0.);
+        let (mut y, mut x) = (TAU * hz * t0).sin_cos();
+        let (sin, cos) = (TAU * hz * dt).sin_cos();
+        let decay = (-dt / tau).exp();
+        let mut volume = (-age / tau).exp();
+        let attack = (tau * 0.08).min(0.01);
+        self.transient(at, length, amp, |t| {
+            let result = y * volume * smooth(t / attack) * smooth((length - t) / tau);
+            (x, y) = (x * cos - y * sin, y * cos + x * sin);
+            volume *= decay;
+            result
+        });
+    }
+
+    /// A tapered linear frequency sweep for calls, bubbles and creaks.
+    fn sweep(&mut self, at: f64, duration: f64, from: f64, to: f64, amp: f64) {
+        self.transient(at, duration, amp, |t| {
+            let u = t / duration;
+            smooth(u * 8.)
+                * smooth((1. - u) * 2.3)
+                * (TAU * t * (from + (to - from) * 0.5 * u)).sin()
+        });
+    }
+
+    fn burst(&mut self, hit: Hit, length: f64, hz: f64, amp: f64) {
+        self.transient(hit.at, length, amp * hit.gain, |t| {
+            let p = t * hz;
+            let key = hit.key.wrapping_add((p as u64).wrapping_mul(137));
+            let a = noise(key);
+            let b = noise(key.wrapping_add(137));
+            let (a, b) = if hz < 180. {
+                ((a - noise(key.wrapping_sub(137))) * 0.71, (b - a) * 0.71)
+            } else {
+                (a, b)
+            };
+            let sample = a * (1. - p.fract()) + b * p.fract();
+            let progress = t / length;
+            sample * smooth(progress * 48.) * (1. - progress).powi(3)
+        });
+    }
+}

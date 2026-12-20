@@ -5,10 +5,13 @@
 //! session without reopening it, so albums play without gaps. A format change
 //! drains the session, opens a new one and reports a new Signal Path.
 
+mod input;
+use input::Input;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
+use tonearm_core::ambient::Mix;
 
 use tonearm_core::signal_path::{AudioFormat, SignalPath, Stage, StageKind, StageStatus};
 use tonearm_core::sound::SoundSettings;
@@ -24,6 +27,8 @@ use crate::sound::fade::{FadeCheck, FadeMix, fade_frames};
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum TrackSource {
+    /// A local, seekable soundscape.
+    Ambient(Box<Mix>),
     /// A file on this device.
     File(PathBuf),
     /// A seekable stream, e.g. a file on a Tonearm server read with Range requests.
@@ -33,6 +38,7 @@ pub enum TrackSource {
 impl std::fmt::Debug for TrackSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Ambient(m) => f.debug_tuple("Ambient").field(m).finish(),
             Self::File(p) => f.debug_tuple("File").field(p).finish(),
             Self::Stream(s) => f.debug_tuple("Stream").field(&s.describe()).finish(),
         }
@@ -42,6 +48,7 @@ impl std::fmt::Debug for TrackSource {
 impl PartialEq for TrackSource {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Ambient(a), Self::Ambient(b)) => a == b,
             (Self::File(a), Self::File(b)) => a == b,
             (Self::Stream(a), Self::Stream(b)) => Arc::ptr_eq(a, b),
             _ => false,
@@ -87,6 +94,11 @@ pub enum PlaybackState {
 /// Something for the player to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Audition layer edits on the current soundscape without changing the saved queue.
+    PreviewAmbient {
+        id: String,
+        mix: Option<Box<Mix>>,
+    },
     /// EQ and crossfeed for the current output. Applies at the next block.
     SetSound(SoundSettings),
     /// Player gain in percent. Zero mutes, 100 bypasses volume processing.
@@ -324,7 +336,7 @@ const RESTART_AFTER_MS: u64 = 3000;
 const SLEEP_FADE_SECONDS: u64 = 10;
 
 struct Current {
-    decoder: Decoder,
+    decoder: Input,
     start_frame: u64,
     buffer: Option<crate::BufferMonitor>,
     last_buffered_ms: Option<u64>,
@@ -767,6 +779,13 @@ impl Engine {
                 }
             }
             Command::StopAfter(point) => self.stop_after = point,
+            Command::PreviewAmbient { id, mix } => {
+                if self.queue.get(self.index).is_some_and(|t| t.id == id)
+                    && let Some(cur) = &mut self.current
+                {
+                    cur.decoder.preview(mix.map(|m| *m));
+                }
+            }
             Command::SleepFade => self.sleep_fade(),
             Command::SetSound(settings) => self.set_sound(settings),
             Command::SetVolume(level) => {
@@ -1494,8 +1513,64 @@ impl Engine {
         Ok(())
     }
 
+    fn output_failed(&mut self, e: &tonearm_core::Error) {
+        self.cancel_sleep_fade();
+        self.emit(Event::Error {
+            index: Some(self.index),
+            message: e.to_string(),
+        });
+        if matches!(e, tonearm_core::Error::Device(_)) {
+            // A disconnected device can fail before the platform reports its removal.
+            // Keep the decoder and queue ready for Play on the replacement output.
+            self.sink.take();
+            self.tap.clear();
+            self.set_state(PlaybackState::Paused);
+        } else {
+            self.current = None;
+            self.set_state(PlaybackState::Stopped);
+        }
+    }
+
+    /// Auto starts at 48/24. On a constrained device generate at the
+    /// accepted rate directly, including after a route change.
+    fn negotiate_ambient(&mut self) -> tonearm_core::Result<()> {
+        let Some(cur) = &self.current else {
+            return Ok(());
+        };
+        if !cur.decoder.automatic() || self.fade.is_some() {
+            return Ok(());
+        }
+        let format = cur.decoder.info().format;
+        let reset = self.sink.as_ref().is_none_or(|s| s.session.needs_reopen());
+        self.ensure_session(if reset {
+            AudioFormat {
+                sample_rate: 48_000,
+                bit_depth: 24,
+                ..format
+            }
+        } else {
+            format
+        })?;
+        let sink = self.sink.as_mut().expect("open output");
+        let cur = self.current.as_mut().expect("current sound");
+        cur.decoder.adapt(sink.accepted)?;
+        let source = cur.decoder.info().format;
+        if source != sink.source {
+            sink.converter = (source != sink.accepted)
+                .then(|| Converter::new(source, sink.accepted))
+                .transpose()?;
+            sink.source = source;
+            self.report();
+        }
+        Ok(())
+    }
+
     /// Decodes and writes one block, or moves to the next track.
     fn pump(&mut self) {
+        if let Err(e) = self.negotiate_ambient() {
+            self.output_failed(&e);
+            return;
+        }
         let Some(cur) = self.current.as_mut() else {
             self.set_state(PlaybackState::Stopped);
             return;
@@ -1507,21 +1582,7 @@ impl Engine {
                     .ensure_session(format)
                     .and_then(|()| self.write_track_block(block));
                 if let Err(e) = result {
-                    self.cancel_sleep_fade();
-                    self.emit(Event::Error {
-                        index: Some(self.index),
-                        message: e.to_string(),
-                    });
-                    if matches!(e, tonearm_core::Error::Device(_)) {
-                        // A disconnected device can fail before the platform reports its removal.
-                        // Keep the decoder and queue ready for Play on the replacement output.
-                        self.sink.take();
-                        self.tap.clear();
-                        self.set_state(PlaybackState::Paused);
-                    } else {
-                        self.current = None;
-                        self.set_state(PlaybackState::Stopped);
-                    }
+                    self.output_failed(&e);
                     return;
                 }
                 if self.sink.as_ref().is_some_and(|k| k.chain.sleep_faded()) {
@@ -1657,12 +1718,16 @@ fn moved_index(index: usize, from: usize, to: usize) -> usize {
 
 fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     let (mut decoder, buffer) = match &spec.source {
-        TrackSource::File(path) => (Decoder::open_file(path)?, None),
+        TrackSource::Ambient(mix) => (Input::generated(**mix)?, None),
+        TrackSource::File(path) => (Input::File(Box::new(Decoder::open_file(path)?)), None),
         TrackSource::Stream(opener) => {
             let reader = opener.open()?;
             let buffer = reader.buffer_monitor();
             (
-                Decoder::open_stream(reader, opener.extension().as_deref())?,
+                Input::File(Box::new(Decoder::open_stream(
+                    reader,
+                    opener.extension().as_deref(),
+                )?)),
                 buffer,
             )
         }
@@ -2027,6 +2092,104 @@ mod stop_tests {
         while engine.state == PlaybackState::Playing {
             engine.pump();
         }
+    }
+
+    fn ambient_track(mix: Mix) -> TrackSpec {
+        TrackSpec {
+            id: "room".into(),
+            source: TrackSource::Ambient(Box::new(mix)),
+            start_ms: 0,
+            end_ms: None,
+            album_id: None,
+        }
+    }
+
+    #[test]
+    fn ambient_auto_follows_the_route_and_live_edits_keep_the_same_session() {
+        use tonearm_core::ambient::{BLOCK, Format, Renderer};
+        let limited = MemoryOutput::limited(crate::process::Capabilities {
+            rates: vec![44_100],
+            int_bits: vec![16],
+            float: false,
+        });
+        let (mut player, _events) = engine(&limited);
+        let mix = Mix::presets()[0].1;
+        let edited = tonearm_core::ambient::catalogue::starters()
+            .find(|(name, _)| *name == "Fireplace")
+            .unwrap()
+            .1;
+        player.load(vec![ambient_track(mix)], 0, true);
+        player.pump();
+        let data = |m, n| {
+            let mut pcm = [0; BLOCK * 2];
+            Renderer::new(
+                m,
+                Format {
+                    sample_rate: 44_100,
+                    bit_depth: 16,
+                },
+            )
+            .unwrap()
+            .render(n, &mut pcm);
+            pcm
+        };
+        assert_eq!(limited.log().int, data(mix, 0));
+        assert!(player.sink.as_ref().unwrap().converter.is_none());
+        let preview = |id: &str, m: Option<Mix>| Command::PreviewAmbient {
+            id: id.into(),
+            mix: m.map(Box::new),
+        };
+        player.handle(preview("another song", Some(edited)));
+        player.pump();
+        assert_eq!(limited.log().int[2 * BLOCK..], data(mix, 512));
+        player.handle(preview("room", Some(edited)));
+        for _ in 0..10 {
+            player.pump();
+        }
+        let mixed = limited.log().int.clone();
+        let a = data(mix, 1024);
+        let b = data(edited, 1024);
+        assert_eq!(&mixed[4 * BLOCK..4 * BLOCK + 2], &a[..2]);
+        assert_ne!(&mixed[4 * BLOCK..6 * BLOCK], &a);
+        assert_ne!(&mixed[4 * BLOCK..6 * BLOCK], &b);
+        assert_eq!(&mixed[22 * BLOCK..], &data(edited, 11 * 512));
+        player.handle(Command::Seek(5120));
+        player.pump();
+        assert_eq!(&limited.log().int[24 * BLOCK..], &data(edited, 225_792));
+        player.handle(preview("room", None));
+        player.handle(Command::Seek(0));
+        player.pump();
+        assert_eq!(&limited.log().int[26 * BLOCK..], &data(mix, 0));
+        assert_eq!(limited.log().opened.len(), 1);
+        let position = player.position_ms();
+        let out = MemoryOutput::new();
+        player.change_output(Box::new(out.clone()));
+        player.pump();
+        let source = player.current.as_ref().unwrap().decoder.info().format;
+        assert_eq!((source.sample_rate, source.bit_depth), (48_000, 24));
+        assert!((position + 1..=position + 11).contains(&player.position_ms()));
+    }
+
+    #[test]
+    fn six_hour_ambient_seeks_to_the_final_second_at_384_khz() {
+        use tonearm_core::ambient::Quality;
+        let out = MemoryOutput::new();
+        let (mut player, _events) = engine(&out);
+        let mut mix = Mix::presets()[0].1;
+        mix.minutes = 360;
+        mix.settings.quality = Quality::Custom;
+        mix.settings.sample_rate = 384_000;
+        mix.settings.bit_depth = 32;
+        player.load(vec![ambient_track(mix)], 0, true);
+        player.handle(Command::Seek(mix.duration_ms() - 1000));
+        play_until_still(&mut player);
+        assert_eq!(out.log().int.len(), 768_000);
+        assert!(
+            out.log()
+                .int
+                .iter()
+                .any(|x| x.unsigned_abs() > 0x7f_ffff && x % 256 != 0)
+        );
     }
 
     #[test]

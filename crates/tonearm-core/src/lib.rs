@@ -3,6 +3,7 @@
 //! This crate has no I/O and no platform dependencies so it can be used by
 //! the server, the apps and the engine alike.
 
+pub mod ambient;
 pub mod error;
 pub mod palette;
 pub mod signal_path;

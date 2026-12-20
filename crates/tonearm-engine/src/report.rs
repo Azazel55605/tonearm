@@ -63,6 +63,11 @@ pub fn build(
     }
 
     let transport = match source {
+        TrackSource::Ambient(_) => Stage::new(
+            StageKind::Transport,
+            StageStatus::BitPerfect,
+            "Ambient sound · generated on this device",
+        ),
         TrackSource::File(_) => {
             Stage::new(StageKind::Transport, StageStatus::BitPerfect, "Local file")
         }
@@ -90,7 +95,11 @@ pub fn build(
     let mut decoder = Stage::new(
         StageKind::Decoder,
         StageStatus::BitPerfect,
-        format!("{name} decoder"),
+        if matches!(source, TrackSource::Ambient(_)) {
+            "Ambient synthesis".into()
+        } else {
+            format!("{name} decoder")
+        },
     );
     decoder.input = Some(info.format);
     decoder.output = Some(info.format);
