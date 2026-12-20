@@ -1,6 +1,40 @@
 use super::*;
 use tonearm_cast::testing::Renderer;
 
+// Exercise all admin routes against an idle receiver. Discovery is deliberately
+// tested only as a listener so these tests never multicast onto the LAN.
+async fn lighting_settings(s: &Server, admin: &str, listener: &str, id: i64) {
+    let path = "/api/v1/lighting";
+    assert_eq!(s.get(path, listener).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        s.call(
+            "POST",
+            "/api/v1/lighting/discover",
+            Some(listener),
+            None,
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let put = |token, body| s.call("PUT", path, Some(token), Some(body), &[]);
+    let mut entry = json!({"address":"192.168.10.32","name":"Reading lamp","target":format!("receiver:{id}"),"mode":"reactive","delayMs":125,"brightness":60,"smoothing":45});
+    let lights = json!([entry]);
+    assert_eq!(
+        put(listener, lights.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(put(admin, lights.clone()).await.json()["lights"], lights);
+    entry["target"] = json!("receiver:424242");
+    assert_eq!(
+        put(admin, json!([entry])).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(s.get(path, admin).await.json()["lights"], lights);
+    assert_eq!(put(admin, json!([])).await.json()["lights"], json!([]));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -99,6 +133,7 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
     let list = s.get(devices, &listener).await.json();
     assert_eq!(list.as_array().unwrap().len(), 1);
     let id = saved["id"].as_i64().unwrap();
+    lighting_settings(&s, &admin, &listener, id).await;
     for (token, status) in [
         (&listener, StatusCode::FORBIDDEN),
         (&admin, StatusCode::BAD_REQUEST),

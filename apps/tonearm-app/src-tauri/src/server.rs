@@ -171,6 +171,29 @@ impl Server {
             .ok_or_else(|| "Connect to a server first.".to_owned())
     }
 
+    /// Independent, seekable input for a direct cast. An optional lighting
+    /// request must never change playback quality, the cache or offline state.
+    pub(super) fn meter_input(&self, id: i64) -> Option<Box<dyn StreamReader>> {
+        let conn = self.read()?;
+        if let Some(path) = conn.downloads.file(id) {
+            return Some(Box::new(LocalFile::new(fs::File::open(path).ok()?).ok()?));
+        }
+        if conn.offline.load(Ordering::Acquire) || conn.client.offline() {
+            return None;
+        }
+        let reader = if tonearm_core::is_provider_id(id) {
+            let tonearm_client::ProviderStream::Track(reader, _) =
+                conn.client.provider_stream(id).ok()?
+            else {
+                return None;
+            };
+            reader
+        } else {
+            conn.client.stream(id).ok()?
+        };
+        Some(Box::new(ServerStream(reader)))
+    }
+
     /// The stable identity and authenticated client come from the same connection.
     /// A session token never goes into the offline play file.
     pub(super) fn history_connection(&self) -> Option<(String, Client)> {

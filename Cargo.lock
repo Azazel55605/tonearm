@@ -5650,6 +5650,7 @@ dependencies = [
  "tonearm-engine",
  "tonearm-layer-shell",
  "tonearm-library",
+ "tonearm-lights",
  "tonearm-listening",
  "tonearm-playlists",
  "tonearm-server",
@@ -5759,6 +5760,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tonearm-lights"
+version = "0.1.0"
+dependencies = [
+ "if-addrs",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "tonearm-core",
+ "tonearm-decode",
+ "utoipa",
+]
+
+[[package]]
 name = "tonearm-listening"
 version = "0.1.0"
 dependencies = [
@@ -5818,6 +5833,7 @@ dependencies = [
  "tonearm-core",
  "tonearm-decode",
  "tonearm-library",
+ "tonearm-lights",
  "tonearm-listening",
  "tonearm-playlists",
  "tower",

@@ -129,6 +129,7 @@ pub struct Playback {
 struct Published {
     snapshot: Snapshot,
     playback: Option<Playback>,
+    audible_at: Option<Instant>,
 }
 
 /// One ordered worker owns the transport and queue for a physical output.
@@ -151,6 +152,7 @@ impl Host {
         let state = Arc::new(RwLock::new(Published {
             snapshot: initial.clone(),
             playback: None,
+            audible_at: None,
         }));
         let snapshot = state.clone();
         std::thread::Builder::new()
@@ -175,6 +177,10 @@ impl Host {
                         .write()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     view.snapshot.clone_from(&s.state);
+                    view.audible_at = (s.state.state == State::Playing
+                        && !s.waiting_for_play
+                        && s.state.error.is_none())
+                    .then_some(s.last_playing);
                     view.playback = s.media.as_ref().map(|media| Playback {
                         user: s.user,
                         session_id: s.state.session_id.clone(),
@@ -238,6 +244,17 @@ impl Host {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .playback
             .clone()
+    }
+
+    /// For time-sensitive effects, wait for the renderer to acknowledge
+    /// playback. A load command may precede actual sound by several seconds.
+    pub fn audible_playback(&self) -> Option<Playback> {
+        let view = self
+            .state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        view.audible_at.filter(|at| at.elapsed() < POLL * 4)?;
+        view.playback.clone()
     }
 
     /// # Errors
@@ -817,6 +834,7 @@ impl Session {
                 self.accept(next);
                 self.state.index += 1;
                 self.waiting_for_play = false;
+                self.last_playing = Instant::now();
                 self.state.position_ms = ms;
                 self.state.track_ends =
                     Some(self.state.track_ends.unwrap_or_default().wrapping_add(1));

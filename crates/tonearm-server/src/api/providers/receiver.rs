@@ -36,6 +36,14 @@ struct Entry {
 pub(crate) struct Inputs([Arc<Mutex<Option<Entry>>>; 4]);
 
 impl Inputs {
+    /// Share a file already prepared by the receiver without initiating a second download.
+    pub(crate) async fn staged(&self, id: i64) -> Option<Arc<File>> {
+        let slot = self.0[usize::from(id.to_le_bytes()[0]) % self.0.len()]
+            .lock()
+            .await;
+        slot.as_ref().filter(|e| e.id == id).map(|e| e.file.clone())
+    }
+
     pub(crate) async fn get(&self, ctx: &Context, user: i64, id: i64) -> ApiResult<Arc<File>> {
         let bucket = &self.0[usize::from(id.to_le_bytes()[0]) % self.0.len()];
         let mut slot = bucket.lock().await;

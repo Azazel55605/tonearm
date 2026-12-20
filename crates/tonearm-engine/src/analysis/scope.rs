@@ -6,11 +6,6 @@ pub const SCOPE_POINTS: usize = 512;
 pub const STEREO_PAIRS: usize = 1024;
 /// The waveform shows 20 ms.
 const SCOPE_SECS: f32 = 0.020;
-/// Bass is energy below this.
-const BASS_HZ: f32 = 150.0;
-/// Loudness and bass map −60…0 dBFS RMS to 0…1.
-const RANGE_DB: f32 = 60.0;
-
 /// Keep the display span plus one period of a 20 Hz tone for the trigger search.
 pub fn frames_needed(rate: u32) -> usize {
     ((SCOPE_SECS + 0.050) * rate as f32).ceil() as usize + 1
@@ -59,47 +54,15 @@ pub fn stereo(w: &Window) -> Vec<f32> {
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GlowReading {
-    pub loudness: f32,
-    pub bass: f32,
-}
-
-/// Two one-pole low-passes kept across frames, so bass is continuous.
-#[derive(Debug, Clone, Default)]
-pub struct Glow {
-    low: [[f32; 2]; 2],
-}
-
-fn level(sum_sq: f32, n: usize) -> f32 {
-    if n == 0 || sum_sq <= 0.0 {
-        return 0.0;
-    }
-    let db = 10.0 * (sum_sq / n as f32).log10();
-    ((db + RANGE_DB) / RANGE_DB).clamp(0.0, 1.0)
-}
-
+pub use tonearm_core::glow::GlowReading;
+#[derive(Debug, Default)]
+pub struct Glow(tonearm_core::glow::Glow);
 impl Glow {
     pub fn read(&mut self, w: &Window, frame_frames: usize) -> GlowReading {
-        let n = frame_frames.min(w.left.len());
-        let start = w.left.len() - n;
-        let a = 1.0 - (-std::f32::consts::TAU * BASS_HZ / w.rate as f32).exp();
-        let (mut all, mut low) = (0.0_f32, 0.0_f32);
-        for (samples, stages) in [&w.left, &w.right].into_iter().zip(&mut self.low) {
-            for &sample in &samples[start..] {
-                all += sample * sample;
-                stages[0] += (sample - stages[0]) * a;
-                stages[1] += (stages[0] - stages[1]) * a;
-                low += stages[1] * stages[1];
-            }
-        }
-        GlowReading {
-            loudness: level(all, n * 2),
-            bass: level(low, n * 2),
-        }
+        let start = w.left.len().saturating_sub(frame_frames);
+        self.0.measure(w.rate, &w.left[start..], &w.right[start..])
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

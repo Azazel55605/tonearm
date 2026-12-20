@@ -400,6 +400,12 @@ impl Direct {
         self.0.lock().await.as_ref()?.host.playback()
     }
 
+    pub(super) async fn lighting(&self) -> Option<(String, tonearm_cast::Playback)> {
+        let session = self.0.lock().await;
+        let active = session.as_ref()?;
+        Some((active.device.id.clone(), active.host.audible_playback()?))
+    }
+
     pub async fn host(&self, id: &str) -> Result<Host, String> {
         self.0
             .lock()

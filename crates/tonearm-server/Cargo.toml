@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 tonearm-cast.workspace = true
+tonearm-lights.workspace = true
 url.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

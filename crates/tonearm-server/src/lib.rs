@@ -42,6 +42,7 @@ pub struct AppState {
     pub connect: Arc<api::connect::Hub>,
     pub(crate) rooms: Arc<api::Rooms>,
     pub casting: Arc<api::casting::Casting>,
+    pub(crate) lighting: Arc<tonearm_lights::Hub>,
     /// Time to wait for an encoded segment before trying a lower quality.
     pub cast_segment_timeout: std::time::Duration,
     pub(crate) enrichment: Arc<enrichment::Enrichment>,
@@ -75,6 +76,7 @@ impl AppState {
             .map_err(|e| StartError::Setup(e.to_string()))?;
         let providers = Arc::new(api::providers::Providers::new()?);
         let state = Self {
+            lighting: Arc::new(tonearm_lights::Hub::new(&settings.paths.config_dir)),
             enrichment: enrichment::Enrichment::start(db.clone(), &scanner)?,
             analysis: analysis::start(db.clone()),
             db,
@@ -101,6 +103,7 @@ impl AppState {
             state.db.clone(),
             Arc::downgrade(&state.casting),
         ));
+        api::lighting::start(&state);
         Ok(state)
     }
 
@@ -197,12 +200,17 @@ pub async fn run(settings: Settings) -> Result<(), StartError> {
         }
     }
 
+    let lighting = state.lighting.clone();
     // Connection info gives Now streaming the listener's address.
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // A live HTTP stream may outlast the container's grace period.
+        lighting.shutdown();
+    })
     .await?;
     Ok(())
 }

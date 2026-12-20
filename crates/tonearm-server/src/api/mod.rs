@@ -14,6 +14,7 @@ pub mod dto;
 mod enrichment;
 pub mod folders;
 pub mod library;
+pub(crate) mod lighting;
 pub mod listening;
 pub mod media;
 pub mod playback;
@@ -51,6 +52,7 @@ use crate::AppState;
         (name = "listening", description = "Favourites, listening history, stats and mixes"),
         (name = "playlists", description = "Personal and collaborative playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
+        (name = "lighting", description = "Govee LAN lights assigned to server receivers"),
         (name = "connect",description = "Native players, resume and playback schedules"),
         (name = "rooms", description = "Shared listening, requests, voting and synchronized outputs"),
         (name = "media", description = "Streaming and artwork"),
@@ -196,6 +198,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
 fn casting_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(casting::devices, casting::add))
+        .routes(routes!(lighting::status, lighting::save))
+        .routes(routes!(lighting::discover))
         .routes(routes!(casting::remove))
         .routes(routes!(casting::check))
         .routes(routes!(casting::display))

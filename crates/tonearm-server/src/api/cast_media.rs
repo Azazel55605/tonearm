@@ -259,6 +259,10 @@ fn generated(
 }
 
 impl MediaCache {
+    pub(super) async fn staged(&self, id: i64) -> Option<Arc<receiver::File>> {
+        self.1.staged(id).await
+    }
+
     pub(super) async fn prepare(
         &self,
         ctx: &remote::Context,

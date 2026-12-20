@@ -28,6 +28,7 @@ mod device;
 mod downloads;
 mod favourites;
 mod history;
+mod lighting;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playback;
@@ -169,6 +170,7 @@ struct AppData {
     visualizer: visualizer::State,
     favourites: favourites::Favourites,
     history: history::History,
+    lighting: lighting::Lighting,
     sleep: Arc<sleep::Sleep>,
     server: server::Server,
     playback: Mutex<playback::Playback>,
@@ -603,6 +605,7 @@ fn start_playback(
                 return;
             }
             history::engine_event(s, &e);
+            s.lighting.event(&e);
             if let Some(app) = &handle {
                 sleep::engine_event(app, s, &e);
             }
@@ -844,6 +847,7 @@ fn main_window(
 #[cfg(target_os = "android")]
 fn android_lifecycle(app: &tauri::AppHandle, event: tauri::RunEvent) {
     match event {
+        tauri::RunEvent::Exit => app.state::<AppState>().lighting.hub.shutdown(),
         // The last Activity is not the lifetime of the media service. Let
         // Android reclaim the process when it's no longer in use.
         tauri::RunEvent::ExitRequested {
@@ -942,6 +946,7 @@ fn build_state(
         direct: casting::Direct::default(),
         cast_system: casting_system::System::default(),
         visualizer: visualizer::State::default(),
+        lighting: lighting::Lighting::new(&config_dir),
         server,
         playback: Mutex::new(playback),
         #[cfg(desktop)]
@@ -950,6 +955,7 @@ fn build_state(
         ambient: Mutex::new(()),
         config_dir,
     }));
+    lighting::start(&state);
     tauri::async_runtime::spawn(history::upload(state.clone()));
     Ok(state)
 }
@@ -1095,6 +1101,9 @@ pub fn run() {
             tv::commands::tv_play,
             visualizer::visualizer_subscribe,
             visualizer::visualizer_stop,
+            lighting::lighting_get,
+            lighting::lighting_save,
+            lighting::lighting_discover,
             favourites::media_favourites,
             history::history_get,
             history::history_set_paused,
@@ -1208,7 +1217,11 @@ pub fn run() {
     #[cfg(target_os = "android")]
     app.run(android_lifecycle);
     #[cfg(not(target_os = "android"))]
-    app.run(|_, _| {});
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            app.state::<AppState>().lighting.hub.shutdown();
+        }
+    });
 }
 
 #[cfg(test)]

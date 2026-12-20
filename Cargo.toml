@@ -15,6 +15,7 @@ tonearm-ac3 = { path = "crates/tonearm-ac3" }
 rustfft = "=6.4.1"
 oxideav-core = "=0.1.43"
 tonearm-cast = { path = "crates/tonearm-cast" }
+tonearm-lights = { path = "crates/tonearm-lights" }
 prost = "0.14.4"
 if-addrs = "0.15.0"
 socket2 = "0.6.5"

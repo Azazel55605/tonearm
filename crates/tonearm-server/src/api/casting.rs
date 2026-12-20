@@ -94,6 +94,54 @@ impl Casting {
             .clone()
     }
 
+    pub(super) fn audible(&self) -> HashMap<i64, tonearm_cast::Playback> {
+        self.hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter_map(|(&id, (_, host))| Some((id, host.audible_playback()?)))
+            .collect()
+    }
+
+    // Grouped Sonos members share a queue on their coordinator. Reuse the
+    // receiver checks while the controller UI is closed. Only inspect saved,
+    // assigned rooms, and only while a server session is playing.
+    pub(super) async fn lighting_rooms(
+        &self,
+        db: &sqlx::SqlitePool,
+        ids: &[i64],
+    ) -> ApiResult<HashMap<String, i64>> {
+        let rows: Vec<(i64, String, String, DbJson<Display>)> = sqlx::query_as(
+            "SELECT id,receiver_id,device,display FROM cast_devices WHERE receiver_id LIKE 'upnp:uuid:RINCON%'")
+            .fetch_all(db).await?;
+        let mut rooms = HashMap::new();
+        let mut devices = Vec::new();
+        for (id, uid, data, display) in rows {
+            if ids.contains(&id) {
+                devices.push((id, decode(&data, None)?, display.0));
+            }
+            rooms.insert(uid, id);
+        }
+        self.refresh(&devices);
+        Ok(rooms)
+    }
+
+    pub(super) fn lighting_host(&self, id: i64, rooms: &HashMap<String, i64>) -> i64 {
+        let checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(room) = checks
+            .get(&id)
+            .and_then(|c| c.info.as_ref()?.sonos.as_ref())
+        else {
+            return id;
+        };
+        let uid = format!("upnp:uuid:{}", room.coordinator);
+        rooms
+            .get(&uid)
+            .or_else(|| rooms.get(&format!("{uid}_MR")))
+            .copied()
+            .unwrap_or(id)
+    }
+
     fn snapshot(&self, id: i64) -> Option<Snapshot> {
         self.hosts
             .lock()
@@ -613,6 +661,11 @@ pub async fn remove(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&id);
+    s.casting
+        .checks
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -904,6 +957,31 @@ pub(crate) async fn record_plays(db: sqlx::SqlitePool, casting: std::sync::Weak<
 #[cfg(test)]
 mod listening_tests {
     use super::*;
+
+    #[test]
+    fn lights_in_a_grouped_sonos_room_follow_the_registered_coordinator() {
+        let casting = Casting::default();
+        let room = tonearm_cast::upnp::Room {
+            id: "RINCON_REAR".into(),
+            name: "Rear".into(),
+            coordinator: "RINCON_FRONT".into(),
+            members: vec![],
+            group_volume: None,
+            group_muted: None,
+        };
+        let checked = Checked {
+            info: Some(UpnpInfo {
+                sonos: Some(room),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        casting.checks.lock().unwrap().insert(7, checked);
+        let rooms = HashMap::from([("upnp:uuid:RINCON_FRONT_MR".to_owned(), 9)]);
+        assert_eq!(casting.lighting_host(7, &rooms), 9);
+        assert_eq!(casting.lighting_host(4, &rooms), 4);
+        assert_eq!(casting.lighting_host(7, &HashMap::new()), 7);
+    }
 
     #[test]
     fn receiver_counts_only_for_its_loader_and_ends_the_old_queue() {
