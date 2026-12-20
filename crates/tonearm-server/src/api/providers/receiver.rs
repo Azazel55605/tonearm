@@ -38,28 +38,54 @@ impl Inputs {
     pub(crate) async fn get(&self, ctx: &Context, user: i64, id: i64) -> ApiResult<Arc<File>> {
         let bucket = &self.0[usize::from(id.to_le_bytes()[0]) % self.0.len()];
         let mut slot = bucket.lock().await;
-        check_enabled(&ctx.db, &ctx.providers, Provider::Ytmusic).await?;
-        // Never reuse a previous account's bytes on a relink or quality change.
-        let (credentials, quality): (Vec<u8>, Option<String>) = sqlx::query_as(
-            "SELECT credentials,quality FROM provider_accounts
-             WHERE user_id=? AND provider='ytmusic' AND credentials IS NOT NULL",
-        )
-        .bind(user)
-        .fetch_optional(&ctx.db)
-        .await?
-        .ok_or_else(|| ApiError::Conflict("Link your YouTube Music account first.".into()))?;
-        let session = format!(
-            "{}:{}",
-            ArtworkStore::hash(&credentials),
-            quality.as_deref().unwrap_or_default()
-        );
+        let track = library::track(&ctx.db, user, id).await?;
+        let info = track.provider.ok_or(ApiError::NotFound("track"))?;
+        let provider = Provider::parse(&info.provider)?;
+        check_enabled(&ctx.db, &ctx.providers, provider).await?;
+        let (session, extension, limit) = match provider {
+            Provider::Ytmusic => {
+                // Never reuse a previous account's bytes on a relink or quality change.
+                let (credentials, quality): (Vec<u8>, Option<String>) = sqlx::query_as(
+                    "SELECT credentials,quality FROM provider_accounts
+                     WHERE user_id=? AND provider='ytmusic' AND credentials IS NOT NULL",
+                )
+                .bind(user)
+                .fetch_optional(&ctx.db)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::Conflict("Link your YouTube Music account first.".into())
+                })?;
+                (
+                    format!(
+                        "{}:{}",
+                        ArtworkStore::hash(&credentials),
+                        quality.as_deref().unwrap_or_default()
+                    ),
+                    ".m4a",
+                    128,
+                )
+            }
+            Provider::Archive => (
+                format!("archive-{user}-{}", info.id),
+                if track.format.codec == "FLAC" {
+                    ".flac"
+                } else {
+                    ".mp3"
+                },
+                512,
+            ),
+            _ => return Err(ApiError::NotFound("recording")),
+        };
         if let Some(entry) = slot.as_ref().filter(|e| e.id == id && e.session == session) {
             return Ok(entry.file.clone());
         }
         let file = Arc::new(
-            tokio::time::timeout(Duration::from_secs(90), stage(ctx, user, id))
-                .await
-                .map_err(|_| ApiError::Provider("Preparing the receiver audio timed out."))??,
+            tokio::time::timeout(
+                Duration::from_secs(90),
+                stage(ctx, user, id, extension, limit),
+            )
+            .await
+            .map_err(|_| ApiError::Provider("Preparing the receiver audio timed out."))??,
         );
         *slot = Some(Entry {
             id,
@@ -84,17 +110,17 @@ impl Inputs {
     }
 }
 
-async fn stage(ctx: &Context, user: i64, id: i64) -> ApiResult<File> {
+async fn stage(ctx: &Context, user: i64, id: i64, extension: &str, limit: i64) -> ApiResult<File> {
     let res = library::stream(ctx, user, id, &axum::http::HeaderMap::new()).await?;
     let headers = res.headers();
     let number = |key: &str| headers.get(key)?.to_str().ok()?.parse::<i64>().ok();
     let size = number("content-length")
-        .filter(|n| (1..=128 * 1024 * 1024).contains(n))
+        .filter(|n| (1..=limit * 1024 * 1024).contains(n))
         .ok_or(ApiError::Provider(
             "This track is too large to prepare for a receiver.",
         ))?;
     let rate = number("x-tonearm-sample-rate");
-    let temp = Arc::new(tempfile::Builder::new().suffix(".m4a").tempfile()?);
+    let temp = Arc::new(tempfile::Builder::new().suffix(extension).tempfile()?);
     let mut out = tokio::fs::File::from_std(temp.reopen()?);
     let mut body = res.into_body().into_data_stream();
     let mut remaining = size;

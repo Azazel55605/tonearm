@@ -15,6 +15,8 @@ use tower::ServiceExt;
 use super::*;
 use crate::{auth, config, router};
 
+#[path = "expanded_tests.rs"]
+mod expanded;
 #[path = "ytmusic/tests.rs"]
 mod youtube;
 
@@ -277,6 +279,7 @@ fn cdn(
     let mut providers = Providers::new().unwrap();
     providers.tidal = Some(tidal::Client::fixture(&f.state.providers.tunein));
     providers.tunein.clone_from(&f.state.providers.tunein);
+    providers.archive = "https://cdn.test".into();
     providers
         .http
         .use_test_cdn(listener.local_addr().unwrap(), cert.cert.der());

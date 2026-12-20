@@ -55,9 +55,13 @@ impl Client {
         let number = |key: &str| headers.get(key)?.to_str().ok()?.parse::<u64>().ok();
         let len = number("content-length").filter(|n| *n > 0 && i64::try_from(*n).is_ok());
         let bitrate = number("x-tonearm-bitrate").and_then(|n| u32::try_from(n).ok());
-        let Some(len) =
-            len.filter(|_| response.status().as_u16() == 200 && mime == Some("audio/mp4"))
-        else {
+        let Some(len) = len.filter(|_| {
+            response.status().as_u16() == 200
+                && matches!(
+                    mime,
+                    Some("audio/mp4" | "audio/mpeg" | "audio/flac" | "audio/wav" | "audio/x-caf")
+                )
+        }) else {
             return Err(ClientError::Decode(
                 "Invalid provider audio response.".into(),
             ));

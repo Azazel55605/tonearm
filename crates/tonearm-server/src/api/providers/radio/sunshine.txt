@@ -1,0 +1,68 @@
+live|Simulcast
+2000er|2000s
+2010er|2010s
+80er|80s
+90er|90s
+Blue|Blue
+Hardcore|Hardcore
+Hardtechno|Hardtechno
+MelodicB|Melodic Beats
+afrohouse|Afro House
+bounce|Bounce
+calmflow|Calm Flow by Karmaloft
+charts|Charts
+classics|Classics
+communitytracks|Community Tracks
+dnb|Drum 'n' Bass
+edm|EDM
+electriquecafe|Electrique Cafe
+eurodance|Eurodance
+festival|Festival
+focus|Focus
+hardstyle|Hardstyle
+house|House
+iamraving|I AM RAVING
+ibiza|Ibiza
+lounge|Lounge
+maexzuerich|Club Channel - Maex Zuerich
+mauerpfeiffer|Mauerpfeiffer Saarbruecken
+mayday|Mayday
+melodic-techno|Melodic Techno
+mixmission|Mix Mission
+mostwanted|Most Wanted
+natureone|Nature One
+newhits|New Hits
+nordstern|Nordstern
+playlist1|Clubsound Berlin
+rakete|Clubchannel - Die Rakete Nuernberg
+ritterbutzke|Club Channel - Ritter Butzke Berlin
+schranz|Schranz
+schweiz|Schweiz
+sp2|Summer Beats
+sp4|Tech House
+sp7|Afterhour
+sp8|Chillout
+synthgreatest|Synthesizer Greatest
+synthpop|Synthpop Essentials
+teamalex|Team Member Channel – Alex
+teamandi|Team Member Channel – Andi
+teamanna|Team Member Channel – Anna
+teamchrisnitro|Team Member Channel – Chris Nitro
+teamclara|Team Member Channel – Clara
+teamdjfalk|Team Member Channel – DJ Falk Driver's Seat
+teamjeany|Team Member Channel – Jeany
+teamkatha|Team Member Channel – Katha
+teamresi|Team Member Channel – Resi
+teamsolli|Team Member Channel - Solli
+techno|Techno
+technoqueens|Women of Techno
+theloft|Clubchannel - The Loft Wien
+timewarp|Time Warp
+trance|Trance
+tropicalhouse|Tropical House
+usa2|USA
+vocalhouse|Classic & Vocal House
+vocaltrance|Vocal Trance
+winterchill|Peaceful Beats
+workout|Workout
+xmasbeats|X-mas Beats

@@ -1,10 +1,8 @@
 //! Radio directory integration. Rebuild API requests from guide IDs instead
 //! of following directory links. Only the Tune response can supply audio URLs.
 use std::collections::HashSet;
-use std::time::Duration;
 
-use axum::http::header;
-use axum::response::Response;
+use super::radio::Source;
 use serde_json::Value;
 
 use super::{Browse, ItemKind, Provider, ProviderItem, ProviderPage, Providers, http, invalid};
@@ -122,18 +120,20 @@ pub(super) async fn browse(s: &AppState, user: i64, query: &Browse) -> ApiResult
     ))
 }
 
-pub(super) async fn stream(
+pub(super) async fn sources(
     providers: &Providers,
     id: &str,
     prefer_mp3: bool,
-) -> ApiResult<Response> {
+) -> ApiResult<Vec<Source>> {
     if !guide(id, "s") {
         return Err(invalid());
     }
     let mut sources = directory(providers, "Tune", &[("id", id)]).await?;
     sources.retain(|v| {
-        matches!(v["media_type"].as_str(), Some("mp3" | "aac" | "aacp"))
-            && v["is_hls_advanced"] != "true"
+        matches!(
+            v["media_type"].as_str(),
+            Some("mp3" | "aac" | "aacp" | "pls" | "m3u")
+        ) && v["is_hls_advanced"] != "true"
             && v["is_hls_advanced"] != true
             && v["url"].is_string()
     });
@@ -144,29 +144,14 @@ pub(super) async fn stream(
             v["bitrate"].as_u64().unwrap_or_default(),
         ))
     });
-    for src in sources.iter().take(4) {
-        let url = src["url"].as_str().unwrap_or_default();
-        let Ok(Ok(response)) =
-            tokio::time::timeout(Duration::from_secs(8), providers.http.open(url, true, None))
-                .await
-        else {
-            continue;
-        };
-        let mime = match response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(';').next())
-        {
-            Some("audio/mpeg" | "audio/mp3") => "audio/mpeg",
-            Some("application/octet-stream") | None if src["media_type"] == "mp3" => "audio/mpeg",
-            Some("audio/aac" | "audio/aacp" | "audio/x-aac" | "application/octet-stream")
-            | None => "audio/aac",
-            _ => continue,
-        };
-        return Ok(http::relay(response, mime, true));
-    }
-    Err(ApiError::Provider(
-        "No working direct MP3 or AAC stream for this station. Try another station.",
-    ))
+    Ok(sources
+        .into_iter()
+        .take(6)
+        .filter_map(|src| {
+            Some(Source::new(
+                src["url"].as_str()?,
+                src["media_type"].as_str()?,
+            ))
+        })
+        .collect())
 }

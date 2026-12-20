@@ -1,0 +1,30 @@
+bayern1|Bayern 1|BR|https://streams.br.de/bayern1obb_2.m3u
+bayern2|Bayern 2|BR|https://streams.br.de/bayern2sued_2.m3u
+bayern3|Bayern 3|BR|https://streams.br.de/bayern3_2.m3u
+br24|BR24|BR|https://streams.br.de/br24_2.m3u
+brklassik|BR-Klassik|BR|https://streams.br.de/br-klassik_2.m3u
+ndr2|NDR 2|NDR|https://www.ndr.de/resources/metadaten/audio/m3u/ndr2.m3u
+ndrkultur|NDR Kultur|NDR|https://www.ndr.de/resources/metadaten/audio/m3u/ndrkultur.m3u
+ndrinfo|NDR Info|NDR|https://www.ndr.de/resources/metadaten/audio/m3u/ndrinfo.m3u
+njoy|N-JOY|NDR|https://www.ndr.de/resources/metadaten/audio/m3u/n-joy.m3u
+einslive|1LIVE|WDR|https://www.wdr.de/wdrlive/media/einslive.m3u
+wdr2|WDR 2|WDR|https://www.wdr.de/wdrlive/media/wdr2.m3u
+wdr3|WDR 3|WDR|https://www.wdr.de/wdrlive/media/wdr3.m3u
+wdr4|WDR 4|WDR|https://www.wdr.de/wdrlive/media/wdr4.m3u
+wdr5|WDR 5|WDR|https://www.wdr.de/wdrlive/media/wdr5.m3u
+hr1|hr1|HR|https://dispatcher.rndfnk.com/hr/hr1/live/mp3/high
+hr2|hr2-kultur|HR|https://dispatcher.rndfnk.com/hr/hr2/live/mp3/high
+hr3|hr3|HR|https://dispatcher.rndfnk.com/hr/hr3/live/mp3/high
+hr4|hr4|HR|https://dispatcher.rndfnk.com/hr/hr4/live/mp3/high
+swr1|SWR1 Baden-Württemberg|SWR|https://liveradio.swr.de/sw282p3/swr1bw/
+swr3|SWR3|SWR|https://liveradio.swr.de/sw282p3/swr3/
+swr4|SWR4 Baden-Württemberg|SWR|https://liveradio.swr.de/sw282p3/swr4bw/
+dasding|DASDING|SWR|https://liveradio.swr.de/sw282p3/dasding/
+radioeins|radioeins|RBB|https://dispatcher.rndfnk.com/rbb/radioeins/live/mp3/mid
+fritz|Fritz|RBB|https://dispatcher.rndfnk.com/rbb/fritz/live/mp3/mid
+bremeneins|Bremen Eins|Radio Bremen|https://icecast.radiobremen.de/rb/bremeneins/live/mp3/128/stream.mp3
+bremenvier|Bremen Vier|Radio Bremen|https://icecast.radiobremen.de/rb/bremenvier/live/mp3/128/stream.mp3
+sr1|SR 1|SR|https://liveradio.sr.de/sr/sr1/mp3/128/stream.mp3
+dlf|Deutschlandfunk|Deutschlandradio|https://st01.dlf.de/dlf/01/128/mp3/stream.mp3
+dlfkultur|Deutschlandfunk Kultur|Deutschlandradio|https://st02.dlf.de/dlf/02/128/mp3/stream.mp3
+dlfnova|Deutschlandfunk Nova|Deutschlandradio|https://st03.dlf.de/dlf/03/128/mp3/stream.mp3

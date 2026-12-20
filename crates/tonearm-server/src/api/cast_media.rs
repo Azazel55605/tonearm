@@ -195,6 +195,7 @@ pub struct Description {
 
 #[derive(Debug)]
 pub(super) struct Prepared {
+    pub(super) ambient: Option<Arc<tonearm_core::ambient::Mix>>,
     pub description: Description,
     pub(super) path: PathBuf,
     pub(super) keep: Option<Arc<NamedTempFile>>,
@@ -210,6 +211,42 @@ impl tonearm_cast::AudioFile for Prepared {
     fn converted(&self) -> bool {
         self.description.audio.converted
     }
+}
+
+fn generated(
+    t: super::dto::Track,
+    mix: tonearm_core::ambient::Mix,
+    policy: &Policy,
+    chromecast: bool,
+) -> Ready {
+    let format = mix.receiver_format(
+        policy.limits.max_rate,
+        policy.max_depth_for("audio/wav"),
+        chromecast,
+    );
+    Ready::File(Prepared {
+        ambient: Some(Arc::new(mix)),
+        path: PathBuf::new(),
+        keep: None,
+        description: Description {
+            live: false,
+            title: t.title,
+            duration_ms: mix.duration_ms(),
+            mime: "audio/wav".into(),
+            audio: AudioOutput {
+                codec: "PCM".into(),
+                sample_rate: Some(format.sample_rate),
+                bit_depth: Some(format.bit_depth),
+                channels: Some(2),
+                converted: false,
+            },
+            metadata: tonearm_cast::CastMetadata {
+                artist: t.artist.name,
+                album: t.album.name,
+                artwork_id: None,
+            },
+        },
+    })
 }
 
 impl MediaCache {
@@ -254,6 +291,15 @@ impl MediaCache {
                     mime,
                 }));
             }
+            if let Some(reference) = t.provider.as_ref().filter(|r| r.provider == "ambient") {
+                remote::queue_owner(db, id).await?;
+                let mix = reference
+                    .ambient
+                    .as_deref()
+                    .copied()
+                    .ok_or(ApiError::NotFound("mix"))?;
+                return Ok(generated(t, mix, policy, chromecast));
+            }
             let input = self.1.get(ctx, user, id).await?;
             let row = Source {
                 id,
@@ -268,7 +314,7 @@ impl MediaCache {
                 start_ms: 0,
                 end_ms: None,
                 cut: false,
-                codec: "AAC".into(),
+                codec: t.format.codec,
                 chromecast,
                 sample_rate: input.rate,
                 bit_depth: None,
@@ -316,6 +362,7 @@ impl MediaCache {
         };
         if !description.audio.converted {
             return Ok(Prepared {
+                ambient: None,
                 description,
                 path: row.path.into(),
                 keep,
@@ -366,6 +413,7 @@ impl MediaCache {
             file
         };
         Ok(Prepared {
+            ambient: None,
             description,
             path: file.path().into(),
             keep: Some(file),
@@ -452,6 +500,8 @@ async fn serve(
     req: Request,
 ) -> ApiResult<Response> {
     let ctx = remote::Context::from(s);
+    // A live probe opens an upstream radio connection. Open it just once
+    // for the audio request and pass its actual content type through.
     if tonearm_core::is_provider_id(id)
         && remote::track(&s.db, user, id)
             .await?
@@ -468,6 +518,10 @@ async fn serve(
     let Ready::File(file) = file else {
         return Err(ApiError::NotFound("track"));
     };
+    if file.ambient.is_some() {
+        return remote::stream_as(&ctx, user, id, req.headers(), Some(&file.description.audio))
+            .await;
+    }
     serve_file(&file, req).await
 }
 
@@ -534,7 +588,14 @@ pub async fn granted(
             .filter(|id| tonearm_core::is_provider_id(*id))
             .ok_or(ApiError::NotFound("cast stream"))?;
         let user = remote::queue_owner(&s.db, id).await?;
-        remote::stream(&remote::Context::from(&s), user, id, req.headers()).await?
+        remote::stream_as(
+            &remote::Context::from(&s),
+            user,
+            id,
+            req.headers(),
+            grants.audio(&key).as_ref(),
+        )
+        .await?
     };
     cors(&mut res);
     Ok(res)

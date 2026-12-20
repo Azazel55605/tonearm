@@ -404,8 +404,10 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
             Some(track.audio.clone()),
             policy,
             match ready {
-                super::cast_media::Ready::File(file) => Some(Arc::new(file)),
-                super::cast_media::Ready::Live(_) => None,
+                super::cast_media::Ready::File(file) if file.ambient.is_none() => {
+                    Some(Arc::new(file))
+                }
+                super::cast_media::Ready::File(_) | super::cast_media::Ready::Live(_) => None,
             },
             preload,
         );

@@ -300,10 +300,7 @@ impl Batch {
         if let Backend::Vaapi(node) = backend {
             cmd.arg("-vaapi_device").arg(node);
         }
-        cmd.arg("-ss")
-            .arg(format!("{}ms", start - preroll))
-            .arg("-i")
-            .arg(&stream.input);
+        audio_input(&mut cmd, stream, start - preroll);
         let framerate = fps.to_string();
         cmd.args(["-framerate", &framerate, "-i", "room.ppm"]);
         if stream.settings.glow != Glow::Off {
@@ -355,6 +352,13 @@ impl Batch {
             .arg(format!("{start}ms"));
         Self::output(&mut cmd, dir.path(), first, dash);
         let mut child = cmd.spawn()?;
+        if let super::Input::Ambient(mix) = &stream.input {
+            let input = child
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::other("Missing ambient input."))?;
+            tokio::spawn(feed(input, **mix, start - preroll, length + preroll));
+        }
         // Reap the process when a batch finishes, even if the TV is paused.
         let worker = tokio::spawn(async move { child.wait().await });
         Ok(Self {
@@ -388,4 +392,50 @@ impl Batch {
             }
         }
     }
+}
+
+fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64) {
+    match &stream.input {
+        super::Input::File(path) => {
+            cmd.arg("-ss")
+                .arg(format!("{offset}ms"))
+                .arg("-i")
+                .arg(path);
+        }
+        super::Input::Ambient(_) => {
+            cmd.stdin(Stdio::piped())
+                .args(["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "pipe:0"]);
+        }
+    }
+}
+
+// Generate only this batch and its encoder preroll. Closing the pipe stops
+// generation on a seek, a failed encoder or a released grant.
+async fn feed(
+    mut input: tokio::process::ChildStdin,
+    mix: tonearm_core::ambient::Mix,
+    start: u64,
+    ms: u64,
+) -> io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    use tokio::io::AsyncWriteExt;
+    use tonearm_core::ambient::{FRAME, HEADER, RATE, Wave};
+    let per_ms = FRAME * u64::from(RATE) / 1000;
+    let mut wave = Wave::new(mix).map_err(io::Error::other)?;
+    wave.seek(SeekFrom::Start(HEADER + start * per_ms))?;
+    let mut remaining = ms * per_ms;
+    while remaining > 0 {
+        let n = usize::try_from(remaining.min(65_536)).map_err(io::Error::other)?;
+        let (next, data) = tokio::task::spawn_blocking(move || {
+            let mut chunk = vec![0; n];
+            wave.read_exact(&mut chunk)?;
+            Ok::<_, io::Error>((wave, chunk))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        wave = next;
+        input.write_all(&data).await?;
+        remaining -= data.len() as u64;
+    }
+    Ok(())
 }

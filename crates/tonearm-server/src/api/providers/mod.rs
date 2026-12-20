@@ -1,8 +1,11 @@
 //! External catalogues stay separate from the file scanner. An item is addressed
 //! by (provider, kind, id). Playback URLs are resolved only when playing it.
+pub(super) mod ambient;
+mod archive;
 mod credentials;
 mod http;
 pub(crate) mod library;
+mod radio;
 pub(crate) mod receiver;
 mod tidal;
 mod tunein;
@@ -27,6 +30,9 @@ use crate::{AppState, StartError};
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list))
+        .routes(routes!(radio::now))
+        .routes(routes!(ambient::mix))
+        .routes(routes!(ambient::catalogue))
         .routes(routes!(enable))
         .routes(routes!(configure, disconnect))
         .routes(routes!(ytmusic::login))
@@ -60,6 +66,8 @@ pub(crate) async fn resume_logins(s: &AppState) -> Result<(), sqlx::Error> {
 pub(crate) struct Providers {
     http: http::Http,
     tunein: String,
+    archive: String,
+    radio: radio::NowPlaying,
     tidal: Option<tidal::Client>,
     ytmusic: Option<ytmusic::Client>,
     // Serialize link, unlink and token rotation without holding a database
@@ -73,6 +81,8 @@ impl Providers {
         Ok(Self {
             http: http::Http::new()?,
             tunein: "https://opml.radiotime.com".into(),
+            archive: "https://archive.org".into(),
+            radio: radio::NowPlaying::default(),
             tidal: tidal::Client::from_env(),
             ytmusic: ytmusic::Client::from_env(),
             accounts: std::array::from_fn(|_| Mutex::new(())),
@@ -102,18 +112,61 @@ impl Providers {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Provider {
+pub(crate) enum Provider {
     Tunein,
     Tidal,
     Ytmusic,
+    Sunshine,
+    Orf,
+    Ard,
+    Archive,
+    Ambient,
 }
 
 impl Provider {
+    const ALL: [Self; 8] = [
+        Self::Tunein,
+        Self::Tidal,
+        Self::Ytmusic,
+        Self::Sunshine,
+        Self::Orf,
+        Self::Ard,
+        Self::Archive,
+        Self::Ambient,
+    ];
+
+    fn parse(name: &str) -> ApiResult<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.key() == name)
+            .ok_or_else(invalid)
+    }
+    fn radio(self) -> bool {
+        matches!(self, Self::Tunein | Self::Sunshine | Self::Orf | Self::Ard)
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Tunein => "TuneIn Radio",
+            Self::Tidal => "TIDAL",
+            Self::Ytmusic => "YouTube Music",
+            Self::Sunshine => "SUNSHINE LIVE",
+            Self::Orf => "ORF Sound",
+            Self::Ard => "ARD Sounds",
+            Self::Archive => "Internet Archive",
+            Self::Ambient => "Ambient sound",
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Tunein => "tunein",
             Self::Tidal => "tidal",
             Self::Ytmusic => "ytmusic",
+            Self::Sunshine => "sunshine",
+            Self::Orf => "orf",
+            Self::Ard => "ard",
+            Self::Archive => "archive",
+            Self::Ambient => "ambient",
         }
     }
 
@@ -125,7 +178,7 @@ impl Provider {
             Self::Ytmusic => {
                 providers.ytmusic()?;
             }
-            Self::Tunein => (),
+            _ => (),
         }
         Ok(())
     }
@@ -216,6 +269,11 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
     .fetch_one(&s.db)
     .await?;
     let (configured, linked, collections, quality) = match provider {
+        Provider::Sunshine => (true, false, vec!["stations"], None),
+        Provider::Orf => (true, false, vec!["stations", "regions"], None),
+        Provider::Ard => (true, false, vec!["stations", "broadcasters"], None),
+        Provider::Archive => (true, false, vec!["audio", "concerts"], None),
+        Provider::Ambient => (true, false, vec!["sounds"], None),
         Provider::Tunein => {
             let mut rows = vec!["trending", "music", "local", "talk", "sports"];
             if account.username.is_some() {
@@ -247,7 +305,11 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
     Ok(ProviderStatus {
         provider,
         capabilities: match provider {
-            Provider::Tunein => vec!["queue", "live", "artwork"],
+            Provider::Tunein => vec!["queue", "live", "artwork", "nowPlaying"],
+            Provider::Sunshine | Provider::Orf => vec!["queue", "live", "nowPlaying", "quality"],
+            Provider::Ard => vec!["queue", "live", "nowPlaying", "regional"],
+            Provider::Archive => vec!["queue", "artwork", "formats", "attribution"],
+            Provider::Ambient => vec!["queue", "mix"],
             Provider::Ytmusic => vec!["queue", "artwork", "lyrics", "trackDetails"],
             Provider::Tidal => vec![],
         },
@@ -256,7 +318,7 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
         linked,
         access: if !account.enabled || !configured {
             ProviderAccess::Off
-        } else if provider == Provider::Tunein || linked {
+        } else if !matches!(provider, Provider::Ytmusic | Provider::Tidal) || linked {
             ProviderAccess::Playback
         } else if provider == Provider::Tidal
             && s.providers
@@ -280,7 +342,7 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
 async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Vec<ProviderStatus>>> {
     p.require(Scope::Read)?;
     let mut items = vec![];
-    for provider in [Provider::Tunein, Provider::Tidal, Provider::Ytmusic] {
+    for provider in Provider::ALL {
         items.push(status(&s, p.user_id, provider).await?);
     }
     Ok(Json(items))
@@ -424,6 +486,10 @@ struct ProviderItem {
     artwork_id: Option<i64>,
     /// Ready to queue. Null for containers and unavailable items.
     track: Option<super::dto::Track>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    formats: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<archive::Source>,
     #[serde(skip)]
     details: library::Details,
 }
@@ -443,6 +509,8 @@ impl ProviderItem {
             duration_ms: None,
             artwork_id: None,
             track: None,
+            formats: Vec::new(),
+            source: None,
             details: library::Details::default(),
         }
     }
@@ -457,6 +525,7 @@ struct ProviderPage {
 #[derive(Deserialize, IntoParams)]
 struct Search {
     q: String,
+    cursor: Option<String>,
 }
 
 impl Search {
@@ -474,6 +543,11 @@ impl Search {
 async fn find(s: &AppState, user: i64, provider: Provider, q: &str) -> ApiResult<ProviderPage> {
     enabled(s, provider).await?;
     let page = match provider {
+        Provider::Archive => archive::search(&s.providers, Some(q), false, None).await?,
+        Provider::Ambient => ambient::browse(None, Some(q))?,
+        Provider::Orf | Provider::Sunshine | Provider::Ard => {
+            radio::catalogue(provider, None, Some(q))?
+        }
         Provider::Tunein => tunein::search(&s.providers, q).await?,
         Provider::Tidal => tidal::search(s, user, q).await?,
         Provider::Ytmusic => ytmusic::search(s, user, q).await?,
@@ -517,8 +591,17 @@ async fn search_all(
             error,
         }))
     };
-    let (music, radio) = tokio::try_join!(group(Provider::Ytmusic), group(Provider::Tunein))?;
-    Ok(Json([music, radio].into_iter().flatten().collect()))
+    let sources = [
+        Provider::Ytmusic,
+        Provider::Tunein,
+        Provider::Sunshine,
+        Provider::Orf,
+        Provider::Ard,
+        Provider::Archive,
+        Provider::Ambient,
+    ];
+    let groups = futures_util::future::try_join_all(sources.into_iter().map(group)).await?;
+    Ok(Json(groups.into_iter().flatten().collect()))
 }
 
 /// Search one source. Only sends the query to the selected provider.
@@ -531,11 +614,21 @@ async fn search(
     Query(query): Query<Search>,
 ) -> ApiResult<Json<ProviderPage>> {
     p.require(Scope::Read)?;
+    if let Some(cursor) = query.cursor.as_deref() {
+        if provider != Provider::Archive {
+            return Err(invalid());
+        }
+        enabled(&s, provider).await?;
+        let page = archive::search(&s.providers, Some(query.term()?), false, Some(cursor)).await?;
+        return library::register(&s, p.user_id, page).await.map(Json);
+    }
     find(&s, p.user_id, provider, query.term()?).await.map(Json)
 }
 
 #[derive(Deserialize, IntoParams)]
 struct Browse {
+    /// Select flac or mp3 for Internet Archive recordings.
+    format: Option<String>,
     /// A collection from the provider status, or category, artist, album or playlist with an id.
     kind: String,
     id: Option<String>,
@@ -564,13 +657,23 @@ async fn browse(
     Query(query): Query<Browse>,
 ) -> ApiResult<Json<ProviderPage>> {
     p.require(Scope::Read)?;
-    if query.id.as_deref().is_some_and(|id| !valid_id(id))
-        || query.cursor.as_ref().is_some_and(|c| c.len() > 2048)
+    if query.id.as_deref().is_some_and(|id| {
+        if provider == Provider::Archive {
+            !archive::safe(id)
+        } else {
+            !valid_id(id)
+        }
+    }) || query.cursor.as_ref().is_some_and(|c| c.len() > 2048)
     {
         return Err(invalid());
     }
     enabled(&s, provider).await?;
     let page = match provider {
+        Provider::Archive => archive::browse(&s.providers, &query).await?,
+        Provider::Ambient => ambient::browse(Some(&query), None)?,
+        Provider::Orf | Provider::Sunshine | Provider::Ard => {
+            radio::catalogue(provider, Some(&query), None)?
+        }
         Provider::Tunein => tunein::browse(&s, p.user_id, &query).await?,
         Provider::Tidal => tidal::browse(&s, p.user_id, &query).await?,
         Provider::Ytmusic => ytmusic::browse(&s, p.user_id, &query).await?,
@@ -595,14 +698,22 @@ async fn stream(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     p.require(Scope::Stream)?;
-    if !valid_id(&id) {
+    if !valid_id(&id) && provider != Provider::Archive {
         return Err(invalid());
     }
     enabled(&s, provider).await?;
     match provider {
-        Provider::Tunein => {
-            tunein::stream(&s.providers, &id, options.prefer.as_deref() == Some("mp3")).await
+        Provider::Sunshine | Provider::Orf | Provider::Ard | Provider::Tunein => {
+            radio::stream(
+                &s.providers,
+                provider,
+                &id,
+                options.prefer.as_deref() == Some("mp3"),
+            )
+            .await
         }
+        Provider::Archive => archive::stream(&s.providers, &id, &headers).await,
+        Provider::Ambient => ambient::by_key(&s, p.user_id, &id, &headers).await,
         Provider::Tidal => tidal::stream(&s, p.user_id, &id, &headers).await,
         Provider::Ytmusic => {
             ytmusic::stream(&library::Context::from(&s), p.user_id, &id, &headers).await

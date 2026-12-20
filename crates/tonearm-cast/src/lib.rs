@@ -358,6 +358,11 @@ impl Grants {
         }
     }
 
+    /// The negotiated format, fixed across range requests for this grant.
+    pub fn audio(&self, key: &str) -> Option<upnp::AudioOutput> {
+        self.active(key)?.audio.get().cloned()
+    }
+
     pub fn file(&self, key: &str) -> Option<Arc<dyn AudioFile>> {
         self.active(key)?.file.get().cloned()
     }

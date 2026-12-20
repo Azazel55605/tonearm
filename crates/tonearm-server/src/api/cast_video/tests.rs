@@ -66,6 +66,7 @@ fn generated_source(dir: &TempDir, audio: &str) -> cast_media::Prepared {
         .unwrap();
     assert!(status.success());
     cast_media::Prepared {
+        ambient: None,
         description: cast_media::Description {
             live: false,
             audio: tonearm_cast::upnp::AudioOutput {
@@ -531,5 +532,62 @@ async fn glow_follows_bass_without_changing_the_cover_or_aac() {
         }
         assert!(mean(2, 600).abs_diff(mean(0, 600)) <= 1);
         assert!(mean(1, 760).abs_diff(mean(0, 760)) <= 1);
+    }
+}
+
+#[tokio::test]
+async fn ambient_video_uses_real_pcm_for_glow_and_visualizer_without_a_file() {
+    let mix = tonearm_core::ambient::Mix {
+        ocean: 48,
+        pink: 20,
+        settings: tonearm_core::ambient::Settings {
+            layers: tonearm_core::ambient::Layers {
+                fireplace: Some(tonearm_core::ambient::catalogue::Fireplace::default()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        minutes: 1,
+        ..Default::default()
+    };
+    let track = cast_media::Prepared {
+        ambient: Some(Arc::new(mix)),
+        path: PathBuf::new(),
+        keep: None,
+        description: cast_media::Description {
+            live: false,
+            title: "Coast".into(),
+            duration_ms: mix.duration_ms(),
+            mime: "audio/wav".into(),
+            audio: tonearm_cast::upnp::AudioOutput {
+                codec: "PCM".into(),
+                sample_rate: Some(48000),
+                channels: Some(2),
+                bit_depth: Some(16),
+                converted: false,
+            },
+            metadata: tonearm_cast::CastMetadata::default(),
+        },
+    };
+    for mode in [VideoMode::ListeningRoom, VideoMode::Visualizer] {
+        let settings = Display {
+            mode,
+            glow: Glow::Lively,
+            quality: Quality::Hd,
+            encoder: Encoder::Software,
+            ..Display::default()
+        };
+        let mut scene = scene();
+        scene.lines.clear();
+        scene.waveform.clear();
+        let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+            .await
+            .unwrap();
+        for index in [0, 14] {
+            let part = stream.segment(index).await.unwrap();
+            let streams = probe(&part);
+            assert_eq!(streams[0]["codec_name"], "h264");
+            assert_eq!(streams[1]["codec_name"], "aac");
+        }
     }
 }

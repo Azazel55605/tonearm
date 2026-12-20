@@ -228,12 +228,18 @@ pub(super) async fn prepare(
     }
 }
 
+#[derive(Debug, Clone)]
+enum Input {
+    File(PathBuf),
+    Ambient(Arc<tonearm_core::ambient::Mix>),
+}
+
 #[derive(Debug)]
 struct Stream {
     settings: Display,
     segment_timeout: Duration,
     duration_ms: u64,
-    input: PathBuf,
+    input: Input,
     // Keep converted FLACs alive even when evicted from the shared audio cache.
     keep: Option<Arc<NamedTempFile>>,
     backend: encoder::Backend,
@@ -285,9 +291,15 @@ impl Stream {
             segment_timeout,
             duration_ms,
             assets: Arc::new(assets),
-            input: tokio::fs::canonicalize(&track.path)
-                .await
-                .map_err(|e| e.to_string())?,
+            input: if let Some(mix) = &track.ambient {
+                Input::Ambient(mix.clone())
+            } else {
+                Input::File(
+                    tokio::fs::canonicalize(&track.path)
+                        .await
+                        .map_err(|e| e.to_string())?,
+                )
+            },
             keep: track.keep.clone(),
             backend: encoder::Backend::Software,
             batches: Mutex::default(),

@@ -228,6 +228,9 @@ pub struct Track {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderRef {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    pub ambient: Option<Box<tonearm_core::ambient::Mix>>,
     pub provider: String,
     pub id: String,
     pub live: bool,

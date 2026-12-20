@@ -100,6 +100,7 @@ impl Http {
             .tls_certs_only([reqwest::Certificate::from_der(der).unwrap()])
             .build()
             .unwrap();
+        self.api = self.media.clone();
     }
 
     pub fn new() -> Result<Self, StartError> {
@@ -129,12 +130,18 @@ impl Http {
                 return Err(malformed());
             }
             let mut request = self.media.get(url.clone());
+            if live {
+                request = request.header("icy-metadata", "1");
+            }
             if let Some(value) = range {
                 request = request.header(header::RANGE, value);
             }
             let response = request.send().await.map_err(|_| unreachable())?;
             match response.status() {
                 StatusCode::OK | StatusCode::PARTIAL_CONTENT => return Ok(response),
+                StatusCode::FORBIDDEN | StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS if live => {
+                    return Err(ApiError::Forbidden);
+                }
                 StatusCode::RANGE_NOT_SATISFIABLE => return Err(ApiError::RangeNotSatisfiable),
                 code if code.is_redirection() => {
                     let location = response

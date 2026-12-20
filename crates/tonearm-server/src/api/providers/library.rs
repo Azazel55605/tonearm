@@ -6,9 +6,12 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool, types::Json};
-use tonearm_core::is_provider_id;
+use tonearm_core::{
+    ambient::{Format, Mix},
+    is_provider_id,
+};
 
-use super::{Provider, ProviderPage, check_enabled, http, tunein, ytmusic};
+use super::{Provider, ProviderPage, ambient, archive, check_enabled, http, radio, ytmusic};
 use crate::{
     AppState, ArtworkStore,
     api::dto::{AudioFormat, Lyrics, NameRef, ProviderRef, ReplayGain, Track, TrackFolder},
@@ -18,6 +21,8 @@ use crate::{
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Details {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ambient: Option<Box<Mix>>,
     #[serde(skip)] // Stored in the column shared with listening history.
     pub album: Option<String>,
     pub album_id: Option<String>,
@@ -28,6 +33,7 @@ pub(super) struct Details {
     pub number: Option<i64>,
     pub genre: Option<String>,
     pub bitrate: Option<i64>,
+    pub codec: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -58,13 +64,33 @@ fn name_id(remote: Option<&str>, fallback: i64) -> i64 {
 
 impl Row {
     fn track(self) -> Track {
-        let live = self.provider == "tunein";
-        let label = if live {
-            "TuneIn Radio"
-        } else {
-            "YouTube Music"
-        };
+        let provider = Provider::parse(&self.provider).unwrap_or(Provider::Ytmusic);
+        let live = provider.radio();
+        let label = provider.label();
         let d = self.details.0;
+        let codec = d
+            .codec
+            .unwrap_or_else(|| if live { "Radio" } else { "AAC" }.into());
+        let mix = (provider == Provider::Ambient)
+            .then(|| {
+                d.ambient
+                    .as_deref()
+                    .copied()
+                    .or_else(|| ambient::snapshot(&self.remote_id))
+            })
+            .flatten();
+        let generated = mix.map(|sound| sound.settings.format(Format::STANDARD));
+        let caf = mix
+            .zip(generated)
+            .is_some_and(|(m, f)| !f.fits_wav(m.minutes));
+        let ext = match codec.as_str() {
+            "PCM" if caf => "caf",
+            "FLAC" => "flac",
+            "PCM" => "wav",
+            "MP3" => "mp3",
+            "Radio" => "radio",
+            _ => "m4a",
+        };
         let artist = self.artist.unwrap_or_else(|| label.to_owned());
         let artist_id = name_id(d.artist_id.as_deref(), self.id);
         let id = self.id;
@@ -84,16 +110,17 @@ impl Row {
                 name: self.album.unwrap_or_default(),
             },
             provider: Some(ProviderRef {
+                ambient: mix.map(Box::new),
                 provider: self.provider,
                 id: self.remote_id,
                 live,
                 album_id: d.album_id,
                 artist_id: d.artist_id,
                 explicit: d.explicit,
-                lyrics_available: if live {
-                    Some(false)
-                } else {
+                lyrics_available: if provider == Provider::Ytmusic {
                     d.lyrics_available
+                } else {
+                    Some(false)
                 },
             }),
             track_number: d.number,
@@ -105,19 +132,17 @@ impl Row {
             start_ms: 0,
             end_ms: None,
             format: AudioFormat {
-                codec: if live { "Radio" } else { "AAC" }.into(),
-                sample_rate: None,
-                bit_depth: None,
-                channels: None,
+                codec,
+                sample_rate: generated.map(|f| i64::from(f.sample_rate)),
+                bit_depth: generated.map(|f| i64::from(f.bit_depth)),
+                channels: generated.map(|_| 2),
                 bitrate_kbps: d.bitrate,
-                lossless: false,
+                lossless: matches!(ext, "wav" | "flac" | "caf"),
             },
-            file_size: 0,
-            file_name: if live {
-                format!("{id}.radio")
-            } else {
-                format!("{id}.m4a")
-            },
+            file_size: mix.zip(generated).map_or(0, |(m, f)| {
+                i64::try_from(f.stream_len(m.minutes)).unwrap_or_default()
+            }),
+            file_name: format!("{id}.{ext}"),
             folder: TrackFolder {
                 root_id: 0,
                 root_name: label.into(),
@@ -253,7 +278,7 @@ impl From<&AppState> for Context {
 /// Only for IDs already admitted to a shared queue or its active media grant.
 pub(crate) async fn queue_owner(db: &SqlitePool, id: i64) -> ApiResult<i64> {
     sqlx::query_scalar("SELECT t.user_id FROM provider_tracks t JOIN providers p ON p.provider=t.provider
-        WHERE t.id=? AND p.enabled AND (t.provider='tunein' OR EXISTS(
+        WHERE t.id=? AND p.enabled AND (t.provider IN ('tunein','sunshine','orf','ard','archive','ambient') OR EXISTS(
            SELECT 1 FROM provider_accounts a WHERE a.provider=t.provider AND a.user_id=t.user_id AND a.credentials IS NOT NULL))")
         .bind(id)
         .fetch_optional(db)
@@ -267,16 +292,35 @@ pub(crate) async fn stream(
     id: i64,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
+    stream_as(s, user, id, headers, None).await
+}
+
+pub(crate) async fn stream_as(
+    s: &Context,
+    user: i64,
+    id: i64,
+    headers: &HeaderMap,
+    receiver: Option<&tonearm_cast::upnp::AudioOutput>,
+) -> ApiResult<Response> {
     let item = track(&s.db, user, id)
         .await?
         .provider
         .ok_or(ApiError::NotFound("track"))?;
-    let mut res = if item.live {
-        check_enabled(&s.db, &s.providers, Provider::Tunein).await?;
-        tunein::stream(&s.providers, &item.id, true).await?
-    } else {
-        check_enabled(&s.db, &s.providers, Provider::Ytmusic).await?;
-        ytmusic::stream(s, user, &item.id, headers).await?
+    let provider = Provider::parse(&item.provider)?;
+    check_enabled(&s.db, &s.providers, provider).await?;
+    let mut res = match provider {
+        Provider::Ytmusic => ytmusic::stream(s, user, &item.id, headers).await?,
+        Provider::Archive => archive::stream(&s.providers, &item.id, headers).await?,
+        Provider::Ambient => {
+            let mix = *item.ambient.ok_or(ApiError::NotFound("mix"))?;
+            let format = receiver.map_or_else(
+                || mix.settings.format(Format::STANDARD),
+                |audio| mix.receiver_format(audio.sample_rate, audio.bit_depth, false),
+            );
+            ambient::stream(mix, format, headers)?
+        }
+        Provider::Tidal => return Err(super::invalid()),
+        _ => radio::stream(&s.providers, provider, &item.id, true).await?,
     };
     res.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -289,7 +333,7 @@ pub(crate) async fn lyrics(s: &Context, user: i64, id: i64) -> ApiResult<Lyrics>
     let item = track(&s.db, user, id)
         .await?
         .provider
-        .filter(|r| !r.live)
+        .filter(|r| r.provider == "ytmusic")
         .ok_or(ApiError::NotFound("lyrics"))?;
     check_enabled(&s.db, &s.providers, Provider::Ytmusic).await?;
     let result = ytmusic::lyrics(s, user, &item.id).await;
@@ -324,16 +368,7 @@ pub(crate) async fn artwork(
             .fetch_optional(&s.db)
             .await?
             .ok_or(ApiError::NotFound("artwork"))?;
-    check_enabled(
-        &s.db,
-        &s.providers,
-        if provider == "tunein" {
-            Provider::Tunein
-        } else {
-            Provider::Ytmusic
-        },
-    )
-    .await?;
+    check_enabled(&s.db, &s.providers, Provider::parse(&provider)?).await?;
     let size = Some(size.unwrap_or(1024));
     if let Some(hash) = hash
         && let Ok(data) = s.artwork.read(&hash, size).await
