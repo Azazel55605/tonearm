@@ -35,7 +35,7 @@ impl Backend {
         options
     }
 
-    fn configure(&self, cmd: &mut Command, settings: Display) {
+    fn configure(&self, cmd: &mut Command, settings: Display, ambient: bool) {
         let uhd = settings.quality == Quality::UltraHd60;
         let hevc = settings.fragmented()
             || settings
@@ -89,6 +89,12 @@ impl Backend {
             ]),
             Self::Vaapi(_) => cmd.args(["-c:v", if hevc { "hevc_vaapi" } else { "h264_vaapi" }]),
         };
+        if matches!(self, Self::Nvenc) && !uhd && ambient && settings.glow != Glow::Off {
+            // Tiny opacity changes across the textured ambient halo otherwise
+            // make NVENC spend entire segments coding near-lossless grain.
+            // Leave the selected bitrate available for motion and detail.
+            cmd.args(["-qmin:v", if hevc { "14" } else { "10" }]);
+        }
         if settings.fragmented() {
             cmd.args(["-tag:v", "hev1", "-profile:v", "main"]);
             if !matches!(self, Self::Software) {
@@ -273,16 +279,27 @@ impl Batch {
         false
     }
 
+    pub(super) fn end(&self) -> u64 {
+        self.first
+            + if self.dash {
+                BATCH_SIZE * 2
+            } else {
+                BATCH_SIZE
+            }
+    }
+
     pub(super) async fn contains(&self, index: u64, kind: SegmentKind) -> bool {
-        // Accommodate parallel requests for adjacent DASH fragments, but
-        // start a new batch for a distant seek.
-        let count = if self.dash {
-            BATCH_SIZE * 2
-        } else {
-            BATCH_SIZE
-        };
-        (self.first..self.first + count).contains(&index)
-            && (index <= self.next + u64::from(self.dash) || self.ready(index, kind).await)
+        // HLS receivers can request adjacent segments in parallel too. A
+        // request for 2 arriving before 1 must not throw away the encoder.
+        (self.first..self.end()).contains(&index)
+            && (index <= self.next + 1 || self.ready(index, kind).await)
+    }
+
+    pub(super) fn can_prefetch(&self, index: u64, segments: u64) -> bool {
+        // Leave the two split-track slots to DASH/fMP4. For muxed streams,
+        // use the last two requests to hide the next FFmpeg start. Never
+        // run two encoders or follow a paused receiver indefinitely.
+        !self.dash && self.end() < segments && index + 2 >= self.end() && self.worker.is_finished()
     }
 
     pub(super) async fn presentation(
@@ -361,7 +378,7 @@ impl Batch {
         cmd.arg("-filter_complex")
             .arg(filters(stream, start, length, preroll, backend))
             .args(["-map", "[video]", "-map", "[audio]"]);
-        backend.configure(&mut cmd, stream.settings);
+        backend.configure(&mut cmd, stream.settings, source.is_some());
         let rate = quality.bitrate_kbps(stream.settings.bitrate);
         let dash = stream.settings.fragmented();
         // HEVC Main tier level 5.1 has a smaller CPB than the 2s AVC buffer.

@@ -372,6 +372,56 @@ async fn nvenc_encodes_4k60_on_the_host() {
 }
 
 #[tokio::test]
+async fn hls_handles_parallel_requests_and_primes_the_next_batch_before_rollover() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = Display {
+        mode: VideoMode::ListeningRoom,
+        quality: Quality::Hd,
+        encoder: Encoder::Software,
+        ..Display::default()
+    };
+    let stream = Stream::start(settings, &source(&dir), scene(), SEGMENT_TIMEOUT)
+        .await
+        .unwrap();
+    // The second request overtakes the first while the worker is encoding.
+    stream.segment(2).await.unwrap();
+    let earlier = stream.segment(1).await.unwrap();
+    {
+        let batches = stream.batches.lock().await;
+        let batch = batches.current.as_ref().unwrap();
+        assert_eq!(batch.end(), BATCH_SIZE);
+        // Simulate a receiver that consumes more slowly than the encoder.
+        tokio::time::timeout(SEGMENT_TIMEOUT, async {
+            while !batch.can_prefetch(BATCH_SIZE - 2, stream.segments()) {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!batch.can_prefetch(1, stream.segments()));
+        assert!(!batch.can_prefetch(BATCH_SIZE - 1, BATCH_SIZE));
+    }
+
+    stream.segment(BATCH_SIZE - 2).await.unwrap();
+    {
+        let batches = stream.batches.lock().await;
+        assert_eq!(batches.previous.as_ref().unwrap().end(), BATCH_SIZE);
+        assert_eq!(batches.current.as_ref().unwrap().end(), 2 * BATCH_SIZE);
+    }
+    // The remaining segment and retries must leave that next worker alone.
+    let tail = stream.segment(BATCH_SIZE - 1).await.unwrap();
+    assert_eq!(stream.segment(1).await.unwrap(), earlier);
+    let next = stream.segment(BATCH_SIZE).await.unwrap();
+    let (a, b) = (probe(&tail), probe(&next));
+    for track in [0, 1] {
+        assert_eq!(
+            b[track]["start_pts"].as_i64().unwrap() - a[track]["start_pts"].as_i64().unwrap(),
+            3_200 * 90
+        );
+    }
+}
+
+#[tokio::test]
 async fn continuous_upnp_stream_crosses_encoder_batches() {
     use http_body_util::BodyExt;
     let dir = tempfile::tempdir().unwrap();
@@ -588,6 +638,56 @@ async fn ambient_video_uses_real_pcm_for_glow_and_visualizer_without_a_file() {
             let streams = probe(&part);
             assert_eq!(streams[0]["codec_name"], "h264");
             assert_eq!(streams[1]["codec_name"], "aac");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an NVENC-capable NVIDIA GPU, driver and FFmpeg build"]
+async fn nvenc_ambient_glow_keeps_1080p60_segments_small() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = tonearm_core::ambient::soundscapes()
+        .into_iter()
+        .find(|p| p.name == "Rain at the window")
+        .unwrap()
+        .mix;
+    let mut track = generated_source(&dir, "anullsrc=d=1");
+    track.ambient = Some(Arc::new(mix));
+    track.description.duration_ms = SEGMENT_MS * 3;
+    let cover = scene::ambient_cover(&mix).unwrap();
+    for delivery in [None, Some(Delivery::HevcMp4)] {
+        let mut art = scene();
+        art.cover = Some(cover.clone());
+        art.lines.clear();
+        art.waveform.clear();
+        let settings = Display {
+            mode: VideoMode::ListeningRoom,
+            quality: Quality::FullHd60,
+            glow: Glow::Lively,
+            encoder: Encoder::Auto,
+            bitrate: Bitrate::Maximum,
+            upnp: delivery.map(|d| Options {
+                delivery: Some(d),
+                ..Options::default()
+            }),
+            ..Display::default()
+        };
+        let stream = Stream::start(settings, &track, art, SEGMENT_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
+        for index in 0..stream.segments() {
+            let data = stream.segment(index).await.unwrap();
+            let tracks = probe(&data);
+            assert_eq!(tracks[0]["nb_read_packets"], "192");
+            assert_eq!(tracks[1]["nb_read_packets"], "150");
+            // This nearly static fixture used 6–8.5 MB per 3.2 s segment.
+            // A reactive halo alone should stay below half of Maximum.
+            assert!(
+                data.len() < 6_000_000,
+                "{delivery:?} {index}: {} bytes",
+                data.len()
+            );
         }
     }
 }

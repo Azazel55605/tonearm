@@ -656,6 +656,12 @@ Record the model, firmware, network setup, FFmpeg build, GPU and quality.
       Check bass hits and silence with centred artwork, lyrics and spectrum.
       Look for flashes after seeks or at 25.6-second boundaries. Verify the
       artwork stays still and each receiver remembers its own choices.
+- [ ] On both receivers, play Rain at the window for at least 90 seconds
+      with NVENC, 1080p60, Maximum (30 Mbps) and Lively glow. Repeat with
+      a single ambient sound and Subtle glow. Check for pauses every 5–10
+      seconds or near 25.6 and 51.2 seconds, listen for audio gaps and
+      check the gradients around the cover for banding. Compare Govee Reactive on and
+      off. Record any `Slow Cast video segment` warnings and their wait times.
 - [ ] Start the [NVIDIA Compose override](../../README.md#nvidia-acceleration-in-docker).
       On a Google TV Streamer, select 4K at 60 fps with Auto. Check both scenes
       at Standard and High. Check for sound and moving video after the Cast

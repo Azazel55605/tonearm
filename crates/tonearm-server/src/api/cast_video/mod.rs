@@ -1,5 +1,5 @@
 //! Seekable, server-rendered Cast video. Each grant owns one scene and one
-//! active encoder. Split audio/video also retains a batch for lagging requests.
+//! active encoder. Keep one previous batch for lagging requests during rollover.
 mod ambient_glow;
 mod dash;
 pub(super) mod dlna;
@@ -263,8 +263,8 @@ struct Stream {
 #[derive(Debug, Default)]
 struct Batches {
     current: Option<encoder::Batch>,
-    // Both 4K Cast formats download audio and video independently. A late request for
-    // either track must not restart the encoder on the preceding batch.
+    // Serve lagging split tracks, retries and the tail of a prefetched batch
+    // without restarting the current encoder.
     previous: Option<encoder::Batch>,
 }
 
@@ -378,8 +378,10 @@ impl Stream {
             }
             if let Some(mut old) = current.take() {
                 old.stop().await;
-                if self.settings.fragmented() {
+                if self.settings.fragmented() || old.end() == index {
                     *previous = Some(old);
+                } else {
+                    *previous = None;
                 }
             }
             *current = Some(
@@ -394,6 +396,17 @@ impl Stream {
             .unwrap_or_else(|_| Err("Timed out encoding Cast video.".into()));
         if result.is_err() {
             current.take();
+        } else if batch.can_prefetch(index, self.segments())
+            && batch.ready(batch.end() - 1, kind).await
+        {
+            let first = batch.end();
+            match encoder::Batch::start(self, &self.backend, first).await {
+                Ok(next) => *previous = current.replace(next),
+                Err(error) => {
+                    // The current segment is good. Retry on demand at the boundary.
+                    tracing::warn!(first, %error, "Cannot prefetch Cast video");
+                }
+            }
         }
         result
     }
@@ -484,7 +497,22 @@ impl Video for Stream {
         index: u64,
         kind: SegmentKind,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
-        Box::pin(self.fetch(index, kind))
+        Box::pin(async move {
+            // Time the receiver's wait, including contention with other requests.
+            // Priming goes straight to fetch and isn't playback starvation.
+            let start = std::time::Instant::now();
+            let result = self.fetch(index, kind).await;
+            let wait_ms = start.elapsed().as_millis();
+            let segment_ms = self.settings.segment_ms();
+            if wait_ms >= u128::from(segment_ms) {
+                tracing::warn!(
+                    index, ?kind, wait_ms, segment_ms, encoder = ?self.backend,
+                    quality = ?self.settings.quality, glow = ?self.settings.glow,
+                    "Slow Cast video segment"
+                );
+            }
+            result
+        })
     }
 }
 
