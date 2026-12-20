@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Seek, SeekFrom};
 
 pub mod catalogue;
+pub mod look;
 mod presets;
 mod scene;
 mod settings;
@@ -64,6 +65,20 @@ impl Mix {
         let mut count = self.levels().iter().filter(|&&level| level != 0).count();
         self.settings.layers.visit(|_, _, _| count += 1);
         count
+    }
+
+    /// Every audible sound and its level, by wire key.
+    #[must_use]
+    pub fn layers(&self) -> Vec<(&'static str, u8)> {
+        let mut out: Vec<_> = ["white", "pink", "brown", "ocean", "rain", "wind"]
+            .into_iter()
+            .zip(self.levels())
+            .filter(|&(_, level)| level > 0)
+            .collect();
+        self.settings
+            .layers
+            .visit(|id, level, _| out.push((id, level)));
+        out
     }
 
     #[must_use]

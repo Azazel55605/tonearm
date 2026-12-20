@@ -31,7 +31,11 @@ const specks = (move: "up" | "down" | "twinkle", count: number, size: number): P
   size,
 });
 
-/** Hue, saturation and lightness, and pattern, of every sound the app knows. */
+/**
+ * Hue, saturation and lightness, and pattern, of every sound the app knows.
+ * Lights and TV covers use the same colours and spots from
+ * `crates/tonearm-core/src/ambient/look.rs`; keep the two in step.
+ */
 const LOOKS: Record<Layer, [Hsl, Pattern]> = {
   // The original six.
   white: [[215, 14, 72], grain([0.9, 1.9, -0.78])],

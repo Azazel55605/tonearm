@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
+use tonearm_core::ambient::Mix;
 use tonearm_engine::analysis::{Kinds, Visualizer};
 use tonearm_lights::{
     Found, Frames, Hub, Levels, Light, Status,
@@ -105,6 +106,15 @@ pub(super) async fn lighting_discover(app: tauri::AppHandle) -> Result<Vec<Found
     .await
 }
 
+/// Ambient sound made on this device or streamed from the server.
+fn ambient_mix(s: &AppState, id: i64, meta: &serde_json::Value) -> Option<Mix> {
+    if tonearm_core::ambient::is_local(id) {
+        return Some(s.device.ambient_preset(id).ok()?.mix);
+    }
+    let mix = meta.pointer("/provider/ambient").filter(|m| !m.is_null())?;
+    serde_json::from_value(mix.clone()).ok()
+}
+
 fn artwork(s: &AppState, meta: &serde_json::Value) -> Option<String> {
     let (bytes, _) = s.artwork(meta["artworkId"].as_i64()?, Some(160)).ok()?;
     Some(
@@ -116,11 +126,8 @@ fn artwork(s: &AppState, meta: &serde_json::Value) -> Option<String> {
 }
 
 fn direct_meter(s: &AppState, id: i64, meta: &serde_json::Value) -> Option<Meter> {
-    if tonearm_core::ambient::is_local(id) {
-        return Meter::ambient(s.device.ambient_preset(id).ok()?.mix);
-    }
-    if let Some(mix) = meta.pointer("/provider/ambient").filter(|m| !m.is_null()) {
-        return Meter::ambient(serde_json::from_value(mix.clone()).ok()?);
+    if let Some(mix) = ambient_mix(s, id, meta) {
+        return Meter::ambient(mix);
     }
     let file = meta["fileName"].as_str()?;
     let ext = Path::new(file).extension().and_then(|v| v.to_str());
@@ -156,7 +163,11 @@ fn open(s: &AppState, id: i64, meter: bool) -> (Option<String>, Option<Meter>) {
             }
         })
         .unwrap_or_default();
-    let color = artwork(s, &meta);
+    // Ambient covers are drawn by the UI, so there is no file to read.
+    let color = match ambient_mix(s, id, &meta) {
+        Some(mix) => tonearm_core::ambient::look::color(&mix),
+        None => artwork(s, &meta),
+    };
     (
         color,
         if meter {

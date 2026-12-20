@@ -87,7 +87,14 @@ impl Sources {
     async fn provider(&self, id: i64, reactive: bool) -> Option<(Option<String>, Option<Meter>)> {
         let user = library::queue_owner(&self.db, id).await.ok()?;
         let track = library::track(&self.db, user, id).await.ok()?;
+        let mix = track
+            .provider
+            .as_ref()
+            .and_then(|r| r.ambient.as_deref().copied());
         let color = async {
+            if let Some(mix) = &mix {
+                return tonearm_core::ambient::look::color(mix);
+            }
             let hash: String = sqlx::query_scalar(
                 "SELECT hash FROM provider_artwork WHERE user_id=? AND id=? AND hash IS NOT NULL",
             )
@@ -107,8 +114,8 @@ impl Sources {
         .await;
         let meter = if !reactive {
             None
-        } else if let Some(mix) = track.provider.and_then(|r| r.ambient) {
-            Meter::ambient(*mix)
+        } else if let Some(mix) = mix {
+            Meter::ambient(mix)
         } else if let Some(staged) = self.cache.upgrade()?.staged(id).await {
             Meter::file(staged.temp.path(), 0)
         } else {
