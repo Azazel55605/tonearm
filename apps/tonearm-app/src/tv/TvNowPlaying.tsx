@@ -21,7 +21,7 @@ import {
   type Track,
 } from "../bridge";
 import { useTv } from "./context";
-import { tvArt } from "./library";
+import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
 import { tvPlayer, useTvProgress } from "./player";
 
@@ -91,7 +91,7 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
   const track = playback?.current;
   // The cover's colours tint the glow, the drifting light and the visualizer. A small copy
   // is enough to pick them.
-  const palette = useArtPalette(tvArt(track?.artworkId, "list"));
+  const palette = useArtPalette(tvTrackArt(track, "list"));
   // The glow moves with the music only while the cover is shown.
   useReactiveGlow(root, panel === "cover" ? engineVisualizer : undefined, 30);
 
@@ -107,29 +107,25 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
 
   if (!playback || !track) return null;
   const playing = playback.state === "playing";
+  const isScene = Boolean(track.ambient ?? track.provider?.ambient);
   const live = !!track.provider?.live;
   const act = (action: Promise<unknown>) => action.catch((e: unknown) => say(errorText(e)));
   const seed = `${track.artist.name} — ${track.album.name}`;
 
   return (
     <div className="tv-now" ref={root} data-panel={panel} style={artStyle(palette)}>
-      <img
-        className="tv-now__backdrop"
-        src={tvArt(track.artworkId, "tile")}
-        alt=""
-        aria-hidden="true"
-      />
+      <img className="tv-now__backdrop" src={tvTrackArt(track, "tile")} alt="" aria-hidden="true" />
       <div className="tv-now__stage">
-        {panel === "cover" && (
+        {(panel === "cover" || (isScene && panel === "lyrics")) && (
           <Artwork
-            src={tvArt(track.artworkId, "cover")}
+            src={tvTrackArt(track, "cover")}
             seed={seed}
             alt=""
             glow
             className="tv-now__art"
           />
         )}
-        {panel === "lyrics" && <LyricsPanel track={track} />}
+        {!isScene && panel === "lyrics" && <LyricsPanel track={track} />}
         {panel === "visualizer" && (
           <div className="tv-now__visualizer">
             <Visualizer source={engineVisualizer ?? null} pickers="menu" fps={30} active lowPower />
@@ -166,15 +162,17 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
           onRepeat={() => void act(tvPlayer.modes({ repeat: nextRepeat[playback.repeat] }))}
         />
         <div className="tv-now__views">
-          <button
-            type="button"
-            className="tv-pill"
-            aria-pressed={panel === "lyrics"}
-            onClick={() => setPanel(panel === "lyrics" ? "cover" : "lyrics")}
-          >
-            <MicVocal aria-hidden="true" size={20} />
-            Lyrics
-          </button>
+          {!isScene && (
+            <button
+              type="button"
+              className="tv-pill"
+              aria-pressed={panel === "lyrics"}
+              onClick={() => setPanel(panel === "lyrics" ? "cover" : "lyrics")}
+            >
+              <MicVocal aria-hidden="true" size={20} />
+              Lyrics
+            </button>
+          )}
           <button
             type="button"
             className="tv-pill"

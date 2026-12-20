@@ -11,7 +11,7 @@ import {
 } from "@tonearm/design";
 import { engineVisualizer, errorText, type Track } from "../bridge";
 import { useTv } from "./context";
-import { tvArt } from "./library";
+import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
 import { tvPlayer, useTvProgress } from "./player";
 
@@ -48,7 +48,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
   const [presses, setPresses] = useState(0);
   const shownRef = useRef(shown);
   const track = playback?.current;
-  const palette = useArtPalette(tvArt(track?.artworkId, "list"));
+  const palette = useArtPalette(tvTrackArt(track, "list"));
   useReactiveGlow(root, view === "cover" ? engineVisualizer : undefined, 30);
 
   useEffect(() => {
@@ -91,7 +91,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
   const playing = playback.state === "playing";
   const live = !!track.provider?.live;
   const act = (action: Promise<unknown>) => action.catch((e: unknown) => say(errorText(e)));
-  const cover = tvArt(track.artworkId, "cover");
+  const cover = tvTrackArt(track, "cover");
 
   return (
     <div
@@ -105,7 +105,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
           this one is cheaper: a blurred cover drawn once and two colour lights that drift
           by transform alone. */}
       <div className="tv-room__backdrop" data-playing={playing || undefined} aria-hidden="true">
-        <img src={tvArt(track.artworkId, "tile")} alt="" />
+        <img src={tvTrackArt(track, "tile")} alt="" />
         <span data-light="a" />
         <span data-light="b" />
       </div>

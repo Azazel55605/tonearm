@@ -7,10 +7,14 @@ import type { TvPage } from "./library";
 import type { TvMessage, TvPlayer } from "./player";
 import { TvApp } from "./TvApp";
 import { TvCollectionPage } from "./TvCollection";
+import { TvSettings } from "./TvSettings";
+import { TvSoundscapes } from "./TvAmbient";
 import { TvQueue } from "./TvQueue";
+import { TvProviderPage, TvStreaming } from "./TvStreaming";
 import { ROOM_CONTROLS_HIDE_MS, TvRoom } from "./TvRoom";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke,
   convertFileSrc: (path: string, scheme: string) => scheme + "/" + path,
@@ -229,5 +233,173 @@ describe("TV shell", () => {
     expect(
       (screen.getByRole("checkbox", { name: /Check the server/ }) as HTMLInputElement).checked,
     ).toBe(true);
+  });
+});
+
+describe("TV output settings", () => {
+  it("writes a channel limit for this physical output without overwriting model defaults", async () => {
+    const model = { preset: "mine", crossfeed: "off", bypass: true };
+    const store = { presets: [], outputs: { model }, crossfade: { enabled: false, seconds: 6 } };
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "output_devices")
+        return {
+          selected: "hdmi",
+          soundKeys: ["unit", "model"],
+          devices: [{ id: "hdmi", name: "HDMI" }],
+        };
+      if (cmd === "sound_get") return { store, builtins: [], notice: null };
+      if (cmd === "sleep_get") return { mode: "off", endsAt: null };
+    });
+    render(withTv(<TvSettings session={null} onSignOut={vi.fn()} />));
+    expect(await screen.findByRole("radio", { name: "Auto", checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "7.1 surround" }));
+    await screen.findByRole("radio", { name: "7.1 surround", checked: true });
+    expect(invoke).toHaveBeenCalledWith("sound_set", {
+      save: true,
+      store: { ...store, outputs: { model, unit: { ...model, channels: "surround71" } } },
+    });
+  });
+});
+
+describe("TV soundscapes", () => {
+  it("plays the selected scene locally with the chosen speaker layout", async () => {
+    localStorage.removeItem("tonearm.tv.surroundScenes");
+    const preset = {
+      name: "Night train",
+      mix: { rain: 22, settings: { scene: { room: "studio" } } },
+    };
+    const push = vi.fn();
+    invoke.mockImplementation(async (command: string, args: { preset?: typeof preset }) => {
+      if (command === "ambient_get") return { soundscapes: [preset], saved: [] };
+      if (command === "ambient_track")
+        return { ...track(-42, preset.name), ambient: args.preset?.mix };
+    });
+    try {
+      render(withTv(<TvSoundscapes />, { scope: "device", push }));
+      const output = await screen.findByRole("button", { name: /Auto surround/ });
+      expect(output.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(output);
+      expect(output.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(screen.getByRole("button", { name: /^Rain/ }));
+      await flush();
+      expect(invoke).toHaveBeenCalledWith("ambient_track", {
+        preset: {
+          name: "Rain",
+          mix: expect.objectContaining({ settings: { scene: { layout: "stereo" } } }),
+        },
+      });
+      push.mockClear();
+      fireEvent.click(output);
+      expect(output.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: /Night train/ }));
+      await vi.waitFor(() => expect(push).toHaveBeenCalledWith({ name: "now" }));
+      const mix = { rain: 22, settings: { scene: { room: "studio", layout: "auto" } } };
+      expect(invoke).toHaveBeenCalledWith("ambient_track", { preset: { name: preset.name, mix } });
+      expect(invoke).toHaveBeenCalledWith(
+        "player_load",
+        expect.objectContaining({ queue: [expect.objectContaining({ id: -42, ambient: mix })] }),
+      );
+    } finally {
+      localStorage.removeItem("tonearm.tv.surroundScenes");
+    }
+  });
+});
+
+describe("TV streaming", () => {
+  const session = {
+    url: "https://music.example",
+    username: "listener",
+    role: "user",
+    checkCertificate: true,
+  };
+  const status = (provider: string, collections: string[], ready = true) => ({
+    provider,
+    enabled: true,
+    configured: true,
+    linked: true,
+    access: ready ? "playback" : "login",
+    username: null,
+    quality: null,
+    collections,
+    capabilities: ["queue"],
+  });
+  const item = (kind: string, id: string, title: string, playable = false) => ({
+    provider: "tunein",
+    kind,
+    id,
+    title,
+    subtitle: null,
+    artworkId: null,
+    artwork: null,
+    durationMs: null,
+    live: kind === "station",
+    stream: null,
+    track: playable ? track(900 + id.length, title) : null,
+  });
+
+  it("explains that streaming needs a server on the device library", () => {
+    render(withTv(<TvStreaming session={null} />, { scope: "device" }));
+    expect(screen.getByText(/play through a Tonearm server/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("lists services without ambient sound, plays stations and opens categories", async () => {
+    const push = vi.fn();
+    invoke.mockImplementation(async (cmd: string, args: { path?: string }) => {
+      if (cmd !== "api_get") return null;
+      if (args.path === "providers")
+        return [
+          status("ambient", ["sounds"]),
+          status("ytmusic", ["liked"], false),
+          status("tunein", ["music", "local"]),
+        ];
+      if (args.path?.startsWith("providers/tunein/browse?kind=music"))
+        return {
+          items: [item("station", "s1", "Jazz FM", true), item("category", "c1", "Rock")],
+          next: null,
+        };
+      if (args.path?.startsWith("providers/tunein/browse?kind=local"))
+        return { items: [item("station", "s2", "City radio", true)], next: null };
+    });
+    render(withTv(<TvStreaming session={session} />, { push }));
+    const tunein = await screen.findByRole("tab", { name: "TuneIn Radio" });
+    expect(screen.queryByRole("tab", { name: "Ambient sound" })).toBeNull();
+    expect(tunein.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(await screen.findByRole("button", { name: /Jazz FM/ }));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith(
+      "player_load",
+      expect.objectContaining({ queue: [expect.objectContaining({ title: "Jazz FM" })] }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Rock/ }));
+    expect(push).toHaveBeenCalledWith({
+      name: "provider",
+      place: expect.objectContaining({ provider: "tunein", kind: "category", id: "c1" }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Local" }));
+    expect(await screen.findByRole("button", { name: /City radio/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "YouTube Music" }));
+    expect(screen.getByText(/Sign in to YouTube Music in the server admin/)).toBeTruthy();
+  });
+
+  it("loads more items on a detail page", async () => {
+    invoke.mockImplementation(async (cmd: string, args: { path?: string }) => {
+      if (cmd !== "api_get") return null;
+      return args.path?.includes("cursor=2")
+        ? { items: [item("station", "s3", "Second page", true)], next: null }
+        : { items: [item("station", "s2", "First page", true)], next: "2" };
+    });
+    render(
+      withTv(
+        <TvProviderPage
+          place={{ provider: "tunein", kind: "category", id: "c1", title: "Rock" }}
+        />,
+      ),
+    );
+    expect(screen.getByRole("heading", { name: "Rock" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("button", { name: /Second page/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /First page/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 });

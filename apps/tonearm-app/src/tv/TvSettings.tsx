@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import {
+  outputSound,
   sleepRemaining,
   updateMaterials,
   useMaterials,
@@ -13,10 +14,10 @@ import {
   outputs,
   sleep,
   sound,
-  type OutputDevice,
   type ServerInfo,
   type SoundView,
 } from "../bridge";
+import { speakerHint, speakerOptions, type SpeakerLayout } from "../speakers";
 import { connect, type ConnectSettings } from "../connectBridge";
 import { useTv } from "./context";
 import { useTvLoad } from "./parts";
@@ -74,7 +75,7 @@ function Choice({
 
 function Output() {
   const { say } = useTv();
-  const [list, setList] = useState<{ devices: OutputDevice[]; selected: string } | null>(null);
+  const [list, setList] = useState<Awaited<ReturnType<typeof outputs.list>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -91,27 +92,36 @@ function Output() {
     };
   }, []);
   return (
-    <Section id="tv-output" title="Output">
-      {error && <p className="tv-error">{error}</p>}
-      <div className="tv-choices" role="radiogroup" aria-label="Output">
-        {list?.devices.map((d, i) => (
-          <Choice
-            key={d.id}
-            id={`tv-output-${i}`}
-            selected={d.id === list.selected}
-            initial={d.id === list.selected}
-            label={d.name}
-            detail={d.direct ? "Direct output" : undefined}
-            onSelect={() =>
-              outputs.select(d.id).then(
-                () => setList({ ...list, selected: d.id }),
-                (e: unknown) => say(errorText(e)),
-              )
-            }
-          />
-        ))}
-      </div>
-    </Section>
+    <>
+      <Section id="tv-output" title="Output">
+        {error && <p className="tv-error">{error}</p>}
+        <div className="tv-choices" role="radiogroup" aria-label="Output">
+          {list?.devices.map((d, i) => (
+            <Choice
+              key={d.id}
+              id={`tv-output-${i}`}
+              selected={d.id === list.selected}
+              initial={d.id === list.selected}
+              label={d.name}
+              detail={d.direct ? "Direct output" : undefined}
+              onSelect={() =>
+                outputs
+                  .select(d.id)
+                  .then(() => outputs.list())
+                  .then(setList, (e: unknown) => say(errorText(e)))
+              }
+            />
+          ))}
+        </div>
+      </Section>
+      {list && (
+        <Sound
+          key={list.soundKeys?.[0] ?? list.selected}
+          output={list.soundKeys?.[0] ?? list.selected}
+          fallback={list.soundKeys?.[1]}
+        />
+      )}
+    </>
   );
 }
 
@@ -130,21 +140,55 @@ function soundSummary(view: SoundView, output: string) {
   return lines;
 }
 
-function Sound() {
-  const { playback } = useTv();
-  const output = playback?.output ?? "";
-  const { data, error } = useTvLoad(() => sound.get(), "sound");
-  if (error) return null;
+function Sound({ output, fallback }: { output: string; fallback: string | undefined }) {
+  const { say } = useTv();
+  const { data, error } = useTvLoad(() => sound.get(), output);
+  const [changed, setChanged] = useState<SpeakerLayout>();
+  const [busy, setBusy] = useState(false);
+  if (error) return <p className="tv-error">{error}</p>;
   if (!data) return null;
+  const key = (view: SoundView) => (view.store.outputs[output] ? output : (fallback ?? output));
+  const selected = changed ?? outputSound(data.store, key(data)).channels ?? "auto";
+  const select = async (channels: SpeakerLayout) => {
+    if (busy || channels === selected) return;
+    setBusy(true);
+    try {
+      const current = await sound.get();
+      const { store } = current;
+      const choice = { ...outputSound(store, key(current)), channels };
+      await sound.set({ ...store, outputs: { ...store.outputs, [output]: choice } }, true);
+      setChanged(channels);
+    } catch (e) {
+      say(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <Section id="tv-sound" title="Sound">
-      <ul className="tv-facts">
-        {soundSummary(data, output).map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-      </ul>
-      {data.notice && <p className="tv-hint">{data.notice}</p>}
-    </Section>
+    <>
+      <Section id="tv-channels" title="Maximum channels for this output">
+        <div role="radiogroup" aria-labelledby="tv-channels-title" className="tv-choices">
+          {speakerOptions.map(({ label, value }) => (
+            <Choice
+              key={value}
+              id={"tv-channels-" + value}
+              label={label}
+              selected={value === selected}
+              onSelect={() => void select(value)}
+            />
+          ))}
+        </div>
+        <p className="tv-hint">{speakerHint}</p>
+      </Section>
+      <Section id="tv-sound" title="Sound">
+        <ul className="tv-facts">
+          {soundSummary(data, key(data)).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        {data.notice && <p className="tv-hint">{data.notice}</p>}
+      </Section>
+    </>
   );
 }
 
@@ -297,7 +341,6 @@ export function TvSettings({
     <div className="tv-page tv-scroll tv-settings">
       <h1 className="tv-page__title">Settings</h1>
       <Output />
-      <Sound />
       <Glow />
       <Sleep />
       {session && !session.offlineMode && <ConnectSharing />}

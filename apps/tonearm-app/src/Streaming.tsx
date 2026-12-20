@@ -29,6 +29,7 @@ import {
   hasAccountSettings,
   hasQualities,
   kindName,
+  notReadyText,
   providerApi,
   providerName,
   providerOn,
@@ -407,16 +408,6 @@ function StreamingSearch({
       ))}
     </div>
   );
-}
-
-/** Why a service that's turned on can't be used yet. */
-function notReadyText(s: ProviderStatus) {
-  const name = providerName[s.provider as AppProvider];
-  if (s.access === "login" || (s.provider === "ytmusic" && !s.linked))
-    return `Sign in to ${name} in the server admin, with the same Tonearm account, to listen here.`;
-  if (!s.capabilities)
-    return `This server is too old to play ${name} in the app. Update the server.`;
-  return `${name} isn't ready to play on this server yet.`;
 }
 
 function ProviderHome({

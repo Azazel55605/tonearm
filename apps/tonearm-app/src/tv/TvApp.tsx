@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Home, Library, ListMusic, Search, Settings } from "lucide-react";
+import { Home, Library, ListMusic, Radio, Search, Settings, Waves } from "lucide-react";
 import { server, type ServerInfo } from "../bridge";
 import { useTvBack } from "./back";
 import { TvProvider, type TvContextValue } from "./context";
@@ -7,6 +7,7 @@ import { sectionLabel, type TvEntry, type TvRoute, type TvSection } from "./nav"
 import { TvNotice } from "./parts";
 import { useTvPlayer } from "./player";
 import { TvCollectionPage } from "./TvCollection";
+import { TvAmbient } from "./TvAmbient";
 import { TvConnect } from "./TvConnect";
 import { TvHome } from "./TvHome";
 import { TvLibrary } from "./TvLibrary";
@@ -16,12 +17,15 @@ import { TvQueue } from "./TvQueue";
 import { resetTvSearch, TvSearch } from "./TvSearch";
 import { TvSettings } from "./TvSettings";
 import { TvStrip } from "./TvStrip";
+import { TvProviderPage, TvStreaming } from "./TvStreaming";
 import "./tv.css";
 
 const sections: { id: TvSection; Icon: typeof Home }[] = [
   { id: "home", Icon: Home },
   { id: "search", Icon: Search },
   { id: "library", Icon: Library },
+  { id: "streaming", Icon: Radio },
+  { id: "ambient", Icon: Waves },
   { id: "queue", Icon: ListMusic },
   { id: "settings", Icon: Settings },
 ];
@@ -30,9 +34,7 @@ const railId = (section: TvSection) => `tv-rail-${section}`;
 
 function sectionOf(stack: TvEntry[]): TvSection {
   const root = stack[0]?.route.name;
-  return root === "search" || root === "library" || root === "queue" || root === "settings"
-    ? root
-    : "home";
+  return sections.find((s) => s.id === root)?.id ?? "home";
 }
 
 /** Stands for "the page's starting point" when a section has no remembered item. */
@@ -198,12 +200,18 @@ export function TvApp() {
         return <TvSearch />;
       case "library":
         return <TvLibrary />;
+      case "streaming":
+        return <TvStreaming session={session} />;
+      case "ambient":
+        return <TvAmbient />;
       case "queue":
         return <TvQueue />;
       case "settings":
         return <TvSettings session={session} onSignOut={signOut} />;
       case "collection":
         return <TvCollectionPage collection={route.collection} header={route.header} />;
+      case "provider":
+        return <TvProviderPage place={route.place} />;
       case "now":
         return <TvNowPlaying onBack={back} />;
       case "room":

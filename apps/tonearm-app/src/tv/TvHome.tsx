@@ -3,7 +3,7 @@ import { Artwork } from "@tonearm/design";
 import { errorText, type ServerInfo, type Track } from "../bridge";
 import { connect } from "../connectBridge";
 import { useTv } from "./context";
-import { tvArt, tvLibrary } from "./library";
+import { tvTrackArt, tvLibrary } from "./library";
 import { tvId } from "./nav";
 import { TvError, TvRow, TvTile, useTvLoad } from "./parts";
 import { tvPlayer } from "./player";
@@ -25,7 +25,7 @@ function ContinueCard() {
       }}
     >
       <Artwork
-        src={tvArt(track.artworkId, "tile")}
+        src={tvTrackArt(track, "tile")}
         seed={`${track.artist.name} — ${track.album.name}`}
         alt=""
         className="tv-hero__art"

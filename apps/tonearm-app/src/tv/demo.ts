@@ -277,13 +277,57 @@ const session = {
   role: "user",
   checkCertificate: true,
 };
+let soundStore: unknown = { presets: [], outputs: {}, crossfade: { enabled: false, seconds: 6 } };
 let sleepState = { mode: "off", endsAt: null as number | null };
 let connectSettings = { name: "Living room TV", enabled: false, shared: false, endAction: "stop" };
+
+const demoProviders = ["tunein", "orf", "ambient"];
+
+/** Stations and categories for the Streaming section; stations play demo tracks. */
+function providerPage(provider: string, kind: string, id: string | null) {
+  const names = id
+    ? ["Late show", "Morning drive", "Weekend mix"]
+    : ["Jazz", "Classic rock", "News"];
+  const items = names.map((title, i) => {
+    const t = tracks[(title.length * 7 + i) % tracks.length] as Track;
+    return {
+      provider,
+      kind: "station",
+      id: `${kind}-${id ?? "root"}-${i}`,
+      title: `${title} radio`,
+      subtitle: provider === "orf" ? "ORF" : "Live",
+      artworkId: t.artworkId,
+      artwork: null,
+      durationMs: null,
+      live: true,
+      stream: null,
+      track: { ...t, title: `${title} radio` },
+    };
+  });
+  const categories = id
+    ? []
+    : ["Indie", "Electronic"].map((title) => ({
+        provider,
+        kind: "category",
+        id: `${kind}-${title}`,
+        title,
+        subtitle: null,
+        artworkId: null,
+        artwork: null,
+        durationMs: null,
+        live: false,
+        stream: null,
+        track: null,
+      }));
+  return { items: [...items, ...categories], next: null };
+}
 
 function get(path: string): unknown {
   const url = new URL(path, "http://demo/");
   const q = url.searchParams;
   const n = (key: string, fallback: number) => Number(q.get(key) ?? fallback);
+  const browse = /^\/providers\/(\w+)\/browse$/.exec(url.pathname);
+  if (browse) return providerPage(browse[1] ?? "", q.get("kind") ?? "", q.get("id"));
   switch (url.pathname) {
     case "/albums": {
       const artistId = q.get("artistId");
@@ -333,6 +377,18 @@ function get(path: string): unknown {
           queue: { ids: [3, 4, 5, 6], index: 0, positionMs: 0, shuffle: false, repeat: "off" },
         },
       };
+    case "/providers":
+      return demoProviders.map((provider) => ({
+        provider,
+        enabled: true,
+        configured: true,
+        linked: true,
+        access: "playback",
+        username: null,
+        quality: null,
+        collections: provider === "tunein" ? ["music", "local", "talk"] : ["stations"],
+        capabilities: ["queue"],
+      }));
     case "/playlists":
       return [
         {
@@ -524,9 +580,39 @@ export function installTvDemo() {
           state.output = args.id as string;
           publish();
           return null;
+        case "ambient_get":
+          return {
+            builtins: [],
+            soundscapes: [
+              { name: "Rainy night", mix: { rain: 40, wind: 10, minutes: 60 } },
+              { name: "Ocean shore", mix: { ocean: 45, minutes: 90 } },
+            ],
+            saved: [],
+            layerPresets: {},
+            rates: [48000],
+            bitDepths: [24],
+            qualities: [],
+            mobile: true,
+          };
+        case "ambient_track": {
+          const preset = args.preset as { name: string; mix: { minutes?: number } };
+          return {
+            ...(tracks[0] as Track),
+            id: -1,
+            title: preset.name,
+            artist: { id: 0, name: "Ambient sound" },
+            album: { id: 0, name: "Ambient sound" },
+            durationMs: (preset.mix.minutes ?? 60) * 60_000,
+            artworkId: null,
+            ambient: preset.mix,
+          };
+        }
+        case "sound_set":
+          soundStore = args.store;
+          return null;
         case "sound_get":
           return {
-            store: { presets: [], outputs: {}, crossfade: { enabled: false, seconds: 6 } },
+            store: soundStore,
             builtins: [],
             notice: null,
           };

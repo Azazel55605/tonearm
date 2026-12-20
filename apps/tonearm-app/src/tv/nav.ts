@@ -1,8 +1,10 @@
 import type { PlaylistScope } from "../playlists";
+import type { ProviderPlace } from "../providers";
 import type { TvCollection } from "./library";
 
-/** The five places on the rail. Everything else is pushed on top of one of them. */
-export type TvSection = "home" | "search" | "library" | "queue" | "settings";
+/** The places on the rail. Everything else is pushed on top of one of them. */
+export type TvSection =
+  "home" | "search" | "library" | "streaming" | "ambient" | "queue" | "settings";
 
 /** What a detail page shows above its rows. The TV collection API returns only rows. */
 export interface TvHeader {
@@ -14,6 +16,8 @@ export interface TvHeader {
 export type TvRoute =
   | { name: TvSection }
   | { name: "collection"; collection: TvCollection; header: TvHeader }
+  /** An album, playlist, artist or category from a streaming service. */
+  | { name: "provider"; place: ProviderPlace }
   | { name: "now" }
   | { name: "room" };
 
@@ -38,6 +42,8 @@ export const sectionLabel: Record<TvSection, string> = {
   home: "Home",
   search: "Search",
   library: "Library",
+  streaming: "Streaming",
+  ambient: "Ambient sound",
   queue: "Queue",
   settings: "Settings",
 };

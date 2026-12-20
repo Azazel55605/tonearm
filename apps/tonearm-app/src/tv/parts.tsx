@@ -9,7 +9,7 @@ import {
   type StageStatus,
 } from "@tonearm/design";
 import { errorText, type Track } from "../bridge";
-import { tvArt } from "./library";
+import { tvArt, tvTrackArt } from "./library";
 import type { TvPlayer } from "./player";
 
 /** Loads once per key change and ignores replies that arrive after the key moved on. */
@@ -126,6 +126,7 @@ export interface TvTileProps {
   title: string;
   subtitle?: string | undefined;
   artworkId?: number | null | undefined;
+  cover?: string | undefined;
   seed?: string;
   round?: boolean;
   onSelect: () => void;
@@ -142,6 +143,7 @@ export function TvTile({
   title,
   subtitle,
   artworkId,
+  cover,
   seed,
   round,
   onSelect,
@@ -161,7 +163,7 @@ export function TvTile({
       onClick={onSelect}
     >
       <Artwork
-        src={tvArt(artworkId, "tile")}
+        src={cover ?? tvArt(artworkId, "tile")}
         seed={seed ?? `${title} — ${subtitle ?? ""}`}
         alt=""
         loading="lazy"
@@ -197,9 +199,20 @@ export interface TvTrackRowProps {
   cover?: boolean;
   onPlay: () => void;
   onMore?: (() => void) | undefined;
+  /** Where the cursor starts when the page opens. */
+  initial?: boolean;
 }
 
-export function TvTrackRow({ id, track, number, current, cover, onPlay, onMore }: TvTrackRowProps) {
+export function TvTrackRow({
+  id,
+  track,
+  number,
+  current,
+  cover,
+  onPlay,
+  onMore,
+  initial,
+}: TvTrackRowProps) {
   const live = track.provider?.live;
   return (
     <div className="tv-track" data-current={current || undefined}>
@@ -207,13 +220,14 @@ export function TvTrackRow({ id, track, number, current, cover, onPlay, onMore }
         type="button"
         id={id}
         className="tv-track__main"
+        data-tv-default={initial || undefined}
         data-tv-right={onMore ? `${id}-more` : undefined}
         onClick={onPlay}
         aria-current={current ? "true" : undefined}
       >
         {cover ? (
           <Artwork
-            src={tvArt(track.artworkId, "list")}
+            src={tvTrackArt(track, "list")}
             seed={`${track.artist.name} — ${track.album.name}`}
             alt=""
             loading="lazy"

@@ -69,6 +69,8 @@ export interface ProviderPlace {
   format?: string | undefined;
   /** Internet Archive albums: shown even when no file can be played. */
   source?: ArchiveSource | undefined;
+  /** The cover shown on the TV's detail page. */
+  artworkId?: number | null | undefined;
 }
 
 export const providerName: Record<AppProvider, string> = {
@@ -139,6 +141,16 @@ export const providerOn = (s: ProviderStatus) =>
 /** Playable in the app. A missing `capabilities` means an older server. */
 export const providerReady = (s: ProviderStatus) =>
   providerOn(s) && s.access === "playback" && (s.capabilities?.includes("queue") ?? false);
+
+/** Why a service that's turned on can't be used yet. */
+export function notReadyText(s: ProviderStatus) {
+  const name = providerName[s.provider as AppProvider];
+  if (s.access === "login" || (s.provider === "ytmusic" && !s.linked))
+    return `Sign in to ${name} in the server admin, with the same Tonearm account, to listen here.`;
+  if (!s.capabilities)
+    return `This server is too old to play ${name} in the app. Update the server.`;
+  return `${name} isn't ready to play on this server yet.`;
+}
 
 /** The server limits terms to 256 UTF-8 bytes. */
 export function searchTerm(q: string): string {

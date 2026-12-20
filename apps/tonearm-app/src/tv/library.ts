@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   artUrl,
+  trackArt,
   server,
   type Album,
   type Artist,
@@ -79,4 +80,8 @@ const artworkSizes = { list: 96, tile: 256, cover: 768 } as const;
 
 export function tvArt(id: number | null | undefined, usage: keyof typeof artworkSizes = "tile") {
   return artUrl(id, artworkSizes[usage]);
+}
+
+export function tvTrackArt(track: Track | null | undefined, usage: keyof typeof artworkSizes) {
+  return track ? trackArt(track, artworkSizes[usage]) : undefined;
 }

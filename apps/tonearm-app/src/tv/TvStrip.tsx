@@ -1,6 +1,6 @@
 import { Pause, Play } from "lucide-react";
 import { Artwork } from "@tonearm/design";
-import { tvArt } from "./library";
+import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
 import { tvPlayer, useTvProgress, type TvPlayer } from "./player";
 
@@ -32,7 +32,7 @@ export function TvStrip({ playback, onOpen }: { playback: TvPlayer; onOpen: () =
         aria-label={`${track.title} by ${track.artist.name}. Open Now Playing`}
       >
         <Artwork
-          src={tvArt(track.artworkId, "list")}
+          src={tvTrackArt(track, "list")}
           seed={`${track.artist.name} — ${track.album.name}`}
           alt=""
           className="tv-strip__art"
