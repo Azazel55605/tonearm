@@ -2,7 +2,7 @@
 //! boundary or the receiver's format restrictions require a PCM representation.
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -13,14 +13,36 @@ use futures_util::stream;
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tonearm_cast::{Grant, representation};
+use tonearm_core::ambient::{Format, Mix, Wave};
 use tonearm_core::signal_path::{AudioFormat, SampleEncoding};
 use tonearm_engine::{Block, Decoder, process::Converter};
 
 use super::Description;
 use crate::device::Library;
 
+enum Input {
+    File(File),
+    Generated(Box<Mix>, Format),
+}
+
+impl Input {
+    fn read_at(&self, out: &mut [u8], offset: u64) -> io::Result<usize> {
+        match self {
+            Self::Generated(mix, format) => {
+                let mut wave = Wave::with_format(**mix, *format).map_err(io::Error::other)?;
+                wave.seek(SeekFrom::Start(offset))?;
+                wave.read(out)
+            }
+            #[cfg(unix)]
+            Self::File(file) => std::os::unix::fs::FileExt::read_at(file, out, offset),
+            #[cfg(windows)]
+            Self::File(file) => std::os::windows::fs::FileExt::seek_read(file, out, offset),
+        }
+    }
+}
+
 pub(super) struct Asset {
-    file: File,
+    input: Input,
     len: u64,
     mime: String,
 }
@@ -49,13 +71,52 @@ impl Source {
             .library
             .get(&format!("tracks/{id}"))
             .map_err(|e| e.to_string())?;
+        let mut audio = super::audio_format(&t["format"]);
+        let asset = if let Some(value) = t.get("ambient") {
+            let mix: Mix = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            if !cast && !policy.sonos && !policy.supports("audio/wav") {
+                return Err("This receiver does not support PCM WAV.".into());
+            }
+            let format = mix.receiver_format(
+                policy.limits.max_rate,
+                policy.max_depth_for("audio/wav"),
+                cast,
+            );
+            audio.sample_rate = Some(format.sample_rate);
+            audio.bit_depth = Some(format.bit_depth);
+            Asset {
+                input: Input::Generated(Box::new(mix), format),
+                len: format.stream_len(mix.minutes),
+                mime: "audio/wav".into(),
+            }
+        } else {
+            self.file(id, &t, cast, policy, &mut audio)?
+        };
+        let desc = Description {
+            live: false,
+            audio: Some(audio),
+            title: t["title"].as_str().unwrap_or_default().into(),
+            mime: asset.mime.clone(),
+            duration_ms: t["durationMs"].as_u64().unwrap_or_default(),
+            metadata: super::metadata(t.as_object().ok_or("Missing device track metadata.")?),
+        };
+        Ok((desc, asset))
+    }
+
+    fn file(
+        &self,
+        id: i64,
+        t: &Value,
+        cast: bool,
+        policy: &tonearm_cast::upnp::Policy,
+        audio: &mut tonearm_cast::upnp::AudioOutput,
+    ) -> Result<Asset, String> {
         let path = Path::new(t["fileName"].as_str().ok_or("Missing device file name.")?);
         let mut file = self.library.open_file(id).map_err(|e| e.to_string())?;
         let format = &t["format"];
         let cut = t["startMs"].as_u64().unwrap_or_default() > 0 || !t["endMs"].is_null();
-        let mut audio = super::audio_format(format);
         let original = representation::original_mime(path);
-        let mime = if !policy.accepts_original(&original, &audio)
+        let mime = if !policy.accepts_original(&original, audio)
             || representation::needs_conversion(
                 path,
                 format["codec"].as_str().unwrap_or_default(),
@@ -79,7 +140,7 @@ impl Source {
                 &self.library.directory,
                 file,
                 path,
-                &t,
+                t,
                 limit,
                 cast || policy.stereo,
             )
@@ -96,15 +157,11 @@ impl Source {
             original
         };
         let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
-        let desc = Description {
-            live: false,
-            audio: Some(audio),
-            title: t["title"].as_str().unwrap_or_default().into(),
-            mime: mime.clone(),
-            duration_ms: t["durationMs"].as_u64().unwrap_or_default(),
-            metadata: super::metadata(t.as_object().ok_or("Missing device track metadata.")?),
-        };
-        Ok((desc, Asset { file, len, mime }))
+        Ok(Asset {
+            input: Input::File(file),
+            len,
+            mime,
+        })
     }
 
     pub fn attach(&self, grant: &Arc<Grant>, asset: Asset) {
@@ -266,13 +323,7 @@ pub(super) fn serve(
             while offset - start < count {
                 let cap = usize::try_from((count - (offset - start)).min(buf.len() as u64))
                     .expect("bounded chunk");
-                #[cfg(unix)]
-                let read =
-                    std::os::unix::fs::FileExt::read_at(&asset.file, &mut buf[..cap], offset);
-                #[cfg(windows)]
-                let read =
-                    std::os::windows::fs::FileExt::seek_read(&asset.file, &mut buf[..cap], offset);
-                match read {
+                match asset.input.read_at(&mut buf[..cap], offset) {
                     Ok(0) => {
                         let _ =
                             tx.blocking_send(Err(io::Error::from(io::ErrorKind::UnexpectedEof)));

@@ -220,7 +220,9 @@ impl History {
     ) {
         let (account, plays) = {
             let mut r = lock(&self.recorder);
-            let plays = observe(&mut r);
+            let mut plays = observe(&mut r);
+            // Generated soundscapes have no local catalog entry.
+            plays.retain(|p| !tonearm_core::ambient::is_local(p.track_id));
             if plays.is_empty() {
                 return;
             }

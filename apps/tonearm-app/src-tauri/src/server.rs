@@ -292,7 +292,8 @@ impl Server {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if sharing_request(method, path)
+        if (method == "POST" && path == "providers/ambient/mix")
+            || sharing_request(method, path)
             || matches!(
                 (method, path),
                 (
@@ -625,7 +626,7 @@ impl StreamOpener for ServerTrack {
 
     fn describe(&self) -> String {
         if self.live() {
-            format!("TuneIn Radio · live via {}", self.host)
+            format!("Live radio via {}", self.host)
         } else if tonearm_core::is_provider_id(self.id) {
             let bitrate = self.bitrate.load(Ordering::Relaxed);
             let rate = if bitrate == 0 {
@@ -633,7 +634,13 @@ impl StreamOpener for ServerTrack {
             } else {
                 format!(" {bitrate} kbps")
             };
-            format!("YouTube Music · AAC{rate} via {}", self.host)
+            let format = match self.extension.as_deref() {
+                Some("flac") => "Internet Archive · FLAC",
+                Some("mp3") => "Internet Archive · MP3",
+                Some("wav" | "caf") => "Ambient sound · PCM",
+                _ => "YouTube Music · AAC",
+            };
+            format!("{format}{rate} via {}", self.host)
         } else if let Some(conversion) = self.transcoding() {
             let from = if self.local.load(Ordering::Relaxed) {
                 "Downloaded"

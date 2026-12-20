@@ -366,3 +366,71 @@ async fn device_cast_serves_only_the_granted_cover_without_a_server() {
     drop(grant);
     assert_eq!(get().await.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn direct_receiver_pulls_generated_ranges_offline_without_music_files() {
+    use std::io::{Read, Seek, SeekFrom};
+    use tonearm_core::ambient::{Mix, Wave};
+    let temp = tempfile::tempdir().unwrap();
+    let lib = crate::device::Library::open(temp.path(), || {}).unwrap();
+    let mut mix = Mix {
+        rain: 45,
+        pink: 25,
+        minutes: 360,
+        ..Mix::default()
+    };
+    mix.settings.quality = tonearm_core::ambient::Quality::Ultra;
+    mix.settings.rain.drips = 75;
+    mix.settings.layers.river = Some(tonearm_core::ambient::catalogue::River::default());
+    let id = lib
+        .remember_ambient(&tonearm_core::ambient::Preset {
+            name: "Rainfall".into(),
+            mix,
+        })
+        .unwrap();
+    let metadata = lib.get(&format!("tracks/{id}")).unwrap();
+    assert_eq!(metadata["ambient"]["rain"], 45);
+    let renderer = Renderer::with_formats("http-get:*:audio/wav:*").await;
+    let instance = Instance::new(renderer.device.clone(), None, None, Some(lib))
+        .await
+        .unwrap();
+    let status = instance
+        .host
+        .control(Control {
+            pause_history: false,
+            session_id: None,
+            revision: None,
+            command: Command::Load {
+                ids: vec![id],
+                index: 0,
+            },
+        })
+        .await
+        .unwrap();
+    let audio = status.audio_output.unwrap();
+    assert_eq!(audio.codec, "PCM");
+    assert_eq!(
+        (audio.sample_rate, audio.bit_depth),
+        (Some(48_000), Some(16))
+    );
+    let url = renderer.url();
+    tokio::task::spawn_blocking(move || {
+        let mut wave = Wave::new(mix).unwrap();
+        let head = ureq::head(&url).call().unwrap();
+        assert_eq!(
+            head.headers()[header::CONTENT_LENGTH],
+            wave.byte_len().to_string()
+        );
+        wave.seek(SeekFrom::Start(4_000_000_001)).unwrap();
+        let mut expected = [0; 1024];
+        wave.read_exact(&mut expected).unwrap();
+        let mut res = ureq::get(&url)
+            .header("Range", "bytes=4000000001-4000001024")
+            .call()
+            .unwrap();
+        assert_eq!(res.status(), 206);
+        assert_eq!(res.body_mut().read_to_vec().unwrap(), expected);
+    })
+    .await
+    .unwrap();
+}

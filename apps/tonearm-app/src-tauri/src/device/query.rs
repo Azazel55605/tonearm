@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use rusqlite::{Connection, Params, params};
 use serde_json::{Value, json};
 
+use tonearm_core::ambient::{Mix, Preset, SNAPSHOT_BASE, is_local};
+
 use super::{Library, Result, key};
 
 type Query = HashMap<String, String>;
@@ -32,8 +34,54 @@ fn tracks(db: &Connection, filter: &str, args: impl Params, order: &str) -> Resu
 }
 
 impl Library {
+    /// A snapshot belongs to the queue, independent of the editable preset.
+    /// Identical recipes share a row, even across restarts.
+    pub(crate) fn remember_ambient(&self, preset: &Preset) -> Result<i64> {
+        let json = serde_json::to_string(preset)?;
+        let db = self.db();
+        db.execute(
+            "INSERT INTO ambient_snapshots(preset) VALUES (?) ON CONFLICT DO NOTHING",
+            [&json],
+        )?;
+        let row: i64 = db.query_row(
+            "SELECT id FROM ambient_snapshots WHERE preset=?",
+            [json],
+            |r| r.get(0),
+        )?;
+        Ok(SNAPSHOT_BASE - row)
+    }
+
+    pub(crate) fn ambient_preset(&self, id: i64) -> Result<Preset> {
+        if let Some(mix) = Mix::from_local_id(id) {
+            let name = Mix::presets()
+                .into_iter()
+                .find(|(_, sound)| *sound == mix)
+                .map_or("Ambient mix", |(name, _)| name);
+            return Ok(Preset {
+                name: name.into(),
+                mix,
+            });
+        }
+        if !is_local(id) {
+            return Err("Invalid ambient track.".into());
+        }
+        let json: String = self.db().query_row(
+            "SELECT preset FROM ambient_snapshots WHERE id=?",
+            [SNAPSHOT_BASE - id],
+            |r| r.get(0),
+        )?;
+        Ok(serde_json::from_str::<Preset>(&json)?.checked()?)
+    }
+
     pub(crate) fn get(&self, path: &str) -> Result<Value> {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        if let Some(id) = path
+            .strip_prefix("tracks/")
+            .and_then(|s| s.parse().ok())
+            .filter(|id| is_local(*id))
+        {
+            return Ok(crate::ambient::metadata(id, self.ambient_preset(id)?)?);
+        }
         let q: Query = url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
             .collect();

@@ -48,7 +48,7 @@ impl Favourites {
         inner.server_writable = reported.server_writable;
     }
 
-    /// Device tracks have negative ids and can always be changed.
+    /// Generated mixes have no entry in the device favourites table.
     #[cfg(any(target_os = "android", test))]
     pub fn heart(&self, id: i64) -> Heart {
         let inner = self.lock();
@@ -58,7 +58,7 @@ impl Favourites {
                 .get(&id)
                 .copied()
                 .unwrap_or_else(|| inner.tracks.contains(&id)),
-            enabled: id < 0 || inner.server_writable,
+            enabled: (id < 0 || inner.server_writable) && !tonearm_core::ambient::is_local(id),
         }
     }
 
@@ -66,7 +66,10 @@ impl Favourites {
     /// Ignore a second tap on the same track until the first write has completed.
     fn begin(&self, id: i64) -> Option<bool> {
         let mut inner = self.lock();
-        if (id >= 0 && !inner.server_writable) || inner.pending.contains_key(&id) {
+        if tonearm_core::ambient::is_local(id)
+            || (id >= 0 && !inner.server_writable)
+            || inner.pending.contains_key(&id)
+        {
             return None;
         }
         let on = !inner.tracks.contains(&id);
@@ -175,6 +178,9 @@ mod tests {
                 enabled: false
             }
         );
+        let ambient = tonearm_core::ambient::Mix::presets()[0].1.local_id();
+        assert!(!f.heart(ambient).enabled);
+        assert!(f.begin(ambient).is_none());
         assert_eq!(f.begin(3), None);
         assert_eq!(f.begin(-4), Some(false));
         f.finish(-4, true);

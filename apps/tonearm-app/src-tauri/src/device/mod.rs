@@ -81,7 +81,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=5 => {}
+            2..=6 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -93,7 +93,15 @@ impl Library {
         if version < 5 {
             migration.execute_batch(tonearm_listening::SCHEMA)?;
             migration.execute_batch(include_str!("listening.sql"))?;
-            migration.pragma_update(None, "user_version", 5)?;
+        }
+        if version < 6 {
+            migration.execute_batch(
+                "CREATE TABLE IF NOT EXISTS ambient_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT CHECK(id BETWEEN 1 AND 2251799813685247),
+                preset TEXT NOT NULL UNIQUE
+            ) STRICT;",
+            )?;
+            migration.pragma_update(None, "user_version", 6)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {

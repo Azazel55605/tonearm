@@ -10,6 +10,7 @@
 // Tauri commands receive `State`, `AppHandle` and arguments by value.
 #![allow(clippy::needless_pass_by_value)]
 
+mod ambient;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(any(test, target_os = "android"))]
@@ -175,6 +176,7 @@ struct AppData {
     volume: volume::DesktopVolume,
     config_dir: std::path::PathBuf,
     sound_notice: Mutex<Option<String>>,
+    ambient: Mutex<()>,
 }
 
 /// Atomically replaces a JSON file using a private temporary file in the same directory.
@@ -478,14 +480,21 @@ fn openers(
     state: &AppState,
     queue: Vec<playback::QueueTrack>,
 ) -> Result<Vec<playback::QueueItem>, String> {
+    use tonearm_engine::TrackSource;
     let mut items = Vec::with_capacity(queue.len());
     for t in queue {
-        let opener: Arc<dyn tonearm_engine::StreamOpener> = if t.id < 0 {
-            state.device.track(t.id, &t.file_name)
+        let source = if tonearm_core::ambient::is_local(t.id) {
+            let preset = state
+                .device
+                .ambient_preset(t.id)
+                .map_err(|e| e.to_string())?;
+            TrackSource::Ambient(Box::new(preset.mix))
+        } else if t.id < 0 {
+            TrackSource::Stream(state.device.track(t.id, &t.file_name))
         } else {
-            Arc::new(state.server.track(t.id, &t.file_name)?)
+            TrackSource::Stream(Arc::new(state.server.track(t.id, &t.file_name)?))
         };
-        items.push((t, opener));
+        items.push((t, source));
     }
     Ok(items)
 }
@@ -938,6 +947,7 @@ fn build_state(
         #[cfg(desktop)]
         volume,
         sound_notice: Mutex::new(sound_notice),
+        ambient: Mutex::new(()),
         config_dir,
     }));
     tauri::async_runtime::spawn(history::upload(state.clone()));
@@ -1091,6 +1101,12 @@ pub fn run() {
             history::history_remember,
             sleep::sleep_get,
             sleep::sleep_set,
+            ambient::ambient_get,
+            ambient::ambient_inspect,
+            ambient::ambient_preview,
+            ambient::ambient_save,
+            ambient::ambient_delete,
+            ambient::ambient_track,
             sound::sound_get,
             sound::sound_set,
             sound::sound_export,

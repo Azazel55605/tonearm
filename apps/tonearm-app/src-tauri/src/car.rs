@@ -2,6 +2,18 @@
 //! track, never a URL, authentication token or arbitrary server API path.
 mod search;
 pub(crate) use search::Voice;
+fn provider_name(key: &str) -> Option<&'static str> {
+    match key {
+        "tunein" => Some("TuneIn Radio"),
+        "ytmusic" => Some("YouTube Music"),
+        "sunshine" => Some("SUNSHINE LIVE"),
+        "orf" => Some("ORF Sound"),
+        "ard" => Some("ARD Sounds"),
+        "archive" => Some("Internet Archive"),
+        "ambient" => Some("Ambient sound"),
+        _ => None,
+    }
+}
 #[cfg(test)]
 mod tests;
 
@@ -481,7 +493,7 @@ impl<'a> Catalog<'a> {
         cursor: Option<&str>,
     ) -> Reply<Listing> {
         let mut result = Listing::default();
-        if !matches!(provider, "ytmusic" | "tunein") {
+        if provider_name(provider).is_none() {
             return Err(STALE.into());
         }
         let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -543,8 +555,10 @@ impl<'a> Catalog<'a> {
         let mut out = vec![];
         for p in rows(self.get(Source::Server, "providers")?)? {
             let name = text(&p, "provider");
-            if !matches!(name, "ytmusic" | "tunein")
-                || p["enabled"] != true
+            let Some(label) = provider_name(name) else {
+                continue;
+            };
+            if p["enabled"] != true
                 || p["configured"] != true
                 || p["access"] != "playback"
                 || !p["capabilities"]
@@ -554,15 +568,7 @@ impl<'a> Catalog<'a> {
                 continue;
             }
             if selected.is_none() {
-                out.push(self.link(
-                    Source::Server,
-                    Node::Provider(name.into()),
-                    if name == "tunein" {
-                        "TuneIn Radio"
-                    } else {
-                        "YouTube Music"
-                    },
-                ));
+                out.push(self.link(Source::Server, Node::Provider(name.into()), label));
             } else if selected == Some(name) {
                 for kind in p["collections"]
                     .as_array()

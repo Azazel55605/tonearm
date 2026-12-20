@@ -176,8 +176,8 @@ pub struct QueueTrack {
     pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
-/// A server track with the opener the engine streams it through.
-pub type QueueItem = (QueueTrack, Arc<dyn tonearm_engine::StreamOpener>);
+/// Queue metadata and its native playback source.
+pub type QueueItem = (QueueTrack, TrackSource);
 
 /// Player events as the UI receives them on the `player` channel.
 #[derive(Debug, Clone, Serialize)]
@@ -416,9 +416,9 @@ impl Playback {
 pub(super) fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
     items
         .into_iter()
-        .map(|(t, opener)| TrackSpec {
+        .map(|(t, source)| TrackSpec {
             id: t.id.to_string(),
-            source: TrackSource::Stream(opener),
+            source,
             start_ms: t.start_ms,
             album_id: t.album_id.map(|id| id.to_string()),
             end_ms: t.end_ms,
@@ -524,7 +524,7 @@ mod tests {
                     #[cfg(target_os = "android")]
                     metadata: serde_json::Map::new(),
                 },
-                opener,
+                TrackSource::Stream(opener),
             ));
         }
         let (tx, rx) = std::sync::mpsc::channel();
