@@ -319,6 +319,10 @@ impl Scene {
         }
     }
 
+    fn rain_variation(&self, time: f64, variation: u8) -> f64 {
+        1. + pct(variation) * (drift(time, 3.8, self.key(10, 0) ^ 0x2367) * 1.8 - 0.9)
+    }
+
     fn rain(&self, out: &mut Plane, channel: usize, level: f64, r: Rain) {
         let seed = self.key(10, 0);
         let density = pct(r.intensity);
@@ -331,9 +335,7 @@ impl Scene {
             Surface::Roof => (570., 0.028, 0.058, 0.068),
             Surface::Pavement => (2200., 0.009, 0.067, 0.052),
         };
-        let activity = |time: f64| {
-            density * (1. + pct(r.variation) * (drift(time, 3.8, seed ^ 0x2367) * 1.8 - 0.9))
-        };
+        let activity = |time| density * self.rain_variation(time, r.variation);
         let wet = |time| level * activity(time) * 1.32;
         self.weather(
             out,

@@ -106,7 +106,7 @@ sound!(Spaceship, "Spaceship", 69, {
     machinery: u8 = 45, "Machinery", AMOUNT;
     pulses: u8 = 36, "Electronic pulses", AMOUNT;
 } [
-    "Bridge" { engine: 22, pulses: 67, air: 63 },
-    "Engine room" { engine: 88, machinery: 84, pulses: 11 },
-    "Sleep pod" { engine: 37, air: 58, machinery: 14, pulses: 0 },
+    "Bridge" { engine: 22, pulses: 87, air: 63, machinery: 19 },
+    "Engine room" { engine: 88, machinery: 94, air: 21, pulses: 7 },
+    "Sleep pod" { engine: 12, air: 88, machinery: 0, pulses: 0 },
 ]);

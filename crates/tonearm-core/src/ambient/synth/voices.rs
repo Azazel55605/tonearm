@@ -2,10 +2,12 @@
 //! envelopes use the absolute sample clock, including on an HTTP range seek.
 use super::{BLOCK, Plane, Scene, TAU, balance, band, drift, noise, pct, roll, smooth};
 use crate::ambient::catalogue::Values;
+mod bands;
 mod everyday;
 mod fire;
 mod nature;
 mod synthetic;
+use bands::{noise_band, pressure_band};
 
 pub(super) fn render(scene: &Scene, stereo: &mut [Plane; 2], id: &str, level: f64, sound: Values) {
     // Separate random sequences by wire name, independent of catalogue order.
@@ -69,6 +71,15 @@ struct Hit {
 }
 
 impl Hit {
+    /// Give a detail its own stream, keeping its location within the scene.
+    fn detail(self, i: u64, delay: f64) -> Self {
+        Self {
+            key: self.key ^ (i + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+            at: self.at + delay,
+            ..self
+        }
+    }
+
     fn draw(self, which: u64) -> f64 {
         roll(self.key.wrapping_add(which))
     }
@@ -77,6 +88,32 @@ impl Hit {
 impl Voice<'_> {
     fn key(&self, stream: u64) -> u64 {
         self.seed ^ stream.wrapping_mul(0x632b_e59b_d9b4_e019)
+    }
+
+    fn pressure(&mut self, seed: u64, centre: f64, gain: impl Fn(f64) -> f64) {
+        self.pressure_block(seed, centre, [gain(self.scene.start), gain(self.scene.end)]);
+    }
+
+    fn pressure_block(&mut self, seed: u64, centre: f64, gain: [f64; 2]) {
+        let start = gain[0] * self.level;
+        let step = (gain[1] * self.level - start) / self.out.len() as f64;
+        if start == 0. && step == 0. {
+            return;
+        }
+        let mut band = pressure_band(seed, centre);
+        for (i, dst) in self.out.iter_mut().enumerate() {
+            let time = (self.scene.frame + i as u64) as f64 / self.scene.rate;
+            *dst += (start + step * i as f64) * band(time);
+        }
+    }
+
+    /// A pressure pulse with a compression and a rarefaction. Scaling its
+    /// width changes the size of the snap without a sustained pitched note.
+    fn snap(&mut self, at: f64, width: f64, amp: f64) {
+        self.transient(at, 10. * width, amp, |t| {
+            let x = (t / width - 5.).powi(2);
+            (1. - x) * (-0.5 * x).exp()
+        });
     }
 
     fn filtered(
@@ -108,14 +145,18 @@ impl Voice<'_> {
     /// The phase function returns cycles, never a wrapped angle.
     fn oscillator(&mut self, phase: impl Fn(f64) -> f64, gain: impl Fn(f64) -> f64) {
         let (start, end) = (self.scene.start, self.scene.end);
-        let mut amp = gain(start) * self.level;
-        let step = (gain(end) * self.level - amp) / BLOCK as f64;
+        self.oscillator_block([phase(start), phase(end)], [gain(start), gain(end)]);
+    }
+
+    fn oscillator_block(&mut self, phase: [f64; 2], gain: [f64; 2]) {
+        let mut amp = gain[0] * self.level;
+        let step = (gain[1] * self.level - amp) / BLOCK as f64;
         if amp == 0. && step == 0. {
             return;
         }
-        let cycles = phase(start);
+        let [cycles, end] = phase;
         let (mut y, mut x) = (TAU * cycles).sin_cos();
-        let (sin, cos) = (TAU * (phase(end) - cycles) / BLOCK as f64).sin_cos();
+        let (sin, cos) = (TAU * (end - cycles) / BLOCK as f64).sin_cos();
         for sample in self.out.iter_mut() {
             *sample += amp * y;
             (x, y) = (x * cos - y * sin, y * cos + x * sin);

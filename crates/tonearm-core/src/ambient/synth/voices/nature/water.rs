@@ -24,7 +24,7 @@ impl Voice<'_> {
 
     /// Many overlapping short resonances make the running water. The
     /// smaller, brighter ones come and go in streaks over individual stones.
-    fn trickle(&mut self, stream: u64, rate: f64, centre: f64, amp: f64) {
+    pub(in super::super) fn trickle(&mut self, stream: u64, rate: f64, centre: f64, amp: f64) {
         self.running_water(stream, rate, centre, amp, 0.);
     }
 

@@ -243,9 +243,14 @@ fn silence_between_events_is_not_filled_by_an_unrelated_noise_source() {
         ),
         ("forest", json!({"birds":0, "leaves":0, "insects":0})),
         ("coffeeShop", json!({"chatter":0, "machine":0, "dishes":0})),
+        ("coffeeShop", json!({"crowd":0, "machine":0, "dishes":0})),
         ("airplane", json!({"air":0, "engine":0, "turbulence":0})),
         ("cabin", json!({"weather":0, "creaks":0, "fire":0})),
         ("library", json!({"room":0, "typing":0, "pages":0})),
+        (
+            "vinyl",
+            json!({"hum":0, "surface":0, "crackle":0, "dust":0}),
+        ),
         ("cave", json!({"stream":0, "drips":0})),
         ("city", json!({"traffic":0, "vehicles":0, "activity":0})),
         (
@@ -345,6 +350,184 @@ fn stereo_energy(mix: Mix, blocks: impl Iterator<Item = u64>) -> (f64, f64) {
     }
     assert!(total > 0.);
     (total, side / (2. * total))
+}
+
+#[test]
+fn vinyl_dust_repeats_once_per_revolution_with_quiet_grooves_between() {
+    for (speed, rpm) in [("33", 100. / 3.), ("45", 45.), ("78", 78.)] {
+        let mix = recipe(
+            "vinyl",
+            &json!({"speed":speed,"surface":0,"crackle":0,"hum":0,"dust":100}),
+        );
+        let mut renderer = Renderer::new(mix, Format::STANDARD).unwrap();
+        let mut pcm = [0; 2 * BLOCK];
+        let mut marks = Vec::new();
+        let mut last = None;
+        // Group the stylus rebound with the initial impact.
+        for block in 0..600u32 {
+            renderer.render(u64::from(block) * BLOCK as u64, &mut pcm);
+            if pcm.iter().any(|s| s.unsigned_abs() > 300) {
+                if last.is_none_or(|prev| block - prev > 6) {
+                    marks.push(block);
+                }
+                last = Some(block);
+            }
+        }
+        let blocks_per_turn = 60. * f64::from(Format::STANDARD.sample_rate)
+            / rpm
+            / f64::from(u32::try_from(BLOCK).unwrap());
+        assert!(marks.len() >= 3, "{speed} rpm: {marks:?}");
+        for pair in marks.windows(2) {
+            let interval = f64::from(pair[1] - pair[0]);
+            assert!(
+                (interval - blocks_per_turn).abs() <= 1.,
+                "{speed} rpm: {marks:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cafe_conversations_overlap_without_swallowing_their_rhythm() {
+    let mix = recipe("coffeeShop", &json!({"machine":0, "dishes":0}));
+    // Measure the voices alone. A master volume cut cannot reduce this
+    // ratio, and the nearby dishes should still have a much sharper edge.
+    let voices = brightness(mix);
+    let dishes = brightness(recipe("coffeeShop", &json!({"machine":0,"chatter":0})));
+    assert!(
+        (0.0013..0.0032).contains(&voices),
+        "vocal brightness {voices}"
+    );
+    assert!(dishes > 8. * voices);
+
+    // Sample at roughly syllable length. A flat wash loses the variation
+    // between phrases, while isolated vowels punch through the crowd.
+    let mut power = [0.; 64];
+    for (i, value) in (0u64..).zip(&mut power) {
+        *value = stereo_energy(mix, i * 12..(i + 1) * 12).0;
+    }
+    power.sort_by(f64::total_cmp);
+    let contrast = power[57] / power[6];
+    assert!((1.8..5.5).contains(&contrast), "speech contrast {contrast}");
+}
+
+#[test]
+fn cafe_keeps_the_counter_audible_when_the_room_fills_up() {
+    let lunch = super::CoffeeShop::presets()
+        .into_iter()
+        .find(|p| p.name == "Lunch rush")
+        .unwrap();
+    for mix in [
+        recipe("coffeeShop", &json!({})),
+        recipe("coffeeShop", &json!(lunch.values)),
+    ] {
+        let mut voices = mix;
+        let talk = voices.settings.layers.coffee_shop.as_mut().unwrap();
+        talk.machine = 0;
+        talk.dishes = 0;
+        let mut counter = mix;
+        counter
+            .settings
+            .layers
+            .coffee_shop
+            .as_mut()
+            .unwrap()
+            .chatter = 0;
+        // Sample 45 s at matching times. Neither group should dominate,
+        // even at the higher talker count and voice level of Lunch rush.
+        let blocks = (0..150).map(|i| i * 14_400 / BLOCK as u64);
+        let ratio = stereo_energy(voices, blocks.clone()).0 / stereo_energy(counter, blocks).0;
+        assert!(
+            (0.5..1.25).contains(&ratio),
+            "voice to counter power {ratio}"
+        );
+    }
+}
+
+#[test]
+fn quiet_cafe_tables_do_not_all_fall_silent_between_replies() {
+    let mut talk = recipe("coffeeShop", &json!({"crowd":10,"machine":0,"dishes":0}));
+    // At Opening time the previous independent phrase clocks left a
+    // 700 ms hole around 55.3 s for this seed. Seek straight into it.
+    talk.settings.seed = 123_456_789;
+    let mut renderer = Renderer::new(talk, Format::STANDARD).unwrap();
+    let mut pcm = [0; 2 * BLOCK];
+    for tick in 553..560 {
+        renderer.render(tick * 4800 / BLOCK as u64 * BLOCK as u64, &mut pcm);
+        assert!(
+            pcm.iter().any(|x| x.unsigned_abs() > 5),
+            "gap at {tick} tenths"
+        );
+    }
+}
+
+#[test]
+fn library_contacts_are_dry_without_a_bass_note_or_full_band_hiss() {
+    for (pages, typing) in [(100, 0), (0, 100)] {
+        let mix = recipe("library", &json!({"room":0,"typing":typing,"pages":pages}));
+        let ratio = brightness(mix);
+        assert!(
+            (0.045..0.17).contains(&ratio),
+            "pages {pages}, typing {typing}: {ratio}"
+        );
+    }
+}
+
+#[test]
+fn a_page_turn_moves_across_the_book_then_settles() {
+    let mix = recipe("library", &json!({"room":0,"typing":0,"pages":100}));
+    let mut renderer = Renderer::new(mix, Format::STANDARD).unwrap();
+    let mut pcm = [0; 2 * BLOCK];
+    let mut energy = |blocks: std::ops::Range<u64>| {
+        let mut left = 0.;
+        let mut right = 0.;
+        for block in blocks {
+            renderer.render(block * BLOCK as u64, &mut pcm);
+            for &[l, r] in pcm.as_chunks::<2>().0 {
+                left += f64::from(l).powi(2);
+                right += f64::from(r).powi(2);
+            }
+        }
+        (left, right)
+    };
+    // At the default seed the first sheet travels from left to right.
+    let (left, right) = energy(0..20);
+    assert!(left > 1.5 * right);
+    let (left, right) = energy(88..120);
+    assert!(right > 1.5 * left);
+    assert_eq!(energy(140..180), (0., 0.));
+}
+
+#[test]
+fn windscreen_drops_stand_out_above_muffled_wet_tyres() {
+    let car = |road: &str, rain: u8| recipe("car", &json!({"surface":road,"rain":rain,"engine":0}));
+    let dry = brightness(car("asphalt", 0));
+    let spray = brightness(car("wet", 0));
+    let rain = brightness(car("wet", 100));
+    assert!(spray > 1.5 * dry && spray < 0.004);
+    assert!(
+        rain > 5. * spray && rain < 0.011,
+        "windshield brightness {rain}"
+    );
+}
+
+#[test]
+fn spaceship_presets_change_the_spectrum_and_stereo_image() {
+    let preset = |name| {
+        let p = super::Spaceship::presets()
+            .into_iter()
+            .find(|p| p.name == name)
+            .unwrap();
+        recipe("spaceship", &json!(p.values))
+    };
+    let bridge = preset("Bridge");
+    let room = preset("Engine room");
+    let pod = preset("Sleep pod");
+    // Console tones carry well above the drive. The pod has a wider
+    // diffuse field than the shared low-frequency drive in the engine room.
+    assert!(brightness(bridge) > 2. * brightness(room).max(brightness(pod)));
+    let width = |mix| stereo_energy(mix, (0..1200).step_by(9)).1;
+    assert!(width(pod) > 2. * width(room));
 }
 
 #[test]

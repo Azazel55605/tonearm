@@ -2,7 +2,7 @@ use super::{Hit, Voice, drift, pct};
 use crate::ambient::catalogue::{Fireplace, Wood};
 
 impl Voice<'_> {
-    pub(super) fn flame(&mut self, heat: f64) {
+    fn flame(&mut self, heat: f64) {
         let seed = self.key(31);
         let flicker = |t| {
             heat * (0.25 + 0.88 * drift(t, 0.66, seed).powi(2))
@@ -10,15 +10,6 @@ impl Voice<'_> {
         };
         self.texture(32, 70.0..210., |t| 0.117 * flicker(t));
         self.texture(33, 280.0..580., |t| 0.044 * flicker(t).powi(2));
-    }
-
-    /// A pressure pulse with a compression and a rarefaction. Scaling its
-    /// width changes the size of the snap without a sustained pitched note.
-    fn snap(&mut self, at: f64, width: f64, amp: f64) {
-        self.transient(at, 10. * width, amp, |t| {
-            let x = (t / width - 5.).powi(2);
-            (1. - x) * (-0.5 * x).exp()
-        });
     }
 
     /// One fracture, followed by smaller splinters and a short, duller
@@ -41,7 +32,7 @@ impl Voice<'_> {
         self.burst(scatter, 0.055 * size, 5100. / size, 0.53 * amp);
     }
 
-    pub(super) fn crackles(&mut self, amount: f64, size: f64, resin: f64) {
+    fn crackles(&mut self, amount: f64, size: f64, resin: f64) {
         if amount == 0. {
             return;
         }

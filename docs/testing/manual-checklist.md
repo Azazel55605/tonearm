@@ -1122,6 +1122,32 @@ checks need the new picker or direct calls to the native commands.
 - [ ] In Cave, mute Dripping water and leave Underground stream on. Move
       Resonance from 0% through 72% to 100%. Check the stream gets more
       spacious without a large level jump. Mute both sources for silence.
+- [ ] In Coffee shop, compare Opening time and Lunch rush. Solo Distant
+      conversation. Listen for a muffled murmur with natural pauses and
+      check for any prominent robotic vowels. Bring back dishes and the
+      espresso machine. The cups and pump should sound closer and clearer.
+- [ ] Let Coffee shop run for several minutes. Listen for abrupt dips when
+      tables overlap or the espresso pump starts. Sweep Crowd density
+      during playback and mix in gentle rain. Check for dropouts and
+      sudden changes to the rain, especially on high-rate USB outputs.
+- [ ] In Train carriage, listen for rail joints through the softer track
+      sound. In Airplane cabin, toggle Air conditioning while the engine
+      runs. In Electric fan, change speed and blade count with Motor hum off.
+- [ ] In Car interior → Wet streets, mute Rain on windshield and check
+      the tyres still spray. Switch to dry asphalt, then bring back the
+      rain. Check the muffled taps through the windshield for any pitched
+      plops. Compare with Nature's brighter window rain.
+- [ ] In Library, solo Page turns. Listen for a corner lifting, paper
+      sliding across the book and a soft landing without a bass thump.
+      Solo Typing and listen for dry key presses with lighter releases.
+      In Wooden cabin, solo Hearth and compare its crackles, embers and
+      larger pops with Fireplace.
+- [ ] In Vinyl, solo Dust pops and check the mark repeats once per turn
+      at 33⅓, 45 and 78 rpm. Restore Crackle and Surface noise. Check the
+      ticks remain distinct when comparing Fresh pressing with Old single.
+- [ ] At a fixed volume on headphones and phone speakers, compare Spaceship
+      presets. Listen for console notes on Bridge, moving machinery in
+      Engine room and an uninterrupted, softer wash in Sleep pod.
 - [ ] Play a fireplace-only recipe. Add forest and original wind. Change
       the wood, time of day and wind settings, then preview and revert.
       Test a level sum above 100. Mute one row, save, reopen after restart,
