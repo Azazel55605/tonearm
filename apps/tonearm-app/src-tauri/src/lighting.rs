@@ -211,6 +211,7 @@ impl Local {
                 let latest = self.levels.clone();
                 let kinds = Kinds {
                     glow: true,
+                    beats: true,
                     ..Kinds::default()
                 };
                 self.subscription = Visualizer::start(s.playback().tap(), kinds, 16, move |f| {

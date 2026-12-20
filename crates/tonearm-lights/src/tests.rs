@@ -26,6 +26,7 @@ pub(crate) fn frame(position_ms: u64, energy: f32) -> Frame {
         levels: Some(Levels {
             bass: energy,
             loudness: energy,
+            pulse: None,
         }),
     }
 }
@@ -212,4 +213,42 @@ fn loud_music_still_uses_most_of_the_brightness_range() {
     let (low, high) = (late.iter().min().unwrap(), late.iter().max().unwrap());
     assert!(*high >= 55, "hits reach near full brightness: {seen:?}");
     assert!(*low <= 15, "gaps between hits fall dark: {seen:?}");
+}
+
+#[test]
+fn music_flashes_on_the_beat_and_falls_away_between_beats() {
+    let mut lamp = Lamp::default();
+    let entry = light(IP);
+    let at = |position_ms: u64, beat: f32| {
+        let mut input = frame(position_ms, 0.8);
+        if let Some(levels) = &mut input.levels {
+            levels.pulse = Some(tonearm_core::pulse::Pulse {
+                hit: beat,
+                beat,
+                confidence: 0.5,
+            });
+        }
+        input
+    };
+    let quiet = at(0, 0.0);
+    assert_eq!(lamp.tick(0, Some((&entry, &quiet))), Some(Command::Status));
+    lamp.capture(Snapshot {
+        on_off: 1,
+        brightness: 30,
+        color: RED,
+        color_tem_in_kelvin: 0,
+    });
+    // A loud but steady passage stays dim: brightness follows beats, not level.
+    let mut values = Vec::new();
+    for step in 1..=12 {
+        let now = step * S;
+        let beat = if step % 4 == 0 { 1.0 } else { 0.0 };
+        if let Some(Command::Brightness(v)) = lamp.tick(now, Some((&entry, &at(now, beat)))) {
+            values.push((step, v));
+        }
+    }
+    let on_beat = values.iter().filter(|(s, _)| s % 4 == 0).map(|&(_, v)| v);
+    let between = values.iter().filter(|(s, _)| s % 4 == 2).map(|&(_, v)| v);
+    assert!(on_beat.clone().all(|v| v >= 55), "{values:?}");
+    assert!(between.clone().all(|v| v <= 20), "{values:?}");
 }

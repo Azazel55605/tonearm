@@ -181,6 +181,7 @@ mod tests {
             glow: Some(GlowReading {
                 loudness: 0.5,
                 bass: 0.25,
+                pulse: None,
             }),
             ..Frame::default()
         };

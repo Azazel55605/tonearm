@@ -46,6 +46,8 @@ pub struct Kinds {
     pub scope: bool,
     pub stereo: bool,
     pub glow: bool,
+    /// Glow also tracks kicks and beats, for lighting.
+    pub beats: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -73,7 +75,7 @@ impl Analyser {
             kinds,
             spectrum: (kinds.spectrum || kinds.spectrogram).then(Spectrum::default),
             meters: kinds.meters.then(Meters::default),
-            glow: kinds.glow.then(Glow::default),
+            glow: kinds.glow.then(|| Glow::new(kinds.beats)),
         }
     }
 

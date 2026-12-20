@@ -36,6 +36,8 @@ struct Response {
     mean: Option<f32>,
     /// The track's recent quietest and loudest bass, for an adaptive range.
     range: Option<(f32, f32)>,
+    /// The beat flash, decaying between light updates.
+    flash: Option<f32>,
     level: Option<f32>,
 }
 
@@ -65,6 +67,17 @@ impl Response {
         });
         let mut fraction = 1.0;
         if light.mode == Mode::Reactive
+            && let Some(levels) = input.levels
+            && let Some(pulse) = levels.pulse
+        {
+            // Music: flash on each tracked beat and on strong kicks between
+            // them, then fall away before the next.
+            let loud = levels.loudness.clamp(0.0, 1.0);
+            let hit = pulse.beat.max(0.3 * pulse.hit).clamp(0.0, 1.0);
+            let flash = self.flash.get_or_insert(0.0);
+            *flash = hit.max(*flash * 0.45);
+            fraction = (0.08 + 0.12 * loud + 0.8 * *flash).clamp(0.0, 1.0);
+        } else if light.mode == Mode::Reactive
             && let Some(levels) = input.levels
         {
             let bass = levels.bass.clamp(0.0, 1.0);

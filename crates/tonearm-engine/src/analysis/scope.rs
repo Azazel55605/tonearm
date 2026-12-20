@@ -58,6 +58,14 @@ pub use tonearm_core::glow::GlowReading;
 #[derive(Debug, Default)]
 pub struct Glow(tonearm_core::glow::Glow);
 impl Glow {
+    pub fn new(beats: bool) -> Self {
+        Self(if beats {
+            tonearm_core::glow::Glow::with_beats()
+        } else {
+            tonearm_core::glow::Glow::default()
+        })
+    }
+
     pub fn read(&mut self, w: &Window, frame_frames: usize) -> GlowReading {
         let start = w.left.len().saturating_sub(frame_frames);
         self.0.measure(w.rate, &w.left[start..], &w.right[start..])

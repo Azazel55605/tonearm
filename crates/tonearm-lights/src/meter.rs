@@ -37,6 +37,8 @@ pub struct Meter {
     decoder: Decoder,
     start_ms: u64,
     glow: Glow,
+    /// Music tracks kicks and beats; ambient sound follows its level.
+    beats: bool,
     left: Vec<f32>,
     right: Vec<f32>,
 }
@@ -54,7 +56,10 @@ impl Meter {
     }
 
     pub fn ambient(mix: Mix) -> Option<Self> {
-        Self::stream(Box::new(Ambient(Wave::new(mix).ok()?)), Some("wav"), 0)
+        let mut meter = Self::stream(Box::new(Ambient(Wave::new(mix).ok()?)), Some("wav"), 0)?;
+        meter.beats = false;
+        meter.glow = Glow::default();
+        Some(meter)
     }
 
     fn new(decoder: Decoder, start_ms: u64) -> Option<Self> {
@@ -65,7 +70,8 @@ impl Meter {
         Some(Self {
             decoder,
             start_ms,
-            glow: Glow::default(),
+            glow: Glow::with_beats(),
+            beats: true,
             left: vec![],
             right: vec![],
         })
@@ -80,7 +86,11 @@ impl Meter {
         let cursor = self.decoder.position();
         if cursor > goal + rate / 4 || goal > cursor + rate / 2 || (cursor == 0 && goal > 0) {
             self.decoder.seek(goal).ok()?;
-            self.glow = Glow::default();
+            self.glow = if self.beats {
+                Glow::with_beats()
+            } else {
+                Glow::default()
+            };
         }
         let end = goal + rate / 10;
         if self.decoder.position() >= end {
