@@ -19,6 +19,8 @@ pub struct Limits {
     pub format: Format,
     pub max_rate: Option<u32>,
     pub max_depth: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_channels: Option<u8>,
 }
 
 impl Limits {
@@ -27,6 +29,7 @@ impl Limits {
             self.max_rate,
             None | Some(44_100 | 48_000 | 88_200 | 96_000 | 176_400 | 192_000 | 352_800 | 384_000)
         ) && matches!(self.max_depth, None | Some(16 | 24))
+            && matches!(self.max_channels, None | Some(2 | 6 | 8))
     }
 }
 
@@ -36,6 +39,7 @@ pub struct Policy {
     pub limits: Limits,
     pub stereo: bool,
     pub sonos: bool,
+    pub wav_channels: Option<u8>,
     pub accepts: Vec<String>,
 }
 
@@ -67,6 +71,7 @@ impl UpnpInfo {
             limits,
             stereo: sonos,
             sonos,
+            wav_channels: self.wav_channels,
             accepts,
         }
     }
@@ -114,9 +119,11 @@ impl Policy {
                 format: Format::Wav,
                 max_rate: Some(self.limits.max_rate.unwrap_or(48_000).min(48_000)),
                 max_depth: Some(16),
+                max_channels: Some(2),
             },
             stereo: true,
             sonos: true,
+            wav_channels: None,
             accepts: vec!["audio/wav".into()],
         })
     }
@@ -136,10 +143,36 @@ impl Policy {
         if self.sonos {
             query.append_pair("sonos", "true");
         }
+        if let Some(max) = self.limits.max_channels {
+            query.append_pair("maxChannels", &max.to_string());
+        }
+        if self.wav_channels() > 2 || (self.wav_channels.is_some() && !self.sonos) {
+            query.append_pair("wavChannels", &self.wav_channels().to_string());
+        }
         if !self.accepts.is_empty() {
             query.append_pair("accepts", &self.accepts.join(","));
         }
         query.finish()
+    }
+
+    pub fn channel_limit(&self, mime: &str) -> u8 {
+        if self.stereo || self.sonos || canonical(mime) == "audio/mpeg" {
+            return 2;
+        }
+        let limit = self.limits.max_channels.unwrap_or(8);
+        if canonical(mime) == "audio/wav" {
+            self.wav_channels.unwrap_or(2).min(limit)
+        } else {
+            limit
+        }
+    }
+
+    pub fn wav_channels(&self) -> u8 {
+        if self.supports("audio/wav") {
+            self.channel_limit("audio/wav")
+        } else {
+            2
+        }
     }
 
     pub fn supports(&self, mime: &str) -> bool {
@@ -191,7 +224,7 @@ impl Policy {
                 .bit_depth
                 .zip(self.max_depth_for(mime))
                 .is_none_or(|(b, m)| b <= m)
-            && (!self.stereo || audio.channels.is_none_or(|c| c <= 2))
+            && audio.channels.is_none_or(|c| c <= self.channel_limit(mime))
     }
 
     pub fn fallback(&self) -> Format {

@@ -8,8 +8,10 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use std::io::{self, Read, Seek, SeekFrom};
-use tonearm_core::ambient::{Format, Mix, Preset, Settings, Wave, catalogue};
+use tonearm_core::ambient::{Format, Mix, Preset, Settings, catalogue, soundscapes};
+
+mod ranges;
+pub(super) use ranges::Readers;
 
 pub(super) fn snapshot(id: &str) -> Option<Mix> {
     let (key, name) = id.split_once('_')?;
@@ -19,7 +21,7 @@ pub(super) fn snapshot(id: &str) -> Option<Mix> {
     Mix::from_key(key)
 }
 
-fn item(name: String, sound: Mix) -> ApiResult<ProviderItem> {
+fn item(name: String, sound: &Mix) -> ApiResult<ProviderItem> {
     use sha2::{Digest, Sha256};
     // Keep distinct names for identical mixes in favourites and on other
     // devices. Browsing the built-ins must never rename a custom preset.
@@ -32,8 +34,13 @@ fn item(name: String, sound: Mix) -> ApiResult<ProviderItem> {
     };
     let mut row = ProviderItem::new(Provider::Ambient, ItemKind::Track, key, name);
     row.details.codec = Some("PCM".into());
-    row.details.bitrate = Some(i64::from(sound.settings.format(Format::STANDARD).kbps()));
-    row.details.ambient = Some(Box::new(sound));
+    row.details.bitrate = Some(i64::from(
+        sound
+            .settings
+            .format(Format::STANDARD)
+            .kbps_for(sound.channels()),
+    ));
+    row.details.ambient = Some(Box::new(*sound));
     row.duration_ms = Some(sound.duration_ms());
     row.subtitle = Some("Ambient sound".into());
     Ok(row)
@@ -49,8 +56,16 @@ pub(super) fn browse(query: Option<&Browse>, term: Option<&str>) -> ApiResult<Pr
     let items = Mix::presets()
         .into_iter()
         .chain(catalogue::starters())
-        .filter(|(name, _)| name.to_lowercase().contains(&term))
-        .map(|(name, mix)| item(name.into(), mix))
+        .map(|(name, mut mix)| {
+            mix.settings.scene.layout = tonearm_core::ambient::Layout::Auto;
+            Preset {
+                name: name.into(),
+                mix,
+            }
+        })
+        .chain(soundscapes())
+        .filter(|preset| preset.name.to_lowercase().contains(&term))
+        .map(|preset| item(preset.name, &preset.mix))
         .collect::<ApiResult<Vec<_>>>()?;
     Ok(ProviderPage { items, next: None })
 }
@@ -65,7 +80,9 @@ pub(super) async fn catalogue(
 ) -> ApiResult<Json<serde_json::Value>> {
     p.require(crate::auth::Scope::Read)?;
     enabled(&s, Provider::Ambient).await?;
-    Ok(Json(serde_json::json!({"sounds":catalogue::sounds()})))
+    Ok(Json(
+        serde_json::json!({"sounds":catalogue::sounds(), "soundscapes":soundscapes()}),
+    ))
 }
 
 /// Register an immutable mix for playback on this account's server queue.
@@ -80,7 +97,7 @@ pub(super) async fn mix(
     enabled(&s, Provider::Ambient).await?;
     let preset = input.checked().map_err(ApiError::Unprocessable)?;
     let page = ProviderPage {
-        items: vec![item(preset.name, preset.mix)?],
+        items: vec![item(preset.name, &preset.mix)?],
         next: None,
     };
     library::register(&s, p.user_id, page)
@@ -135,35 +152,36 @@ pub(super) async fn by_key(
     } else {
         snapshot(id).ok_or_else(invalid)?
     };
-    stream(mix, mix.settings.format(Format::STANDARD), headers)
+    stream(
+        &s.providers,
+        user,
+        &mix,
+        mix.settings.format(Format::STANDARD),
+        mix.channels(),
+        headers,
+    )
 }
 
-pub(in crate::api) fn stream(mix: Mix, format: Format, headers: &HeaderMap) -> ApiResult<Response> {
-    let mut source = Wave::with_format(mix, format).map_err(|_| invalid())?;
-    let mime = if source.is_caf() {
-        "audio/x-caf"
-    } else {
+pub(in crate::api) fn stream(
+    providers: &super::Providers,
+    user: i64,
+    mix: &Mix,
+    format: Format,
+    channels: u8,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
+    let mime = if format.fits_wav_for(mix.minutes, channels) {
         "audio/wav"
+    } else {
+        "audio/x-caf"
     };
-    let size = source.byte_len();
+    let size = format.stream_len_for(mix.minutes, channels);
     let (start, end) = bounds(headers, size)?;
-    source.seek(SeekFrom::Start(start))?;
     let len = end - start;
-    let data =
-        futures_util::stream::try_unfold((source, len), |(mut source, remaining)| async move {
-            if remaining == 0 {
-                return Ok(None);
-            }
-            tokio::task::spawn_blocking(move || {
-                let mut chunk = vec![0; usize::try_from(remaining.min(65_536)).unwrap_or_default()];
-                source.read_exact(&mut chunk)?;
-                let remaining = remaining - chunk.len() as u64;
-                Ok::<_, io::Error>(Some((chunk, (source, remaining))))
-            })
-            .await
-            .map_err(io::Error::other)?
-        });
-    let mut response = http::audio(Body::from_stream(data), mime);
+    let body = providers
+        .ambient
+        .body(user, mix, format, channels, start..end)?;
+    let mut response = http::audio(body, mime);
     if headers.contains_key(header::RANGE) {
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
         response.headers_mut().insert(
@@ -174,9 +192,16 @@ pub(in crate::api) fn stream(mix: Mix, format: Format, headers: &HeaderMap) -> A
         );
     }
     let h = response.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store, no-transform"),
+    );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-    h.insert("x-tonearm-bitrate", HeaderValue::from(format.kbps()));
+    h.insert(
+        "x-tonearm-bitrate",
+        HeaderValue::from(format.kbps_for(channels)),
+    );
     if mime == "audio/x-caf" {
         return Ok(response);
     }

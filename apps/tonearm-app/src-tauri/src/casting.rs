@@ -3,6 +3,7 @@
 use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
@@ -31,6 +32,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Direct(Mutex<Option<Instance>>);
 struct Instance {
+    channel_limit: Arc<AtomicU8>,
     device: Device,
     host: Host,
     relay: tokio::task::JoinHandle<()>,
@@ -266,6 +268,20 @@ fn audio_profile(chromecast: bool, policy: &Policy) -> String {
 }
 
 impl Instance {
+    fn apply_channels(&self, store: &tonearm_core::sound::SoundStore) {
+        let layout = store
+            .resolve(&format!("direct:{}", self.device.id))
+            .channels;
+        self.channel_limit.store(
+            if layout == tonearm_core::sound::SpeakerLayout::Auto {
+                0
+            } else {
+                layout.limit()
+            },
+            Ordering::Relaxed,
+        );
+    }
+
     async fn new(
         device: Device,
         client: Option<Client>,
@@ -312,12 +328,19 @@ impl Instance {
                 readers: Arc::new(Semaphore::new(8)),
                 displays: Arc::new(Semaphore::new(4)),
             });
+        let channel_limit = Arc::new(AtomicU8::default());
+        let next_limit = channel_limit.clone();
         let host = Host::new(
             device.clone(),
             Arc::new(move |id, receiver, retry| {
                 let preload = info.next_uri && retry.is_none();
-                let policy =
-                    retry.unwrap_or_else(|| info.policy(tonearm_cast::upnp::Limits::default()));
+                let policy = retry.unwrap_or_else(|| {
+                    let limit = next_limit.load(Ordering::Relaxed);
+                    info.policy(tonearm_cast::upnp::Limits {
+                        max_channels: (limit != 0).then_some(limit),
+                        ..Default::default()
+                    })
+                });
                 let chromecast = receiver.protocol == Protocol::Chromecast;
                 let mut device_asset = None;
                 let downloaded = downloads
@@ -358,6 +381,7 @@ impl Instance {
             let _ = axum::serve(listener, router).await;
         });
         Ok(Self {
+            channel_limit,
             device,
             host,
             relay,
@@ -366,6 +390,12 @@ impl Instance {
 }
 
 impl Direct {
+    pub fn apply_channels(&self, store: &tonearm_core::sound::SoundStore) {
+        if let Some(instance) = self.0.blocking_lock().as_ref() {
+            instance.apply_channels(store);
+        }
+    }
+
     pub(super) async fn playback(&self) -> Option<tonearm_cast::Playback> {
         self.0.lock().await.as_ref()?.host.playback()
     }
@@ -515,6 +545,7 @@ pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result
             })
             .await?;
     }
+    new.apply_channels(s.playback().sound());
     let snapshot = new.host.snapshot();
     *active = Some(new);
     Ok(snapshot)

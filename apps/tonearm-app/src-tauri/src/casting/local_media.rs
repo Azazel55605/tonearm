@@ -22,22 +22,38 @@ use crate::device::Library;
 
 enum Input {
     File(File),
-    Generated(Box<Mix>, Format),
+    Generated(Box<Mix>, Format, u8),
 }
 
 impl Input {
-    fn read_at(&self, out: &mut [u8], offset: u64) -> io::Result<usize> {
+    // Keep the generator and its acoustic history alive across HTTP chunks.
+    // Each concurrent range gets an independent cursor.
+    fn reader(&self, offset: u64) -> io::Result<Box<dyn Read + '_>> {
         match self {
-            Self::Generated(mix, format) => {
-                let mut wave = Wave::with_format(**mix, *format).map_err(io::Error::other)?;
+            Self::Generated(mix, format, channels) => {
+                let mut wave =
+                    Wave::with_channels(**mix, *format, *channels).map_err(io::Error::other)?;
                 wave.seek(SeekFrom::Start(offset))?;
-                wave.read(out)
+                Ok(Box::new(wave))
             }
-            #[cfg(unix)]
-            Self::File(file) => std::os::unix::fs::FileExt::read_at(file, out, offset),
-            #[cfg(windows)]
-            Self::File(file) => std::os::windows::fs::FileExt::seek_read(file, out, offset),
+            Self::File(file) => Ok(Box::new(FileRange { file, offset })),
         }
+    }
+}
+
+struct FileRange<'a> {
+    file: &'a File,
+    offset: u64,
+}
+
+impl Read for FileRange<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::read_at(self.file, out, self.offset)?;
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_read(self.file, out, self.offset)?;
+        self.offset += n as u64;
+        Ok(n)
     }
 }
 
@@ -77,16 +93,19 @@ impl Source {
             if !cast && !policy.sonos && !policy.supports("audio/wav") {
                 return Err("This receiver does not support PCM WAV.".into());
             }
-            let format = mix.receiver_format(
+            let (format, channels) = mix.receiver_stream(
                 policy.limits.max_rate,
                 policy.max_depth_for("audio/wav"),
                 cast,
+                policy.wav_channels(),
             );
             audio.sample_rate = Some(format.sample_rate);
             audio.bit_depth = Some(format.bit_depth);
+            audio.channels = Some(channels);
+            audio.converted = channels != mix.channels();
             Asset {
-                input: Input::Generated(Box::new(mix), format),
-                len: format.stream_len(mix.minutes),
+                input: Input::Generated(Box::new(mix), format, channels),
+                len: format.stream_len_for(mix.minutes, channels),
                 mime: "audio/wav".into(),
             }
         } else {
@@ -136,22 +155,16 @@ impl Source {
             } else {
                 policy.limits.max_rate.unwrap_or(u32::MAX)
             };
-            file = wave_file(
-                &self.library.directory,
-                file,
-                path,
-                t,
-                limit,
-                cast || policy.stereo,
-            )
-            .map_err(|e| e.to_string())?;
+            let max_channels = if cast { 2 } else { policy.wav_channels() };
+            let (wave, channels) =
+                wave_file(&self.library.directory, file, path, t, limit, max_channels)
+                    .map_err(|e| e.to_string())?;
+            file = wave;
+            audio.channels = Some(channels);
             audio.codec = "PCM".into();
             audio.converted = true;
             audio.bit_depth = Some(16);
             audio.sample_rate = audio.sample_rate.map(|r| r.min(limit));
-            if (cast || policy.stereo) && audio.channels.is_some_and(|c| c > 2) {
-                audio.channels = Some(1);
-            }
             "audio/wav".to_owned()
         } else {
             original
@@ -190,8 +203,8 @@ fn wave_file(
     path: &Path,
     track: &Value,
     limit: u32,
-    stereo: bool,
-) -> Result<File, Box<dyn std::error::Error>> {
+    max_channels: u8,
+) -> Result<(File, u8), Box<dyn std::error::Error>> {
     let mut dec = Decoder::open_stream(
         Box::new(crate::server::LocalFile::new(file)?),
         path.extension().and_then(|e| e.to_str()),
@@ -204,52 +217,64 @@ fn wave_file(
     }
     dec.set_end(track["endMs"].as_u64().map(frames));
     let rate = from.sample_rate.min(limit);
+    let channels = match from.channels {
+        6 | 8 => from.channels.min(u16::from(max_channels)),
+        n if n > 2 => 1,
+        n => n,
+    };
     let to = AudioFormat {
         sample_rate: rate,
         encoding: SampleEncoding::PcmInt,
         bit_depth: 16,
-        ..from
+        channels: if channels == 1 {
+            from.channels
+        } else {
+            channels
+        },
     };
     let mut converter = (from != to).then(|| Converter::new(from, to)).transpose()?;
-    let channels = if from.channels > 2 && stereo {
-        1
-    } else {
-        from.channels
-    };
+    let wide = channels > 2;
+    let header = if wide { 68_u32 } else { 44 };
     let mut out = tempfile::tempfile_in(dir)?;
     let mut writer = BufWriter::new(&mut out);
-    writer.write_all(&[0; 44])?;
+    writer.write_all(&[0; 68][..header as usize])?;
     while let Some(block) = dec.next_block()? {
         let pcm = if let Some(convert) = &mut converter {
             convert.process(&block)
         } else {
             block
         };
-        write_pcm(&mut writer, pcm, from.channels, channels)?;
+        write_pcm(&mut writer, pcm, to.channels, channels)?;
     }
     if let Some(convert) = &mut converter {
-        write_pcm(&mut writer, convert.flush(), from.channels, channels)?;
+        write_pcm(&mut writer, convert.flush(), to.channels, channels)?;
     }
     writer.flush()?;
     drop(writer);
-    let len = u32::try_from(out.stream_position()?.saturating_sub(44))?;
+    let len = u32::try_from(out.stream_position()?.saturating_sub(u64::from(header)))?;
     let riff = len
-        .checked_add(36)
+        .checked_add(header - 8)
         .ok_or("The receiver's WAV size limit was reached.")?;
     out.rewind()?;
     out.write_all(b"RIFF")?;
     out.write_all(&riff.to_le_bytes())?;
     out.write_all(b"WAVEfmt ")?;
-    out.write_all(&16_u32.to_le_bytes())?;
-    out.write_all(&1_u16.to_le_bytes())?;
+    out.write_all(&(if wide { 40_u32 } else { 16 }).to_le_bytes())?;
+    out.write_all(&(if wide { 0xfffe_u16 } else { 1 }).to_le_bytes())?;
     out.write_all(&channels.to_le_bytes())?;
     out.write_all(&rate.to_le_bytes())?;
     out.write_all(&(rate * u32::from(channels) * 2).to_le_bytes())?;
     out.write_all(&(channels * 2).to_le_bytes())?;
     out.write_all(&16_u16.to_le_bytes())?;
+    if wide {
+        out.write_all(&22_u16.to_le_bytes())?;
+        out.write_all(&16_u16.to_le_bytes())?;
+        out.write_all(&(if channels == 8 { 0x63f_u32 } else { 0x3f }).to_le_bytes())?;
+        out.write_all(b"\x01\0\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71")?;
+    }
     out.write_all(b"data")?;
     out.write_all(&len.to_le_bytes())?;
-    Ok(out)
+    Ok((out, u8::try_from(channels)?))
 }
 
 fn write_pcm(writer: &mut impl Write, block: Block, from: u16, to: u16) -> io::Result<()> {
@@ -267,6 +292,59 @@ fn write_pcm(writer: &mut impl Write, block: Block, from: u16, to: u16) -> io::R
         }
     }
     Ok(())
+}
+
+#[test]
+fn local_surround_mix_adapts_to_the_receiver_and_preserves_range_offsets() {
+    use tonearm_cast::upnp::{Limits, UpnpInfo};
+    use tonearm_core::ambient::{Layout, Preset};
+    let temp = tempfile::tempdir().unwrap();
+    let library = Library::open(temp.path(), || {}).unwrap();
+    let mut mix = Mix::presets()[3].1;
+    mix.settings.scene.layout = Layout::Auto;
+    let id = library
+        .remember_ambient(&Preset {
+            name: "Coast".into(),
+            mix,
+        })
+        .unwrap();
+    let source = Source::new(library);
+    let mut info = UpnpInfo {
+        audio: vec!["audio/wav".into()],
+        ..UpnpInfo::default()
+    };
+    for (cast, advertised, max_channels, channels) in [
+        (false, Some(8), None, 8),
+        (false, Some(8), Some(6), 6),
+        (false, Some(6), None, 6),
+        (false, None, None, 2),
+        (true, Some(8), None, 2),
+    ] {
+        info.wav_channels = advertised;
+        let (desc, asset) = source
+            .prepare(
+                id,
+                cast,
+                &info.policy(Limits {
+                    max_channels,
+                    ..Limits::default()
+                }),
+            )
+            .unwrap();
+        assert_eq!(desc.audio.unwrap().channels, Some(channels));
+        let mut wave = Wave::with_channels(mix, Format::STANDARD, channels).unwrap();
+        assert_eq!(asset.len, wave.byte_len());
+        let mut expected = [0; 512];
+        let mut actual = [0; 512];
+        for offset in [0, 100_001, asset.len - 512] {
+            wave.seek(SeekFrom::Start(offset)).unwrap();
+            wave.read_exact(&mut expected).unwrap();
+            let mut reader = asset.input.reader(offset).unwrap();
+            reader.read_exact(&mut actual[..175]).unwrap();
+            reader.read_exact(&mut actual[175..]).unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
 }
 
 pub(super) fn serve(
@@ -318,12 +396,16 @@ pub(super) fn serve(
         let (tx, rx) = mpsc::channel(4);
         tokio::task::spawn_blocking(move || {
             let _slot = permit;
-            let mut offset = start;
+            let mut reader = match asset.input.reader(start) {
+                Ok(reader) => reader.take(count),
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(e));
+                    return;
+                }
+            };
             let mut buf = vec![0; 64 * 1024];
-            while offset - start < count {
-                let cap = usize::try_from((count - (offset - start)).min(buf.len() as u64))
-                    .expect("bounded chunk");
-                match asset.input.read_at(&mut buf[..cap], offset) {
+            while reader.limit() > 0 {
+                match reader.read(&mut buf) {
                     Ok(0) => {
                         let _ =
                             tx.blocking_send(Err(io::Error::from(io::ErrorKind::UnexpectedEof)));
@@ -336,7 +418,6 @@ pub(super) fn serve(
                         {
                             break;
                         }
-                        offset += n as u64;
                     }
                     Err(e) => {
                         let _ = tx.blocking_send(Err(e));

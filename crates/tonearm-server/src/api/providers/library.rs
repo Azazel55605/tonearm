@@ -74,15 +74,16 @@ impl Row {
         let mix = (provider == Provider::Ambient)
             .then(|| {
                 d.ambient
-                    .as_deref()
-                    .copied()
-                    .or_else(|| ambient::snapshot(&self.remote_id))
+                    .or_else(|| ambient::snapshot(&self.remote_id).map(Box::new))
             })
             .flatten();
-        let generated = mix.map(|sound| sound.settings.format(Format::STANDARD));
-        let caf = mix
+        let generated = mix
+            .as_deref()
+            .map(|sound| sound.settings.format(Format::STANDARD));
+        let layout = mix.as_deref().map(|m| (m.minutes, m.channels()));
+        let caf = layout
             .zip(generated)
-            .is_some_and(|(m, f)| !f.fits_wav(m.minutes));
+            .is_some_and(|((minutes, channels), f)| !f.fits_wav_for(minutes, channels));
         let ext = match codec.as_str() {
             "PCM" if caf => "caf",
             "FLAC" => "flac",
@@ -110,7 +111,7 @@ impl Row {
                 name: self.album.unwrap_or_default(),
             },
             provider: Some(ProviderRef {
-                ambient: mix.map(Box::new),
+                ambient: mix,
                 provider: self.provider,
                 id: self.remote_id,
                 live,
@@ -135,12 +136,12 @@ impl Row {
                 codec,
                 sample_rate: generated.map(|f| i64::from(f.sample_rate)),
                 bit_depth: generated.map(|f| i64::from(f.bit_depth)),
-                channels: generated.map(|_| 2),
+                channels: layout.map(|(_, channels)| i64::from(channels)),
                 bitrate_kbps: d.bitrate,
                 lossless: matches!(ext, "wav" | "flac" | "caf"),
             },
-            file_size: mix.zip(generated).map_or(0, |(m, f)| {
-                i64::try_from(f.stream_len(m.minutes)).unwrap_or_default()
+            file_size: layout.zip(generated).map_or(0, |((minutes, channels), f)| {
+                i64::try_from(f.stream_len_for(minutes, channels)).unwrap_or_default()
             }),
             file_name: format!("{id}.{ext}"),
             folder: TrackFolder {
@@ -312,12 +313,25 @@ pub(crate) async fn stream_as(
         Provider::Ytmusic => ytmusic::stream(s, user, &item.id, headers).await?,
         Provider::Archive => archive::stream(&s.providers, &item.id, headers).await?,
         Provider::Ambient => {
-            let mix = *item.ambient.ok_or(ApiError::NotFound("mix"))?;
-            let format = receiver.map_or_else(
-                || mix.settings.format(Format::STANDARD),
-                |audio| mix.receiver_format(audio.sample_rate, audio.bit_depth, false),
-            );
-            ambient::stream(mix, format, headers)?
+            let mix = item.ambient.as_deref().ok_or(ApiError::NotFound("mix"))?;
+            // A grant's byte offsets depend on its exact negotiated format.
+            let (format, channels) = if let Some(audio) = receiver {
+                let (Some(sample_rate), Some(bit_depth), Some(channels)) =
+                    (audio.sample_rate, audio.bit_depth, audio.channels)
+                else {
+                    return Err(ApiError::NotFound("cast stream"));
+                };
+                (
+                    Format {
+                        sample_rate,
+                        bit_depth,
+                    },
+                    channels,
+                )
+            } else {
+                (mix.settings.format(Format::STANDARD), mix.channels())
+            };
+            ambient::stream(&s.providers, user, mix, format, channels, headers)?
         }
         Provider::Tidal => return Err(super::invalid()),
         _ => radio::stream(&s.providers, provider, &item.id, true).await?,

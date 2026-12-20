@@ -79,7 +79,11 @@ pub async fn sound_set(
         if save {
             crate::save_json(&state.config_dir.join(FILE), &store)?;
         }
-        playback.set_sound(store);
+        playback.set_sound(store.clone());
+        drop(playback);
+        if save {
+            state.direct.apply_channels(&store);
+        }
         Ok(())
     })
     .await

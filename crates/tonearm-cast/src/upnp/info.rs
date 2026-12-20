@@ -13,6 +13,9 @@ use crate::{Device, Protocol, Result};
 pub struct UpnpInfo {
     pub model: Option<String>,
     pub audio: Vec<String>,
+    /// Only use explicit channel counts for WAVE PCM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wav_channels: Option<u8>,
     pub video: Vec<String>,
     pub hevc: bool,
     pub next_uri: bool,
@@ -73,17 +76,27 @@ fn protocols(sinks: &str, info: &mut UpnpInfo) {
         {
             continue;
         }
-        let Some(mime) = fields.nth(1) else { continue };
-        let mime = mime
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
+        let Some(format) = fields.nth(1) else {
+            continue;
+        };
+        let mut parts = format.split(';');
+        let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
         if mime.len() > 80 {
             continue;
         }
         let formats = if mime.starts_with("audio/") || mime == "application/ogg" {
+            // A bare audio/wav or multichannel support on a compressed
+            // codec does not imply support for six-channel PCM in WAV.
+            if matches!(mime.as_str(), "audio/wav" | "audio/x-wav" | "audio/wave") {
+                for part in parts {
+                    if let Some((key, value)) = part.split_once('=')
+                        && key.trim().eq_ignore_ascii_case("channels")
+                        && let Ok(count @ (2 | 6 | 8)) = value.trim().parse::<u8>()
+                    {
+                        info.wav_channels = info.wav_channels.max(Some(count));
+                    }
+                }
+            }
             &mut info.audio
         } else if mime.starts_with("video/") {
             let profile = fields.next().unwrap_or("").to_ascii_uppercase();
@@ -97,6 +110,42 @@ fn protocols(sinks: &str, info: &mut UpnpInfo) {
             formats.push(mime);
         }
     }
+}
+
+#[test]
+fn only_explicit_surround_wav_survives_the_relay_profile() {
+    let mut info = UpnpInfo::default();
+    protocols(
+        "http-get:*:audio/wav:*,http-get:*:audio/L16;channels=6:*,http-get:*:audio/flac;channels=6:*,http-get:*:audio/wave;channels=2:*",
+        &mut info,
+    );
+    assert_eq!(info.policy(super::Limits::default()).wav_channels(), 2);
+    protocols("http-get:*:audio/x-wav;rate=48000; CHANNELS=6:*", &mut info);
+    let policy = info.policy(super::Limits::default());
+    assert_eq!(policy.wav_channels(), 6);
+    assert!(policy.query().contains("wavChannels=6"));
+    protocols(
+        "http-get:*:audio/wav;channels=8:*,http-get:*:audio/wav;channels=6:*",
+        &mut info,
+    );
+    assert_eq!(info.policy(super::Limits::default()).wav_channels(), 8);
+    assert!(
+        info.policy(super::Limits::default())
+            .query()
+            .contains("wavChannels=8")
+    );
+    assert_eq!(
+        info.policy(super::Limits {
+            max_channels: Some(6),
+            ..Default::default()
+        })
+        .wav_channels(),
+        6
+    );
+    info.model = Some("Sonos".into());
+    let policy = info.policy(super::Limits::default());
+    assert_eq!(policy.wav_channels(), 2);
+    assert!(!policy.query().contains("wavChannels"));
 }
 
 impl Device {

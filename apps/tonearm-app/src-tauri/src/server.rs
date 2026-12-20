@@ -505,6 +505,13 @@ impl StreamReader for LocalFile {
     }
 }
 impl StreamOpener for ServerTrack {
+    fn ambient(&self) -> bool {
+        // The ambient provider alone emits PCM containers. Ordinary WAV
+        // library files also have this extension but are not provider IDs.
+        tonearm_core::is_provider_id(self.id)
+            && matches!(self.extension.as_deref(), Some("wav" | "caf"))
+    }
+
     fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>> {
         self.cached.store(false, Ordering::Relaxed);
         self.bitrate.store(0, Ordering::Relaxed);

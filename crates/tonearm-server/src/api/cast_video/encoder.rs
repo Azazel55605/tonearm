@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tempfile::TempDir;
@@ -357,7 +358,7 @@ impl Batch {
                 .stdin
                 .take()
                 .ok_or_else(|| io::Error::other("Missing ambient input."))?;
-            tokio::spawn(feed(input, **mix, start - preroll, length + preroll));
+            tokio::spawn(feed(input, mix.clone(), start - preroll, length + preroll));
         }
         // Reap the process when a batch finishes, even if the TV is paused.
         let worker = tokio::spawn(async move { child.wait().await });
@@ -413,7 +414,7 @@ fn audio_input(cmd: &mut Command, stream: &Stream, offset: u64) {
 // generation on a seek, a failed encoder or a released grant.
 async fn feed(
     mut input: tokio::process::ChildStdin,
-    mix: tonearm_core::ambient::Mix,
+    mix: Arc<tonearm_core::ambient::Mix>,
     start: u64,
     ms: u64,
 ) -> io::Result<()> {
@@ -421,7 +422,7 @@ async fn feed(
     use tokio::io::AsyncWriteExt;
     use tonearm_core::ambient::{FRAME, HEADER, RATE, Wave};
     let per_ms = FRAME * u64::from(RATE) / 1000;
-    let mut wave = Wave::new(mix).map_err(io::Error::other)?;
+    let mut wave = Box::new(Wave::new(*mix).map_err(io::Error::other)?);
     wave.seek(SeekFrom::Start(HEADER + start * per_ms))?;
     let mut remaining = ms * per_ms;
     while remaining > 0 {

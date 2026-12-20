@@ -66,7 +66,7 @@ impl Source {
             || bits
                 .zip(policy.max_depth_for(&mime))
                 .is_some_and(|(d, max)| d > max)
-            || policy.stereo && channels.is_some_and(|c| c > 2);
+            || channels.is_some_and(|c| c > policy.channel_limit(&mime));
         let convert = tonearm_cast::representation::needs_conversion(
             Path::new(&self.path),
             &self.codec,
@@ -76,7 +76,7 @@ impl Source {
             self.chromecast,
         );
         let compatible = match limits.format {
-            Format::Original => true,
+            Format::Original => channels.is_none_or(|c| c <= policy.channel_limit(&mime)),
             Format::Auto => policy.supports(&mime) && !beyond,
             Format::Flac => mime == "audio/flac" && !beyond,
             Format::Wav => mime == "audio/wav" && !beyond,
@@ -120,10 +120,10 @@ impl Source {
                 sample_rate,
                 bit_depth,
                 channels: channels.map(|c| {
-                    if self.chromecast || policy.stereo || mp3 {
+                    if self.chromecast || mp3 {
                         c.min(2)
                     } else {
-                        c
+                        c.min(policy.channel_limit(mime))
                     }
                 }),
                 converted: true,
@@ -213,19 +213,27 @@ impl tonearm_cast::AudioFile for Prepared {
     }
 }
 
-fn generated(
-    t: super::dto::Track,
-    mix: tonearm_core::ambient::Mix,
+fn generated_format(
+    mix: &tonearm_core::ambient::Mix,
     policy: &Policy,
     chromecast: bool,
-) -> Ready {
-    let format = mix.receiver_format(
+) -> (tonearm_core::ambient::Format, u8) {
+    mix.receiver_stream(
         policy.limits.max_rate,
         policy.max_depth_for("audio/wav"),
         chromecast,
-    );
+        policy.wav_channels(),
+    )
+}
+
+fn generated(
+    t: super::dto::Track,
+    mix: Arc<tonearm_core::ambient::Mix>,
+    policy: &Policy,
+    chromecast: bool,
+) -> Ready {
+    let (format, channels) = generated_format(&mix, policy, chromecast);
     Ready::File(Prepared {
-        ambient: Some(Arc::new(mix)),
         path: PathBuf::new(),
         keep: None,
         description: Description {
@@ -237,8 +245,8 @@ fn generated(
                 codec: "PCM".into(),
                 sample_rate: Some(format.sample_rate),
                 bit_depth: Some(format.bit_depth),
-                channels: Some(2),
-                converted: false,
+                channels: Some(channels),
+                converted: channels != mix.channels(),
             },
             metadata: tonearm_cast::CastMetadata {
                 artist: t.artist.name,
@@ -246,6 +254,7 @@ fn generated(
                 artwork_id: None,
             },
         },
+        ambient: Some(mix),
     })
 }
 
@@ -261,11 +270,12 @@ impl MediaCache {
         let db = &ctx.db;
         if tonearm_core::is_provider_id(id) {
             // None only on the shared receiver host, after queue admission.
+            let shared = user.is_none();
             let user = match user {
                 Some(u) => u,
                 None => remote::queue_owner(db, id).await?,
             };
-            let t = remote::track(db, user, id).await?;
+            let mut t = remote::track(db, user, id).await?;
             if t.provider.as_ref().is_some_and(|r| r.live) {
                 let res = remote::stream(ctx, user, id, &axum::http::HeaderMap::new()).await?;
                 let mime = res.headers()[header::CONTENT_TYPE]
@@ -291,14 +301,12 @@ impl MediaCache {
                     mime,
                 }));
             }
-            if let Some(reference) = t.provider.as_ref().filter(|r| r.provider == "ambient") {
-                remote::queue_owner(db, id).await?;
-                let mix = reference
-                    .ambient
-                    .as_deref()
-                    .copied()
-                    .ok_or(ApiError::NotFound("mix"))?;
-                return Ok(generated(t, mix, policy, chromecast));
+            if let Some(reference) = t.provider.as_mut().filter(|r| r.provider == "ambient") {
+                if !shared {
+                    remote::queue_owner(db, id).await?;
+                }
+                let mix = reference.ambient.take().ok_or(ApiError::NotFound("mix"))?;
+                return Ok(generated(t, mix.into(), policy, chromecast));
             }
             let input = self.1.get(ctx, user, id).await?;
             let row = Source {
@@ -429,6 +437,10 @@ pub struct Profile {
     max_rate: Option<u32>,
     #[serde(rename = "maxDepth")]
     max_depth: Option<u8>,
+    #[serde(rename = "maxChannels")]
+    max_channels: Option<u8>,
+    #[serde(rename = "wavChannels")]
+    wav_channels: Option<u8>,
     #[serde(default)]
     stereo: bool,
     #[serde(default)]
@@ -440,9 +452,13 @@ impl Profile {
         let limits = Limits {
             max_rate: self.max_rate,
             max_depth: self.max_depth,
+            max_channels: self.max_channels,
             ..Limits::default()
         };
-        if !limits.valid() || self.accepts.as_ref().is_some_and(|s| s.len() > 4096) {
+        if !limits.valid()
+            || !matches!(self.wav_channels, None | Some(2 | 6 | 8))
+            || self.accepts.as_ref().is_some_and(|s| s.len() > 4096)
+        {
             return Err(ApiError::BadRequest(
                 "Invalid receiver audio profile.".into(),
             ));
@@ -461,6 +477,7 @@ impl Profile {
             limits,
             stereo: self.stereo,
             sonos: self.sonos,
+            wav_channels: self.wav_channels,
             accepts,
         })
     }
@@ -500,15 +517,30 @@ async fn serve(
     req: Request,
 ) -> ApiResult<Response> {
     let ctx = remote::Context::from(s);
-    // A live probe opens an upstream radio connection. Open it just once
-    // for the audio request and pass its actual content type through.
-    if tonearm_core::is_provider_id(id)
-        && remote::track(&s.db, user, id)
+    if tonearm_core::is_provider_id(id) {
+        let item = remote::track(&s.db, user, id)
             .await?
             .provider
-            .is_some_and(|r| r.live)
-    {
-        return remote::stream(&ctx, user, id, req.headers()).await;
+            .ok_or(ApiError::NotFound("track"))?;
+        if item.live {
+            // Probing live audio here would open the upstream connection twice.
+            return remote::stream(&ctx, user, id, req.headers()).await;
+        }
+        if item.provider == "ambient" {
+            // Reuse the owner-scoped snapshot already read for this range.
+            // Recheck the provider in case it was disabled after preparation.
+            remote::queue_owner(&s.db, id).await?;
+            let mix = item.ambient.as_deref().ok_or(ApiError::NotFound("mix"))?;
+            let (format, channels) = generated_format(mix, &profile.policy()?, profile.chromecast);
+            return super::providers::ambient::stream(
+                &s.providers,
+                user,
+                mix,
+                format,
+                channels,
+                req.headers(),
+            );
+        }
     }
     let file = s
         .casting
@@ -518,10 +550,6 @@ async fn serve(
     let Ready::File(file) = file else {
         return Err(ApiError::NotFound("track"));
     };
-    if file.ambient.is_some() {
-        return remote::stream_as(&ctx, user, id, req.headers(), Some(&file.description.audio))
-            .await;
-    }
     serve_file(&file, req).await
 }
 
@@ -571,29 +599,30 @@ pub async fn granted(
     req: Request,
 ) -> ApiResult<Response> {
     let grants = &s.casting.grants;
-    if let Some(id) = grants
+    let provider = if let Some(id) = grants
         .lookup(&key)
         .filter(|id| tonearm_core::is_provider_id(*id))
     {
-        remote::queue_owner(&s.db, id).await?;
-    }
+        Some((id, remote::queue_owner(&s.db, id).await?))
+    } else {
+        None
+    };
     if req.method() == axum::http::Method::GET {
         s.casting.grants.fetched(&key, Fetch::Audio);
     }
     let mut res = if let Some(file) = grants.file(&key) {
         serve_file(file.as_ref(), req).await?
     } else {
-        let id = grants
-            .lookup(&key)
-            .filter(|id| tonearm_core::is_provider_id(*id))
+        let (id, user) = provider.ok_or(ApiError::NotFound("cast stream"))?;
+        let audio = grants
+            .audio(&key)
             .ok_or(ApiError::NotFound("cast stream"))?;
-        let user = remote::queue_owner(&s.db, id).await?;
         remote::stream_as(
             &remote::Context::from(&s),
             user,
             id,
             req.headers(),
-            grants.audio(&key).as_ref(),
+            Some(&audio),
         )
         .await?
     };

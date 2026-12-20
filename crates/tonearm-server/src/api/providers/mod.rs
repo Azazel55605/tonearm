@@ -68,6 +68,7 @@ pub(crate) struct Providers {
     tunein: String,
     archive: String,
     radio: radio::NowPlaying,
+    ambient: ambient::Readers,
     tidal: Option<tidal::Client>,
     ytmusic: Option<ytmusic::Client>,
     // Serialize link, unlink and token rotation without holding a database
@@ -83,6 +84,7 @@ impl Providers {
             tunein: "https://opml.radiotime.com".into(),
             archive: "https://archive.org".into(),
             radio: radio::NowPlaying::default(),
+            ambient: ambient::Readers::default(),
             tidal: tidal::Client::from_env(),
             ytmusic: ytmusic::Client::from_env(),
             accounts: std::array::from_fn(|_| Mutex::new(())),

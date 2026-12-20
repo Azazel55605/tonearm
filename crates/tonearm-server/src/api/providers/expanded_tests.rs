@@ -513,6 +513,134 @@ async fn short_ambient_uses_24_bit_wav_for_capable_receivers() {
 }
 
 #[tokio::test]
+async fn surround_ambient_matches_the_track_metadata_and_negotiated_relay() {
+    use std::io::{Read, Seek, SeekFrom};
+    use tonearm_core::ambient::{Format, Mix, Wave};
+    let f = Fixture::new().await;
+    enable(&f, "ambient").await;
+    let body = json!({"name":"Rear rain","mix":{"rain":80,"minutes":1,
+        "settings":{"scene":{"layout":"surround71","positions":{"rain":{"azimuth":120}}}}}});
+    let mix: Mix = serde_json::from_value(body["mix"].clone()).unwrap();
+    let item = f.admin("POST", "/ambient/mix", body, 200).await;
+    let track = &item["track"];
+    let id = track["id"].as_i64().unwrap();
+    assert_eq!(track["format"]["channels"], 8);
+    assert_eq!(track["format"]["bitrateKbps"], 6144);
+    assert_eq!(track["fileSize"], 46_080_068);
+    let shared = format!("/ambient/stream/{}", item["id"].as_str().unwrap());
+    let mut wave = Wave::with_channels(mix, Format::STANDARD, 8).unwrap();
+    let mut expected = [0; 1024];
+    wave.seek(SeekFrom::Start(6003)).unwrap();
+    wave.read_exact(&mut expected).unwrap();
+    for path in [track["streamUrl"].as_str().unwrap(), &shared] {
+        let res = f
+            .call(&f.admin, "GET", path, Value::Null, Some("bytes=6003-7026"))
+            .await;
+        assert_eq!(res.status(), 206);
+        assert_eq!(
+            res.headers()[header::CONTENT_RANGE],
+            "bytes 6003-7026/46080068"
+        );
+        assert_eq!(res.headers()["x-tonearm-bitrate"], "6144");
+        assert_eq!(to_bytes(res.into_body(), 1024).await.unwrap()[..], expected);
+    }
+
+    for (profile, channels) in [
+        ("wavChannels=8&accepts=audio%2Fwav", 8u8),
+        ("wavChannels=8&maxChannels=6", 6),
+        ("wavChannels=8&maxChannels=2", 2),
+        ("wavChannels=6&accepts=audio%2Fwav", 6),
+        ("accepts=audio%2Fwav", 2),
+        ("wavChannels=6&sonos=true", 2),
+        ("wavChannels=6&stereo=true", 2),
+        ("wavChannels=6&chromecast=true", 2),
+    ] {
+        let path = format!("/api/v1/cast/tracks/{id}");
+        let desc = f
+            .admin("GET", &format!("{path}?{profile}"), Value::Null, 200)
+            .await;
+        assert_eq!(desc["audio"]["channels"], channels);
+        let res = f
+            .call(
+                &f.admin,
+                "GET",
+                &format!("{path}/audio?{profile}"),
+                Value::Null,
+                Some("bytes=0-1023"),
+            )
+            .await;
+        assert_eq!(res.status(), 206);
+        let mut wave = Wave::with_channels(mix, Format::STANDARD, channels).unwrap();
+        wave.read_exact(&mut expected).unwrap();
+        assert_eq!(to_bytes(res.into_body(), 1024).await.unwrap()[..], expected);
+    }
+    let path = format!("/api/v1/cast/tracks/{id}/audio?wavChannels=6");
+    f.json(&f.other, "GET", &path, Value::Null, 404).await;
+    f.admin("PUT", "/ambient", json!({"enabled":false}), 204)
+        .await;
+    f.admin("GET", &path, Value::Null, 404).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn shared_surround_grant_uses_the_advertised_wav_layout_for_every_range() {
+    let f = Fixture::new().await;
+    enable(&f, "ambient").await;
+    let item = f
+        .admin(
+            "POST",
+            "/ambient/mix",
+            json!({
+                "name":"Chamber","mix":{"ocean":60,"minutes":1,
+                "settings":{"scene":{"layout":"surround51","room":"hall","reverb":70}}}
+            }),
+            200,
+        )
+        .await;
+    let receiver = tonearm_cast::testing::Renderer::with_formats(
+        "http-get:*:audio/wav;channels=2:*,http-get:*:audio/wav;channels=6:*",
+    )
+    .await;
+    let saved = f
+        .admin(
+            "POST",
+            "/api/v1/cast/devices",
+            json!({"name":"Room","address":receiver.device.address,"protocol":"upnp"}),
+            200,
+        )
+        .await;
+    let session = format!("/api/v1/cast/devices/{}/session", saved["id"]);
+    let load = json!({"command":{"type":"load","ids":[item["track"]["id"]],"index":0}});
+    f.admin("POST", &session, load, 200).await;
+    assert!(receiver.metadata().contains(r#"nrAudioChannels="6""#));
+    let url = url::Url::parse(&receiver.url()).unwrap();
+    let fetch = |method: &str, range: &str| {
+        f.app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(url.path())
+                .header(header::RANGE, range)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let head = fetch("HEAD", "bytes=0-67").await.unwrap();
+    assert_eq!(head.status(), 206);
+    assert_eq!(head.headers()[header::CONTENT_RANGE], "bytes 0-67/34560068");
+    assert_eq!(head.headers()[header::CONTENT_LENGTH], "68");
+    assert!(to_bytes(head.into_body(), 0).await.unwrap().is_empty());
+    let whole = fetch("GET", "bytes=0-1048700").await.unwrap();
+    assert_eq!(whole.headers()["x-tonearm-bitrate"], "4608");
+    let bytes = to_bytes(whole.into_body(), 1_048_701).await.unwrap();
+    assert_eq!(&bytes[22..24], &6u16.to_le_bytes());
+    let next = fetch("GET", "bytes=1048701-1049400").await.unwrap();
+    let adjacent = to_bytes(next.into_body(), 700).await.unwrap();
+    let fresh = fetch("GET", "bytes=1048501-1049400").await.unwrap();
+    let tail = to_bytes(fresh.into_body(), 900).await.unwrap();
+    assert_eq!(tail[..200], bytes[1_048_501..]);
+    assert_eq!(tail[200..], adjacent[..]);
+}
+
+#[tokio::test]
 async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
     use std::io::{Read, Seek, SeekFrom};
     use tonearm_core::ambient::{Mix, Wave};
@@ -523,6 +651,10 @@ async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
         .json(&f.reader, "GET", "/ambient/catalogue", Value::Null, 200)
         .await;
     assert_eq!(catalogue["sounds"], json!(tonearm_core::ambient::sounds()));
+    assert_eq!(
+        catalogue["soundscapes"],
+        json!(tonearm_core::ambient::soundscapes())
+    );
     let response = f
         .call(
             &f.admin,
@@ -536,7 +668,7 @@ async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
     let bytes = to_bytes(response.into_body(), 128 * 1024).await.unwrap();
     let page: Value = serde_json::from_slice(&bytes).unwrap();
     let items = page["items"].as_array().unwrap();
-    assert_eq!(items.len(), 34);
+    assert_eq!(items.len(), 50);
     let mut ids = std::collections::BTreeSet::new();
     for item in items {
         assert!(ids.insert(item["track"]["id"].as_i64().unwrap()));
@@ -549,6 +681,8 @@ async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
     assert_eq!(&search["items"][0], forest);
     let mix: Mix = serde_json::from_value(forest["track"]["provider"]["ambient"].clone()).unwrap();
     assert!(mix.settings.layers.forest.is_some());
+    assert_eq!(mix.channels(), 8);
+    assert!(items.iter().any(|i| i["title"] == "Forest at daybreak"));
     let path = forest["track"]["streamUrl"].as_str().unwrap();
     f.json(&f.other, "GET", path, Value::Null, 404).await;
     let response = f
@@ -561,7 +695,8 @@ async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
         )
         .await;
     assert_eq!(response.status(), 206);
-    let mut wave = Wave::new(mix).unwrap();
+    let mut wave =
+        Wave::with_channels(mix, tonearm_core::ambient::Format::STANDARD, mix.channels()).unwrap();
     let mut expected = [0; 4096];
     wave.seek(SeekFrom::Start(8_444_001)).unwrap();
     wave.read_exact(&mut expected).unwrap();
