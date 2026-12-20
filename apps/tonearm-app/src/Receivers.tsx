@@ -16,9 +16,11 @@ import {
   type Receiver,
   type ReceiverStatus,
   type SavedReceiver,
+  LightControls,
+  type LightingApi,
 } from "@tonearm/design";
 import { cast, type Target } from "./castBridge";
-import { errorText } from "./bridge";
+import { errorText, lighting } from "./bridge";
 import { Head, Problem } from "./screens";
 import { type CastRoute } from "./useCastPlayer";
 
@@ -403,6 +405,7 @@ export function ReceiverPage({
   queue,
   nowPlaying,
   onChosen,
+  serverLights,
 }: {
   entry: ReceiverEntry;
   route: CastRoute;
@@ -412,6 +415,8 @@ export function ReceiverPage({
   /** "Title · Artist" of what's playing, shown while connected. */
   nowPlaying: string | null;
   onChosen?: () => void;
+  /** The server's lights, for admins; shared receivers show theirs. */
+  serverLights?: LightingApi | null;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -541,6 +546,11 @@ export function ReceiverPage({
           onAction={(a) => void run(() => receivers.room(entry, a))}
         />
       )}
+      {entry.target.kind === "shared" && serverLights ? (
+        <LightControls api={serverLights} targets={[`receiver:${entry.target.id}`]} />
+      ) : entry.target.kind === "direct" ? (
+        <LightControls api={lighting} targets={["direct", `direct:${entry.target.device.id}`]} />
+      ) : null}
       {entry.connected && (
         <section className="app-receiver-remote" aria-label={`Playing on ${name}`}>
           {nowPlaying && (

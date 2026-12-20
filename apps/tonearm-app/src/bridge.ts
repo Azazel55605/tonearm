@@ -431,6 +431,13 @@ export const lighting: LightingApi = {
   discover: () => invoke("lighting_discover"),
 };
 
+/** The server's lights, assigned to shared receivers. Needs an admin account. */
+export const serverLighting: LightingApi = {
+  get: () => server.get("lighting"),
+  save: (lights) => server.send("PUT", "lighting", lights),
+  discover: () => server.send("POST", "lighting/discover"),
+};
+
 export const outputs = {
   androidSettings: (id: string) => invoke<AndroidAudioSettings>("android_audio_settings", { id }),
   androidBluetoothSettings: (id: string) =>

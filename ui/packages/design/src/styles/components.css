@@ -49,6 +49,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ta-lights__light {
+  display: grid;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ta-lights__light > legend {
+  padding: 0;
+}
+
 .ta-lights__hint {
   margin-block-start: var(--ta-space-2);
 }

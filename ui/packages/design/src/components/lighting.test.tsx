@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { LightingSettings, type GoveeLight, type LightingStatus } from "./LightingSettings";
+import {
+  LightControls,
+  LightingSettings,
+  type GoveeLight,
+  type LightingStatus,
+} from "./LightingSettings";
 
 afterEach(cleanup);
 
@@ -82,4 +87,71 @@ it("allows manual entry without a scan and preserves a draft after a failed save
   fireEvent.click(screen.getByText("Save light"));
   await screen.findByRole("button", { name: "Edit Desk" });
   expect(api.discover).not.toHaveBeenCalled();
+});
+
+it("controls only the receiver's lights and keeps changes made elsewhere", async () => {
+  const light = (address: string, name: string, target: string): GoveeLight => ({
+    address,
+    name,
+    target,
+    mode: "ambient",
+    brightness: 50,
+    smoothing: 65,
+    delayMs: 0,
+  });
+  let status: LightingStatus = {
+    lights: [
+      light("10.0.0.5", "Left lamp", "receiver:6"),
+      light("10.0.0.7", "Hall strip", "receiver:4"),
+    ],
+    activity: { "10.0.0.5": { state: "syncing", error: null } },
+    error: null,
+  };
+  const api = {
+    get: vi.fn(async () => status),
+    discover: vi.fn(async () => []),
+    save: vi.fn(async (lights: GoveeLight[]) => {
+      status = { ...status, lights };
+      return status;
+    }),
+  };
+  render(<LightControls api={api} targets={["receiver:6"]} />);
+  expect(await screen.findByText("Left lamp")).toBeTruthy();
+  expect(screen.queryByText("Hall strip")).toBeNull();
+  expect(screen.getByText("Following playback")).toBeTruthy();
+
+  // Someone else renames the other light before this change is saved.
+  status = {
+    ...status,
+    lights: [status.lights[0] as GoveeLight, { ...light("10.0.0.7", "Hall", "receiver:4") }],
+  };
+  fireEvent.click(screen.getByRole("radio", { name: "Reactive" }));
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+  expect(api.save.mock.calls[0]?.[0]).toEqual([
+    { ...light("10.0.0.5", "Left lamp", "receiver:6"), mode: "reactive" },
+    light("10.0.0.7", "Hall", "receiver:4"),
+  ]);
+
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByLabelText("Brightness"), { target: { value: "80" } });
+  fireEvent.change(screen.getByLabelText("Brightness"), { target: { value: "95" } });
+  expect(api.save).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(400);
+  vi.useRealTimers();
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+  expect(api.save.mock.calls[1]?.[0][0]).toMatchObject({ mode: "reactive", brightness: 95 });
+
+  fireEvent.click(screen.getByRole("radio", { name: "Off" }));
+  await waitFor(() => expect(screen.queryByLabelText("Brightness")).toBeNull());
+});
+
+it("shows nothing for a receiver without lights", async () => {
+  const api = {
+    get: vi.fn(async (): Promise<LightingStatus> => ({ lights: [], activity: {}, error: null })),
+    discover: vi.fn(async () => []),
+    save: vi.fn(),
+  };
+  const { container } = render(<LightControls api={api} targets={["receiver:6"]} />);
+  await waitFor(() => expect(api.get).toHaveBeenCalled());
+  expect(container.innerHTML).toBe("");
 });

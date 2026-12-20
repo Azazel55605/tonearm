@@ -153,6 +153,7 @@ import {
   history,
   inTauri,
   lighting,
+  serverLighting,
   type OutputDevice,
   type Album,
   type Artist,
@@ -1218,6 +1219,7 @@ function Connected({
         nowPlaying={
           entry.connected && p.current ? `${p.current.title} · ${p.current.artist.name}` : null
         }
+        serverLights={info?.role === "admin" ? serverLighting : null}
       />
     );
   };

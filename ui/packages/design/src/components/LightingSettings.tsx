@@ -1,4 +1,4 @@
-import { useEffect, useState, type InputHTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from "react";
 import { LampFloor, Radar } from "lucide-react";
 import { Button } from "./Button";
 import { SelectField, TextField, type SelectOption } from "./Form";
@@ -414,5 +414,108 @@ export function LightingSettings(props: Props) {
       </div>
       {expanded && <LightPanel {...props} />}
     </div>
+  );
+}
+
+/**
+ * Quick controls for the lights that follow one receiver: mode and brightness.
+ * Shows nothing when no light is assigned to any of `targets`. Each change is
+ * applied to the latest saved settings, so edits elsewhere are kept.
+ */
+export function LightControls({ api, targets }: { api: LightingApi; targets: string[] }) {
+  const [status, setStatus] = useState<LightingStatus | null>(null);
+  const [draft, setDraft] = useState<Record<string, Partial<GoveeLight>>>({});
+  const [error, setError] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  const heading = useId();
+  const pending = Object.keys(draft).length > 0;
+  const key = targets.join("\n");
+  useEffect(() => {
+    if (pending) return;
+    let live = true;
+    const update = () =>
+      void api.get().then(
+        (data) => {
+          if (live) setStatus(data);
+        },
+        (e: unknown) => {
+          if (live) setError(message(e));
+        },
+      );
+    update();
+    const poll = window.setInterval(() => {
+      if (!document.hidden) update();
+    }, 2500);
+    return () => {
+      live = false;
+      window.clearInterval(poll);
+    };
+  }, [api, key, pending]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const save = async (changes: Record<string, Partial<GoveeLight>>) => {
+    setError("");
+    try {
+      const latest = await api.get();
+      setStatus(
+        await api.save(
+          latest.lights.map((l) => (changes[l.address] ? { ...l, ...changes[l.address] } : l)),
+        ),
+      );
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setDraft({});
+    }
+  };
+  const change = (address: string, patch: Partial<GoveeLight>, wait: number) => {
+    setDraft((d) => {
+      const next = { ...d, [address]: { ...d[address], ...patch } };
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => void save(next), wait);
+      return next;
+    });
+  };
+
+  const mine = (status?.lights ?? [])
+    .filter((l) => targets.includes(l.target))
+    .map((l) => ({ ...l, ...draft[l.address] }));
+  if (mine.length === 0) return error ? <p role="alert">{error}</p> : null;
+  return (
+    <section className="ta-lights" aria-labelledby={heading}>
+      <h2 id={heading} className="ta-title">
+        Lights
+      </h2>
+      {mine.map((l) => {
+        const active = status?.activity[l.address];
+        return (
+          <fieldset key={l.address} className="ta-lights__light">
+            <legend>
+              <strong>{l.name}</strong>
+            </legend>
+            {active && (
+              <p role="status" className="ta-secondary">
+                {active.error ?? states[active.state]}
+              </p>
+            )}
+            <Segmented
+              label={`Lighting mode for ${l.name}`}
+              options={modes}
+              value={l.mode}
+              onChange={(mode) => change(l.address, { mode }, 0)}
+            />
+            {l.mode !== "off" && (
+              <LightSlider
+                label="Brightness"
+                min={1}
+                value={l.brightness}
+                onChange={(brightness) => change(l.address, { brightness }, 400)}
+              />
+            )}
+          </fieldset>
+        );
+      })}
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }
