@@ -271,6 +271,26 @@ notification and lock screen control the same queue when the app is in the
 background. See the [manual checklist](testing/manual-checklist.md#phase-3)
 and [Android USB mixer documentation](https://developer.android.com/media/platform/improve-audio-playback).
 
+### Android TV test builds
+
+From the repository root, build **Tonearm TV Test** with both ARM ABIs.
+This keeps the launcher entry and the app's data separate from Tonearm.
+
+```sh
+pnpm android:tv-test
+adb install -r dist/android/tonearm-tv-test.apk
+```
+
+The test package is `com.tonearm.player.tvtest`. It uses optimized native
+code and the local Android debug signing key. Keep using the same debug
+keystore to update an existing TV Test installation. The version code
+follows `versions.json` with a minimum of 1006 so it can update the earlier
+TV Test builds. The release package and its version are unchanged.
+
+If ADB reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, check the package and
+signing certificate before uninstalling anything. An ordinary debug build
+uses the main package ID and cannot replace a differently signed release.
+
 ### Android releases
 
 Run these commands from the **repository root** with the Android environment

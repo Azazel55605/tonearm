@@ -12,6 +12,7 @@
     "version:check": "node scripts/versions.mjs --check",
     "android:key": "bash packaging/android/release.sh key",
     "android:release": "bash packaging/android/release.sh build",
+    "android:tv-test": "bash packaging/android/tv-test.sh",
     "tokens": "pnpm --filter @tonearm/design tokens",
     "tokens:check": "pnpm --filter @tonearm/design tokens:check",
     "lint": "eslint . && prettier --check .",

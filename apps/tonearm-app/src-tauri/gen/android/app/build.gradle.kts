@@ -14,6 +14,9 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Keep the JNI namespace unchanged when installing alongside a signed release.
+val tvTest = providers.environmentVariable("TONEARM_TV_TEST").orNull == "1"
+
 android {
     compileSdk = 37
     namespace = "com.tonearm.player"
@@ -33,6 +36,7 @@ android {
     // Cargo already strips release builds. Preserve its exact output so the
     // signing step can reject a debug library from a concurrent Tauri build.
     packaging.jniLibs.keepDebugSymbols.add("**/libtonearm_app_lib.so")
+    if (tvTest) sourceSets.getByName("release").res.srcDir("src/tvTest/res")
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -41,6 +45,10 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
+            if (tvTest) {
+                signingConfig = signingConfigs.getByName("debug")
+                versionNameSuffix = "-tvtest"
+            }
             optimization {
                enable = true
             }
@@ -67,6 +75,10 @@ android {
 }
 
 androidComponents {
+    // Tauri rewrites the build type's application ID suffix during a build.
+    if (tvTest) onVariants(selector().withBuildType("release")) { variant ->
+        variant.applicationId.set("com.tonearm.player.tvtest")
+    }
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.packaging.jniLibs.keepDebugSymbols.add("**/*.so")
     }

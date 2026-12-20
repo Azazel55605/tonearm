@@ -53,7 +53,7 @@ esac
 
 store_password=${TONEARM_ANDROID_STORE_PASSWORD:-}
 key_password=${TONEARM_ANDROID_KEY_PASSWORD:-}
-unset TONEARM_ANDROID_STORE_PASSWORD TONEARM_ANDROID_KEY_PASSWORD
+unset TONEARM_ANDROID_STORE_PASSWORD TONEARM_ANDROID_KEY_PASSWORD TONEARM_TV_TEST
 if [[ -z $store_password ]]; then
     [[ -t 0 ]] || fail "Use an interactive terminal or supply TONEARM_ANDROID_STORE_PASSWORD as a secret."
     IFS= read -rs -p "Keystore password: " store_password
