@@ -39,6 +39,7 @@ use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
 use jni::objects::{Global, JByteBuffer, JObject, JString};
 use jni::{Env, EnvUnowned, JavaVM, jni_mangle, jni_sig, jni_str};
 use serde::Deserialize;
+use tonearm_ac3::Ac3;
 use tonearm_core::signal_path::{
     AudioFormat, SampleEncoding, Stage, StageKind, StageProperty, StageStatus,
 };
@@ -473,6 +474,20 @@ pub fn prepare() -> std::result::Result<(), String> {
 pub struct AndroidOutput(pub String);
 
 impl AudioOutput for AndroidOutput {
+    fn supports_surround(&self, channels: u16) -> bool {
+        with_bridge(|env, bridge| {
+            let id = env.new_string(&self.0)?;
+            env.call_method(
+                bridge,
+                jni_str!("supportsSurround"),
+                jni_sig!((JString, int) -> boolean),
+                &[(&id).into(), i32::from(channels).into()],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
+    }
+
     fn open(&mut self, request: OutputRequest) -> Result<Box<dyn OutputSession>> {
         let f = request.format;
         if !matches!(
@@ -514,6 +529,9 @@ impl AudioOutput for AndroidOutput {
                     &[],
                 )?
                 .z()?;
+            let ac3 = env
+                .call_method(&stream, jni_str!("getAc3"), jni_sig!(() -> boolean), &[])?
+                .z()?;
             let precision = env
                 .call_method(
                     &stream,
@@ -528,9 +546,10 @@ impl AudioOutput for AndroidOutput {
                 precision,
                 rate,
                 floating,
+                ac3,
             )))
         })?;
-        let Some((stream, bits, precision, rate, floating)) = stream else {
+        let Some((stream, bits, precision, rate, floating, ac3)) = stream else {
             return Err(Error::UnsupportedFormat(
                 "Android refused this PCM format".into(),
             ));
@@ -543,7 +562,8 @@ impl AudioOutput for AndroidOutput {
             .ok()
             .filter(|b| (1..=container).contains(b))
             .ok_or_else(|| Error::Device("Invalid Android PCM precision".into()))?;
-        Ok(Box::new(Session {
+        let mut session = Session {
+            ac3: None,
             format: AudioFormat {
                 sample_rate: u32::try_from(rate)
                     .map_err(|_| Error::Device("Invalid Android sample rate".into()))?,
@@ -564,11 +584,16 @@ impl AudioOutput for AndroidOutput {
             transfer: None,
             report_changed: false,
             route_changed: false,
-        }))
+        };
+        if ac3 {
+            session.enable_ac3()?;
+        }
+        Ok(Box::new(session))
     }
 }
 
 struct Session {
+    ac3: Option<Ac3>,
     format: AudioFormat,
     container: u8,
     stream: Object,
@@ -578,6 +603,85 @@ struct Session {
 }
 
 impl Session {
+    fn enable_ac3(&mut self) -> Result<()> {
+        if self.format.encoding != SampleEncoding::PcmFloat
+            || self.format.channels != 6
+            || self.format.sample_rate != tonearm_ac3::RATE
+        {
+            return Err(Error::Device("Invalid AC-3 input format".into()));
+        }
+        self.ac3 = Some(Ac3::new()?);
+        Ok(())
+    }
+
+    /// None drains the encoder tail through the same bounded JNI transfer.
+    fn send(&mut self, input: Option<Samples<'_>>) -> Result<()> {
+        enum Block<'a> {
+            Pcm(Samples<'a>),
+            Encoded(&'a [u8]),
+        }
+        let block = match (&mut self.ac3, input) {
+            (None, Some(samples)) => Block::Pcm(samples),
+            (None, None) => return Ok(()),
+            (Some(codec), Some(Samples::Float(s))) => Block::Encoded(codec.push(s)?),
+            (Some(codec), None) => Block::Encoded(codec.finish()?),
+            (Some(_), Some(Samples::Int(_))) => {
+                return Err(Error::Device("Expected float PCM for AC-3".into()));
+            }
+        };
+        let len = match block {
+            Block::Pcm(s) => s.len() * usize::from(self.container / 8),
+            Block::Encoded(bytes) => bytes.len(),
+        };
+        let size =
+            i32::try_from(len).map_err(|_| Error::Device("Audio block is too large".into()))?;
+        if len == 0 {
+            return Ok(());
+        }
+        let change = with_bridge(|env, _| {
+            if self
+                .transfer
+                .as_ref()
+                .is_none_or(|(_, capacity)| *capacity < len)
+            {
+                let obj = env
+                    .call_static_method(
+                        jni_str!("java/nio/ByteBuffer"),
+                        jni_str!("allocateDirect"),
+                        jni_sig!((int) -> java.nio.ByteBuffer),
+                        &[size.into()],
+                    )?
+                    .l()?;
+                let buffer = env.cast_local::<JByteBuffer>(obj)?;
+                self.transfer = Some((env.new_global_ref(buffer)?, len));
+            }
+            let (buffer, _) = self.transfer.as_ref().expect("transfer buffer initialized");
+            let buffer: &JByteBuffer = buffer.as_ref();
+            let address = env.get_direct_buffer_address(buffer)?;
+            // SAFETY: this JVM-owned direct buffer has at least len bytes and is held by a
+            // global reference. Only this engine thread accesses its bytes. The synchronous
+            // Android write finishes before the next fill and never retains the slice.
+            #[allow(unsafe_code)]
+            let bytes = unsafe { std::slice::from_raw_parts_mut(address, len) };
+            match block {
+                Block::Pcm(samples) => {
+                    crate::android_pcm::pack(bytes, self.format.bit_depth, self.container, samples);
+                }
+                Block::Encoded(packets) => bytes.copy_from_slice(packets),
+            }
+            env.call_method(
+                &self.stream,
+                jni_str!("write"),
+                jni_sig!((java.nio.ByteBuffer, int) -> int),
+                &[buffer.into(), size.into()],
+            )?
+            .i()
+        })?;
+        self.report_changed |= change == 1;
+        self.route_changed |= change == 2;
+        Ok(())
+    }
+
     fn route(&self) -> Option<Route> {
         with_bridge(|env, _| {
             let json = env
@@ -656,49 +760,7 @@ impl OutputSession for Session {
     }
 
     fn write(&mut self, samples: Samples<'_>) -> Result<()> {
-        let len = samples.len() * usize::from(self.container / 8);
-        let size =
-            i32::try_from(len).map_err(|_| Error::Device("PCM block is too large".into()))?;
-        if len == 0 {
-            return Ok(());
-        }
-        let change = with_bridge(|env, _| {
-            if self
-                .transfer
-                .as_ref()
-                .is_none_or(|(_, capacity)| *capacity < len)
-            {
-                let obj = env
-                    .call_static_method(
-                        jni_str!("java/nio/ByteBuffer"),
-                        jni_str!("allocateDirect"),
-                        jni_sig!((int) -> java.nio.ByteBuffer),
-                        &[size.into()],
-                    )?
-                    .l()?;
-                let buffer = env.cast_local::<JByteBuffer>(obj)?;
-                self.transfer = Some((env.new_global_ref(buffer)?, len));
-            }
-            let (buffer, _) = self.transfer.as_ref().expect("transfer buffer initialized");
-            let buffer: &JByteBuffer = buffer.as_ref();
-            let address = env.get_direct_buffer_address(buffer)?;
-            // SAFETY: this JVM-owned direct buffer has at least len bytes and is held by a
-            // global reference. Only this engine thread accesses its bytes. The synchronous
-            // Android write finishes before the next fill and never retains the slice.
-            #[allow(unsafe_code)]
-            let bytes = unsafe { std::slice::from_raw_parts_mut(address, len) };
-            crate::android_pcm::pack(bytes, self.format.bit_depth, self.container, samples);
-            env.call_method(
-                &self.stream,
-                jni_str!("write"),
-                jni_sig!((java.nio.ByteBuffer, int) -> int),
-                &[buffer.into(), size.into()],
-            )?
-            .i()
-        })?;
-        self.report_changed |= change == 1;
-        self.route_changed |= change == 2;
-        Ok(())
+        self.send(Some(samples))
     }
 
     fn playback_delay_ms(&self) -> Option<u64> {
@@ -712,7 +774,7 @@ impl OutputSession for Session {
             .j()
         })
         .ok()?;
-        u64::try_from(queued).ok()
+        Some(u64::try_from(queued).ok()? + self.ac3.as_ref().map_or(0, Ac3::delay_ms))
     }
 
     fn take_report_change(&mut self) -> bool {
@@ -735,9 +797,18 @@ impl OutputSession for Session {
         })
     }
     fn flush(&mut self) -> Result<()> {
+        if let Some(codec) = &mut self.ac3 {
+            codec.reset()?;
+        }
         self.simple(jni_str!("flush"))
     }
     fn drain(&mut self) -> Result<()> {
+        if !self.route_changed {
+            self.send(None)?;
+        }
+        if self.route_changed {
+            return Ok(());
+        }
         self.simple(jni_str!("drain"))
     }
 
@@ -775,6 +846,10 @@ impl OutputSession for Session {
                     route.underruns.map(|n| n.to_string()),
                 ),
             ]);
+            if self.ac3.is_some() {
+                stage.properties.retain(|p| p.key != "containerBits");
+                return encoded_stage(stage);
+            }
             if let Some(active) = route.wireless.and_then(|link| link.active) {
                 stage
                     .properties
@@ -833,9 +908,26 @@ impl OutputSession for Session {
                     "The stream format is PCM sent to Android. Android has not confirmed a bit-perfect path to this device."
                 }.into());
             }
+        } else if self.ac3.is_some() {
+            return encoded_stage(stage);
         }
         stage
     }
+}
+
+fn encoded_stage(mut stage: Stage) -> Stage {
+    stage.status = StageStatus::Modified;
+    stage.summary.push_str(" · HDMI AC-3 5.1");
+    stage.properties.extend([
+        StageProperty::new("outputCodec", None::<String>, Some("AC-3")),
+        StageProperty::new(
+            "bitrate",
+            None::<String>,
+            Some(tonearm_ac3::BITRATE.to_string()),
+        ),
+    ]);
+    stage.notes.push("Tonearm encodes the six-channel mix in real time as lossy AC-3 at 48 kHz and 640 kbps for HDMI.".into());
+    stage
 }
 
 pub fn download_active(active: bool) {

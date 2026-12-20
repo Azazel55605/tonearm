@@ -12,6 +12,7 @@ import java.nio.ByteBuffer
 /** All calls run on the owning engine thread. UI readers only receive snapshots. */
 internal interface PcmEndpoint {
     val backend: String
+    val ac3: Boolean get() = false
     fun start()
     fun pause()
     fun flush()
@@ -31,8 +32,13 @@ internal data class EndpointStats(
 internal class TrackEndpoint(
     private val track: AudioTrack, private val mixerDevice: AudioDeviceInfo?
 ) : PcmEndpoint {
-    override val backend = "AudioTrack"
-    override val startThreshold get() = if (Build.VERSION.SDK_INT >= 31) track.startThresholdInFrames else track.bufferSizeInFrames
+    override val ac3 = track.audioFormat == AudioFormat.ENCODING_AC3
+    override val backend = if (ac3) "AudioTrack · AC-3 5.1" else "AudioTrack"
+    override val startThreshold get() = when {
+        ac3 -> 0
+        Build.VERSION.SDK_INT >= 31 -> track.startThresholdInFrames
+        else -> track.bufferSizeInFrames
+    }
     override fun start() = track.play()
     override fun pause() = track.pause()
     private var lastHead = 0L
@@ -65,6 +71,8 @@ internal class TrackEndpoint(
     override fun stats(): EndpointStats {
         // getRoutedDevice may report only the built-in speaker for a mirrored output.
         val routes = if (Build.VERSION.SDK_INT >= 36) track.routedDevices else listOfNotNull(track.routedDevice)
+        if (ac3) return EndpointStats(routes, head(), ac3Frames(track.bufferSizeInFrames),
+            ac3Frames(track.bufferCapacityInFrames), track.underrunCount, sharing = "Direct")
         return EndpointStats(routes, head(), track.bufferSizeInFrames, track.bufferCapacityInFrames, track.underrunCount,
             mixer(routes.singleOrNull()))
     }

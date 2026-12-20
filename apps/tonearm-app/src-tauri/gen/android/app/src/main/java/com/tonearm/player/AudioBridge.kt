@@ -223,6 +223,23 @@ object AudioBridge {
 
     fun canonicalDeviceId(id: String): String = if (id.startsWith("bluetooth:")) routeFor(id)?.outputId ?: id else id
 
+    fun supportsSurround(id: String, channels: Int): Boolean {
+        val device = routeFor(id) ?: return true
+        return supportsPcm(device, channels) || (channels == 6 && HdmiSurround.format(device) != null)
+    }
+
+    private fun supportsPcm(device: AudioDeviceInfo, channels: Int): Boolean {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val pcm = device.audioProfiles.filter {
+                containerBits(it.format) > 0 && (it.channelMasks.isNotEmpty() || it.channelIndexMasks.isNotEmpty())
+            }
+            if (pcm.isNotEmpty()) return pcm.any {
+                supportsSurroundPcm(it.channelMasks, it.channelIndexMasks.map(Integer::bitCount).toIntArray(), channels)
+            }
+        }
+        return supportsSurroundPcm(device.channelMasks, device.channelCounts, channels)
+    }
+
     fun bluetoothSettings(id: String): String =
         (if (Build.VERSION.SDK_INT >= 33) BluetoothAudio.settings(routeFor(id)) else JSONObject().put("available",false)).toString()
 
@@ -240,6 +257,13 @@ object AudioBridge {
         val system = systemRoutes.singleOrNull() ?: systemRoutes.filter { it.isUsb || it.isBluetooth }.singleOrNull()
         val before = selectedBefore ?: system
         val driver = mode(profile)
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: SecurityException) { }
+        if ((channels == 6 || channels == 8) && before != null && !supportsPcm(before, channels)) {
+            if (channels == 8) return null
+            // Do not open a shared 5.1 PCM track here. Android silently folds it
+            // to stereo when the HDMI sink takes surround only as a bitstream.
+            return HdmiSurround.open(before, selectedBefore, driver)
+        }
         val wireless = if (Build.VERSION.SDK_INT >= 33) BluetoothAudio.open(before,rate,bits,maxRate,driver != OutputMode.SHARED) else null
         val device = if (Build.VERSION.SDK_INT >= 33 && wireless != null && before != null) wireless.settle(before) else before
         val selected = if (selectedBefore == null) null else device
@@ -247,7 +271,8 @@ object AudioBridge {
             1 -> AudioFormat.CHANNEL_OUT_MONO
             2 -> AudioFormat.CHANNEL_OUT_STEREO
             4 -> AudioFormat.CHANNEL_OUT_QUAD
-            6 -> AudioFormat.CHANNEL_OUT_5POINT1
+            6 -> if (device != null && side51 in device.channelMasks && AudioFormat.CHANNEL_OUT_5POINT1 !in device.channelMasks)
+                side51 else AudioFormat.CHANNEL_OUT_5POINT1
             8 -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
             else -> return null
         }
@@ -282,7 +307,6 @@ object AudioBridge {
             }
             for (f in formats) add(f to null)
         }
-        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: SecurityException) { }
         var failure: String? = null
         for (candidate in candidates) {
             val f = candidate.first

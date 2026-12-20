@@ -279,6 +279,7 @@ impl From<Event> for PlayerEvent {
 /// The engine owns the decoder, queue and output session on its player thread.
 pub struct Playback {
     player: Player,
+    pub(crate) overlay: crate::ambient::Overlay,
     output: String,
     sound: tonearm_core::sound::SoundStore,
     #[cfg(target_os = "android")]
@@ -295,6 +296,7 @@ impl Playback {
         spawn_forwarder(events, forward);
         Self {
             player,
+            overlay: crate::ambient::Overlay::default(),
             output: output.to_owned(),
             sound: tonearm_core::sound::SoundStore::default(),
             #[cfg(target_os = "android")]

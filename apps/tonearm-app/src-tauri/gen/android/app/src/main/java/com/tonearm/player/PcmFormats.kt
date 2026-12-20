@@ -4,6 +4,22 @@ import android.media.AudioFormat
 
 internal data class PcmFormat(val rate: Int, val encoding: Int)
 
+internal val side51 = AudioFormat.CHANNEL_OUT_STEREO or AudioFormat.CHANNEL_OUT_FRONT_CENTER or
+    AudioFormat.CHANNEL_OUT_LOW_FREQUENCY or AudioFormat.CHANNEL_OUT_SIDE_LEFT or AudioFormat.CHANNEL_OUT_SIDE_RIGHT
+
+/** AudioTrack can accept 5.1 and downmix it silently. Prefer the actual PCM
+ * layouts over aggregate HDMI counts, which can include compressed codecs.
+ * Without a reported speaker map, let the stream-open probe decide. */
+internal fun supportsSurroundPcm(masks: IntArray, counts: IntArray, channels: Int = 6): Boolean {
+    if (channels != 6 && channels != 8) return false
+    if (masks.isNotEmpty()) return masks.any {
+        if (channels == 8) (it and AudioFormat.CHANNEL_OUT_7POINT1_SURROUND) == AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
+        else (it and AudioFormat.CHANNEL_OUT_5POINT1) == AudioFormat.CHANNEL_OUT_5POINT1 ||
+            (it and side51) == side51
+    }
+    return counts.isEmpty() || counts.any { it >= channels }
+}
+
 internal fun containerBits(encoding: Int) = when (encoding) {
     AudioFormat.ENCODING_PCM_16BIT -> 16
     AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24

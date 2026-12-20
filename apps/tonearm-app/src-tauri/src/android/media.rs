@@ -47,7 +47,7 @@ impl Session {
             "index":self.index, "total":self.ids.len(), "revision":self.tv.revision,
             "positionMs":self.position, "bufferedMs":self.buffered, "output":self.output,
             "shuffle":self.shuffle, "repeat":self.repeat, "error":self.error,
-            "skippedOffline":self.skipped_offline, "signal":crate::widget_signal::line(&self.path),
+            "skippedOffline":self.skipped_offline, "signal":crate::widget_signal::tv_line(&self.path, self.current()),
         });
         if self.tv.send(view) {
             self.skipped_offline = 0;

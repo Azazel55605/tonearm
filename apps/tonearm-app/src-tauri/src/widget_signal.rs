@@ -11,6 +11,19 @@ pub(super) struct WidgetSignal {
 }
 
 pub(super) fn line(path: &SignalPath) -> WidgetSignal {
+    display(path, false)
+}
+
+/// A TV has no detailed signal-path sheet. Show a fallback explicitly
+/// when the selected track or scene requested six channels.
+pub(super) fn tv_line(path: &SignalPath, current: Option<&serde_json::Value>) -> WidgetSignal {
+    display(
+        path,
+        current.is_some_and(|t| t["format"]["channels"].as_u64().is_some_and(|n| n >= 6)),
+    )
+}
+
+fn display(path: &SignalPath, requested_surround: bool) -> WidgetSignal {
     let status = path.overall();
     let label = match status {
         StageStatus::BitPerfect => "Bit-perfect",
@@ -21,7 +34,25 @@ pub(super) fn line(path: &SignalPath) -> WidgetSignal {
     let output = path.stages.iter().rev().find_map(|s| s.output.or(s.input));
     WidgetSignal {
         status,
-        text: output.map_or_else(|| label.into(), |f| format!("{label} · {}", format(f))),
+        text: output.map_or_else(
+            || label.into(),
+            |f| {
+                if path.stages.iter().any(|stage| {
+                    stage.kind == StageKind::Output
+                        && stage.properties.iter().any(|p| {
+                            p.key == "outputCodec" && p.reported.as_deref() == Some("AC-3")
+                        })
+                }) {
+                    return format!("{label} · AC-3 5.1 · 48 kHz");
+                }
+                let suffix = if requested_surround && f.channels == 2 {
+                    " · Stereo"
+                } else {
+                    ""
+                };
+                format!("{label} · {}{suffix}", format(f))
+            },
+        ),
         stages: StageKind::ALL.map(|kind| {
             path.stages
                 .iter()
@@ -49,7 +80,12 @@ fn format(f: AudioFormat) -> String {
             } else {
                 ""
             };
-            format!("{khz} kHz / {}-bit{suffix}", f.bit_depth)
+            let layout = match f.channels {
+                8 => " · 7.1",
+                6 => " · 5.1",
+                _ => "",
+            };
+            format!("{khz} kHz / {}-bit{suffix}{layout}", f.bit_depth)
         }
     }
 }
@@ -57,6 +93,26 @@ fn format(f: AudioFormat) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tv_identifies_the_lossy_transport_instead_of_the_encoder_input() {
+        use tonearm_core::signal_path::{Stage, StageProperty};
+        let mut path = SignalPath::default();
+        let mut stage = Stage::new(StageKind::Output, StageStatus::Modified, "HDMI");
+        stage.input = Some(AudioFormat {
+            sample_rate: 48_000,
+            bit_depth: 32,
+            channels: 6,
+            encoding: SampleEncoding::PcmFloat,
+        });
+        stage.properties.push(StageProperty::new(
+            "outputCodec",
+            None::<String>,
+            Some("AC-3"),
+        ));
+        path.stages.push(stage);
+        assert_eq!(tv_line(&path, None).text, "Modified · AC-3 5.1 · 48 kHz");
+    }
+
     #[test]
     fn uses_actual_path_and_preserves_unknown() {
         let empty = serde_json::to_value(line(&SignalPath::default())).unwrap();
@@ -69,6 +125,9 @@ mod tests {
         ))
         .unwrap();
         let actual = serde_json::to_value(line(&path)).unwrap();
+        let surround = serde_json::json!({"format":{"channels":6}});
+        assert!(tv_line(&path, Some(&surround)).text.ends_with(" · Stereo"));
+        assert_eq!(tv_line(&path, None).text, line(&path).text);
         assert_eq!(actual["status"], "modified");
         assert!(actual["text"].as_str().unwrap().starts_with("Modified · "));
         let expected: Vec<_> = StageKind::ALL
@@ -96,6 +155,10 @@ mod tests {
             encoding: SampleEncoding::PcmInt,
         };
         assert_eq!(format(fmt), "44.1 kHz / 24-bit");
+        assert_eq!(
+            format(AudioFormat { channels: 6, ..fmt }),
+            "44.1 kHz / 24-bit · 5.1"
+        );
         assert_eq!(
             format(AudioFormat {
                 sample_rate: 2_822_400,

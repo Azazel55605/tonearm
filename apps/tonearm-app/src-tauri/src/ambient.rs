@@ -38,14 +38,17 @@ pub fn ambient_get(state: tauri::State<'_, AppState>) -> Result<Value, String> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let builtins: Vec<_> = Mix::presets()
         .into_iter()
-        .map(|(name, mix)| Preset {
-            name: name.into(),
-            mix,
+        .map(|(name, mut mix)| {
+            mix.settings.scene.layout = ambient::Layout::Auto;
+            Preset {
+                name: name.into(),
+                mix,
+            }
         })
         .collect();
     Ok(json!({
         "builtins":builtins, "saved":read(&state.config_dir.join("ambient.json"))?,
-        "sounds":ambient::sounds(),
+        "sounds":ambient::sounds(), "soundscapes":ambient::soundscapes(),
         "defaults":Settings::default(), "layerPresets":ambient::layer_presets(),
         "rates":ambient::RATES, "bitDepths":ambient::DEPTHS, "mobile":cfg!(target_os="android"),
         "qualities":[Quality::Auto, Quality::Standard, Quality::High, Quality::HiRes, Quality::Ultra, Quality::Custom],
@@ -84,27 +87,71 @@ pub fn ambient_delete(
     })
 }
 
-fn warning(format: Format) -> Option<&'static str> {
-    (format.sample_rate > 48_000 || format.bit_depth > 24).then_some(
-        "Higher quality uses more processing power and can drain your phone battery faster. Streaming from a server also uses more data."
+fn warning(format: Format, channels: u8) -> Option<&'static str> {
+    (channels > 2 || format.sample_rate > 48_000 || format.bit_depth > 24).then_some(
+        "Higher quality and surround sound use more processing power and can drain your phone battery faster. Streaming from a server also uses more data."
     )
 }
 
 /// Estimates for the editor. The actual output is reported in Signal Path.
 #[tauri::command]
-pub fn ambient_inspect(mix: Mix) -> Result<Value, String> {
+pub fn ambient_inspect(mix: Box<Mix>) -> Result<Value, String> {
     mix.validate()?;
     let format = mix.settings.format(Format::HIGH);
     let server = mix.settings.format(Format::STANDARD);
+    let channels = mix.channels();
     Ok(json!({
         "automatic":mix.settings.quality == Quality::Auto,
         "activeLayers":mix.active_layers(), "totalLevel":mix.total_level(),
         "headphonesRecommended":mix.settings.layers.binaural.is_some_and(|s| s.level > 0),
-        "format":format, "mobile":cfg!(target_os="android"), "warning":warning(format),
-        "server":{"format":server,"bitrateKbps":server.kbps(),"byteLength":server.stream_len(mix.minutes),
-                   "container":if server.fits_wav(mix.minutes) {"wav"} else {"caf"}},
+        "channels":channels, "format":format, "mobile":cfg!(target_os="android"), "warning":warning(format, channels),
+        "server":{"format":server,"bitrateKbps":server.kbps_for(channels),"byteLength":server.stream_len_for(mix.minutes, channels),
+                   "container":if server.fits_wav_for(mix.minutes, channels) {"wav"} else {"caf"}},
         "receiver":mix.receiver_format(None,None,false)
     }))
+}
+
+/// Session-only choice. A queued ambient track or a paused player never
+/// starts a second transport. Playback owns the only overlay clock.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct Overlay {
+    mix: Option<Box<Mix>>,
+    level: u8,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            mix: None,
+            level: 20,
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn ambient_overlay_get(state: tauri::State<'_, AppState>) -> Overlay {
+    state.playback().overlay.clone()
+}
+
+#[tauri::command]
+pub(crate) fn ambient_overlay_set(
+    state: tauri::State<'_, AppState>,
+    mix: Option<Box<Mix>>,
+    level: u8,
+) -> Result<Overlay, String> {
+    if level > 100 {
+        return Err("Set the ambient level between 0 and 100%.".into());
+    }
+    if let Some(value) = mix.as_deref() {
+        value.validate()?;
+    }
+    let mut player = state.playback();
+    player.send(tonearm_engine::Command::SetAmbientOverlay {
+        mix: mix.clone(),
+        level,
+    });
+    player.overlay = Overlay { mix, level };
+    Ok(player.overlay.clone())
 }
 
 /// An edit targets only the current local source. Null restores the queued mix.
@@ -112,12 +159,14 @@ pub fn ambient_inspect(mix: Mix) -> Result<Value, String> {
 pub fn ambient_preview(
     state: tauri::State<'_, AppState>,
     id: i64,
-    mix: Option<Mix>,
+    mix: Option<Box<Mix>>,
 ) -> Result<(), String> {
     if !ambient::is_local(id) {
         return Err("Preview needs an ambient sound playing on this device.".into());
     }
-    let mix = mix.map(Mix::validate).transpose()?.map(Box::new);
+    if let Some(value) = mix.as_deref() {
+        value.validate()?;
+    }
     state
         .playback()
         .send(tonearm_engine::Command::PreviewAmbient {
@@ -140,7 +189,8 @@ pub fn ambient_track(state: tauri::State<'_, AppState>, preset: Preset) -> Resul
 pub(crate) fn metadata(id: i64, Preset { name, mix }: Preset) -> Result<Value, String> {
     let format = mix.settings.format(Format::HIGH);
     mix.validate()?;
-    let ext = if format.fits_wav(mix.minutes) {
+    let channels = mix.channels();
+    let ext = if format.fits_wav_for(mix.minutes, channels) {
         "wav"
     } else {
         "caf"
@@ -149,11 +199,11 @@ pub(crate) fn metadata(id: i64, Preset { name, mix }: Preset) -> Result<Value, S
     Ok(json!({
         "id":id,"title":name,"artist":artist,"albumArtist":artist,"album":artist,
         "durationMs":mix.duration_ms(),"fileName":format!("ambient{id}.{ext}"),
-        "fileSize":format.stream_len(mix.minutes),"startMs":0,"endMs":null,
+        "fileSize":format.stream_len_for(mix.minutes, channels),"startMs":0,"endMs":null,
         "format":{"codec":"PCM","sampleRate":format.sample_rate,"bitDepth":format.bit_depth,
-                  "channels":2,"bitrateKbps":format.kbps(),"lossless":true},
+                  "channels":channels,"bitrateKbps":format.kbps_for(channels),"lossless":true},
         "trackNumber":null,"discNumber":null,"genre":null,"year":null,"artworkId":null,
-        "ambient":mix, "ambientWarning":warning(format)
+        "ambient":mix, "ambientWarning":warning(format, channels)
     }))
 }
 
@@ -164,6 +214,37 @@ mod tests {
     use std::io::{Read, Seek, SeekFrom};
     use tonearm_core::ambient::Wave;
     use tonearm_engine::StreamReader;
+
+    #[test]
+    fn surround_inspection_uses_the_requested_channel_count_and_actual_container() {
+        let mut preset = ambient::soundscapes().remove(0);
+        assert_eq!(
+            ambient_inspect(Box::new(preset.mix)).unwrap()["channels"],
+            8
+        );
+        preset.mix.settings.scene.layout = ambient::Layout::Stereo;
+        let stereo = ambient_inspect(Box::new(preset.mix)).unwrap();
+        assert_eq!(stereo["channels"], 2);
+        assert!(stereo["warning"].is_null());
+        preset.mix.settings.scene.layout = ambient::Layout::Surround51;
+        let info = ambient_inspect(Box::new(preset.mix)).unwrap();
+        assert_eq!(info["channels"], 6);
+        assert!(info["warning"].is_string());
+        assert_eq!(info["server"]["bitrateKbps"], 4608);
+        assert_eq!(info["server"]["byteLength"], 68_u64 + 48_000 * 12 * 3600);
+        assert_eq!(info["server"]["container"], "wav");
+        preset.mix.minutes = 360;
+        let long = ambient_inspect(Box::new(preset.mix)).unwrap();
+        assert_eq!(long["server"]["container"], "caf");
+        assert_eq!(
+            long["server"]["byteLength"],
+            92_u64 + 48_000 * 12 * 3600 * 6
+        );
+        let track = metadata(-12, preset).unwrap();
+        assert_eq!(track["format"]["channels"], 6);
+        assert_eq!(track["format"]["bitrateKbps"], 6912);
+        assert_eq!(track["fileSize"], 92_u64 + 48_000 * 18 * 3600 * 6);
+    }
 
     struct Reader(Wave);
     impl Read for Reader {
@@ -222,8 +303,8 @@ mod tests {
         assert_eq!(track["ambient"], json!(preset.mix));
         assert_eq!(track["title"], "Sea");
         assert_eq!(track["format"]["sampleRate"], 96_000);
-        assert!(ambient_inspect(preset.mix).unwrap()["warning"].is_string());
-        assert!(ambient_inspect(Mix::presets()[0].1).unwrap()["warning"].is_null());
+        assert!(ambient_inspect(Box::new(preset.mix)).unwrap()["warning"].is_string());
+        assert!(ambient_inspect(Box::new(Mix::presets()[0].1)).unwrap()["warning"].is_null());
         std::fs::write(&path, "{").unwrap();
         assert!(update(&path, |_| Ok(())).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
@@ -237,7 +318,7 @@ mod tests {
             "name":"Hearth",
             "mix":{"settings":{"layers":{"fireplace":{"level":81,"wood":"birch"},"binaural":{"level":25,"beat":8}}}}
         })).unwrap();
-        let info = ambient_inspect(preset.mix).unwrap();
+        let info = ambient_inspect(Box::new(preset.mix)).unwrap();
         assert_eq!(info["activeLayers"], 2);
         assert_eq!(info["totalLevel"], 106);
         assert_eq!(info["headphonesRecommended"], true);
@@ -254,7 +335,7 @@ mod tests {
         let mut muted = saved.mix;
         muted.settings.layers.binaural.as_mut().unwrap().level = 0;
         assert_eq!(
-            ambient_inspect(muted).unwrap()["headphonesRecommended"],
+            ambient_inspect(Box::new(muted)).unwrap()["headphonesRecommended"],
             false
         );
     }
@@ -263,41 +344,61 @@ mod tests {
     fn generated_streams_decode_and_seek_beyond_wav_size() {
         use tonearm_core::ambient::{BLOCK, Renderer};
         let mut mix = Mix::presets()[0].1;
-        for (rate, depth, minutes, extension) in [
-            (44_100, 16, 20, "wav"),
-            (96_000, 24, 12, "wav"),
-            (176_400, 16, 360, "caf"),
-            (192_000, 24, 360, "caf"),
-            (384_000, 32, 360, "caf"),
+        for (rate, depth, minutes, extension, channels) in [
+            (44_100, 16, 20, "wav", 2),
+            (44_100, 16, 20, "wav", 6),
+            (96_000, 24, 12, "wav", 2),
+            (96_000, 24, 12, "wav", 6),
+            (96_000, 24, 12, "wav", 8),
+            (176_400, 16, 360, "caf", 2),
+            (176_400, 16, 360, "caf", 6),
+            (192_000, 24, 360, "caf", 2),
+            (192_000, 24, 360, "caf", 6),
+            (384_000, 32, 360, "caf", 2),
+            (384_000, 32, 360, "caf", 6),
+            (384_000, 32, 360, "caf", 8),
         ] {
             mix.minutes = minutes;
             let format = Format {
                 sample_rate: rate,
                 bit_depth: depth,
             };
-            let wave = Wave::with_format(mix, format).unwrap();
+            mix.settings.scene.layout = match channels {
+                6 => ambient::Layout::Surround51,
+                8 => ambient::Layout::Surround71,
+                _ => ambient::Layout::Stereo,
+            };
+            let wave = Wave::with_channels(mix, format, channels).unwrap();
             let mut decoder =
                 tonearm_engine::Decoder::open_stream(Box::new(Reader(wave)), Some(extension))
                     .unwrap();
             assert_eq!(decoder.info().format.sample_rate, rate);
             assert_eq!(decoder.info().format.bit_depth, depth);
+            assert_eq!(decoder.info().format.channels, u16::from(channels));
             assert_eq!(decoder.info().total_frames, Some(format.frames(minutes)));
             let frame = format.frames(minutes) - u64::from(rate);
             decoder.seek(frame).unwrap();
             let Some(tonearm_engine::Block::Int(pcm)) = decoder.next_block().unwrap() else {
                 panic!("expected integer PCM");
             };
-            let mut expected = [0; 2 * BLOCK];
+            let mut expected = [0; 8 * BLOCK];
             let offset = usize::try_from(frame % BLOCK as u64).unwrap();
-            Renderer::new(mix, format)
-                .unwrap()
-                .render(frame - offset as u64, &mut expected);
-            let count = pcm.len().min(expected.len() - offset * 2);
+            let mut renderer = Renderer::new(mix, format).unwrap();
+            let start = frame - offset as u64;
+            if channels == 8 {
+                renderer.render_71(start, &mut expected);
+            } else if channels == 6 {
+                renderer.render_surround(start, (&mut expected[..6 * BLOCK]).try_into().unwrap());
+            } else {
+                renderer.render(start, (&mut expected[..2 * BLOCK]).try_into().unwrap());
+            }
+            let offset = offset * usize::from(channels);
+            let count = pcm.len().min(BLOCK * usize::from(channels) - offset);
             assert!(count > 0);
             assert_eq!(
                 pcm[..count],
-                expected[offset * 2..offset * 2 + count],
-                "{rate} Hz / {depth}-bit"
+                expected[offset..offset + count],
+                "{rate} Hz / {depth}-bit / {channels} channels"
             );
         }
     }

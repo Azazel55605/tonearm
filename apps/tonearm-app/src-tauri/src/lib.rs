@@ -1104,6 +1104,8 @@ pub fn run() {
             ambient::ambient_get,
             ambient::ambient_inspect,
             ambient::ambient_preview,
+            ambient::ambient_overlay_get,
+            ambient::ambient_overlay_set,
             ambient::ambient_save,
             ambient::ambient_delete,
             ambient::ambient_track,

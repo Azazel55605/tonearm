@@ -14,6 +14,7 @@ class PcmStream internal constructor(
     private var wireless: BluetoothAudio.Link? = null, private val initialWirelessPcm: PcmFormat? = null,
     private val sourceRate: Int = format.rate, private val sourceBits: Int = precisionBits, private val ceiling: Int = 0
 ) {
+    val ac3 = endpoint.ac3
     val rate = format.rate
     val bits = containerBits(format.encoding)
     val floating = format.encoding == AudioFormat.ENCODING_PCM_FLOAT
@@ -44,7 +45,8 @@ class PcmStream internal constructor(
                 for (d in stats.routes) put(JSONObject().put("id", d.id).put("name", d.productName.toString()))
             })
             .put("name", stats.usbName ?: route?.productName?.toString() ?: "Awaiting Android route").put("deviceId", route?.id)
-            .put("transport", when { stats.usbName != null -> "USB"; route == null -> null; route.isBluetooth -> "Bluetooth"; route.isUsb -> "USB"; else -> "Android" })
+            .put("transport", when { stats.usbName != null -> "USB"; route == null -> null; route.isBluetooth -> "Bluetooth"; route.isUsb -> "USB"; route.isHdmi -> "HDMI"; else -> "Android" })
+            .put("outputCodec", if (ac3) "AC-3" else null)
             .put("rate", rate).put("bits", bits).put("channels", channels).put("floating", floating)
             .put("bluetooth", route?.isBluetooth == true).put("usbMixer", stats.mixer)
             .put("wireless", if (android.os.Build.VERSION.SDK_INT >= 33 && route?.isBluetooth == true) wireless?.report() else null)
@@ -55,7 +57,11 @@ class PcmStream internal constructor(
     }
 
     // Called on the stream owner thread. Read just the playhead for visualizer sync.
-    fun queuedMs(): Long = (written - played()).coerceAtLeast(0L) * 1000L / rate
+    fun queuedMs(): Long {
+        val frames = (written - played()).coerceAtLeast(0L)
+        val capacity = if (ac3) previous?.capacity?.toLong() else null
+        return minOf(frames, capacity ?: frames) * 1000L / rate
+    }
 
     fun report() = snapshot(endpoint.stats(), true)
 
@@ -65,15 +71,22 @@ class PcmStream internal constructor(
         try {
             data.clear()
             data.limit(size)
+            if (ac3) check(size % AC3_PACKET_BYTES == 0) { "Incomplete AC-3 packet" }
             while (data.hasRemaining()) {
                 val n = endpoint.write(data)
-                check(n > 0 && n % frameBytes == 0) { "${endpoint.backend} audio write failed ($n)." }
-                written += n / frameBytes
+                check(n > 0 && (ac3 || n % frameBytes == 0)) { "${endpoint.backend} audio write failed ($n)." }
+                if (!ac3) written += n / frameBytes
             }
+            // Direct writes may split a packet at an arbitrary byte offset.
+            if (ac3) written += ac3Frames(size)
             lastWrite = SystemClock.elapsedRealtime()
             if (lastWrite < nextCheck) return 0
             nextCheck = lastWrite + 350
             val stats = endpoint.stats()
+            if (ac3 && stats.routes.any { !it.isHdmi }) {
+                HdmiSurround.failed("Route changed")
+                return 2
+            }
             val routes = stats.routes.map { it.id }.toSet()
             var codecChanged = false
             if (android.os.Build.VERSION.SDK_INT >= 33 && lastWrite >= nextWirelessCheck) {
@@ -108,6 +121,10 @@ class PcmStream internal constructor(
             return if (changed) 1 else 0
         } catch (e: RuntimeException) {
             AudioBridge.lastError = e.message ?: e.javaClass.simpleName
+            if (ac3) {
+                HdmiSurround.failed(e.message ?: e.javaClass.simpleName)
+                return 2
+            }
             throw e
         }
     }

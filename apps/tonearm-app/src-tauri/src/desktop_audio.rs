@@ -21,6 +21,10 @@ pub struct RateLimit {
     pub limit: u32,
 }
 impl AudioOutput for RateLimit {
+    fn supports_surround(&self, channels: u16) -> bool {
+        self.output.supports_surround(channels)
+    }
+
     fn open(&mut self, r: OutputRequest) -> tonearm_core::Result<Box<dyn OutputSession>> {
         if r.format.sample_rate > self.limit {
             return Err(tonearm_core::Error::UnsupportedFormat(format!(
