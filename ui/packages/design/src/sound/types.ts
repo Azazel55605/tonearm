@@ -24,6 +24,7 @@ export interface EqPreset {
 export type Crossfeed = "off" | "light" | "medium" | "strong";
 
 export interface OutputSound {
+  channels?: "auto" | "stereo" | "surround51" | "surround71";
   preset: string | null;
   bypass: boolean;
   crossfeed: Crossfeed;

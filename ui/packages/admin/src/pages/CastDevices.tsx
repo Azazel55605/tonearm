@@ -458,10 +458,24 @@ function UpnpSettings({
                   ]}
                   onChange={(e) => limits({ maxDepth: Number(e.target.value) || null })}
                 />
+                <SelectField
+                  label="Maximum channels"
+                  disabled={busy || !!info?.sonos || audio.format === "mp3"}
+                  value={String(
+                    info?.sonos || audio.format === "mp3" ? 2 : (audio.maxChannels ?? 0),
+                  )}
+                  options={[
+                    { value: "0", label: "Auto" },
+                    { value: "2", label: "Stereo" },
+                    { value: "6", label: "5.1" },
+                    { value: "8", label: "7.1" },
+                  ]}
+                  onChange={(e) => limits({ maxChannels: Number(e.target.value) || null })}
+                />
               </div>
               <p className="ta-secondary">
-                Auto keeps compatible files unchanged. Original file ignores the limits. Changes
-                apply when the next track loads.
+                Auto keeps compatible files unchanged. Original file still respects the channel
+                limit. Changes apply when the next track loads.
               </p>
               {info?.nextUri && (
                 <Checkbox

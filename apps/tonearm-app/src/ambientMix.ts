@@ -12,7 +12,10 @@ import type {
   AmbientCategory,
   AmbientLayer,
   AmbientMix,
+  AmbientPosition,
   AmbientQuality,
+  AmbientScene,
+  AmbientSceneDraft,
   AmbientSettings,
   AmbientSettingsDraft,
   ExtraLayers,
@@ -37,6 +40,53 @@ export const NAME_LIMIT = 64;
 export const MINUTES_MAX = 360;
 export const DEFAULT_MINUTES = 60;
 export const SEED_MAX = 4_294_967_295;
+
+export function starterNamed(catalogue: AmbientCatalogue | null, name: string) {
+  return (
+    catalogue?.builtins.find((p) => p.name === name) ??
+    catalogue?.soundscapes?.find((p) => p.name === name)
+  );
+}
+
+const defaultScene: AmbientScene = {
+  layout: "stereo",
+  room: "dry",
+  reverb: 30,
+  evolution: 0,
+  period: 120,
+  positions: {},
+};
+export const defaultPosition: AmbientPosition = { azimuth: 0, distance: 0, motion: 0 };
+
+/** Fill omitted scene defaults for the controls and for saved-mix comparisons. */
+export function sceneOf(draft?: AmbientSceneDraft): AmbientScene {
+  const positions: AmbientScene["positions"] = {};
+  for (const [id, values] of Object.entries(draft?.positions ?? {})) {
+    const position = { ...defaultPosition, ...values };
+    if (position.azimuth || position.distance || position.motion) positions[id] = position;
+  }
+  return { ...defaultScene, ...draft, positions };
+}
+
+/** Keep earlier recipes unchanged until a scene setting actually changes. */
+export function withScene(settings: AmbientSettings, scene: AmbientSceneDraft) {
+  const next = { ...settings };
+  const full = sceneOf(scene);
+  if (canonical(full) === canonical(defaultScene)) delete next.scene;
+  else next.scene = full;
+  return next;
+}
+
+export function withPosition(
+  settings: AmbientSettings,
+  id: string,
+  position: AmbientPosition = defaultPosition,
+) {
+  return withScene(settings, {
+    ...settings.scene,
+    positions: { ...settings.scene?.positions, [id]: position },
+  });
+}
 
 export type Levels = Record<Layer, number>;
 const isLegacy = (id: string): id is Layer => id in layerName;
@@ -129,12 +179,13 @@ export function levelsOf(
   sounds?: SoundDefinition[],
 ): Record<string, number> {
   const out: Record<string, number> = {};
+  const { positions } = sceneOf(mix.settings?.scene);
   for (const [k] of LAYERS) {
     const level = mix[k] ?? 0;
     const own = mix.settings?.[k];
     const changed =
       !!own && !!defaults && canonical({ ...defaults[k], ...own }) !== canonical(defaults[k]);
-    if (level > 0 || changed) out[k] = level;
+    if (level > 0 || changed || positions[k]) out[k] = level;
   }
   for (const [id, v] of Object.entries(mix.settings?.layers ?? {})) {
     const d = definitionOf(sounds, id);
@@ -206,18 +257,18 @@ export function complete(
   draft: AmbientSettingsDraft | undefined,
   sounds?: SoundDefinition[],
 ): AmbientSettings & { layers: ExtraLayers } {
-  const out = { ...defaults, ...draft } as AmbientSettings & { layers: ExtraLayers };
+  const out = { ...defaults, ...draft } as AmbientSettings;
   for (const [layer] of LAYERS) {
     const part = draft?.[layer] as object | undefined;
     (out as unknown as Record<Layer, object>)[layer] = { ...defaults[layer], ...part };
   }
-  out.layers = Object.fromEntries(
+  const layers = Object.fromEntries(
     Object.entries(draft?.layers ?? {}).map(([id, v]) => {
       const d = definitionOf(sounds, id);
       return [id, d ? valuesOf(d, v) : { ...v }];
     }),
   );
-  return out;
+  return { ...(out.scene ? withScene(out, out.scene) : out), layers };
 }
 
 /** JSON with sorted keys, so key order never makes two recipes look different. */
@@ -304,7 +355,14 @@ export function mixOf(
   for (const [id, level] of Object.entries(levels))
     if (level !== undefined && !isLegacy(id) && !(id in layers) && definitionOf(sounds, id))
       layers[id] = { level };
-  const rest = withoutLayers(settings);
+  let rest = withoutLayers(settings);
+  if (settings.scene) {
+    // The Sounds tab can play one layer from a draft containing several.
+    const positions = Object.fromEntries(
+      Object.entries(settings.scene.positions ?? {}).filter(([id]) => id in levels || id in layers),
+    );
+    rest = withScene(rest, { ...settings.scene, positions });
+  }
   const base = defaults ? withoutLayers(defaults) : null;
   const plain = !Object.keys(layers).length;
   if (plain && base && canonical(rest) === canonical(base)) return mix;

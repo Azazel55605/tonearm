@@ -2,6 +2,7 @@
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { ambientCover } from "./ambientArt";
 import type { Control } from "./ambientMix";
+import type { SpeakerLayout } from "./speakers";
 import { listen } from "@tauri-apps/api/event";
 import {
   createVisualizerHub,
@@ -535,6 +536,25 @@ export interface SoundDefinition {
   presets: { name: string; values: SoundValues }[];
 }
 
+/** Azimuth is in degrees from straight ahead, positive to the right. */
+export interface AmbientPosition {
+  azimuth: number;
+  distance: number;
+  motion: number;
+}
+export interface AmbientScene {
+  layout: SpeakerLayout;
+  room: "dry" | "studio" | "hall" | "cavern";
+  reverb: number;
+  evolution: number;
+  /** Seconds, 15–600. */
+  period: number;
+  positions: Record<string, AmbientPosition>;
+}
+export type AmbientSceneDraft = Partial<Omit<AmbientScene, "positions">> & {
+  positions?: Record<string, Partial<AmbientPosition>>;
+};
+
 /** Everything beyond the levels. Amounts are whole numbers from 0 to 100. */
 export interface AmbientSettings extends Pcm {
   version: 2;
@@ -549,6 +569,7 @@ export interface AmbientSettings extends Pcm {
   wind: WindSettings;
   /** Sounds beyond the original six; left out when there are none. */
   layers?: ExtraLayers;
+  scene?: AmbientSceneDraft;
 }
 /** What may be sent: any part of the settings, the backend fills in the rest. */
 export type AmbientSettingsDraft = Partial<
@@ -574,6 +595,8 @@ export interface AmbientMix {
 
 export interface AmbientCatalogue {
   builtins: AmbientPreset[];
+  /** Combined starters. Missing on versions without scene settings. */
+  soundscapes?: AmbientPreset[];
   saved: AmbientPreset[];
   defaults: AmbientSettings;
   /** Three starting points for each layer. */
@@ -591,6 +614,7 @@ export interface AmbientCatalogue {
 export interface AmbientInspection {
   automatic: boolean;
   mobile: boolean;
+  channels?: 2 | 6 | 8;
   /** Requested on this device; Auto reports its opening preference. */
   format: Pcm;
   warning: string | null;
@@ -604,6 +628,10 @@ export interface AmbientPreset {
   name: string;
   mix: AmbientMix;
 }
+export interface AmbientOverlay {
+  mix: AmbientMix | null;
+  level: number;
+}
 
 /** Generated sound. Presets are kept on this device and work offline and signed out. */
 export const ambient = {
@@ -612,6 +640,10 @@ export const ambient = {
   /** Plays edits on the local ambient track `id`; null goes back to its queued mix. */
   preview: (id: number, mix: AmbientMix | null) =>
     invoke<undefined>("ambient_preview", { id, mix }),
+  /** Session-only background for music on this device. Leaves the queue intact. */
+  overlay: () => invoke<AmbientOverlay>("ambient_overlay_get"),
+  setOverlay: (mix: AmbientMix | null, level: number) =>
+    invoke<AmbientOverlay>("ambient_overlay_set", { mix, level }),
   /** Replaces a preset with the same name; returns the saved presets. */
   save: (preset: AmbientPreset) => invoke<AmbientPreset[]>("ambient_save", { preset }),
   remove: (name: string) => invoke<AmbientPreset[]>("ambient_delete", { name }),

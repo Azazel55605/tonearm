@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AmbientCatalogue,
@@ -205,6 +205,21 @@ const older: AmbientCatalogue = {
   mobile: false,
 };
 const catalogue: AmbientCatalogue = { ...older, sounds };
+const cabin: AmbientPreset = {
+  name: "Rainy cabin",
+  mix: {
+    rain: 30,
+    settings: {
+      layers: { fireplace: { level: 50 } },
+      scene: {
+        layout: "auto",
+        room: "studio",
+        positions: { rain: { azimuth: -70 }, fireplace: { azimuth: 35, distance: 23 } },
+      },
+    },
+  },
+};
+const scapes: AmbientCatalogue = { ...catalogue, soundscapes: [cabin] };
 
 function backend(
   cat: AmbientCatalogue = catalogue,
@@ -367,7 +382,10 @@ describe("ambient mixer", () => {
     backend();
     render(<AmbientMixer initial={catalogue.builtins[0]} onPlay={vi.fn()} narrow />);
     await screen.findByRole("slider", { name: "Ocean waves level" });
-    fireEvent.click(screen.getAllByRole("button", { name: "Add sound" })[0] as HTMLElement);
+    // The initial mix can draw its sliders before the catalogue resolves.
+    const add = screen.getAllByRole("button", { name: "Add sound" })[0] as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
     fireEvent.click(
       within(sheetTitled("Add sound")).getByRole("button", { name: "Add Fireplace", hidden: true }),
     );
@@ -600,6 +618,188 @@ describe("ambient mixer", () => {
       wind: 20,
       settings: { layers: { fireplace: { level: 40 } } },
     });
+  });
+});
+
+describe("soundscapes", () => {
+  const overlay = (cmd: string, args: Record<string, unknown>) =>
+    cmd === "ambient_overlay_get" ? { mix: null, level: 21 } : args;
+  const slide = (name: string, value: number) =>
+    fireEvent.change(screen.getByRole("slider", { name }), { target: { value: String(value) } });
+
+  it("omits a neutral scene and keeps muted positions across sparse recipe round trips", () => {
+    const neutral = mixLogic.complete(defaults, {
+      scene: { layout: "stereo", positions: { wind: {} } },
+    });
+    expect(mixLogic.mixOf({ rain: 35 }, 60, neutral, defaults)).toEqual({ rain: 35, minutes: 60 });
+    const muted = { ...cabin.mix, rain: 0 };
+    const levels = mixLogic.levelsOf(muted, defaults, sounds);
+    expect(levels).toEqual({ rain: 0, fireplace: 50 });
+    const full = mixLogic.complete(defaults, muted.settings, sounds);
+    const restored = mixLogic.mixOf(levels, 60, full, defaults, sounds);
+    expect(restored.settings?.scene?.positions?.rain).toEqual({
+      azimuth: -70,
+      distance: 0,
+      motion: 0,
+    });
+    expect(mixLogic.sameMix(muted, restored, defaults, sounds)).toBe(true);
+    const solo = mixLogic.mixOf({ fireplace: 30 }, 60, full, defaults, sounds);
+    expect(solo.settings?.scene?.positions?.rain).toBeUndefined();
+  });
+
+  it("plays individual sounds and combinations from the catalogue with automatic surround", async () => {
+    backend(scapes, overlay);
+    render(<AmbientPanel onPlay={vi.fn()} />);
+    await screen.findByRole("button", { name: "Play Rain" });
+    await act(async () => fireEvent.click(button("Play Rain")));
+    expect(lastPlayed().settings?.scene?.layout).toBe("auto");
+    fireEvent.click(screen.getByRole("radio", { name: "Soundscapes" }));
+    expect(screen.queryByRole("button", { name: "Play Rain" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search sounds"), { target: { value: "fireplace" } });
+    await act(async () => fireEvent.click(button("Play Rainy cabin")));
+    expect(lastPlayed().settings?.scene).toMatchObject({ layout: "auto", room: "studio" });
+  });
+
+  it("opens a combined starter without playing it, edits room, layout and evolution, then saves a copy", async () => {
+    backend(scapes, overlay);
+    const play = vi.fn();
+    render(<AmbientPanel onPlay={play} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Soundscapes" }));
+    fireEvent.click(button("Edit Rainy cabin in mixer"));
+    await screen.findByRole("button", { name: /^Room and motion/ });
+    expect(play).not.toHaveBeenCalled();
+    expect(button("Save mix").hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    fireEvent.click(button(/^Room and motion/));
+    fireEvent.click(screen.getByRole("combobox", { name: "Speaker layout" }));
+    fireEvent.click(screen.getByRole("option", { name: "5.1 surround", hidden: true }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Acoustic space" }));
+    fireEvent.click(screen.getByRole("option", { name: "Hall", hidden: true }));
+    slide("Reverb", 73);
+    slide("Evolution", 60);
+    slide("Cycle length", 265);
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(button("Save as"));
+    fireEvent.change(screen.getByLabelText("New name"), { target: { value: "Rainy evening" } });
+    await act(async () =>
+      fireEvent.click(
+        within(sheetTitled("Save as")).getByRole("button", { name: "Save", hidden: true }),
+      ),
+    );
+    fireEvent.click(button("Remove Rain"));
+    fireEvent.click(button("Saved"));
+    fireEvent.click(
+      within(sheetTitled("Saved mixes")).getByRole("button", {
+        name: "Open Rainy evening",
+        hidden: true,
+      }),
+    );
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    await act(async () => fireEvent.click(button("Play")));
+    expect(lastPlayed().settings?.scene).toMatchObject({
+      layout: "surround51",
+      room: "hall",
+      reverb: 73,
+      evolution: 60,
+      period: 265,
+      positions: { rain: { azimuth: -70 }, fireplace: { distance: 23 } },
+    });
+  });
+
+  it("previews position changes, cancels just that sound, and forgets positions on removal", async () => {
+    backend(scapes, overlay);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(
+      <AmbientMixer initial={cabin} onPlay={vi.fn()} playing={{ id: -3, title: cabin.name }} />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Live preview" }));
+    fireEvent.click(button("Rain settings"));
+    fireEvent.click(button(/^Position/));
+    slide("Direction", -135);
+    slide("Motion", 50);
+    fireEvent.click(button(/^Room and motion/));
+    slide("Cycle length", 45);
+    await act(async () => vi.advanceTimersByTime(120));
+    expect(calls("ambient_preview").at(-1)).toMatchObject({
+      mix: {
+        settings: { scene: { positions: { rain: { azimuth: -135, motion: 50 } }, period: 45 } },
+      },
+    });
+    fireEvent.click(button("Cancel changes"));
+    fireEvent.click(button("Fireplace settings"));
+    fireEvent.click(button(/^Position/));
+    slide("Listener distance", 72);
+    await act(async () => fireEvent.click(button("Play")));
+    expect(lastPlayed().settings?.scene).toMatchObject({
+      positions: { rain: { azimuth: -70, motion: 0 }, fireplace: { distance: 72 } },
+      period: 45,
+    });
+    fireEvent.click(button("Back to sounds"));
+    fireEvent.click(button("Remove Rain"));
+    fireEvent.click(button("Add Rain"));
+    fireEvent.click(button("Remove Fireplace"));
+    fireEvent.click(button("Add Binaural beats"));
+    fireEvent.click(button("Binaural beats settings"));
+    expect(screen.queryByRole("button", { name: /^Position/ })).toBeNull();
+    await act(async () => fireEvent.click(button("Play")));
+    expect(lastPlayed().settings?.scene?.positions).toEqual({});
+  });
+
+  it("applies a background without touching the queue and keeps volume changes on the active mix", async () => {
+    backend(scapes, overlay);
+    const play = vi.fn();
+    render(<AmbientMixer initial={cabin} narrow onPlay={play} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Play over music/ }));
+    slide("Background level", 29);
+    expect(calls("ambient_overlay_set")).toHaveLength(0);
+    await act(async () => fireEvent.click(button("Apply mix")));
+    expect(calls("ambient_overlay_set").at(-1)).toMatchObject({ mix: { rain: 30 }, level: 29 });
+    slide("Rain level", 50);
+    await act(async () => slide("Background level", 18));
+    expect(calls("ambient_overlay_set").at(-1)).toMatchObject({ mix: { rain: 30 }, level: 18 });
+    await act(async () => fireEvent.click(button("Update background")));
+    expect(calls("ambient_overlay_set").at(-1)).toMatchObject({ mix: { rain: 50 }, level: 18 });
+    await act(async () => fireEvent.click(button("Remove background")));
+    expect(calls("ambient_overlay_set").at(-1)).toEqual({ mix: null, level: 18 });
+    expect(calls("ambient_track")).toHaveLength(0);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("removes the background after a pending level change without replaying intermediate levels", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    backend(scapes, (cmd, args) => {
+      if (cmd === "ambient_overlay_get") return { mix: cabin.mix, level: 20 };
+      return args.mix ? pending.then(() => args) : args;
+    });
+    render(<AmbientMixer initial={cabin} onPlay={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Play over music.*On/ }));
+    slide("Background level", 21);
+    slide("Background level", 22);
+    slide("Background level", 23);
+    fireEvent.click(button("Remove background"));
+    expect(calls("ambient_overlay_set")).toHaveLength(1);
+    await act(async () => release());
+    expect(calls("ambient_overlay_set")).toHaveLength(2);
+    expect(calls("ambient_overlay_set").at(-1)).toEqual({ mix: null, level: 23 });
+    expect(button(/Play over music.*Off/)).toBeTruthy();
+  });
+
+  it("shows a waiting local background on cast, lets the user remove it and recovers on an error", async () => {
+    backend(scapes, (cmd) =>
+      cmd === "ambient_overlay_get"
+        ? { mix: cabin.mix, level: 14 }
+        : Promise.reject(new Error("Audio unavailable")),
+    );
+    render(<AmbientMixer castingTo="Kitchen" onPlay={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Play over music.*Waiting/ }));
+    fireEvent.click(button("Open active mix"));
+    expect(button("Mix applied").hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.click(button("Remove background")));
+    expect(await screen.findByText("Audio unavailable")).toBeTruthy();
+    expect(button("Remove background")).toBeTruthy();
   });
 });
 

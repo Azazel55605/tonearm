@@ -22,6 +22,7 @@ import {
   canonical,
   complete,
   findSounds,
+  levelsOf,
   minutesOf,
   mixOf,
   qualityLabel,
@@ -29,7 +30,9 @@ import {
   soloSound,
   type SoundEntry,
   soundsOf,
+  withScene,
 } from "./ambientMix";
+import { ambientCover } from "./ambientArt";
 import { setApplied, useAmbientCatalogue, usePreview } from "./ambientHooks";
 import { SoundEditor, soundSettings, withSoundSettings } from "./AmbientControls";
 import { soundCover, type CategoryFilter } from "./AmbientPicker";
@@ -65,10 +68,20 @@ function SoundsGrid({
   const sounds = soundsOf(catalogue);
   const [settings, setSettings] = useState<AmbientSettings>(() => complete(defaults, {}, defs));
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<CategoryFilter>("all");
+  const [category, setCategory] = useState<CategoryFilter | "soundscapes">("all");
+  const filters = catalogue.soundscapes?.length
+    ? [...FILTERS, { value: "soundscapes" as const, label: "Soundscapes" }]
+    : FILTERS;
   // Phones: search hides behind an icon, as in the library.
   const [searchOpen, setSearchOpen] = useState(false);
   const searchField = useRef<HTMLDivElement>(null);
+  // Phones scroll the categories sideways: keep the chosen one in view.
+  const toolbar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    toolbar.current
+      ?.querySelector<HTMLElement>(".ta-segmented__item[data-on]")
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [category]);
   useLayoutEffect(() => {
     if (searchOpen) searchField.current?.querySelector("input")?.focus({ preventScroll: true });
   }, [searchOpen]);
@@ -89,8 +102,22 @@ function SoundsGrid({
   const minutes = minutesOf(minutesText);
 
   /** One sound on its own, with this tab's length, quality and settings. */
-  const soloMix = (entry: SoundEntry) =>
-    mixOf({ [entry.id]: entry.level }, minutes ?? DEFAULT_MINUTES, settings, defaults, defs);
+  const soloMix = (entry: SoundEntry) => {
+    // Live edits keep the original positioning. Binaural tones need separate ears.
+    const scene =
+      entry.id === playingId && recipe
+        ? recipe.settings?.scene
+        : catalogue.soundscapes && !entry.headphones
+          ? { layout: "auto" as const }
+          : undefined;
+    return mixOf(
+      { [entry.id]: entry.level },
+      minutes ?? DEFAULT_MINUTES,
+      scene ? withScene(settings, scene) : settings,
+      defaults,
+      defs,
+    );
+  };
   const problem = settingsProblem(settings);
 
   // Editing the sound playing here: every valid change is heard and kept.
@@ -116,16 +143,17 @@ function SoundsGrid({
     setStatus(null);
     setError(null);
   };
-  const play = (entry: SoundEntry) => {
+  const playPreset = (preset: AmbientPreset) => {
     if (!minutes || problem) return;
     setBusy(true);
     touch();
     ambient
-      .track({ name: entry.name, mix: soloMix(entry) })
+      .track(preset)
       .then((t) => onPlay([t], 0))
       .catch((e: unknown) => setError(errorText(e)))
       .finally(() => setBusy(false));
   };
+  const play = (entry: SoundEntry) => playPreset({ name: entry.name, mix: soloMix(entry) });
   const edit = (entry: SoundEntry) => {
     // The sound playing now opens with the settings it plays with.
     if (entry.id === playingId && recipe) {
@@ -153,7 +181,47 @@ function SoundsGrid({
     setStatus("Back to the sound as it was queued.");
   };
 
-  const shown = findSounds(sounds, query, category);
+  const singles = category === "soundscapes" ? [] : findSounds(sounds, query, category);
+  const matching = new Set(findSounds(sounds, query, "all").map((s) => s.id));
+  const term = query.trim().toLowerCase();
+  const scenes =
+    category === "all" || category === "soundscapes"
+      ? (catalogue.soundscapes ?? []).filter(
+          ({ name, mix }) =>
+            name.toLowerCase().includes(term) ||
+            Object.keys(levelsOf(mix, defaults, defs)).some((id) => matching.has(id)),
+        )
+      : [];
+  const shown = [
+    ...singles.map((s) => ({
+      id: s.id,
+      name: s.name,
+      cover: soundCover(s.id),
+      on: s.id === playingId,
+      label: CATEGORIES.find(([c]) => c === s.category)?.[1],
+      play: () => play(s),
+      edit: () => edit(s),
+      action: s.name + " settings",
+    })),
+    ...scenes.map((preset) => ({
+      id: "scene-" + preset.name,
+      name: preset.name,
+      cover: ambientCover(preset.mix),
+      on: !!recipe && current?.title === preset.name && !playingId,
+      label: "Soundscape",
+      edit: () => onOpenMixer(preset),
+      action: "Edit " + preset.name + " in mixer",
+      play: () =>
+        playPreset({
+          ...preset,
+          mix: {
+            ...preset.mix,
+            minutes: minutes ?? DEFAULT_MINUTES,
+            settings: { ...preset.mix.settings, quality: settings.quality },
+          },
+        }),
+    })),
+  ];
   const search = (
     <TextField
       label="Search sounds"
@@ -168,8 +236,8 @@ function SoundsGrid({
   const editingLive = !!editing && editing.id === liveId;
   return (
     <div className="app-ambient-sounds">
-      <div className="app-ambient-sounds__toolbar">
-        <Segmented label="Category" options={FILTERS} value={category} onChange={setCategory} />
+      <div ref={toolbar} className="app-ambient-sounds__toolbar">
+        <Segmented label="Category" options={filters} value={category} onChange={setCategory} />
         {narrow ? (
           <IconButton
             label={searchOpen ? "Close search" : "Search sounds"}
@@ -224,7 +292,7 @@ function SoundsGrid({
       ) : (
         <ul className="app-ambient-sounds__grid" aria-label="Sounds">
           {shown.map((s) => {
-            const on = s.id === playingId;
+            const on = s.on;
             return (
               <li key={s.id} className="app-ambient-sounds__sound" data-playing={on || undefined}>
                 <button
@@ -233,21 +301,21 @@ function SoundsGrid({
                   aria-label={`Play ${s.name}`}
                   aria-pressed={on}
                   disabled={busy}
-                  onClick={() => play(s)}
+                  onClick={s.play}
                 >
-                  <img src={soundCover(s.id)} alt="" loading="lazy" decoding="async" />
+                  <img src={s.cover} alt="" loading="lazy" decoding="async" />
                   <span className="app-ambient-sounds__name">{s.name}</span>
                   <span className="ta-tertiary app-ambient-sounds__state">
-                    {on ? "Playing" : (CATEGORIES.find(([c]) => c === s.category)?.[1] ?? "")}
+                    {on ? "Playing" : s.label}
                   </span>
                 </button>
                 <IconButton
                   className="app-ambient-sounds__settings"
                   variant="glass"
                   size="sm"
-                  label={`${s.name} settings`}
+                  label={s.action}
                   icon={<SlidersHorizontal size={16} />}
-                  onClick={() => edit(s)}
+                  onClick={s.edit}
                 />
               </li>
             );
@@ -255,7 +323,7 @@ function SoundsGrid({
         </ul>
       )}
       <p className="ta-tertiary app-ambient__note" role="status">
-        {status ?? "Tap a sound to play it. Use the mixer to play several together."}
+        {status ?? "Tap to play. Open a soundscape in the mixer to adjust its layers."}
       </p>
       {error && (
         <p className="app-error" role="alert">

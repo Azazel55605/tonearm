@@ -1115,6 +1115,7 @@ function Connected({
   );
   // The server's Ambient sound tab opens the same mixer as This device.
   const currentTrack = p.current;
+  const dsd = isDsd(p.signalPath);
   const ambientTab = useMemo(
     () => (
       <AmbientPanel
@@ -1124,9 +1125,10 @@ function Connected({
         castingTo={castingTo}
         narrow={narrow}
         current={currentTrack}
+        dsd={dsd}
       />
     ),
-    [sleepButton, actions.playTracks, ambientPlaying, castingTo, narrow, currentTrack],
+    [sleepButton, actions.playTracks, ambientPlaying, castingTo, narrow, currentTrack, dsd],
   );
   // Ambient sound shows its settings where lyrics would be. TV leaves them out for now.
   const ambientNow = p.current && presetOf(p.current) && (
@@ -1212,7 +1214,6 @@ function Connected({
       />
     );
   };
-  const dsd = isDsd(p.signalPath);
   const soundFormat = processingFormat(local.signalPath);
   const picker = useMemo(
     () =>
@@ -1485,6 +1486,7 @@ function Connected({
         castingTo={castingTo}
         narrow={narrow}
         current={p.current}
+        dsd={dsd}
       />
     ) : screen.kind === "settings" ? (
       <Settings

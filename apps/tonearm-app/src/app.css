@@ -2621,6 +2621,41 @@ html[data-tv] .app-connect .app-form {
 .app-ambient__disclosure[aria-expanded="true"] svg {
   rotate: 180deg;
 }
+.app-ambient-scene {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--ta-space-2);
+}
+.app-ambient-scene .app-ambient__disclosure {
+  white-space: normal;
+  text-align: start;
+  max-inline-size: 100%;
+}
+.app-ambient-scene .app-ambient__options > .ta-field {
+  flex: 1 1 calc(2 * var(--ta-space-20));
+}
+.app-ambient-scene__placement {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3);
+}
+.app-ambient-scene__placement > div {
+  flex: 1 1 calc(2 * var(--ta-space-16));
+}
+.app-ambient-scene__dial {
+  inline-size: min(45%, calc(2 * var(--ta-space-20)));
+  aspect-ratio: 1;
+  color: var(--ta-color-text-tertiary);
+  touch-action: none;
+  cursor: crosshair;
+}
+.app-ambient-scene__point {
+  color: var(--ta-color-accent-default);
+}
+.app-ambient-scene .app-ambient__value {
+  white-space: nowrap;
+}
 .app-ambient__inspection {
   display: grid;
   gap: var(--ta-space-1);
@@ -2779,6 +2814,7 @@ html[data-tv] .app-connect .app-form {
 /* Sounds: one sound at a time, a tap to play. */
 .app-ambient-sounds {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-4);
   min-inline-size: 0;
 }
@@ -2796,6 +2832,22 @@ html[data-tv] .app-connect .app-form {
 }
 .app-ambient-sounds__toolbar > .app-tool-reveal {
   flex-basis: 100%;
+}
+/* Phones: one row that scrolls sideways, rather than a second line of categories. */
+.app-ambient-sounds__toolbar:has(> .app-tool-reveal) > .ta-segmented {
+  flex: 1;
+  min-inline-size: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app-ambient-sounds__toolbar:has(> .app-tool-reveal) .ta-segmented__item {
+  flex: none;
+  white-space: nowrap;
+}
+/* The row clips at its edge, so the ring sits inside each item. */
+.app-ambient-sounds__toolbar:has(> .app-tool-reveal) .ta-segmented__item:has(input:focus-visible) {
+  outline-offset: -2px;
 }
 .app-ambient-sounds__toolbar:has(> .app-tool-reveal) {
   row-gap: 0;

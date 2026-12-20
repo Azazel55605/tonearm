@@ -29,11 +29,13 @@ import {
   soloSound,
   soundsOf,
   startLevel,
+  starterNamed,
   totalLevel,
   unknownLayers,
 } from "./ambientMix";
 import { appliedMix, setApplied, useAmbientCatalogue, usePreview } from "./ambientHooks";
 import { HEADPHONES_NOTE, MixRow, SoundEditor } from "./AmbientControls";
+import { PositionEditor } from "./AmbientScene";
 
 /** The recipe a track plays: kept changes first, then its own. */
 export function playingRecipe(track: Track): AmbientMix | undefined {
@@ -62,9 +64,7 @@ export function SaveAsDialog({
   const trimmed = name.trim();
   const problem =
     nameProblem(name) ??
-    (catalogue?.builtins.some((p) => p.name === trimmed)
-      ? "Starter mixes keep their names. Choose another."
-      : null);
+    (starterNamed(catalogue, trimmed) ? "Starter mixes keep their names. Choose another." : null);
   const save = () => {
     if (!mix || problem) return;
     setBusy(true);
@@ -197,6 +197,10 @@ function NowEditor({
   const entry = shown ? entries.get(shown) : undefined;
   const headphones = Object.entries(levels).some(([id, l]) => l > 0 && entries.get(id)?.headphones);
   const unknown = unknownLayers(draft, defs);
+  const updateSettings = (next: AmbientSettings) => {
+    setSettings(next);
+    touch();
+  };
 
   return (
     <div className="app-ambient-now">
@@ -220,11 +224,11 @@ function NowEditor({
             settings={settings}
             defaults={defaults}
             catalogue={catalogue}
-            onChange={(next) => {
-              setSettings(next);
-              touch();
-            }}
+            onChange={updateSettings}
           />
+          {catalogue.soundscapes && !entry.headphones && (
+            <PositionEditor id={entry.id} settings={settings} onChange={updateSettings} />
+          )}
         </>
       ) : (
         <ul className="app-ambient__rows" aria-label="Sounds playing">

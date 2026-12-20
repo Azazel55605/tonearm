@@ -9,6 +9,7 @@ import {
   EqEditor,
   Glass,
   SoundCard,
+  SelectField,
   exportApo,
   outputSound,
   parseApo,
@@ -20,12 +21,44 @@ import {
 } from "@tonearm/design";
 import { errorText, history, outputs, sound } from "./bridge";
 import { soundModified, useSound } from "./sound";
+import { speakerHint, speakerOptions, type SpeakerLayout } from "./speakers";
 
 const SoundContext = createContext<ReturnType<typeof useSound> | null>(null);
 
 export function SoundProvider({ children }: { children: ReactNode }) {
   const settings = useSound();
   return <SoundContext.Provider value={settings}>{children}</SoundContext.Provider>;
+}
+
+/** Output limits share the saved physical-device key with EQ and crossfeed. */
+export function ChannelSetting({
+  outputId,
+  fallbackId,
+  receiver = false,
+}: {
+  outputId: string;
+  fallbackId?: string | undefined;
+  receiver?: boolean;
+}) {
+  const settings = useContext(SoundContext);
+  if (!settings?.view) return null;
+  const read = (store: SoundStore) =>
+    outputSound(store, store.outputs[outputId] ? outputId : (fallbackId ?? outputId));
+  return (
+    <SelectField
+      label="Maximum channels for this output"
+      value={read(settings.view.store).channels ?? "auto"}
+      options={speakerOptions}
+      hint={receiver ? "Applies when this app loads the next track on the receiver." : speakerHint}
+      onChange={(e) => {
+        const channels = e.target.value as SpeakerLayout;
+        settings.update(
+          (s) => ({ ...s, outputs: { ...s.outputs, [outputId]: { ...read(s), channels } } }),
+          true,
+        );
+      }}
+    />
+  );
 }
 
 /** EQ and crossfeed for the selected output, and the editor. */
@@ -80,6 +113,7 @@ export function SoundSection({
   return (
     <>
       {!editing && feedback}
+      {!casting && <ChannelSetting outputId={outputId} fallbackId={fallbackId} />}
       <SoundCard
         outputName={outputName}
         builtins={builtins}

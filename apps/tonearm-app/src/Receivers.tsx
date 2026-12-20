@@ -1,5 +1,6 @@
 /** Receivers: Chromecast and UPnP / DLNA devices this app plays on or controls. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ChannelSetting } from "./SoundSettings";
 import { Cast, ChevronRight } from "lucide-react";
 import {
   Button,
@@ -508,6 +509,9 @@ export function ReceiverPage({
       )}
       {error && <Problem message={error} />}
       <div className="app-receiver-actions">{action}</div>
+      {entry.target.kind === "direct" &&
+        entry.target.device.protocol === "upnp" &&
+        !entry.info?.sonos && <ChannelSetting outputId={receiverKey(entry.target)} receiver />}
       {entry.info && (
         <ReceiverControls
           key={entry.target.device.id}

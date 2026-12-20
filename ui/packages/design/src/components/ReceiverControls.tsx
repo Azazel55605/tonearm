@@ -14,6 +14,7 @@ export interface Room {
 export interface UpnpInfo {
   model: string | null;
   audio: string[];
+  wavChannels?: number;
   video: string[];
   hevc: boolean;
   nextUri: boolean;
@@ -32,6 +33,7 @@ export interface UpnpOptions {
     format: "auto" | "original" | "flac" | "wav" | "mp3";
     maxRate: number | null;
     maxDepth: number | null;
+    maxChannels?: number | null;
   };
   delivery: UpnpDelivery | null;
   preload: boolean;

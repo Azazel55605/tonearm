@@ -35,6 +35,7 @@ import {
   inTauri,
   type AmbientCatalogue,
   type AmbientMix,
+  type AmbientPosition,
   type AmbientPreset,
   type AmbientQuality,
   type AmbientSettings,
@@ -58,11 +59,15 @@ import {
   qualityName,
   rateText,
   sameMix,
+  sceneOf,
+  withScene,
   settingsProblem,
   soundsOf,
   startLevel,
+  starterNamed,
   totalLevel,
   unknownLayers,
+  withPosition,
   type Layer,
 } from "./ambientMix";
 import { usePreview, useInspection, type PreviewTarget } from "./ambientHooks";
@@ -75,6 +80,8 @@ import {
 } from "./AmbientControls";
 import { AmbientPicker, type CategoryFilter } from "./AmbientPicker";
 import { AmbientSounds } from "./AmbientSounds";
+import { PositionEditor, SceneEditor } from "./AmbientScene";
+import { MusicOverlay } from "./AmbientOverlay";
 import { Head } from "./screens";
 
 export { minutesOf, mixOf, nameProblem, presetOf } from "./ambientMix";
@@ -97,6 +104,7 @@ export function AmbientMixer({
   onPlay,
   playing,
   castingTo,
+  overlayWaiting = false,
   narrow = false,
 }: {
   /** A mix or a single sound to start from. A new mix starts empty. */
@@ -108,6 +116,8 @@ export function AmbientMixer({
   playing?: PreviewTarget | null | undefined;
   /** The receiver or player music goes to, when it isn't this device. */
   castingTo?: string | null | undefined;
+  /** Music overlays wait for the next local PCM track. */
+  overlayWaiting?: boolean;
   /** Phones: one column, with the picker and settings in sheets. */
   narrow?: boolean | undefined;
 }) {
@@ -124,12 +134,16 @@ export function AmbientMixer({
   // Null until the catalogue says what the defaults are, or with an older app backend.
   const [settings, setSettings] = useState<AmbientSettings | null>(null);
   // On wide screens a sound's settings replace the picker in the side pane.
-  const [editing, setEditing] = useState<{ id: string; before: unknown } | null>(null);
+  const [editing, setEditing] = useState<{
+    id: string;
+    before: unknown;
+    position: AmbientPosition | undefined;
+  } | null>(null);
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");
   const pickerScroll = useRef(0);
-  const [savedOpen, setSavedOpen] = useState(false);
+  const [showSaved, setShowSaved] = useState(false);
   const [saveAs, setSaveAs] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -157,7 +171,8 @@ export function AmbientMixer({
         setCatalogue(c);
         // The first built-in is White noise. Only include it when chosen.
         if (start) load(c, start);
-        else if (c.defaults) setSettings(c.defaults);
+        else if (c.defaults)
+          setSettings(c.soundscapes ? withScene(c.defaults, { layout: "auto" }) : c.defaults);
       },
       (e: unknown) => {
         if (live) setLoadError(errorText(e));
@@ -188,7 +203,7 @@ export function AmbientMixer({
   const trimmed = name.trim();
   const problem = nameProblem(name);
   const saved = catalogue?.saved.find((p) => p.name === trimmed);
-  const builtin = catalogue?.builtins.find((p) => p.name === trimmed);
+  const builtin = starterNamed(catalogue, trimmed);
   const draft = mixOf(levels, minutes ?? DEFAULT_MINUTES, settings, defaults, defs);
   const unknown = unknownLayers(draft, defs);
   const total = totalLevel(draft);
@@ -260,9 +275,11 @@ export function AmbientMixer({
     setLevels((l) => omit(l, id));
     setSettings((s) => {
       if (!s) return s;
+      const rest = withPosition(s, id);
       // A removed original sound goes back to its defaults, so it doesn't come back muted.
-      if (id in layerName) return defaults ? withSoundSettings(s, id, defaults[id as Layer]) : s;
-      return withSoundSettings(s, id, undefined);
+      if (id in layerName)
+        return defaults ? withSoundSettings(rest, id, defaults[id as Layer]) : rest;
+      return withSoundSettings(rest, id, undefined);
     });
     if (editing?.id === id) setEditing(null);
     changes();
@@ -275,15 +292,22 @@ export function AmbientMixer({
       return;
     }
     setPicking(false);
-    setEditing({ id, before: soundSettings(settings, id) });
+    setEditing({
+      id,
+      before: soundSettings(settings, id),
+      position: sceneOf(settings.scene).positions[id],
+    });
   };
   const cancelEdit = () => {
-    if (editing && settings) setSettings(withSoundSettings(settings, editing.id, editing.before));
+    if (editing && settings) {
+      const restored = withSoundSettings(settings, editing.id, editing.before);
+      setSettings(withPosition(restored, editing.id, editing.position));
+    }
     setEditing(null);
   };
   const choose = (p: AmbientPreset) => {
     if (catalogue) load(catalogue, p);
-    setSavedOpen(false);
+    setShowSaved(false);
     changes();
   };
   const run = (work: () => Promise<void>) => {
@@ -325,17 +349,23 @@ export function AmbientMixer({
   };
 
   const editingEntry = editing ? entries.get(editing.id) : undefined;
+  const updateSettings = (next: AmbientSettings) => {
+    setSettings(next);
+    changes();
+  };
   const editor = editingEntry && settings && defaults && catalogue && (
-    <SoundEditor
-      entry={editingEntry}
-      settings={settings}
-      defaults={defaults}
-      catalogue={catalogue}
-      onChange={(next) => {
-        setSettings(next);
-        changes();
-      }}
-    />
+    <div key={editingEntry.id} className="app-ambient__panel">
+      <SoundEditor
+        entry={editingEntry}
+        settings={settings}
+        defaults={defaults}
+        catalogue={catalogue}
+        onChange={updateSettings}
+      />
+      {catalogue.soundscapes && !editingEntry.headphones && (
+        <PositionEditor id={editingEntry.id} settings={settings} onChange={updateSettings} />
+      )}
+    </div>
   );
   const picker = (
     <AmbientPicker
@@ -351,13 +381,15 @@ export function AmbientMixer({
     />
   );
   const addButton = (
-    <Button
-      icon={<Plus size={16} />}
-      disabled={!catalogue}
-      onClick={() => (narrow ? setPicking(true) : setEditing(null))}
-    >
-      Add sound
-    </Button>
+    <div className="app-ambient__actions">
+      <Button
+        icon={<Plus size={16} />}
+        disabled={!catalogue}
+        onClick={() => (narrow ? setPicking(true) : setEditing(null))}
+      >
+        Add sound
+      </Button>
+    </div>
   );
 
   const quality = settings?.quality;
@@ -460,7 +492,7 @@ export function AmbientMixer({
     saveAs === null
       ? null
       : (nameProblem(saveAs) ??
-        (catalogue?.builtins.some((p) => p.name === saveAs.trim())
+        (starterNamed(catalogue, saveAs.trim())
           ? "Starter mixes keep their names. Choose another."
           : null));
 
@@ -490,7 +522,7 @@ export function AmbientMixer({
             )}
           </div>
           <div className="app-ambient__files">
-            <Button icon={<FolderOpen size={16} />} onClick={() => setSavedOpen(true)}>
+            <Button icon={<FolderOpen size={16} />} onClick={() => setShowSaved(true)}>
               Saved
             </Button>
             <Button
@@ -552,15 +584,12 @@ export function AmbientMixer({
                     onLevel={() => undefined}
                     onMute={() => undefined}
                     onEdit={() => undefined}
-                    onRemove={() => {
-                      setSettings((s) => (s ? withSoundSettings(s, id, undefined) : s));
-                      changes();
-                    }}
+                    onRemove={() => remove(id)}
                     rowRef={() => undefined}
                   />
                 ))}
               </ul>
-              <div>{addButton}</div>
+              {addButton}
             </>
           )}
           {total > 100 && (
@@ -571,6 +600,18 @@ export function AmbientMixer({
         </section>
 
         <section className="app-ambient__more" aria-label="Options">
+          {settings && catalogue?.soundscapes && (
+            <>
+              {!empty && <SceneEditor settings={settings} onChange={updateSettings} />}
+              <MusicOverlay
+                catalogue={catalogue}
+                mix={mix}
+                casting={!!castingTo}
+                waiting={overlayWaiting || !!playing}
+                onLoad={(active) => choose({ name: "", mix: active })}
+              />
+            </>
+          )}
           {narrow ? (
             <>
               <Button
@@ -602,6 +643,8 @@ export function AmbientMixer({
                 {inspection.automatic
                   ? `Auto starts at ${pcmText(inspection.format)} and follows what your output accepts.`
                   : `Made at ${pcmText(inspection.format)} on this device; your output may convert it.`}{" "}
+                {inspection.channels === 8 && "Up to 7.1 on compatible outputs. "}
+                {inspection.channels === 6 && "Up to 5.1 on compatible outputs. "}
                 From a server: {pcmText(inspection.server.format)},{" "}
                 {bytesText(inspection.server.byteLength)} for the full length. Signal Path shows the
                 format while it plays.
@@ -708,25 +751,27 @@ export function AmbientMixer({
       )}
 
       <Dialog
-        open={savedOpen}
-        onClose={() => setSavedOpen(false)}
+        open={showSaved}
+        onClose={() => setShowSaved(false)}
         title="Saved mixes"
         variant={narrow ? "sheet" : "dialog"}
         swipeToClose={narrow}
       >
-        <div className="app-ambient-saved__groups">
-          {catalogue?.saved.length ? (
-            presetList(catalogue.saved, true)
-          ) : (
-            <p className="ta-secondary">No saved mixes yet. Save a mix to find it here.</p>
-          )}
-          {!!catalogue?.builtins.length && (
-            <>
-              <h3 className="ta-label">Starter mixes</h3>
-              {presetList(catalogue.builtins, false)}
-            </>
-          )}
-        </div>
+        {showSaved && (
+          <div className="app-ambient-saved__groups">
+            {catalogue?.saved.length ? (
+              presetList(catalogue.saved, true)
+            ) : (
+              <p className="ta-secondary">No saved mixes yet. Save a mix to find it here.</p>
+            )}
+            {!!catalogue?.builtins.length && (
+              <>
+                <h3 className="ta-label">Starter mixes</h3>
+                {presetList(catalogue.builtins, false)}
+              </>
+            )}
+          </div>
+        )}
       </Dialog>
       <Dialog
         open={saveAs !== null}
@@ -787,6 +832,7 @@ export function AmbientMixer({
 type PanelProps = Parameters<typeof AmbientMixer>[0] & {
   /** The track playing now, to mark and change the sound it plays. */
   current?: Track | null | undefined;
+  dsd?: boolean;
 };
 
 /**
@@ -794,7 +840,7 @@ type PanelProps = Parameters<typeof AmbientMixer>[0] & {
  * several. A sound carried over from Sounds, or a queued mix to change,
  * opens the mixer.
  */
-export function AmbientPanel({ current = null, ...props }: PanelProps) {
+export function AmbientPanel({ current = null, dsd = false, ...props }: PanelProps) {
   const [tab, setTab] = useState<"sounds" | "mixer">(props.initial ? "mixer" : "sounds");
   // A sound carried into the mixer starts it afresh.
   const [carried, setCarried] = useState<{ preset: AmbientPreset; n: number } | null>(null);
@@ -832,6 +878,7 @@ export function AmbientPanel({ current = null, ...props }: PanelProps) {
             <AmbientMixer
               key={carried?.n ?? 0}
               {...props}
+              overlayWaiting={!current || dsd || !!current.ambient || !!current.provider?.ambient}
               initial={carried?.preset ?? props.initial}
             />
           ),

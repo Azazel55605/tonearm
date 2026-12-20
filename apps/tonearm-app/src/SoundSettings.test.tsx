@@ -84,13 +84,25 @@ describe("sound settings in the app", () => {
       { wrapper: SoundProvider },
     );
     await screen.findByRole("radio", { name: "Strong", checked: true });
+    fireEvent.click(screen.getByRole("combobox", { name: "Maximum channels for this output" }));
+    fireEvent.click(screen.getByRole("option", { name: "5.1 surround", hidden: true }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toMatchObject({
+        save: true,
+        s: {
+          outputs: {
+            "usb-unit": { channels: "surround51", crossfeed: "strong", preset: "builtin:flat" },
+          },
+        },
+      }),
+    );
     fireEvent.click(screen.getByRole("radio", { name: "Light" }));
     await waitFor(() =>
       expect(calls.at(-1)?.[1]).toMatchObject({
         s: {
           outputs: {
             "usb-model": { crossfeed: "strong" },
-            "usb-unit": { crossfeed: "light", preset: "builtin:flat" },
+            "usb-unit": { channels: "surround51", crossfeed: "light", preset: "builtin:flat" },
           },
         },
       }),
