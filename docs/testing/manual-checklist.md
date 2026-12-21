@@ -941,6 +941,17 @@ small library containing tagged and untagged albums.
 - [ ] Check a regular listener can see results but cannot change sources or
       pick editions. Confirm changes survive a server restart and an unchanged
       full rescan.
+- [ ] With AcoustID off, scan an existing library for changes and rescan
+      device music. Compare Track details against a Picard-tagged FLAC,
+      MP3 and M4A. Check IDs, label, ISRC, catalogue number, credits and
+      partial ReplayGain. Verify that raw fingerprints stay private.
+- [ ] [Enable AcoustID](../../README.md#acoustid-recording-identification)
+      on the full or NVIDIA server. Check a tagged ID, a saved fingerprint
+      and an untagged CUE album. Verify automatic lookup skips complete
+      tracks and known recording IDs. Request one manually in a folder.
+- [ ] Approve a recording, search for its title and reopen Track details.
+      Undo it and check the file tags. Disable AcoustID mid-queue and
+      verify requests stop. Forget the keys and restart the server.
 
 ## Server music providers
 

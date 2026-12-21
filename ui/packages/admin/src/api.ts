@@ -21,6 +21,68 @@ export interface OnlineSources {
   lrclib: boolean;
 }
 
+export type AcoustidMode = "missing" | "manual";
+export interface AcoustidOptions {
+  enabled: boolean;
+  mode: AcoustidMode;
+  applicationKey?: string;
+  userKey?: string;
+  forgetKeys?: boolean;
+}
+
+export interface RecordingMatch {
+  trackId: number;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  taggedId: string | null;
+  hasFingerprint: boolean;
+  taggedRecording: string | null;
+  enabled: boolean;
+  status:
+    | "unindexed"
+    | "queued"
+    | "pending"
+    | "matched"
+    | "selected"
+    | "missing"
+    | "retry"
+    | "ignored"
+    | "review"
+    | "failed";
+  source: "taggedId" | "taggedFingerprint" | "generated" | null;
+  recordingId: string | null;
+  candidates: {
+    recordingId: string;
+    acoustidId: string;
+    title: string;
+    artist: string;
+    score: number;
+    duration: number | null;
+  }[];
+}
+
+export interface AcoustidSummary {
+  enabled: boolean;
+  mode: AcoustidMode;
+  hasApplicationKey: boolean;
+  hasUserKey: boolean;
+  message: string | null;
+  tagged: number;
+  fingerprints: number;
+  unindexed: number;
+  pending: number;
+  matched: number;
+  missing: number;
+  failed: number;
+  reviewCount: number;
+  review: RecordingMatch[];
+}
+
+export type RecordingDecision =
+  { action: "lookup" | "ignore" } | { action: "select"; recordingId: string };
+
 export interface AlbumMatch {
   albumId: number;
   artist: string;
@@ -456,6 +518,12 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     deleteUser: (id: number) => request<undefined>("DELETE", `/users/${id}`),
 
     enrichment: () => request<EnrichmentSummary>("GET", "/library/enrichment"),
+    acoustid: () => request<AcoustidSummary>("GET", "/library/acoustid"),
+    setAcoustid: (options: AcoustidOptions) =>
+      request<AcoustidSummary>("PUT", "/library/acoustid", options),
+    recording: (id: number) => request<RecordingMatch>("GET", `/tracks/${id}/acoustid`),
+    setRecording: (id: number, decision: RecordingDecision) =>
+      request<RecordingMatch>("PUT", `/tracks/${id}/acoustid`, decision),
     setEnrichment: (settings: OnlineSources) =>
       request<EnrichmentSummary>("PUT", "/library/enrichment", settings),
     albumMatch: (id: number) => request<AlbumMatch>("GET", `/albums/${id}/enrichment`),

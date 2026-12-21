@@ -51,9 +51,8 @@ scene on Android TV or add one behind music on desktop and phones.
 
 ## Online metadata
 
-In the server admin, open **Folders & scans → Online metadata**. All three
-services start off. Each switch applies to the shared server library. Enabling
-a source starts work on existing albums and later scans without a full rescan.
+In the server admin, open **Folders & scans → Online metadata**. All
+services start off. Each switch applies to the shared server library.
 The server stores results separately from file tags. Your music files stay
 unchanged. Music stored only on a phone or desktop stays local.
 
@@ -88,6 +87,45 @@ existing track, album, artwork and lyrics APIs serve the results. Admins can
 also read or update `/api/v1/library/enrichment` and
 `/api/v1/albums/{id}/enrichment` with GET and PUT. See the server's
 `/api/v1/openapi.json` for the request bodies.
+
+### AcoustID recording identification
+
+After upgrading, choose **Folders & scans → Scan now** once to read recording
+tags from previously indexed files. Use **Scan again** for music on your device.
+With online lookup off, Track details still shows embedded AcoustID and
+MusicBrainz identifiers, fingerprint availability, ISRC, record label,
+catalogue number, barcode, credits and ReplayGain values when present.
+The apps never receive a fingerprint from the server.
+
+1. In **Folders & scans → Online metadata → AcoustID**, enter an
+   [application key](https://acoustid.org/new-application) and a
+   [user key](https://acoustid.org/api-key). The public service is for
+   non-commercial use. Its [API documentation](https://acoustid.org/webservice)
+   requires the user key from 1 January 2027. The server stores these keys
+   encrypted in the database. Back up `acoustid.key` from the configuration
+   directory with it.
+2. Select **Enable AcoustID** and **Save AcoustID settings**. Automatic
+   lookup covers only tracks missing a title, artist or album and skips
+   tracks with a known MusicBrainz recording ID. For manual lookup only,
+   clear **Identify tracks with missing tags automatically**. Use the
+   fingerprint button beside a track in an album or folder to look it up.
+3. Check **Review recordings** for ambiguous or conflicting results.
+   Compare the recordings on MusicBrainz and choose **Use recording** or
+   **Use file tags only**. A single high-confidence match with consistent
+   tags and duration can fill missing titles, artists and recording IDs.
+   The separate MusicBrainz service can use that ID to find an album.
+
+Tonearm sends the embedded AcoustID track ID when available. Otherwise it
+sends a saved or locally generated Chromaprint fingerprint and the track
+duration. Audio, file paths and titles stay out of these requests. A CUE
+slice gets its own fingerprint. Tonearm decodes up to two minutes locally
+with FFmpeg and `fpcalc`, included in the full and NVIDIA images. The slim
+image can use existing tags. The server looks up one recording at a time,
+spaces requests at least 400 ms apart and backs off on temporary errors.
+It never submits new fingerprints to the catalogue or writes file tags.
+
+Admin API clients use GET and PUT on `/api/v1/library/acoustid` for settings
+and review, and `/api/v1/tracks/{id}/acoustid` for individual decisions.
 
 ## Govee lighting
 

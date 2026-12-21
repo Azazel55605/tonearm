@@ -352,11 +352,11 @@ remain open. Phase 11 is deferred.
       [Online metadata](../README.md#online-metadata) preserves local artwork,
       checks the release before its group, caches covers and colours and
       supports correcting a match in the admin UI.
-- [ ] **AcoustID lookup**. Generate a Chromaprint fingerprint locally for
-      poorly tagged files. With the user's permission, send the fingerprint
-      and duration to [AcoustID](https://acoustid.org/webservice). Support
-      application and user keys, rate limits and retries. Present uncertain
-      MusicBrainz matches for review and leave the original files unchanged.
+- [x] **[AcoustID lookup](../README.md#acoustid-recording-identification)**.
+      Read tagged IDs and fingerprints first. Opt-in server lookup generates
+      Chromaprint locally when needed and supports application and user
+      keys, rate limits, retries and review of uncertain MusicBrainz matches.
+      Automatic lookup targets incomplete tags and preserves original files.
 
 ### Phase 14 — Loudness and continuous mixes
 

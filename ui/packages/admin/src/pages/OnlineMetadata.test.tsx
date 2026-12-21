@@ -86,3 +86,64 @@ it("lets an admin correct a match from an album and reports a failed save", asyn
   await screen.findByText("Using local album details and artwork only.");
   expect(changed).toHaveBeenCalledOnce();
 });
+
+it("only saves AcoustID consent explicitly and lets an admin review uncertain recordings", async () => {
+  const match = {
+    trackId: 7,
+    title: "Quiet",
+    artist: "Lena",
+    album: "Inlet",
+    durationMs: 182000,
+    enabled: true,
+    status: "review",
+    source: "taggedId",
+    taggedId: releaseId,
+    candidates: [
+      { recordingId: releaseId, artist: "Lena", title: "Quiet", duration: 182, score: 0.83 },
+    ],
+  };
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init: RequestInit) => {
+      if (init.method === "PUT") writes.push(JSON.parse(String(init.body)));
+      if (path === "/api/v1/tracks/7/acoustid")
+        return Response.json({ ...match, status: "selected", recordingId: releaseId });
+      return Response.json({
+        enabled: writes.length > 0,
+        mode: "missing",
+        hasApplicationKey: writes.length > 0,
+        hasUserKey: writes.length > 0,
+        tagged: 4,
+        fingerprints: 2,
+        matched: 0,
+        pending: 0,
+        missing: 0,
+        failed: 0,
+        reviewCount: writes.length === 1 ? 1 : 0,
+        review: writes.length === 1 ? [match] : [],
+      });
+    }),
+  );
+  const { AcoustidSettings } = await import("./Acoustid");
+  render(<AcoustidSettings />);
+  fireEvent.click(screen.getByText("AcoustID · Identify recordings"));
+  await screen.findByText(/4 tracks with AcoustID/);
+  fireEvent.click(screen.getByText("Enable AcoustID"));
+  const app = screen.getByLabelText("Application key") as HTMLInputElement;
+  fireEvent.change(app, { target: { value: "sample-app" } });
+  fireEvent.change(screen.getByLabelText("User key"), { target: { value: "sample-user" } });
+  expect(writes).toEqual([]);
+  fireEvent.click(screen.getByText("Save AcoustID settings"));
+  fireEvent.click(await screen.findByText("Lena · Quiet", { selector: "summary" }));
+  expect(writes[0]).toEqual({
+    enabled: true,
+    mode: "missing",
+    applicationKey: "sample-app",
+    userKey: "sample-user",
+  });
+  expect(app.value).toBe("");
+  expect(screen.getByText(/83% match/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Use recording"));
+  await waitFor(() => expect(writes[1]).toEqual({ action: "select", recordingId: releaseId }));
+});

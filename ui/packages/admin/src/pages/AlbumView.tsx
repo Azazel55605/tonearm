@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlbumLookup } from "./OnlineMetadata";
+import { RecordingLookup } from "./Acoustid";
 import { ArrowLeft } from "lucide-react";
 import { Button, TrackList, TrackRow } from "@tonearm/design";
 import {
@@ -52,6 +53,7 @@ export function trackRows(tracks: Track[]) {
       artist={`${t.artist.name} · ${t.fileName}`}
       durationSec={t.durationMs / 1000}
       format={trackFormat(t)}
+      trailing={<RecordingLookup id={t.id} title={t.title} />}
     />
   ));
 }

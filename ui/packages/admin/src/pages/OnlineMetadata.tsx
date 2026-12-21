@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Glass, SelectField, TextField } from "@tonearm/design";
+import { AcoustidSettings } from "./Acoustid";
 import {
   api,
   type AlbumMatch,
@@ -256,6 +257,7 @@ export function OnlineMetadata() {
               onChange={(e) => void refresh({ ...data.settings, [key]: e.target.checked })}
             />
           ))}
+          <AcoustidSettings />
           <p className="ta-secondary" role="status">
             {data.matched} matched albums · {data.covers} covers · {data.lyrics} tracks with lyrics
             {data.pending > 0 &&
