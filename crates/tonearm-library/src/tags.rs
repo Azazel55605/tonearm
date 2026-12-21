@@ -1,5 +1,6 @@
 //! Reading tags and audio properties from music files.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 use std::path::Path;
 
@@ -26,6 +27,11 @@ pub struct TrackTags {
     pub musicbrainz_recording_id: Option<String>,
     pub musicbrainz_release_id: Option<String>,
     pub musicbrainz_artist_id: Option<String>,
+    pub acoustid_id: Option<String>,
+    /// Lookup input only. Never include a fingerprint in track responses.
+    pub acoustid_fingerprint: Option<String>,
+    /// Public, explicitly selected edition metadata and credits.
+    pub recording_tags: BTreeMap<&'static str, String>,
     pub replaygain_track_gain: Option<f64>,
     pub replaygain_track_peak: Option<f64>,
     pub replaygain_album_gain: Option<f64>,
@@ -73,6 +79,75 @@ fn get(tag: &Tag, key: ItemKey) -> Option<String> {
     tag.get_string(key)
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
+}
+
+/// Both MusicBrainz IDs and `AcoustID` track IDs are UUIDs.
+#[must_use]
+pub fn valid_id(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// Compressed Chromaprint strings use URL-safe base64. Bound the amount of
+/// data a file can supply to a lookup.
+#[must_use]
+pub fn valid_fingerprint(s: &str) -> bool {
+    (8..=16_384).contains(&s.len())
+        && s.trim_end_matches('=')
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && s.len() - s.trim_end_matches('=').len() <= 2
+}
+
+fn recording_tags(out: &mut TrackTags, tag: &Tag) {
+    out.acoustid_id = out.acoustid_id.take().or_else(|| {
+        tag.get_strings(ItemKey::AcoustId)
+            .flat_map(|v| v.split([';', ',', '/']))
+            .map(str::trim)
+            .find(|s| valid_id(s))
+            .map(str::to_ascii_lowercase)
+    });
+    out.acoustid_fingerprint = out
+        .acoustid_fingerprint
+        .take()
+        .or_else(|| get(tag, ItemKey::AcoustIdFingerprint).filter(|s| valid_fingerprint(s)));
+    for (name, key) in [
+        ("label", ItemKey::Label),
+        ("label", ItemKey::Publisher),
+        ("catalogNumber", ItemKey::CatalogNumber),
+        ("barcode", ItemKey::Barcode),
+        ("isrc", ItemKey::Isrc),
+        ("country", ItemKey::ReleaseCountry),
+        ("releaseGroupId", ItemKey::MusicBrainzReleaseGroupId),
+        ("releaseTrackId", ItemKey::MusicBrainzTrackId),
+        ("artistId", ItemKey::MusicBrainzArtistId),
+        ("producer", ItemKey::Producer),
+        ("conductor", ItemKey::Conductor),
+        ("lyricist", ItemKey::Lyricist),
+        ("remixer", ItemKey::Remixer),
+        ("engineer", ItemKey::Engineer),
+        ("arranger", ItemKey::Arranger),
+    ] {
+        if out.recording_tags.contains_key(name) {
+            continue;
+        }
+        let value = tag
+            .get_strings(key)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 512)
+            .take(16)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !value.is_empty() {
+            out.recording_tags.insert(name, value);
+        }
+    }
 }
 
 /// Parses ReplayGain values such as `-6.52 dB` or `0.988`.
@@ -186,6 +261,7 @@ fn track_tags(tagged: &lofty::file::TaggedFile) -> TrackTags {
     }
 
     for tag in &tags {
+        recording_tags(&mut out, tag);
         out.title = out.title.or_else(|| clean(tag.title()));
         out.artist = out.artist.or_else(|| clean(tag.artist()));
         out.album = out.album.or_else(|| clean(tag.album()));
@@ -218,7 +294,7 @@ fn track_tags(tagged: &lofty::file::TaggedFile) -> TrackTags {
         }
         out.musicbrainz_recording_id = out
             .musicbrainz_recording_id
-            .or_else(|| get(tag, ItemKey::MusicBrainzRecordingId));
+            .or_else(|| get(tag, ItemKey::MusicBrainzRecordingId).filter(|s| valid_id(s)));
         out.musicbrainz_release_id = out
             .musicbrainz_release_id
             .or_else(|| get(tag, ItemKey::MusicBrainzReleaseId));
@@ -273,6 +349,11 @@ mod tests {
                 year: Some(2024),
                 genre: Some("Ambient pop"),
                 extra: &[
+                    ("ACOUSTID_ID", "CD43F09B-2399-459B-AC44-144ACBA9E010"),
+                    ("ACOUSTID_FINGERPRINT", "AQAAbc123_456-7"),
+                    ("LABEL", "Needle Records"),
+                    ("ISRC", "GBXYZ2400001"),
+                    ("CATALOGNUMBER", "NR-21"),
                     (
                         "MUSICBRAINZ_TRACKID",
                         "6f0c8a8e-1a2b-4c3d-9e8f-0a1b2c3d4e5f",
@@ -300,6 +381,14 @@ mod tests {
             Some("6f0c8a8e-1a2b-4c3d-9e8f-0a1b2c3d4e5f")
         );
         assert_eq!(t.replaygain_track_gain, Some(-6.52));
+        assert_eq!(
+            t.acoustid_id.as_deref(),
+            Some("cd43f09b-2399-459b-ac44-144acba9e010")
+        );
+        assert_eq!(t.acoustid_fingerprint.as_deref(), Some("AQAAbc123_456-7"));
+        assert_eq!(t.recording_tags["isrc"], "GBXYZ2400001");
+        assert_eq!(t.recording_tags["label"], "Needle Records");
+        assert_eq!(t.recording_tags["catalogNumber"], "NR-21");
         assert_eq!(t.replaygain_track_peak, Some(0.988));
         assert_eq!(t.audio.codec, "FLAC");
         assert!(t.audio.lossless);

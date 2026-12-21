@@ -133,6 +133,17 @@ const count = (n: number, one: string, many: string) =>
 
 /** The Now playing details for a track. */
 export function trackDetails(t: Track | null): TrackDetailsData {
+  const tags = t?.recordingTags;
+  const gain = t?.replayGain;
+  const credits = [
+    ["Composer", t?.composer],
+    ["Lyricist", tags?.lyricist],
+    ["Conductor", tags?.conductor],
+    ["Arranger", tags?.arranger],
+    ["Producer", tags?.producer],
+    ["Engineer", tags?.engineer],
+    ["Remixer", tags?.remixer],
+  ] as const;
   return {
     title: t?.title ?? "",
     artist: t?.artist.name ?? "",
@@ -142,7 +153,31 @@ export function trackDetails(t: Track | null): TrackDetailsData {
     trackNumber: t?.trackNumber ?? undefined,
     discNumber: t?.discNumber ?? undefined,
     genre: t?.genre ?? undefined,
-    credits: [],
+    credits: credits.flatMap(([role, name]) => (name ? [{ role, names: [name] }] : [])),
+    recordingTags: tags,
+    acoustidId: t?.acoustidId ?? undefined,
+    hasAcoustidFingerprint: t?.hasAcoustidFingerprint,
+    identificationSource: t?.identificationSource,
+    identifiedAs:
+      t?.identifiedTitle && (t.identifiedTitle !== t.title || t.identifiedArtist !== t.artist.name)
+        ? [t.identifiedArtist, t.identifiedTitle].filter(Boolean).join(" · ")
+        : undefined,
+    musicBrainz:
+      t?.musicbrainzRecordingId || t?.musicbrainzReleaseId
+        ? {
+            ...(t.musicbrainzRecordingId && { recordingId: t.musicbrainzRecordingId }),
+            ...(t.musicbrainzReleaseId && { releaseId: t.musicbrainzReleaseId }),
+          }
+        : undefined,
+    replayGain:
+      gain && Object.values(gain).some((v) => v != null)
+        ? {
+            trackGainDb: gain.trackGain,
+            albumGainDb: gain.albumGain,
+            trackPeak: gain.trackPeak,
+            albumPeak: gain.albumPeak,
+          }
+        : undefined,
     file: {
       // A streamed track's file name is only a decoder hint.
       path: t?.provider

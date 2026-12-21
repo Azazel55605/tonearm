@@ -14,6 +14,52 @@ fn before_playlists(db: &Connection) {
 }
 
 #[test]
+fn local_details_show_recording_tags_without_copying_fingerprints() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    let id = "eb75f14a-6248-4ce3-a8c0-661fe20795dc";
+    let fp = "AQAAS0kkZUmiJEmkJJCP";
+    tonearm_library::testing::write_flac(
+        &root.join("track.flac"),
+        &FixtureTags {
+            title: "One",
+            artist: "Ada",
+            album: "Home",
+            extra: &[
+                ("ACOUSTID_ID", id),
+                ("ACOUSTID_FINGERPRINT", fp),
+                ("ISRC", "GBXYZ2400001"),
+                ("MUSICBRAINZ_ALBUMID", id),
+            ],
+            ..Default::default()
+        },
+        44100,
+        16,
+        44100 * 15,
+        None,
+    );
+    let lib = Library::open(&temp.path().join("data"), || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    // A v6 catalogue has the file already, without its recording tags.
+    lib.db()
+        .execute_batch(
+            "UPDATE tracks SET metadata=json_remove(metadata,'$.acoustidId','$.recordingTags');
+             PRAGMA user_version=6;",
+        )
+        .unwrap();
+    drop(lib);
+    let lib = Library::open(&temp.path().join("data"), || {}).unwrap();
+    assert_eq!(lib.index_fixture(&root), root_id);
+    let track = lib.get("tracks/-1").unwrap();
+    assert_eq!(track["acoustidId"], id);
+    assert_eq!(track["musicbrainzReleaseId"], id);
+    assert_eq!(track["recordingTags"]["isrc"], "GBXYZ2400001");
+    assert_eq!(track["hasAcoustidFingerprint"], true);
+    assert!(!track.to_string().contains(fp));
+}
+
+#[test]
 fn incremental_catalog_matches_the_library_routes_and_forgets_only_its_index() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("data");

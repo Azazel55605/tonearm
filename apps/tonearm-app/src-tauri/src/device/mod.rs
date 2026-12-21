@@ -81,7 +81,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=6 => {}
+            2..=7 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -101,7 +101,14 @@ impl Library {
                 preset TEXT NOT NULL UNIQUE
             ) STRICT;",
             )?;
-            migration.pragma_update(None, "user_version", 6)?;
+        }
+        if version < 7 {
+            if version >= 2 {
+                migration.execute_batch("DROP VIEW IF EXISTS track_rows;")?;
+                migration.execute_batch(include_str!("schema.sql"))?;
+                migration.execute_batch("INSERT OR IGNORE INTO dirty_dirs(root,dir) SELECT DISTINCT root,dir FROM files;")?;
+            }
+            migration.pragma_update(None, "user_version", 7)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {

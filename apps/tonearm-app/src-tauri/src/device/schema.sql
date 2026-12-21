@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist);
 CREATE VIEW IF NOT EXISTS track_rows AS
 SELECT t.id, t.title, t.artist, t.album, a.artist AS album_artist, f.root, f.rel, f.dir,
        t.start, t.metadata->>'$.discNumber' AS disc, t.metadata->>'$.trackNumber' AS number,
-       json_set(json_remove(t.metadata,'$.musicbrainzReleaseId'),'$.id',-t.id,'$.title',t.title,
+       json_set(t.metadata,'$.id',-t.id,'$.title',t.title,
                 '$.artist',json_object('id',-p.id,'name',p.name),
                 '$.album',json_object('id',-a.id,'name',a.title),
                 '$.albumArtist',json_object('id',-aa.id,'name',aa.name),

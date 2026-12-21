@@ -571,3 +571,39 @@ describe("Library albums and search", () => {
     expect(invoke).toHaveBeenCalledWith("api_get", { path: "search?q=lena" });
   });
 });
+
+it("shows embedded recording identifiers, edition tags, credits and partial ReplayGain", async () => {
+  const { trackDetails } = await import("./ItemMenu");
+  const { TrackDetails } = await import("@tonearm/design");
+  const details = trackDetails({
+    ...track(4, "A song", "04.flac", 4),
+    composer: "Amelia",
+    musicbrainzRecordingId: "recording-id",
+    musicbrainzReleaseId: "release-id",
+    recordingTags: {
+      producer: "Drew",
+      label: "Carousel",
+      catalogNumber: "C-42",
+      isrc: "GBXYZ2400001",
+    },
+    acoustidId: "acoustid-track-id",
+    hasAcoustidFingerprint: true,
+    replayGain: { trackGain: -2.3, albumGain: null, trackPeak: null, albumPeak: null },
+  });
+  render(<TrackDetails details={details} />);
+  for (const name of [
+    "Amelia",
+    "Drew",
+    "Carousel",
+    "C-42",
+    "GBXYZ2400001",
+    "recording-id",
+    "release-id",
+    "acoustid-track-id",
+    "In file",
+    "2.30 dB",
+  ]) {
+    expect(screen.getByText(name, { exact: false })).toBeTruthy();
+  }
+  expect(screen.queryByText("Album gain")).toBeNull();
+});

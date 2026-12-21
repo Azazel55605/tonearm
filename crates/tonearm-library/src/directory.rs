@@ -116,10 +116,22 @@ fn cue_tracks(
             let total = ms(file_tags.audio.duration_ms);
             let end_ms = range.end_ms().map(ms);
             let duration_ms = end_ms.unwrap_or(total).saturating_sub(start_ms).max(0);
+            let mut tags = file_tags.clone();
+            tags.title = non_empty(range.title.as_deref());
+            if start_ms != 0 || end_ms.is_some() {
+                // A whole-disc identifier cannot identify an individual CUE slice.
+                tags.acoustid_id = None;
+                tags.acoustid_fingerprint = None;
+                tags.musicbrainz_recording_id = None;
+                tags.recording_tags.remove("isrc");
+                tags.recording_tags.remove("releaseTrackId");
+            }
             out.tracks.push(NewTrack {
                 file: file.clone(),
                 cue: Some(sheet_path.clone()),
-                title: non_empty(range.title.as_deref())
+                title: tags
+                    .title
+                    .clone()
                     .unwrap_or_else(|| format!("Track {}", range.number)),
                 artist: non_empty(range.performer.as_deref())
                     .or_else(|| file_tags.artist.clone())
@@ -138,7 +150,7 @@ fn cue_tracks(
                         .year
                         .or_else(|| sheet.date.as_deref().and_then(|d| d.get(..4)?.parse().ok())),
                     genre: file_tags.genre.clone().or_else(|| sheet.genre.clone()),
-                    ..file_tags.clone()
+                    ..tags
                 },
             });
         }

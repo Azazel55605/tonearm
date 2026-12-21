@@ -50,6 +50,7 @@ export function TrackDetails({
   replayGainApplied = false,
 }: TrackDetailsProps) {
   const f = d.file;
+  const tags = d.recordingTags;
   const position =
     d.trackNumber !== undefined
       ? `${d.discNumber !== undefined ? `Disc ${d.discNumber}, ` : ""}track ${d.trackNumber}${d.trackCount ? ` of ${d.trackCount}` : ""}`
@@ -75,6 +76,23 @@ export function TrackDetails({
           {position && <Row term="Position">{position}</Row>}
           {d.year !== undefined && <Row term="Year">{d.year}</Row>}
           {d.genre && <Row term="Genre">{d.genre}</Row>}
+          {tags?.label && <Row term="Label">{tags.label}</Row>}
+          {tags?.catalogNumber && (
+            <Row term="Catalogue number" data>
+              {tags.catalogNumber}
+            </Row>
+          )}
+          {tags?.country && <Row term="Release country">{tags.country}</Row>}
+          {tags?.barcode && (
+            <Row term="Barcode" data>
+              {tags.barcode}
+            </Row>
+          )}
+          {tags?.isrc && (
+            <Row term="ISRC" data>
+              {tags.isrc}
+            </Row>
+          )}
         </dl>
       </section>
       {d.analysis && (
@@ -150,15 +168,26 @@ export function TrackDetails({
         <section className="ta-details__section">
           <h3 className="ta-label">Loudness</h3>
           <dl>
-            <Row term="Track gain" data>
-              {signed(d.replayGain.trackGainDb)}
-            </Row>
-            <Row term="Album gain" data>
-              {signed(d.replayGain.albumGainDb)}
-            </Row>
-            <Row term="Track peak" data>
-              {d.replayGain.trackPeak.toFixed(6)}
-            </Row>
+            {d.replayGain.trackGainDb != null && (
+              <Row term="Track gain" data>
+                {signed(d.replayGain.trackGainDb)}
+              </Row>
+            )}
+            {d.replayGain.albumGainDb != null && (
+              <Row term="Album gain" data>
+                {signed(d.replayGain.albumGainDb)}
+              </Row>
+            )}
+            {d.replayGain.trackPeak != null && (
+              <Row term="Track peak" data>
+                {d.replayGain.trackPeak.toFixed(6)}
+              </Row>
+            )}
+            {d.replayGain.albumPeak != null && (
+              <Row term="Album peak" data>
+                {d.replayGain.albumPeak.toFixed(6)}
+              </Row>
+            )}
           </dl>
           <p className="ta-tertiary ta-details__note">
             {replayGainApplied
@@ -167,18 +196,60 @@ export function TrackDetails({
           </p>
         </section>
       )}
-      {d.musicBrainz && (
+      {(d.acoustidId || d.hasAcoustidFingerprint) && (
+        <section className="ta-details__section">
+          <h3 className="ta-label">AcoustID</h3>
+          <dl>
+            {d.acoustidId && (
+              <Row term="Track ID" data>
+                {d.acoustidId}
+              </Row>
+            )}
+            {d.identifiedAs && <Row term="Identified as">{d.identifiedAs}</Row>}
+            {d.identificationSource && (
+              <Row term="Matched using">
+                {
+                  {
+                    taggedId: "ID in file",
+                    taggedFingerprint: "Fingerprint in file",
+                    generated: "Fingerprint generated on server",
+                  }[d.identificationSource]
+                }
+              </Row>
+            )}
+            {d.hasAcoustidFingerprint && d.identificationSource !== "taggedFingerprint" && (
+              <Row term="Fingerprint">In file</Row>
+            )}
+          </dl>
+        </section>
+      )}
+      {(d.musicBrainz || tags?.artistId || tags?.releaseGroupId || tags?.releaseTrackId) && (
         <section className="ta-details__section">
           <h3 className="ta-label">MusicBrainz</h3>
           <dl>
-            {d.musicBrainz.recordingId && (
+            {d.musicBrainz?.recordingId && (
               <Row term="Recording" data>
                 {d.musicBrainz.recordingId}
               </Row>
             )}
-            {d.musicBrainz.releaseId && (
+            {d.musicBrainz?.releaseId && (
               <Row term="Release" data>
                 {d.musicBrainz.releaseId}
+              </Row>
+            )}
+            {tags?.artistId && (
+              <Row term="Artist" data>
+                {tags.artistId}
+              </Row>
+            )}
+            {tags?.releaseGroupId && (
+              <Row term="Release group" data>
+                {tags.releaseGroupId}
+              </Row>
+            )}
+            {tags?.releaseTrackId && (
+              <Row term="Release track" data>
+                {tags.releaseTrackId}
               </Row>
             )}
           </dl>

@@ -532,6 +532,8 @@ fn track_metadata(t: &NewTrack, size: u64, root: &str) -> serde_json::Value {
         "durationMs":t.duration_ms,"startMs":t.start_ms,"endMs":t.end_ms,"year":g.year,"genre":g.genre,"composer":g.composer,
         "trackNumber":t.track_number,"discNumber":g.disc_number,"musicbrainzRecordingId":g.musicbrainz_recording_id,
         "musicbrainzReleaseId":g.musicbrainz_release_id,
+        "acoustidId":g.acoustid_id,"recordingTags":g.recording_tags,
+        "hasAcoustidFingerprint":g.acoustid_fingerprint.is_some(),
         "format":{"codec":a.codec,"sampleRate":a.sample_rate,"bitDepth":a.bit_depth,"channels":a.channels,"bitrateKbps":a.bitrate_kbps,"lossless":a.lossless},
         "replayGain":{"trackGain":g.replaygain_track_gain,"trackPeak":g.replaygain_track_peak,"albumGain":g.replaygain_album_gain,"albumPeak":g.replaygain_album_peak}})
 }

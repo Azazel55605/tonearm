@@ -59,6 +59,23 @@ export type TrackAnalysis =
       loudnessRangeLu: number | null;
     };
 
+export interface RecordingTags {
+  label?: string;
+  catalogNumber?: string;
+  barcode?: string;
+  country?: string;
+  isrc?: string;
+  artistId?: string;
+  releaseGroupId?: string;
+  releaseTrackId?: string;
+  producer?: string;
+  conductor?: string;
+  lyricist?: string;
+  remixer?: string;
+  engineer?: string;
+  arranger?: string;
+}
+
 export interface TrackDetailsData {
   analysis?: TrackAnalysis | undefined;
   title: string;
@@ -81,8 +98,20 @@ export interface TrackDetailsData {
     bitDepth: number;
     channels: number;
   };
-  replayGain?: { trackGainDb: number; albumGainDb: number; trackPeak: number } | undefined;
+  replayGain?:
+    | {
+        trackGainDb?: number | null;
+        albumGainDb?: number | null;
+        trackPeak?: number | null;
+        albumPeak?: number | null;
+      }
+    | undefined;
   musicBrainz?: { recordingId?: string; releaseId?: string } | undefined;
+  recordingTags?: RecordingTags | undefined;
+  acoustidId?: string | undefined;
+  hasAcoustidFingerprint?: boolean | undefined;
+  identifiedAs?: string | undefined;
+  identificationSource?: "taggedId" | "taggedFingerprint" | "generated" | undefined;
   palette?: ArtPalette | undefined;
 }
 

@@ -9,6 +9,7 @@ import {
   parseSignalPath,
   type EqPreset,
   type LightingApi,
+  type RecordingTags,
   type SignalPath,
   type SleepTimerState,
   type SoundStore,
@@ -119,6 +120,21 @@ export interface Track {
   discNumber: number | null;
   year: number | null;
   genre: string | null;
+  composer?: string | null;
+  recordingTags?: RecordingTags;
+  acoustidId?: string | null;
+  hasAcoustidFingerprint?: boolean;
+  identificationSource?: "taggedId" | "taggedFingerprint" | "generated";
+  identifiedTitle?: string;
+  identifiedArtist?: string;
+  musicbrainzRecordingId?: string | null;
+  musicbrainzReleaseId?: string | null;
+  replayGain?: {
+    trackGain: number | null;
+    trackPeak: number | null;
+    albumGain: number | null;
+    albumPeak: number | null;
+  };
   durationMs: number;
   startMs: number;
   endMs: number | null;
