@@ -7,6 +7,7 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import { GripVertical, ListPlus, Trash2, X } from "lucide-react";
 import type { Queue, QueueItem } from "../types/player";
@@ -274,6 +275,8 @@ export interface QueueViewProps {
   onPlay?: (id: string) => void;
   onClear: () => void;
   onSaveAsPlaylist?: (() => void) | undefined;
+  /** After the upcoming tracks, e.g. radio controls. */
+  footer?: ReactNode;
 }
 
 /** The queue: history (collapsed), tracks the listener added, then the album or playlist it continues from. */
@@ -285,6 +288,7 @@ export function QueueView({
   onPlay,
   onClear,
   onSaveAsPlaylist,
+  footer,
 }: QueueViewProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const total = queue.upNext.length + queue.context.items.length;
@@ -389,6 +393,7 @@ export function QueueView({
           Nothing queued. Choose Play next or Add to queue on any track or album.
         </p>
       )}
+      {footer}
     </div>
   );
 }

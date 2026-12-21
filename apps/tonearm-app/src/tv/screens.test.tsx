@@ -10,6 +10,7 @@ import { TvCollectionPage } from "./TvCollection";
 import { TvSettings } from "./TvSettings";
 import { TvSoundscapes } from "./TvAmbient";
 import { TvQueue } from "./TvQueue";
+import { TvRadioControls, tvStation } from "./TvRadio";
 import { TvProviderPage, TvStreaming } from "./TvStreaming";
 import { ROOM_CONTROLS_HIDE_MS, TvRoom } from "./TvRoom";
 
@@ -194,6 +195,54 @@ describe("TV queue", () => {
     await flush();
     expect(invoke).toHaveBeenCalledWith("tv_queue", { offset: 0, limit: 32 });
     expect(screen.queryByText("Old row")).toBeNull();
+  });
+});
+
+describe("TV radio", () => {
+  it("makes stations from albums, artists, folders and playlists only", () => {
+    expect(tvStation({ kind: "album", id: 2 }, "device")).toEqual({
+      library: "device",
+      seed: { kind: "album", id: 2 },
+    });
+    expect(tvStation({ kind: "folder", rootId: 1 }, "server")).toEqual({
+      library: "server",
+      seed: { kind: "folder", rootId: 1, path: "" },
+    });
+    // The list of music folders and generated lists aren't a source.
+    expect(tvStation({ kind: "folder" }, "server")).toBeNull();
+    expect(tvStation({ kind: "mix", id: "m" }, "server")).toBeNull();
+    expect(tvStation({ kind: "favourites" }, "server")).toBeNull();
+  });
+
+  it("continues the queue at the saved balance, then changes or stops it", async () => {
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === "connect_settings" ? { endAction: "radio", discovery: 65 } : undefined,
+    );
+    const say = vi.fn();
+    const { rerender } = render(withTv(<TvRadioControls />, { say }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue with similar music" }));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("radio_continue", { discovery: 65 });
+    expect(say).toHaveBeenCalledWith("Continuing with similar music");
+    const radio = {
+      discovery: 75,
+      continuing: true,
+      pending: false,
+      exhausted: false,
+      error: "Busy",
+    };
+    rerender(withTv(<TvRadioControls />, { say, playback: playback({ radio }) }));
+    expect(screen.getByRole("button", { name: "Discovery" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByRole("status").textContent).toMatch(/Busy/);
+    fireEvent.click(screen.getByRole("button", { name: "Familiar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop radio" }));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("radio_continue", { discovery: 20 });
+    expect(invoke).toHaveBeenCalledWith("radio_continue", { discovery: 75 });
+    expect(invoke).toHaveBeenCalledWith("radio_stop");
   });
 });
 

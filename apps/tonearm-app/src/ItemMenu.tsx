@@ -2,6 +2,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import {
   Disc3,
+  BookmarkPlus,
   Download,
   Folder as FolderIcon,
   Heart,
@@ -19,6 +20,7 @@ import {
   Shuffle,
   Trash2,
   User,
+  Radio as RadioIcon,
 } from "lucide-react";
 import {
   Dialog,
@@ -54,6 +56,7 @@ import {
   type PlaylistScope,
   type PlaylistSummary,
 } from "./playlists";
+import type { StationSource } from "./radio";
 import type { FavouriteKind } from "./listening";
 import { requestable } from "./roomApi";
 import {
@@ -95,6 +98,15 @@ export interface MenuHandlers {
   showFolder: (at: FolderRef) => void;
   /** Opens a YouTube Music album or artist for a streamed track. */
   openProvider?: (place: ProviderPlace) => void;
+  /** Radio from an item: start it now, or save it as a station. */
+  radio?: {
+    /** The player takes commands. */
+    ready: boolean;
+    start: (source: StationSource) => void;
+    save: (source: StationSource, name: string) => void;
+    /** Server stations can't be saved while it can't be reached. */
+    canSave: (library: PlaylistScope) => boolean;
+  };
   /** Whether this is the playing track and its level comes from its ReplayGain tags. */
   replayGainApplied?: (track: Track) => boolean;
   /** Opens the ambient mixer with this sound's mix, to change or save it. */
@@ -535,6 +547,39 @@ export function menuActions(
         },
       ]
     : [];
+  // Radio from library music: the item's own library, which can differ from the output.
+  const station: StationSource =
+    item.kind === "playlist"
+      ? { library: item.scope, seed: { kind: "playlist", id: item.playlist.id } }
+      : {
+          library: library.kind === "device" ? "device" : "server",
+          seed:
+            item.kind === "folder"
+              ? { kind: "folder", rootId: item.folder.rootId, path: item.folder.path }
+              : item.kind === "track"
+                ? { kind: "track", id: item.track.id }
+                : item.kind === "album"
+                  ? { kind: "album", id: item.album.id }
+                  : { kind: "artist", id: item.artist.id },
+        };
+  const radio = h.radio;
+  const radioActions: MenuAction[] =
+    radio && library.kind !== "offline"
+      ? [
+          {
+            label: "Start radio",
+            icon: <RadioIcon size={16} />,
+            ...(radio.ready ? {} : { disabled: true, hint: "The player is starting" }),
+            onSelect: () => radio.start(station),
+          },
+          {
+            label: "Save station…",
+            icon: <BookmarkPlus size={16} />,
+            ...(radio.canSave(station.library) ? {} : { disabled: true, hint: NEEDS_SERVER }),
+            onSelect: () => radio.save(station, title),
+          },
+        ]
+      : [];
   const room = h.room;
   const request: MenuAction[] =
     room && item.kind === "track" && requestable(item.track) && !offline
@@ -547,7 +592,7 @@ export function menuActions(
         ]
       : [];
   return [
-    play,
+    [...play, ...radioActions],
     go,
     [
       ...request,

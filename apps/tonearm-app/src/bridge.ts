@@ -1,4 +1,5 @@
 /** Calls into the Rust side when running inside Tauri; reports that it isn't otherwise. */
+import type { RadioStatus } from "./radio";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { ambientCover } from "./ambientArt";
 import type { Control } from "./ambientMix";
@@ -250,6 +251,7 @@ export interface OutputBuffer {
 }
 
 export type PlayerEvent =
+  | { type: "radio"; radio: RadioStatus | null }
   | { type: "remember"; tracks: Track[] }
   | { type: "state"; state: "stopped" | "playing" | "paused" }
   | { type: "track"; index: number; id: string }
@@ -770,6 +772,7 @@ export const player = {
 };
 
 export interface AndroidSnapshot {
+  radio?: RadioStatus | null;
   shuffle?: boolean;
   repeat?: "one" | "all" | "off";
   skippedOffline?: number;

@@ -11,12 +11,15 @@ import { ChevronRight, MonitorSpeaker } from "lucide-react";
 import {
   Button,
   Checkbox,
+  DEFAULT_DISCOVERY,
   Dialog,
+  DiscoverySlider,
   Glass,
   ReceiverStatusBadge,
   SelectField,
   SoundCard,
   TextField,
+  discoveryText,
   type OutputSound,
   type ReceiverStatus,
 } from "@tonearm/design";
@@ -159,9 +162,32 @@ export function QueueEndSetting({ signedIn }: { signedIn: boolean }) {
           { value: "stop", label: "Stop" },
           { value: "restart", label: "Play the queue again" },
           ...(signedIn ? [{ value: "shuffleLibrary", label: "Shuffle the server library" }] : []),
+          { value: "radio", label: "Continue with similar music" },
         ]}
-        onChange={(e) => update({ endAction: e.target.value as ConnectSettings["endAction"] })}
+        onChange={(e) => {
+          const endAction = e.target.value as ConnectSettings["endAction"];
+          // Keep the listener's balance from last time.
+          update(
+            endAction === "radio"
+              ? { endAction, discovery: prefs.discovery ?? DEFAULT_DISCOVERY }
+              : { endAction },
+          );
+        }}
       />
+      {prefs.endAction === "radio" && (
+        <div className="app-queue-end-radio">
+          <span className="ta-secondary">
+            Balance for new radio:{" "}
+            {discoveryText(prefs.discovery ?? DEFAULT_DISCOVERY).toLowerCase()}
+          </span>
+          <DiscoverySlider
+            label="Balance for new radio"
+            value={prefs.discovery ?? DEFAULT_DISCOVERY}
+            disabled={busy}
+            onCommit={(discovery) => update({ discovery })}
+          />
+        </div>
+      )}
       {error && <Problem message={error} />}
     </>
   );

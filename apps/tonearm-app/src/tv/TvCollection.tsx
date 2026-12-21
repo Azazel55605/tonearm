@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Folder as FolderIcon, ListEnd, ListStart, Play } from "lucide-react";
+import { Folder as FolderIcon, ListEnd, ListStart, Play, Radio as RadioIcon } from "lucide-react";
 import { Artwork } from "@tonearm/design";
 import { errorText, type Folder, type Track } from "../bridge";
 import { useTrackMenu, useTv } from "./context";
 import { tvArt, tvCollection, tvLibrary, type TvCollection, type TvPage } from "./library";
 import { tvId, type TvHeader } from "./nav";
+import { startTvRadio, tvStation } from "./TvRadio";
 import {
   TRACK_ROW_HEIGHT,
   TvError,
@@ -160,6 +161,7 @@ export function TvCollectionPage({
     }
   }, [handle, total, visible.first, visible.last, visible.top, remember]);
 
+  const station = tvStation(collection, scope);
   const run = (action: Promise<unknown>, done: string) =>
     action.then(
       () => say(done),
@@ -305,6 +307,16 @@ export function TvCollectionPage({
               <ListEnd aria-hidden="true" size={20} />
               Add to queue
             </button>
+            {station && (
+              <button
+                type="button"
+                className="tv-pill"
+                onClick={() => void run(startTvRadio(station), "Starting radio")}
+              >
+                <RadioIcon aria-hidden="true" size={20} />
+                Start radio
+              </button>
+            )}
           </div>
         )}
       </aside>

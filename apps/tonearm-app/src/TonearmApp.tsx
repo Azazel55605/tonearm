@@ -119,6 +119,7 @@ import {
   NowPlayingView,
   PlayerBar,
   QueueView,
+  RadioControls,
   SignalPathPanel,
   Sidebar,
   TabBar,
@@ -184,6 +185,14 @@ import {
   YouScreen,
 } from "./You";
 import { isDsd, normalizationSource, processingFormat } from "./sound";
+import {
+  defaultDiscovery,
+  stationsOf,
+  type RadioStatus,
+  type Station,
+  type StationSource,
+} from "./radio";
+import { StationDialog, type StationEditing } from "./Stations";
 import {
   ConnectPlayerScreen,
   ConnectPreferences,
@@ -369,7 +378,16 @@ const DownloadsPage = memo(DownloadsScreen);
  * and lists skip the re-render that every position update (4× a second) causes. */
 type Actions = Pick<
   Player,
-  "playTracks" | "enqueue" | "shuffleLibrary" | "move" | "removeAt" | "jump" | "clearUpcoming"
+  | "playTracks"
+  | "enqueue"
+  | "shuffleLibrary"
+  | "move"
+  | "removeAt"
+  | "jump"
+  | "clearUpcoming"
+  | "startRadio"
+  | "continueRadio"
+  | "stopRadio"
 >;
 
 function useStableActions(p: Player): Actions {
@@ -386,6 +404,9 @@ function useStableActions(p: Player): Actions {
       removeAt: (...a) => latest.current.removeAt(...a),
       jump: (...a) => latest.current.jump(...a),
       clearUpcoming: () => latest.current.clearUpcoming(),
+      startRadio: (...a) => latest.current.startRadio(...a),
+      continueRadio: (...a) => latest.current.continueRadio(...a),
+      stopRadio: () => latest.current.stopRadio(),
     }),
     [],
   );
@@ -399,12 +420,17 @@ const QueueList = memo(function QueueList({
   index,
   actions,
   onSave,
+  radio,
+  ready,
 }: {
   queue: Track[];
   index: number;
   actions: Actions;
   /** Save as playlist: asks for a name and saves every track in the queue. */
   onSave?: ((tracks: Track[]) => void) | undefined;
+  radio: RadioStatus | null;
+  /** The player takes commands. */
+  ready: boolean;
 }) {
   const value = useMemo(() => {
     const item = (t: Track, i: number): QueueItem => ({
@@ -437,11 +463,25 @@ const QueueList = memo(function QueueList({
   if (queue.length === 0) {
     return <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />;
   }
+  // Radio continues from library music only: not streams or generated sound.
+  const last = queue.at(-1);
+  const continuable = !!last && !last.provider && !last.ambient;
   return (
     <QueueView
       queue={value}
       {...handlers}
       onSaveAsPlaylist={onSave ? () => onSave(queue) : undefined}
+      footer={
+        (radio || continuable) && (
+          <RadioControls
+            radio={radio}
+            disabled={!ready}
+            onStart={() => void defaultDiscovery().then(actions.continueRadio)}
+            onContinue={actions.continueRadio}
+            onStop={actions.stopRadio}
+          />
+        )
+      }
     />
   );
 });
@@ -917,6 +957,7 @@ function Connected({
   );
   // Undefined: closed; null: a new smart playlist.
   const [smartEditing, setSmartEditing] = useState<SmartPlaylist | null | undefined>(undefined);
+  const [stationSaving, setStationSaving] = useState<StationEditing | null>(null);
   const [smartDeleting, setSmartDeleting] = useState<{ id: string; name: string } | null>(null);
   const saveMix = useStable((name: string, tracks: Track[]) => {
     const date = new Date().toLocaleDateString("en-GB", {
@@ -1214,7 +1255,16 @@ function Connected({
         entry={entry}
         route={route}
         receivers={receivers}
-        queue={<QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />}
+        queue={
+          <QueueList
+            queue={p.queue}
+            index={p.index}
+            actions={actions}
+            onSave={saveQueue}
+            radio={p.radio}
+            ready={p.ready}
+          />
+        }
         nowPlaying={
           entry.connected && p.current ? `${p.current.title} · ${p.current.artist.name}` : null
         }
@@ -1236,6 +1286,8 @@ function Connected({
   const openRecap = useStable(() => push({ kind: "recap" }));
   const openMixOf = useStable((m: { id: string }) => openMix(m.id));
   const newSmart = useStable(() => setSmartEditing(null));
+  const playStation = useStable((station: Station) => actions.startRadio(station));
+  const mixRadio = useMemo(() => ({ ready: p.ready, play: playStation }), [p.ready, playStation]);
   const editSmart = useStable(
     (id: string) =>
       void listening
@@ -1436,6 +1488,7 @@ function Connected({
         picker={narrow ? null : picker}
         onOpen={openMixOf}
         onNewSmart={newSmart}
+        radio={mixRadio}
       />
     ) : screen.kind === "provider" ? (
       withBack(
@@ -1694,8 +1747,19 @@ function Connected({
     </>
   );
 
+  const startStation = (source: StationSource) =>
+    void defaultDiscovery().then((discovery) => actions.startRadio({ ...source, discovery }));
   const menuHandlers: MenuHandlers = {
     playTracks: actions.playTracks,
+    radio: {
+      ready: p.ready,
+      start: startStation,
+      save: (source, name) =>
+        void defaultDiscovery().then((discovery) =>
+          setStationSaving({ kind: "save", source, name: `${name} radio`, discovery }),
+        ),
+      canSave: (library) => library === "device" || (!!info && status !== "offline"),
+    },
     // Only the playing track's Signal Path says which levels are applied.
     replayGainApplied: (t) =>
       t.id === p.current?.id && normalizationSource(p.signalPath) === "replayGain",
@@ -1745,10 +1809,24 @@ function Connected({
     },
   };
 
+  const stationApi =
+    stationSaving?.kind === "save" &&
+    stationsOf(stationSaving.source.library, !!info && status !== "offline");
   const toasts = (
     <>
       <Notices />
       {smartDialogs}
+      {stationSaving && stationApi && (
+        <StationDialog
+          api={stationApi}
+          editing={stationSaving}
+          onClose={() => setStationSaving(null)}
+          onSaved={(saved) => {
+            setStationSaving(null);
+            notices?.show({ id: "station", message: `Saved ${saved.name} to Mixes` });
+          }}
+        />
+      )}
     </>
   );
 
@@ -1787,7 +1865,14 @@ function Connected({
                 soundSettings={ambientNow || undefined}
                 details={{ ...trackDetails(p.current), analysis }}
                 queue={
-                  <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
+                  <QueueList
+                    queue={p.queue}
+                    index={p.index}
+                    actions={actions}
+                    onSave={saveQueue}
+                    radio={p.radio}
+                    ready={p.ready}
+                  />
                 }
                 onSeek={p.seek}
                 onPlayPause={p.playPause}
@@ -2036,7 +2121,14 @@ function Connected({
                 soundSettings={ambientNow || undefined}
                 details={{ ...trackDetails(p.current), analysis }}
                 queue={
-                  <QueueList queue={p.queue} index={p.index} actions={actions} onSave={saveQueue} />
+                  <QueueList
+                    queue={p.queue}
+                    index={p.index}
+                    actions={actions}
+                    onSave={saveQueue}
+                    radio={p.radio}
+                    ready={p.ready}
+                  />
                 }
                 onSeek={p.seek}
                 onClose={() => toggleNow(false)}

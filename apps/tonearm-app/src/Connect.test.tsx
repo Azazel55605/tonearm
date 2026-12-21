@@ -72,6 +72,46 @@ function pick(label: string, option: string) {
 }
 const kitchen = { kind: "connect", id: "kitchen", device: { id: "kitchen", name: "Kitchen" } };
 describe("Tonearm Connect", () => {
+  it("continues with similar music at the end of the queue, at a chosen balance", async () => {
+    vi.spyOn(connect, "settings").mockResolvedValue({
+      enabled: false,
+      shared: false,
+      name: "Studio",
+      endAction: "stop",
+    });
+    const save = vi.spyOn(connect, "configure").mockImplementation((v) => Promise.resolve(v));
+    render(<QueueEndSetting signedIn />);
+    await screen.findByLabelText("At the end of the queue");
+    pick("At the end of the queue", "Continue with similar music");
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ endAction: "radio", discovery: 50 }),
+      ),
+    );
+    const slider = await screen.findByRole("slider", { name: "Balance for new radio" });
+    fireEvent.change(slider, { target: { value: "75" } });
+    fireEvent.pointerUp(slider);
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ endAction: "radio", discovery: 75 }),
+      ),
+    );
+    // Leaving radio and coming back keeps the chosen balance.
+    pick("At the end of the queue", "Stop");
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ endAction: "stop" })),
+    );
+    pick("At the end of the queue", "Continue with similar music");
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ endAction: "radio", discovery: 75 }),
+      ),
+    );
+    pick("At the end of the queue", "Stop");
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ endAction: "stop" })),
+    );
+  });
   it("makes control and cross-account sharing separate choices", async () => {
     vi.spyOn(connect, "settings").mockResolvedValue({
       enabled: false,

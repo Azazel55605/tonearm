@@ -12,9 +12,12 @@ import {
   type Track,
 } from "./bridge";
 
+import { radio, type Station, type RadioStatus } from "./radio";
+
 export type PlaybackState = "stopped" | "playing" | "paused";
 
 export interface PlayerState {
+  radio: RadioStatus | null;
   queue: Track[];
   index: number;
   state: PlaybackState;
@@ -27,7 +30,7 @@ export interface PlayerState {
   /** The last problem the engine reported, shown until playback moves on. */
   error: string | null;
   skippedOffline: number;
-  /** Every track the queue has held, by id, to rebuild it from queue events. */
+  /** Metadata staged before the engine confirms a queue change. */
   known: Record<string, Track>;
   shuffle: boolean;
   repeat: "off" | "all" | "one";
@@ -36,6 +39,7 @@ export interface PlayerState {
 export const emptyPath: SignalPath = { stages: [] };
 
 export const initialPlayer: PlayerState = {
+  radio: null,
   queue: [],
   index: 0,
   state: "stopped",
@@ -81,6 +85,7 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
     case "snapshot":
       return {
         ...a.snapshot,
+        radio: a.snapshot.radio ?? null,
         bufferedMs: a.snapshot.bufferedMs ?? null,
         outputBuffer: null,
         seekTargetMs: null,
@@ -159,17 +164,21 @@ export function reduce(s: PlayerState, a: Action): PlayerState {
           return { ...s, skippedOffline: e.count };
         case "queueEnded":
           return { ...s, positionMs: 0, bufferedMs: null, seekTargetMs: null };
+        case "radio":
+          return { ...s, radio: e.radio };
         case "remember":
           return { ...s, known: remember(s.known, e.tracks) };
-        case "queue":
-          return {
-            ...s,
-            queue: e.ids.flatMap((id) => {
-              const t = s.known[id];
-              return t ? [t] : [];
-            }),
-            index: e.index,
-          };
+        case "queue": {
+          const queue = e.ids.flatMap((id) => s.known[id] ?? []);
+          if (!s.radio) return { ...s, queue, index: e.index };
+          // Drop played history pruned by the engine, keeping staged inserts.
+          const removed = new Set(s.queue.map((track) => String(track.id)));
+          for (const id of e.ids) removed.delete(id);
+          const known = Object.fromEntries(
+            Object.entries(s.known).filter(([id]) => !removed.has(id)),
+          );
+          return { ...s, queue, known, index: e.index };
+        }
         case "modes":
           return { ...s, shuffle: e.shuffle, repeat: e.repeat };
         case "output":
@@ -250,6 +259,9 @@ export function usePlayer(android: boolean) {
     current: s.queue[s.index] ?? null,
     playing: s.state === "playing",
     playTracks,
+    startRadio: (station: Station) => run(radio.start(station)),
+    continueRadio: (discovery: number) => run(radio.continue(discovery)),
+    stopRadio: () => run(radio.stop()),
     playPause: () => run(player.command(s.state === "playing" ? "pause" : "play")),
     /** Stops, e.g. to leave a live station. */
     stop: () => run(player.command("stop")),

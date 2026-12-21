@@ -420,3 +420,91 @@ describe("shared playlists and rooms", () => {
     expect(device.map((a) => a.label)).not.toContain("Request in Kitchen");
   });
 });
+
+describe("radio from the item menu", () => {
+  function withRadio(item: MenuItem, ready = true, canSave = true, kind?: "device" | "offline") {
+    const radio = {
+      ready,
+      start: vi.fn(),
+      save: vi.fn(),
+      canSave: vi.fn(() => canSave),
+    };
+    const groups = menuActions(
+      item,
+      {
+        download: vi.fn(async () => {}),
+        playTracks: vi.fn(),
+        enqueue: vi.fn(),
+        openAlbum: vi.fn(),
+        openArtist: vi.fn(),
+        showFolder: vi.fn(),
+        radio,
+      },
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      kind ? { ...serverSource, kind } : serverSource,
+    );
+    const find = (label: string) => groups.flat().find((a) => a.label === label);
+    return { radio, find };
+  }
+
+  it("starts and saves a station from the item and its library", () => {
+    const { radio, find } = withRadio({ kind: "folder", folder });
+    find("Start radio")?.onSelect();
+    expect(radio.start).toHaveBeenCalledWith({
+      library: "server",
+      seed: { kind: "folder", rootId: 3, path: "Kito & Rhee" },
+    });
+    find("Save station…")?.onSelect();
+    expect(radio.save).toHaveBeenCalledWith(
+      { library: "server", seed: { kind: "folder", rootId: 3, path: "Kito & Rhee" } },
+      "Kito & Rhee",
+    );
+    const device = withRadio({ kind: "album", album }, true, true, "device");
+    device.find("Start radio")?.onSelect();
+    expect(device.radio.start).toHaveBeenCalledWith({
+      library: "device",
+      seed: { kind: "album", id: 7 },
+    });
+  });
+
+  it("uses a playlist's own library", () => {
+    const playlist = {
+      id: "p1",
+      name: "Night drive",
+      description: "",
+      trackCount: 1,
+      durationMs: 1,
+      artworkIds: [],
+      updatedAt: 0,
+    };
+    const { radio, find } = withRadio({
+      kind: "playlist",
+      playlist,
+      scope: "device",
+      editable: true,
+    });
+    find("Start radio")?.onSelect();
+    expect(radio.start).toHaveBeenCalledWith({
+      library: "device",
+      seed: { kind: "playlist", id: "p1" },
+    });
+  });
+
+  it("waits for the player and the server, and leaves out streams and offline copies", () => {
+    const waiting = withRadio({ kind: "artist", artist }, false, false);
+    expect(waiting.find("Start radio")?.disabled).toBe(true);
+    expect(waiting.find("Save station…")?.disabled).toBe(true);
+    const streamed: Track = {
+      ...track(9),
+      provider: { provider: "ytmusic", id: "v9", live: false, artistId: null, albumId: null },
+    } as Track;
+    expect(
+      withRadio({ kind: "track", track: streamed, list: [streamed], index: 0 }).find("Start radio"),
+    ).toBeUndefined();
+    expect(
+      withRadio({ kind: "album", album }, true, true, "offline").find("Start radio"),
+    ).toBeUndefined();
+  });
+});

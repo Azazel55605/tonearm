@@ -30,6 +30,7 @@ export * from "./components/NowPlayingView";
 export * from "./components/NowStreaming";
 export * from "./components/Player";
 export * from "./components/Queue";
+export * from "./components/Radio";
 export * from "./components/SignalPath";
 export * from "./components/Slider";
 export * from "./components/Status";

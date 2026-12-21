@@ -2,6 +2,7 @@
  * separate from library, cover and transport components. */
 import { useSyncExternalStore } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { RadioStatus } from "../radio";
 import type { StageStatus } from "@tonearm/design";
 import { errorText, player, type Page, type Track } from "../bridge";
 
@@ -11,6 +12,7 @@ export interface TvProgress {
 }
 
 export interface TvPlayer {
+  radio?: RadioStatus | null;
   current: Track | null;
   next: Track | null;
   index: number;

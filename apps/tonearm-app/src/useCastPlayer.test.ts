@@ -48,6 +48,9 @@ function local(playing = false): Player {
     positionMs: 4000,
     ready: true,
     current: track,
+    startRadio: vi.fn(),
+    continueRadio: vi.fn(),
+    stopRadio: vi.fn(),
     playTracks: vi.fn(),
     playPause: vi.fn(),
     stop: vi.fn(),
@@ -79,6 +82,42 @@ describe("casting from the regular player", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("routes radio through the selected player with its queue revision", async () => {
+    const source = local();
+    const station = { library: "server", seed: { kind: "album", id: 2 }, discovery: 77 } as const;
+    const radio = {
+      discovery: 77,
+      continuing: false,
+      pending: false,
+      exhausted: false,
+      error: null,
+    };
+    const { result } = renderHook(() => useCastPlayer(source));
+    await act(() => result.current.route.choose(target));
+    vi.mocked(cast.command).mockResolvedValue({ ...snap, revision: 8, radio });
+    await act(async () => result.current.p.startRadio(station));
+    expect(cast.command).toHaveBeenLastCalledWith(target, { type: "radio", station }, 7, "session");
+    expect(source.startRadio).not.toHaveBeenCalled();
+    expect(result.current.p.radio).toEqual(radio);
+    vi.mocked(cast.command).mockResolvedValue({
+      ...snap,
+      revision: 9,
+      radio: { ...radio, discovery: 25 },
+    });
+    await act(async () => result.current.p.continueRadio(25));
+    expect(cast.command).toHaveBeenLastCalledWith(
+      target,
+      { type: "continueRadio", discovery: 25 },
+      8,
+      "session",
+    );
+    vi.mocked(cast.command).mockResolvedValue({ ...snap, revision: 10 });
+    await act(async () => result.current.p.stopRadio());
+    expect(cast.command).toHaveBeenLastCalledWith(target, { type: "stopRadio" }, 9, "session");
+    expect(result.current.p.radio).toBeNull();
+    expect(result.current.p.playing).toBe(true);
   });
 
   const peer: ConnectTarget = {

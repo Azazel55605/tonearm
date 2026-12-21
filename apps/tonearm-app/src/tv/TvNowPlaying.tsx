@@ -23,6 +23,7 @@ import {
 import { useTv } from "./context";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
+import { TvRadioControls } from "./TvRadio";
 import { tvPlayer, useTvProgress } from "./player";
 
 type Panel = "cover" | "lyrics" | "visualizer";
@@ -196,6 +197,7 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
             <Expand aria-hidden="true" size={22} />
           </button>
         </div>
+        {playback.radio && <TvRadioControls />}
         {playback.next && (
           <p className="tv-now__next">
             <span>Up next</span> {playback.next.title} · {playback.next.artist.name}

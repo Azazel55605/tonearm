@@ -2986,3 +2986,37 @@ html[data-tv] .app-connect .app-form {
 .app-mobile .app-provider-tabs > .ta-tabs__list {
   scrollbar-width: none;
 }
+
+/* Radio stations and the end-of-queue balance. */
+.app-queue-end-radio,
+.app-station-form {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-station-form p {
+  margin: 0;
+}
+.app-stations {
+  display: grid;
+  gap: var(--ta-space-3);
+  margin-block-start: var(--ta-space-6);
+}
+.app-stations__list {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-stations__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.app-stations__text {
+  display: grid;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

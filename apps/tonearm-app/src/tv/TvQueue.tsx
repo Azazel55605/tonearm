@@ -5,6 +5,7 @@ import { useTv } from "./context";
 import { tvId } from "./nav";
 import { TRACK_ROW_HEIGHT, TvError, TvTrackRow, useTvWindow } from "./parts";
 import { tvPlayer, type TvQueuePage } from "./player";
+import { TvRadioControls } from "./TvRadio";
 
 const PAGE = 32;
 
@@ -129,6 +130,7 @@ export function TvQueue() {
         >
           Clear upcoming
         </button>
+        <TvRadioControls />
       </header>
       {error && <TvError message={error} />}
       <div className="tv-scroll tv-queue__rows" ref={scroller}>

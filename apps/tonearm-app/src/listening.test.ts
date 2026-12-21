@@ -121,3 +121,27 @@ describe("history days", () => {
     expect(ago(now - 3 * 86_400_000, now)).toBe("3 days ago");
   });
 });
+
+it("stores only the station definition and draws batches separately", async () => {
+  const send = vi.fn().mockResolvedValue(null);
+  const api = makeListeningApi(send).radio;
+  const station = {
+    library: "device",
+    seed: { kind: "folder", rootId: -1, path: "Jazz /Live" },
+    discovery: 41,
+  } as const;
+  await api.create("Late", station);
+  await api.list();
+  await api.get("abc");
+  await api.update("abc", "Night", station);
+  await api.preview(station, [-2], [-3]);
+  await api.remove("abc");
+  expect(send.mock.calls).toEqual([
+    ["POST", "radio/stations", { name: "Late", station }],
+    ["GET", "radio/stations"],
+    ["GET", "radio/stations/abc"],
+    ["PUT", "radio/stations/abc", { name: "Night", station }],
+    ["POST", "radio/next", { station, exclude: [-2], recent: [-3] }],
+    ["DELETE", "radio/stations/abc"],
+  ]);
+});

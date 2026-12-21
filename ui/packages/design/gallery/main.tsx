@@ -65,6 +65,9 @@ import {
   CrossfadeSetting,
   DEFAULT_NORMALIZATION,
   NormalizationSetting,
+  RadioControls,
+  Segmented,
+  type RadioState,
   type Normalization,
   EqEditor,
   SoundCard,
@@ -393,12 +396,62 @@ function SoundDemo() {
             onChange={setNormalization}
             onPreview={setNormalization}
           />
+          <RadioDemo />
         </Glass>
         {message && <pre className="ta-data g-sound__message">{message}</pre>}
       </div>
       <Glass className="g-sound__editor">{editor(false)}</Glass>
       <div className="g-frame g-frame--phone g-sound__phone">{editor(true)}</div>
     </div>
+  );
+}
+
+/** Radio below a queue: off, then on, with its states one click apart. */
+const RADIO_STATES = {
+  Playing: {},
+  Finding: { pending: true },
+  Exhausted: { exhausted: true },
+  Problem: { error: "The server didn't answer" },
+} satisfies Record<string, Partial<RadioState>>;
+type RadioDemoState = keyof typeof RADIO_STATES;
+
+function RadioDemo() {
+  const [discovery, setDiscovery] = useState<number | null>(null);
+  const [shown, setShown] = useState<RadioDemoState>("Playing");
+  const radio: RadioState | null =
+    discovery === null
+      ? null
+      : {
+          discovery,
+          continuing: true,
+          pending: false,
+          exhausted: false,
+          error: null,
+          ...RADIO_STATES[shown],
+        };
+  return (
+    <>
+      <RadioControls
+        radio={radio}
+        onStart={() => setDiscovery(50)}
+        onContinue={(d) => {
+          setDiscovery(d);
+          setShown("Playing");
+        }}
+        onStop={() => setDiscovery(null)}
+      />
+      {radio && (
+        <Segmented
+          label="Radio state"
+          value={shown}
+          options={Object.keys(RADIO_STATES).map((k) => ({
+            value: k as RadioDemoState,
+            label: k,
+          }))}
+          onChange={setShown}
+        />
+      )}
+    </>
   );
 }
 

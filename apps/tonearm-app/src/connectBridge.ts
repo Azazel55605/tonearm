@@ -47,7 +47,8 @@ export interface ConnectSettings {
   name: string;
   enabled: boolean;
   shared: boolean;
-  endAction: "stop" | "restart" | "shuffleLibrary";
+  endAction: "stop" | "restart" | "shuffleLibrary" | "radio";
+  discovery?: number;
 }
 export type Adjustment =
   { type: "output"; id: string } | { type: "sound"; output: string; sound: OutputSound };

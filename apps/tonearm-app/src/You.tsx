@@ -59,6 +59,8 @@ import {
   type DownloadEntry,
 } from "./downloads";
 import { useLibrarySource } from "./sources";
+import type { Station } from "./radio";
+import { StationsSection } from "./Stations";
 import { Head, Problem } from "./screens";
 import { shuffled, useItemMenu } from "./ItemMenu";
 
@@ -302,11 +304,14 @@ export function MixesScreen({
   picker,
   onOpen,
   onNewSmart,
+  radio,
 }: {
   api: ListeningApi | null;
   picker?: ReactNode;
   onOpen: (m: MixSummary) => void;
   onNewSmart: () => void;
+  /** Saved stations: whether the player takes commands, and how to start one. */
+  radio?: { ready: boolean; play: (station: Station) => void };
 }) {
   const mixes = useMixes(api);
   return (
@@ -331,6 +336,9 @@ export function MixesScreen({
             <MixCard key={m.id} mix={m} onOpen={() => onOpen(m)} />
           ))}
         </AlbumGrid>
+      )}
+      {radio && (
+        <StationsSection api={api?.radio ?? null} ready={radio.ready} onPlay={radio.play} />
       )}
     </>
   );

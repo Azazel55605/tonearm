@@ -200,3 +200,16 @@ describe("shuffle and repeat", () => {
     expect([s.shuffle, s.repeat]).toEqual([true, "one"]);
   });
 });
+
+it("keeps station state while native playback extends the remembered queue", () => {
+  const radio = { discovery: 70, continuing: true, pending: false, exhausted: false, error: null };
+  let s = reduce(initialPlayer, { type: "event", event: { type: "radio", radio } });
+  s = reduce(s, { type: "event", event: { type: "remember", tracks: [track(1), track(2)] } });
+  s = reduce(s, { type: "event", event: { type: "queue", ids: ["1", "2"], index: 0 } });
+  expect(s.radio).toEqual(radio);
+  expect(s.queue.map((t) => t.id)).toEqual([1, 2]);
+  s = reduce(s, { type: "event", event: { type: "remember", tracks: [track(3)] } });
+  s = reduce(s, { type: "event", event: { type: "queue", ids: ["2"], index: 0 } });
+  expect(Object.keys(s.known)).toEqual(["2", "3"]);
+  expect(reduce(s, { type: "event", event: { type: "radio", radio: null } }).radio).toBeNull();
+});

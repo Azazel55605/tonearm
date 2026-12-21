@@ -12,11 +12,13 @@ import type {
   RoomAction,
 } from "@tonearm/design";
 import type { ConnectDetails, ConnectTarget } from "./connectBridge";
+import type { RadioStatus, Station } from "./radio";
 export type Target =
   | ConnectTarget
   | { kind: "shared"; id: number; device: Receiver }
   | { kind: "direct"; device: Receiver };
 export interface Snapshot {
+  radio?: RadioStatus;
   connect?: ConnectDetails;
   videoMode?: "listeningRoom" | "visualizer";
   videoOutput?: CastVideoOutput;
@@ -35,6 +37,9 @@ export interface Snapshot {
   error: string | null;
 }
 export type Command =
+  | { type: "radio"; station: Station }
+  | { type: "continueRadio"; discovery: number }
+  | { type: "stopRadio" }
   | { type: "load"; ids: number[]; index: number }
   | { type: "insert"; ids: number[]; next: boolean }
   | { type: "remove" | "jump"; index: number }

@@ -3764,6 +3764,49 @@ button.ta-crumbs__item:hover {
   gap: var(--ta-space-3);
 }
 
+/* Radio ----------------------------------------------------------------------- */
+.ta-radio {
+  display: grid;
+  gap: var(--ta-space-2);
+  padding-block-start: var(--ta-space-3);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+  min-inline-size: 0;
+}
+.ta-radio__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-2);
+}
+.ta-radio__status,
+.ta-radio__problem p {
+  margin: 0;
+  font-size: var(--ta-font-size-small);
+}
+.ta-radio__problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.ta-radio__problem p {
+  font-weight: var(--ta-font-weight-semibold);
+}
+.ta-discovery {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.ta-discovery .ta-slider {
+  flex: 1 1 auto;
+  min-inline-size: var(--ta-layout-touch-target);
+}
+.ta-discovery > span {
+  font-size: var(--ta-font-size-small);
+}
+
 /* Loudness normalization ---------------------------------------------------- */
 .ta-normalization {
   display: grid;

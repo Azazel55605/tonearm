@@ -99,7 +99,13 @@ export function useCastPlayer(local: Player, desktop = false) {
     if (!valid()) return;
     accepted.current = sequence;
     snapshotRef.current = s;
-    if (changed) setQueue(s.queue.map((id) => cache.current.get(id) ?? missingTrack(id)));
+    if (changed) {
+      setQueue(s.queue.map((id) => cache.current.get(id) ?? missingTrack(id)));
+      if (s.radio && previous) {
+        const keep = new Set(s.queue);
+        for (const id of previous.queue) if (!keep.has(id)) cache.current.delete(id);
+      }
+    }
     setSnapshot(s);
   }, []);
 
@@ -350,6 +356,10 @@ export function useCastPlayer(local: Player, desktop = false) {
   const gain = s?.audioOutput?.normalization;
   const p: Player = {
     ...local,
+    radio: s?.radio ?? null,
+    startRadio: (station) => send({ type: "radio", station }, true),
+    continueRadio: (discovery) => send({ type: "continueRadio", discovery }, true),
+    stopRadio: () => send({ type: "stopRadio" }, true),
     ready: !!s,
     queue,
     index: s?.index ?? 0,
