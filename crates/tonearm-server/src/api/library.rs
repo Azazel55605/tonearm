@@ -141,6 +141,7 @@ pub(crate) struct TrackRow {
     identification_source: Option<String>,
     identified_artist: Option<String>,
     identified_title: Option<String>,
+    loudness: sqlx::types::Json<tonearm_core::loudness::Loudness>,
     replaygain_track_gain: Option<f64>,
     replaygain_track_peak: Option<f64>,
     replaygain_album_gain: Option<f64>,
@@ -200,6 +201,7 @@ pub(crate) fn track_dto(r: TrackRow, admin: bool) -> Track {
             path: relative_dir(&r.dir, &r.root_path),
         },
         path: admin.then_some(r.path),
+        loudness: r.loudness.0,
         replay_gain: ReplayGain {
             track_gain: r.replaygain_track_gain,
             track_peak: r.replaygain_track_peak,
@@ -231,7 +233,7 @@ pub(crate) async fn track_row(state: &AppState, id: i64) -> ApiResult<TrackRow> 
     load_track(&state.db, id).await
 }
 
-async fn load_track(db: &sqlx::SqlitePool, id: i64) -> ApiResult<TrackRow> {
+pub(super) async fn load_track(db: &sqlx::SqlitePool, id: i64) -> ApiResult<TrackRow> {
     sqlx::query_as::<_, TrackRow>("SELECT * FROM track_details WHERE id = ?")
         .bind(id)
         .fetch_optional(db)
@@ -879,12 +881,15 @@ pub(super) async fn track_analysis(
     analysis: &tokio::sync::mpsc::Sender<i64>,
     id: i64,
 ) -> ApiResult<serde_json::Value> {
-    let result: Option<sqlx::types::Json<serde_json::Value>> =
-        sqlx::query_scalar("SELECT result FROM track_analysis WHERE track_id=?")
-            .bind(id)
-            .fetch_optional(db)
-            .await?
-            .ok_or(ApiError::NotFound("track"))?;
+    let result: Option<sqlx::types::Json<serde_json::Value>> = sqlx::query_scalar(
+        "SELECT json_set(x.result,'$.albumLufs',al.lufs,'$.albumPeakDb',al.peak_db)
+            FROM track_analysis x JOIN tracks t ON t.id=x.track_id
+            LEFT JOIN album_loudness al ON al.album_id=t.album_id WHERE x.track_id=?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .ok_or(ApiError::NotFound("track"))?;
     if let Some(result) = result {
         return Ok(result.0);
     }

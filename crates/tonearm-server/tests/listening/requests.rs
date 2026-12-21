@@ -539,4 +539,68 @@ async fn analysis_is_async_and_streaming_stays_available() {
         assert_eq!(result["loudnessLufs"].is_number(), changed);
         assert_eq!(result["truePeakDb"].is_number(), changed);
     }
+    check_loudness(&s, &admin, id).await;
+}
+
+async fn check_loudness(s: &Server, admin: &str, id: &Value) {
+    let path = format!("/api/v1/tracks/{id}");
+    let mut track = s.get(&path, admin).await.json();
+    for _ in 0..100 {
+        if track["loudness"]["albumLufs"].is_number() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        track = s.get(&path, admin).await.json();
+    }
+    let levels = &track["loudness"];
+    let lufs = levels["trackLufs"].as_f64().unwrap();
+    assert!(
+        (lufs - levels["albumLufs"].as_f64().unwrap()).abs() < 0.1,
+        "{levels}"
+    );
+    assert_eq!(levels["trackPeakDb"], levels["albumPeakDb"]);
+    let path = format!("/api/v1/cast/tracks/{id}");
+    let desc = s
+        .get(
+            &format!("{path}?mode=album&target=-18&protect=true&accepts=audio%2Fwav"),
+            admin,
+        )
+        .await
+        .json();
+    let applied = &desc["audio"]["normalization"];
+    assert_eq!(applied["mode"], "album", "{desc}");
+    assert!(applied["gainMilliDb"].as_i64().unwrap() < 0);
+    let bytes = |wav: &[u8]| wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    let audio =
+        format!("{path}/audio?mode=track&source=measured&accepts=audio%2Fwav&gainMilliDb=-6021");
+    let full = s.get(&audio, admin).await;
+    assert_eq!(full.status, StatusCode::OK);
+    let offset = bytes(&full.body);
+    let sample = i16::from_le_bytes(full.body[offset..offset + 2].try_into().unwrap());
+    assert!((sample - 8192).abs() <= 2, "{sample}");
+    let range = s
+        .call(
+            "GET",
+            &audio,
+            Some(admin),
+            None,
+            &[("Range", "bytes=100-199")],
+        )
+        .await;
+    assert_eq!(range.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.body, full.body[100..200]);
+    let raw = s
+        .get(&format!("{path}/audio?accepts=audio%2Fwav"), admin)
+        .await;
+    let start = bytes(&raw.body);
+    assert_eq!(&raw.body[start..start + 2], 16384_i16.to_le_bytes());
+    assert_eq!(
+        s.get(
+            &format!("{path}/audio?mode=track&gainMilliDb=100000"),
+            admin
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
 }

@@ -165,6 +165,7 @@ impl Volume {
 #[derive(Debug)]
 pub struct Chain {
     pub overlay: Overlay,
+    pub gain: super::gain::Gain,
     format: AudioFormat,
     filters: Filters,
     previous: Option<Filters>,
@@ -230,6 +231,7 @@ impl Chain {
     pub fn new(format: AudioFormat) -> Self {
         Self {
             overlay: Overlay::default(),
+            gain: super::gain::Gain::default(),
             format,
             filters: Filters::default(),
             previous: None,
@@ -293,6 +295,7 @@ impl Chain {
     }
 
     pub fn reset(&mut self) {
+        self.gain.reset();
         self.set_volume(self.volume.level, false);
         self.sleep = None;
         self.previous = None;
@@ -313,7 +316,8 @@ impl Chain {
 
     #[must_use]
     pub fn active(&self) -> bool {
-        self.overlay.active()
+        self.gain.frames() != 0
+            || self.overlay.active()
             || self.filters.active()
             || self.previous.is_some()
             || self.sleep.is_some()
@@ -335,9 +339,17 @@ impl Chain {
             } else {
                 0
             };
-            let frames = self.overlay.frames().max(self.volume.remaining as usize);
+            let frames = self
+                .overlay
+                .frames()
+                .max(self.volume.remaining as usize)
+                .max(self.gain.frames());
             len.min(filter.max(frames.saturating_mul(usize::from(self.format.channels))))
         }
+    }
+
+    pub fn normalize(&mut self, buf: &mut [f64], channels: usize) {
+        self.report_changed |= self.gain.apply(buf, channels);
     }
 
     pub fn process(&mut self, buf: &mut [f64]) -> Block {
@@ -407,6 +419,9 @@ impl Chain {
         };
         if let Some(layer) = self.overlay.description() {
             parts.insert(0, layer);
+        }
+        if let Some(summary) = self.gain.describe() {
+            parts.insert(0, summary);
         }
         if fading {
             parts.insert(0, "Crossfade".into());

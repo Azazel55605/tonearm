@@ -70,6 +70,7 @@ fn generated_source(dir: &TempDir, audio: &str) -> cast_media::Prepared {
         description: cast_media::Description {
             live: false,
             audio: tonearm_cast::upnp::AudioOutput {
+                normalization: None,
                 codec: "PCM".into(),
                 sample_rate: Some(44100),
                 channels: Some(1),
@@ -610,6 +611,7 @@ async fn ambient_video_uses_real_pcm_for_glow_and_visualizer_without_a_file() {
             duration_ms: mix.duration_ms(),
             mime: "audio/wav".into(),
             audio: tonearm_cast::upnp::AudioOutput {
+                normalization: None,
                 codec: "PCM".into(),
                 sample_rate: Some(48000),
                 channels: Some(2),

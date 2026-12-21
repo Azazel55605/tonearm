@@ -49,6 +49,7 @@ pub struct FadeMix {
     channels: usize,
     total: u64,
     done: u64,
+    pub gain: super::gain::Gain,
     outgoing: VecDeque<f64>,
     ended: bool,
     scratch: Vec<f64>,
@@ -63,6 +64,7 @@ impl FadeMix {
             channels: usize::from(format.channels.max(1)),
             total: total.max(1),
             done: 0,
+            gain: super::gain::Gain::default(),
             outgoing: VecDeque::new(),
             ended: false,
             scratch: Vec::new(),
@@ -78,6 +80,7 @@ impl FadeMix {
     pub fn push_outgoing(&mut self, block: &Block) {
         self.scratch.clear();
         to_f64(block.samples(), self.format.bit_depth, &mut self.scratch);
+        self.gain.apply(&mut self.scratch, self.channels);
         self.outgoing.extend(self.scratch.iter().copied());
     }
 
@@ -88,9 +91,10 @@ impl FadeMix {
 
     /// Mixes one incoming block with the same number of outgoing frames.
     #[allow(clippy::cast_precision_loss)]
-    pub fn mix(&mut self, incoming: &Block) -> &mut [f64] {
+    pub fn mix(&mut self, incoming: &Block, gain: &mut super::gain::Gain) -> &mut [f64] {
         self.scratch.clear();
         to_f64(incoming.samples(), self.format.bit_depth, &mut self.scratch);
+        gain.apply(&mut self.scratch, self.channels);
         for frame in self.scratch.chunks_exact_mut(self.channels) {
             let phase = self.done as f64 / self.total as f64 * FRAC_PI_2;
             let (fade_in, fade_out) = phase.sin_cos();
@@ -211,7 +215,10 @@ mod tests {
         assert!(mix.wants_outgoing(4));
         mix.push_outgoing(&Block::Float(vec![1.0; 4]));
         assert!(!mix.wants_outgoing(4));
-        let out = mix.mix(&Block::Float(vec![1.0; 4]));
+        let out = mix.mix(
+            &Block::Float(vec![1.0; 4]),
+            &mut crate::sound::gain::Gain::default(),
+        );
         let half = std::f64::consts::FRAC_PI_4;
         assert!((out[0] - 1.0).abs() < 1e-6);
         assert!((out[2] - (half.cos() + half.sin())).abs() < 1e-6);
@@ -229,7 +236,10 @@ mod tests {
         let mut mix = FadeMix::new(fmt, 4);
         mix.outgoing_ended();
         assert!(!mix.wants_outgoing(4));
-        let out = mix.mix(&Block::Float(vec![1.0; 2]));
+        let out = mix.mix(
+            &Block::Float(vec![1.0; 2]),
+            &mut crate::sound::gain::Gain::default(),
+        );
         assert!(out[0].abs() < 1e-6);
         assert!(!mix.finished());
     }

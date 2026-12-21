@@ -41,9 +41,11 @@ SELECT t.id, t.title, t.artist, t.album, a.artist AS album_artist, f.root, f.rel
                 '$.artist',json_object('id',-p.id,'name',p.name),
                 '$.album',json_object('id',-a.id,'name',a.title),
                 '$.albumArtist',json_object('id',-aa.id,'name',aa.name),
+                '$.loudness',json_object('trackLufs',x.lufs,'trackPeakDb',x.peak_db,'albumLufs',la.lufs,'albumPeakDb',la.peak_db),
                 '$.artworkId',-a.cover,'$.streamUrl','device:track/' || -t.id) AS data
 FROM tracks t JOIN files f ON f.id=t.file JOIN albums a ON a.id=t.album
-JOIN artists p ON p.id=t.artist JOIN artists aa ON aa.id=a.artist;
+JOIN artists p ON p.id=t.artist JOIN artists aa ON aa.id=a.artist
+LEFT JOIN device_levels x ON x.track_id=t.id LEFT JOIN device_album_levels la ON la.album_id=t.album;
 CREATE VIEW IF NOT EXISTS album_rows AS
 SELECT a.id, a.title, a.artist, p.name AS artist_name, a.added,
        min(t.metadata->>'$.year') AS year,

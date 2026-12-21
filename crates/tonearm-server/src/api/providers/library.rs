@@ -153,6 +153,7 @@ impl Row {
             },
             path: None,
             replay_gain: ReplayGain::default(),
+            loudness: tonearm_core::loudness::Loudness::default(),
             musicbrainz_recording_id: None,
             musicbrainz_release_id: None,
             acoustid_id: None,

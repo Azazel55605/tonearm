@@ -82,7 +82,8 @@ pub async fn sound_set(
         playback.set_sound(store.clone());
         drop(playback);
         if save {
-            state.direct.apply_channels(&store);
+            state.device.set_measurement(store.normalization.enabled());
+            state.direct.apply_sound(&store);
         }
         Ok(())
     })

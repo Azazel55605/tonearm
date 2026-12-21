@@ -284,6 +284,8 @@ fn player_plays_cue_ranges_back_to_back() {
         source: TrackSource::File(path.clone()),
         start_ms,
         album_id: None,
+        loudness: tonearm_core::loudness::Loudness::default(),
+        replay_gain: tonearm_core::loudness::ReplayGain::default(),
         end_ms,
     };
     let output = MemoryOutput::new();
@@ -432,6 +434,8 @@ fn streams_play_bit_perfect_like_files() {
             source: TrackSource::Stream(opener),
             start_ms: 0,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
             end_ms: None,
         }],
         start: 0,
@@ -465,6 +469,8 @@ fn buffered_stream_time_is_relative_to_the_cue_track() {
             source: TrackSource::Stream(opener),
             start_ms: 100,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
             end_ms: Some(350),
         }],
         start: 0,
@@ -533,6 +539,8 @@ fn next_track_opens_while_the_current_one_plays() {
                 source: TrackSource::Stream(slow.clone()),
                 start_ms: 0,
                 album_id: None,
+                loudness: tonearm_core::loudness::Loudness::default(),
+                replay_gain: tonearm_core::loudness::ReplayGain::default(),
                 end_ms: None,
             },
         ],
@@ -799,6 +807,8 @@ fn a_read_error_mid_track_resumes_where_it_stopped() {
             source: TrackSource::Stream(opener),
             start_ms: 0,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
             end_ms: None,
         }],
         start: 0,
@@ -998,6 +1008,8 @@ fn offline_queue_skips_once_and_keeps_available_samples_in_order() {
         source: TrackSource::Stream(std::sync::Arc::new(Missing)),
         start_ms: 0,
         album_id: None,
+        loudness: tonearm_core::loudness::Loudness::default(),
+        replay_gain: tonearm_core::loudness::ReplayGain::default(),
         end_ms: None,
     };
     for (queue, count, plays) in [
@@ -1044,6 +1056,8 @@ fn stations_open_only_when_selected_and_ignore_seek() {
         start_ms: 0,
         end_ms: None,
         album_id: None,
+        loudness: tonearm_core::loudness::Loudness::default(),
+        replay_gain: tonearm_core::loudness::ReplayGain::default(),
     };
     player.send(Command::Load {
         queue: vec![spec("file", path), station],
@@ -1088,6 +1102,8 @@ fn an_expired_provider_link_stops_once_and_leaves_the_queue_for_retry() {
         start_ms: 0,
         end_ms: None,
         album_id: None,
+        loudness: tonearm_core::loudness::Loudness::default(),
+        replay_gain: tonearm_core::loudness::ReplayGain::default(),
     };
     let (player, events) = Player::spawn(Box::new(MemoryOutput::new()));
     player.send(Command::Load {
@@ -1145,6 +1161,8 @@ fn speculative_prefetch_is_beyond_the_gapless_decoder_and_cancelled_on_stop() {
         start_ms: 0,
         end_ms: None,
         album_id: None,
+        loudness: tonearm_core::loudness::Loudness::default(),
+        replay_gain: tonearm_core::loudness::ReplayGain::default(),
     });
     let (player, _events) = Player::spawn(Box::new(MemoryOutput::new()));
     player.send(Command::Load {

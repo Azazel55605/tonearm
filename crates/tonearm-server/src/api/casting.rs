@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::types::Json as DbJson;
 use tokio::sync::RwLock;
 use tonearm_cast::{Availability, Control, Device, Grants, Host, Media, Protocol, Snapshot};
+use tonearm_core::loudness::Normalization;
 use tonearm_listening::count::{Counter, Entry, Observation, entry_key};
 use tonearm_listening::{NewPlay, Scope as ListeningScope};
 use utoipa::ToSchema;
@@ -361,6 +362,21 @@ fn receiver_policy(
     Ok((policy, preload))
 }
 
+async fn receiver_settings(
+    db: &sqlx::SqlitePool,
+    target: i64,
+) -> Result<(Display, Normalization), String> {
+    let (DbJson(display), DbJson(levels)) =
+        sqlx::query_as::<_, (DbJson<Display>, DbJson<Normalization>)>(
+            "SELECT display,normalization FROM cast_devices WHERE id=?",
+        )
+        .bind(target)
+        .fetch_one(db)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((display, levels))
+}
+
 fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
     let db = s.db.clone();
     let grants = s.casting.grants.clone();
@@ -371,7 +387,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
     let sources = remote::Context::from(s);
     let analysis = s.analysis.clone();
     let segment_timeout = s.cast_segment_timeout;
-    Arc::new(move |id, receiver, retry| {
+    Arc::new(move |id, receiver, retry, context| {
         let base = match &config.cast_base_url {
             Some(base) => base.clone(),
             None => format!(
@@ -379,18 +395,12 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
                 SocketAddr::new(receiver.local_ip()?, config.port)
             ),
         };
-        let mut settings = runtime
-            .block_on(
-                sqlx::query_scalar::<_, DbJson<Display>>(
-                    "SELECT display FROM cast_devices WHERE id=?",
-                )
-                .bind(target)
-                .fetch_one(&db),
-            )
-            .map_err(|e| e.to_string())?
-            .0;
+        let (mut settings, levels) = runtime.block_on(receiver_settings(&db, target))?;
         let (policy, mut preload) =
             receiver_policy(&checks, target, receiver, retry, &mut settings)?;
+        let gain = runtime
+            .block_on(super::cast_media::gain(&db, id, levels, context))
+            .map_err(|e| e.to_string())?;
         let ready = runtime
             .block_on(cache.prepare(
                 &sources,
@@ -398,6 +408,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
                 id,
                 receiver.protocol == Protocol::Chromecast,
                 &policy,
+                gain,
             ))
             .map_err(|e| e.to_string())?;
         let track = match &ready {
@@ -631,6 +642,50 @@ pub async fn display(
         .execute(&s.db)
         .await?;
     Ok(Json(s.casting.entry(id, device, display)))
+}
+
+/// Normalization belongs to this receiver, independently of display settings.
+#[utoipa::path(get,path="/cast/devices/{id}/normalization",tag="casting",params(("id"=i64,Path)),
+    responses((status=200,body=Normalization)),security(("bearer"=["stream"]),("cookie"=[])))]
+pub async fn normalization(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Normalization>> {
+    p.require(Scope::Stream)?;
+    let value: DbJson<Normalization> =
+        sqlx::query_scalar("SELECT normalization FROM cast_devices WHERE id=?")
+            .bind(id)
+            .fetch_optional(&s.db)
+            .await?
+            .ok_or(ApiError::NotFound("receiver"))?;
+    Ok(Json(value.0))
+}
+
+/// Existing grants, including a preloaded next track, retain their exact bytes.
+#[utoipa::path(put,path="/cast/devices/{id}/normalization",tag="casting",params(("id"=i64,Path)),request_body=Normalization,
+    responses((status=200,body=Normalization)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub async fn set_normalization(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Json(value): Json<Normalization>,
+) -> ApiResult<Json<Normalization>> {
+    p.require(Scope::Admin)?;
+    if value != value.clamped() {
+        return Err(ApiError::BadRequest(
+            "Choose a loudness target from -23 to -10 LUFS.".into(),
+        ));
+    }
+    let updated = sqlx::query("UPDATE cast_devices SET normalization=? WHERE id=?")
+        .bind(DbJson(value))
+        .bind(id)
+        .execute(&s.db)
+        .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ApiError::NotFound("receiver"));
+    }
+    Ok(Json(value))
 }
 
 /// Forget an idle target.

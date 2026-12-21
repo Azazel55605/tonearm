@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use tonearm_core::ambient::Mix;
+use tonearm_core::loudness::{Loudness, Normalization, ReplayGain};
 
 use tonearm_core::signal_path::{AudioFormat, SignalPath, Stage, StageKind, StageStatus};
 use tonearm_core::sound::SoundSettings;
@@ -69,6 +70,9 @@ pub struct TrackSpec {
     pub end_ms: Option<u64>,
     /// Album identity for gapless album playback.
     pub album_id: Option<String>,
+    /// Cached measurements and file tags, never fetched on the playback thread.
+    pub loudness: Loudness,
+    pub replay_gain: ReplayGain,
 }
 
 impl TrackSpec {
@@ -81,6 +85,8 @@ impl TrackSpec {
             start_ms: 0,
             end_ms: None,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
         }
     }
 }
@@ -108,6 +114,7 @@ pub enum Command {
     },
     /// EQ and crossfeed for the current output. Applies at the next block.
     SetSound(SoundSettings),
+    SetNormalization(Normalization),
     /// Player gain in percent. Zero mutes, 100 bypasses volume processing.
     SetVolume(u8),
     /// Fade length in seconds for automatic track changes, or `None` for no crossfade.
@@ -344,6 +351,7 @@ const SLEEP_FADE_SECONDS: u64 = 10;
 
 struct Current {
     decoder: Input,
+    loudness: Option<Loudness>,
     start_frame: u64,
     buffer: Option<crate::BufferMonitor>,
     last_buffered_ms: Option<u64>,
@@ -412,12 +420,16 @@ impl Sink {
             buf.clear();
             let mut dry_tail = None;
             if let Some(c) = &mut self.converter {
-                c.process_f64(block, &mut buf);
+                c.process_adjusted(block.samples(), &mut buf, |pcm| {
+                    self.chain.normalize(pcm, usize::from(self.source.channels));
+                });
             } else {
                 let (processed, dry) = block
                     .samples()
                     .split_at(self.chain.processed_prefix(block.len()));
                 crate::process::to_f64(processed, self.source.bit_depth, &mut buf);
+                self.chain
+                    .normalize(&mut buf, usize::from(self.source.channels));
                 if !dry.is_empty() {
                     dry_tail = Some(dry);
                 }
@@ -519,19 +531,35 @@ fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
         return converted;
     }
     let extra = parts.join(" · ");
-    if let Some(mut stage) = converted {
+    let mut stage = if let Some(mut stage) = converted {
         stage.summary.push_str(" · ");
         stage.summary.push_str(&extra);
-        return Some(stage);
+        stage
+    } else {
+        let mut stage = Stage::new(StageKind::Processing, StageStatus::Modified, extra);
+        stage.input = Some(k.source);
+        stage.output = Some(k.accepted);
+        stage
+    };
+    if let Some(gain) = k.chain.gain.applied() {
+        let source = match gain.source {
+            tonearm_core::loudness::GainSource::ReplayGain => "ReplayGain",
+            tonearm_core::loudness::GainSource::Measured => "Measured",
+        };
+        stage
+            .properties
+            .push(tonearm_core::signal_path::StageProperty::new(
+                "Normalization source",
+                None::<&str>,
+                Some(source),
+            ));
     }
-    let mut stage = Stage::new(StageKind::Processing, StageStatus::Modified, extra);
-    stage.input = Some(k.source);
-    stage.output = Some(k.accepted);
     Some(stage)
 }
 
 struct Engine {
     sound: SoundSettings,
+    normalization: Normalization,
     volume: u8,
     crossfade: Option<u32>,
     /// A sleep timer's stop point.
@@ -574,6 +602,7 @@ impl Engine {
         Self {
             tap,
             sound: SoundSettings::default(),
+            normalization: Normalization::default(),
             volume: 100,
             crossfade: None,
             stop_after: None,
@@ -843,17 +872,12 @@ impl Engine {
             }
             Command::SleepFade => self.sleep_fade(),
             Command::SetSound(settings) => self.set_sound(settings),
-            Command::SetVolume(level) => {
-                let level = level.min(100);
-                if self.volume != level {
-                    self.volume = level;
-                    if let Some(sink) = &mut self.sink {
-                        sink.chain
-                            .set_volume(level, self.state == PlaybackState::Playing);
-                    }
-                    self.report();
-                }
+            Command::SetNormalization(settings) => {
+                self.normalization = settings.clamped();
+                self.apply_normalization(true);
+                self.report();
             }
+            Command::SetVolume(level) => self.set_volume(level),
             Command::SetCrossfade(seconds) => {
                 self.crossfade = seconds.map(|s| s.clamp(1, 15));
                 if self.crossfade.is_none() && self.fade.take().is_some() {
@@ -952,6 +976,48 @@ impl Engine {
         self.report();
     }
 
+    fn set_volume(&mut self, level: u8) {
+        let level = level.min(100);
+        if self.volume != level {
+            self.volume = level;
+            if let Some(sink) = &mut self.sink {
+                sink.chain
+                    .set_volume(level, self.state == PlaybackState::Playing);
+            }
+            self.report();
+        }
+    }
+
+    fn apply_normalization(&mut self, live: bool) {
+        let (Some(sink), Some(track)) = (&mut self.sink, self.queue.get(self.index)) else {
+            return;
+        };
+        let same_album = |i| {
+            self.queue.get(i).is_some_and(|other: &TrackSpec| {
+                other.id != track.id && track.album_id.is_some() && other.album_id == track.album_id
+            })
+        };
+        let album_run = !self.shuffle
+            && (self.index.checked_sub(1).is_some_and(same_album) || same_album(self.index + 1));
+        let pcm = matches!(
+            sink.source.encoding,
+            tonearm_core::signal_path::SampleEncoding::PcmFloat
+                | tonearm_core::signal_path::SampleEncoding::PcmInt
+        );
+        let gain = if pcm && !matches!(track.source, TrackSource::Ambient(_)) {
+            self.normalization
+                .resolve(track.loudness, track.replay_gain, album_run)
+        } else {
+            None
+        };
+        let ramp = if live && self.state == PlaybackState::Playing {
+            sink.source.sample_rate / 100
+        } else {
+            0
+        };
+        sink.chain.gain.set(gain, ramp);
+    }
+
     fn set_sound(&mut self, settings: SoundSettings) {
         if self.sound == settings {
             return;
@@ -1021,6 +1087,8 @@ impl Engine {
                         self.queue_changed();
                     }
                 }
+                self.apply_normalization(true);
+                self.report();
                 self.emit_modes();
             }
             Command::SetRepeat(r) => {
@@ -1342,7 +1410,11 @@ impl Engine {
             self.set_state(PlaybackState::Paused);
             self.emit(Event::Stopped(StopReason::SleepFade));
         }
+        if let Some(levels) = cur.loudness {
+            self.queue[self.index].loudness = levels;
+        }
         self.current = Some(cur);
+        self.apply_normalization(false);
         self.bind_overlay();
         self.last_position_ms = None;
         self.emit(Event::Track {
@@ -1572,6 +1644,7 @@ impl Engine {
             },
         });
         self.bind_overlay();
+        self.apply_normalization(false);
         // Generated sources adapt to the accepted layout immediately
         // after opening. Only publish the final path from negotiate_ambient.
         if !self
@@ -1647,7 +1720,8 @@ impl Engine {
                 }
             }
             let sink = self.sink.as_mut().expect("open output");
-            sink.write_mix(mix.mix(&block), &self.tap)?;
+            let mixed = mix.mix(&block, &mut sink.chain.gain);
+            sink.write_mix(mixed, &self.tap)?;
             if mix.finished() {
                 if sink.chain.take_report_change() {
                     self.report();
@@ -1666,6 +1740,7 @@ impl Engine {
                     .expect("open output")
                     .write(&block, &self.tap)?;
             }
+            mix.gain = self.sink.as_ref().expect("open output").chain.gain;
             mix.push_outgoing(&overlap);
             self.fade = self.current.take().map(|old| (old, mix));
             self.emit(Event::TrackEnded);
@@ -1893,6 +1968,10 @@ fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
     }
     decoder.set_end(spec.end_ms.map(|ms| ms_to_frames(ms, rate)));
     Ok(Current {
+        loudness: match &spec.source {
+            TrackSource::Stream(opener) => opener.cached_loudness(),
+            TrackSource::File(_) | TrackSource::Ambient(_) => None,
+        },
         decoder,
         start_frame,
         buffer,
@@ -2261,6 +2340,8 @@ mod stop_tests {
             start_ms: 0,
             end_ms: None,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
         }
     }
 

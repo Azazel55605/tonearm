@@ -896,6 +896,7 @@ fn build_state(
     };
     let (sound_store, sound_notice) = sound::load(&config_dir);
     let mut playback = start_playback(ui.clone(), output.trim());
+    let measure_device = sound_store.normalization.enabled();
     playback.set_sound(sound_store);
     #[cfg(desktop)]
     let volume = volume::DesktopVolume::start(&config_dir, &playback);
@@ -929,6 +930,7 @@ fn build_state(
         }
     })
     .map_err(std::io::Error::other)?;
+    device.set_measurement(measure_device);
     let history = history::History::load(&config_dir);
     history.connected(&server);
     let state = AppState(Arc::new(AppData {

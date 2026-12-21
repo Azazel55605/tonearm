@@ -294,6 +294,25 @@ impl Converter {
         block
     }
 
+    /// Render a receiver file with one gain and one final quantization.
+    pub fn process_with_gain(
+        &mut self,
+        block: &Block,
+        gain: tonearm_core::loudness::AppliedGain,
+    ) -> Block {
+        let mut out = std::mem::take(&mut self.out);
+        out.clear();
+        let scale = gain.linear();
+        self.process_adjusted(block.samples(), &mut out, |pcm| {
+            for sample in pcm {
+                *sample *= scale;
+            }
+        });
+        let result = self.quantizer.quantize(&out);
+        self.out = out;
+        result
+    }
+
     /// Like [`Converter::process`], but appends unquantized samples to `out`.
     pub fn process_f64(&mut self, block: &Block, out: &mut Vec<f64>) {
         self.process_samples(block.samples(), out);
@@ -301,9 +320,19 @@ impl Converter {
 
     /// Also accept borrowed PCM rendered directly into a fixed-size buffer.
     pub(crate) fn process_samples(&mut self, samples: crate::Samples<'_>, out: &mut Vec<f64>) {
+        self.process_adjusted(samples, out, |_| {});
+    }
+
+    pub(crate) fn process_adjusted(
+        &mut self,
+        samples: crate::Samples<'_>,
+        out: &mut Vec<f64>,
+        adjust: impl FnOnce(&mut [f64]),
+    ) {
         let mut input = std::mem::take(&mut self.pending);
         let start = input.len();
         to_f64(samples, self.from.bit_depth, &mut input);
+        adjust(&mut input[start..]);
         self.feed(input, start, out);
     }
 

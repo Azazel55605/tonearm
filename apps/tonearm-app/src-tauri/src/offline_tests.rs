@@ -192,6 +192,8 @@ fn converted(track: ServerTrack, id: i64, source: &str) {
             start_ms: 0,
             end_ms: None,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
             source: TrackSource::Stream(Arc::new(track)),
         }],
         start: 0,

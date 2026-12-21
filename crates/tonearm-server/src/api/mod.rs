@@ -210,6 +210,7 @@ fn casting_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(casting::remove))
         .routes(routes!(casting::check))
         .routes(routes!(casting::display))
+        .routes(routes!(casting::normalization, casting::set_normalization))
         .routes(routes!(casting::room))
         .routes(routes!(casting::discover))
         .routes(routes!(casting::tracks))

@@ -251,6 +251,8 @@ pub struct AudioOutput {
     pub bit_depth: Option<u8>,
     pub channels: Option<u8>,
     pub converted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalization: Option<tonearm_core::loudness::AppliedGain>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

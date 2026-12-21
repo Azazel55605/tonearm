@@ -186,6 +186,8 @@ fn cue_segments_play_bit_perfect_and_report_local_file() {
             source: TrackSource::Stream(lib.track(id, "disc.flac")),
             start_ms: 1000,
             album_id: None,
+            loudness: tonearm_core::loudness::Loudness::default(),
+            replay_gain: tonearm_core::loudness::ReplayGain::default(),
             end_ms: None,
         }],
         start: 0,
@@ -646,4 +648,79 @@ async fn device_listening_uses_negative_ids_and_survives_reattachment() {
     assert_eq!(ids().await, json!([again]));
     let page = lib.listening_request("GET", "plays", None).await.unwrap();
     assert_eq!(page["plays"][0]["trackId"], again);
+}
+
+#[test]
+fn device_loudness_runs_only_when_enabled_and_invalidates_changed_music() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    let data = dir.path().join("data");
+    let file = root.join("song.wav");
+    let record = |frames| {
+        write_wav(
+            &file,
+            &FixtureTags {
+                title: "Test",
+                album: "Record",
+                artist: "Singer",
+                ..Default::default()
+            },
+            48000,
+            16,
+            frames,
+            None,
+        );
+        let mut wav = fs::read(&file).unwrap();
+        let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        for (i, sample) in wav[data..data + frames as usize * 4]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let value = if i % 96 < 48 { 12000_i16 } else { -12000 };
+            sample.copy_from_slice(&value.to_le_bytes());
+        }
+        fs::write(&file, wav).unwrap();
+    };
+    record(96000);
+    let lib = Library::open(&data, || {}).unwrap();
+    lib.index_fixture(&root);
+    let status = lib.state().unwrap();
+    assert_eq!(
+        status["loudness"],
+        json!({"running":false, "enabled":false, "pending":1})
+    );
+    assert!(lib.get("tracks/-1").unwrap()["loudness"]["trackLufs"].is_null());
+    let cached = lib.track(-1, "song.wav");
+    assert!(cached.cached_loudness().unwrap().track_lufs.is_none());
+    lib.set_measurement(true);
+    for _ in 0..250 {
+        if lib.state().unwrap()["loudness"]["running"] == false {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        lib.state().unwrap()["loudness"],
+        json!({"running":false, "enabled":true, "pending":0})
+    );
+    let track = lib.get("tracks/-1").unwrap();
+    let levels = &track["loudness"];
+    let lufs = levels["trackLufs"].as_f64().unwrap();
+    assert!((-20.0..-1.0).contains(&lufs));
+    assert!((lufs - levels["albumLufs"].as_f64().unwrap()).abs() < 0.1);
+    assert_eq!(levels["trackPeakDb"], levels["albumPeakDb"]);
+    assert_eq!(json!(cached.cached_loudness().unwrap()), *levels);
+    drop(cached);
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    assert_eq!(&lib.get("tracks/-1").unwrap()["loudness"], levels);
+    record(48000);
+    lib.index_fixture(&root);
+    assert_eq!(lib.state().unwrap()["loudness"]["pending"], 1);
+    let current = lib.get("tracks/-1").unwrap();
+    assert!(current["loudness"]["albumLufs"].is_null());
+    assert!(current["loudness"]["trackLufs"].is_null());
 }

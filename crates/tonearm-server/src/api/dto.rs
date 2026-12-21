@@ -178,14 +178,7 @@ pub struct AudioFormat {
     pub lossless: bool,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplayGain {
-    pub track_gain: Option<f64>,
-    pub track_peak: Option<f64>,
-    pub album_gain: Option<f64>,
-    pub album_peak: Option<f64>,
-}
+pub use tonearm_core::loudness::ReplayGain;
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -217,6 +210,7 @@ pub struct Track {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     pub replay_gain: ReplayGain,
+    pub loudness: tonearm_core::loudness::Loudness,
     pub musicbrainz_recording_id: Option<String>,
     pub musicbrainz_release_id: Option<String>,
     pub acoustid_id: Option<String>,

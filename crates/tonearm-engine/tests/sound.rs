@@ -281,3 +281,102 @@ fn same_album_and_format_changes_stay_gapless() {
         "different rate: no overlap"
     );
 }
+
+#[test]
+fn normalization_selects_the_right_gain_on_gapless_album_changes() {
+    use tonearm_core::loudness::{Normalization, NormalizationMode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.wav");
+    let samples = vec![12000; 48_000];
+    write_wav(&path, 48000, 16, 2, &samples);
+    let play = |mode| {
+        let output = MemoryOutput::new();
+        let (player, events) = Player::spawn(Box::new(output.clone()));
+        player.send(Command::SetNormalization(Normalization {
+            mode,
+            ..Normalization::default()
+        }));
+        let queue = ["one", "one", "two"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, album)| {
+                let mut track = TrackSpec::file(i.to_string(), &path);
+                track.album_id = Some(album.to_owned());
+                track.loudness.album_lufs = Some(-11.979);
+                track.loudness.track_lufs = Some(-5.959);
+                track.replay_gain.track_gain = Some(-3.0);
+                track
+            })
+            .collect();
+        player.send(Command::Load {
+            queue,
+            start: 0,
+            play: true,
+        });
+        let seen = until_ended(&events);
+        (output.log().int, seen)
+    };
+
+    let (unchanged, events) = play(NormalizationMode::Off);
+    assert_eq!(unchanged, samples.repeat(3));
+    assert!(
+        last_path(&events)
+            .stages
+            .iter()
+            .all(|s| s.kind != StageKind::Processing)
+    );
+
+    let (normalized, events) = play(NormalizationMode::Auto);
+    assert_eq!(normalized.len(), samples.len() * 3);
+    for (track, expected) in normalized
+        .chunks_exact(samples.len())
+        .zip([6000, 6000, 3000])
+    {
+        assert!(
+            track.iter().all(|&s| (s - expected).abs() <= 2),
+            "unexpected level for {expected}: {:?}",
+            &track[..4]
+        );
+    }
+    for text in [
+        "Normalization: -6.02 dB (album, measured)",
+        "Normalization: -12.04 dB (track, measured)",
+    ] {
+        assert!(events.iter().any(|e| matches!(e, Event::SignalPath(p) if p.stages.iter().any(|s| s.kind == StageKind::Processing && s.summary.contains(text)))), "missing {text}");
+    }
+}
+
+#[test]
+fn normalization_of_each_source_precedes_the_equal_power_mix() {
+    use tonearm_core::loudness::{Normalization, NormalizationMode};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.wav");
+    write_wav(&path, 48000, 16, 2, &vec![12000; 4 * 48000 * 2]);
+    let output = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(output.clone()));
+    let mut a = TrackSpec::file("first", &path);
+    let mut b = TrackSpec::file("second", &path);
+    a.replay_gain.track_gain = Some(-6.021);
+    b.replay_gain.track_gain = Some(-12.041);
+    player.send(Command::SetNormalization(Normalization {
+        mode: NormalizationMode::Track,
+        ..Normalization::default()
+    }));
+    player.send(Command::SetCrossfade(Some(1)));
+    player.send(Command::Load {
+        queue: vec![a, b],
+        start: 0,
+        play: true,
+    });
+    until_ended(&events);
+    let samples = output.log().int;
+    // At halfway, the two source levels contribute (6000 + 3000) / sqrt(2).
+    for (frame, expected) in [(0, 6000), (3 * 48000 + 24000, 6364), (4 * 48000, 3000)] {
+        assert!(
+            (samples[frame * 2] - expected).abs() <= 2,
+            "frame {frame}: {}",
+            samples[frame * 2]
+        );
+    }
+}

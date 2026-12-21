@@ -11,6 +11,7 @@ publish.workspace = true
 testing = ["dep:axum", "dep:rcgen"]
 
 [dependencies]
+tonearm-core = { workspace = true, features = ["utoipa"] }
 rcgen = { workspace = true, optional = true }
 mime_guess.workspace = true
 axum = { workspace = true, optional = true }

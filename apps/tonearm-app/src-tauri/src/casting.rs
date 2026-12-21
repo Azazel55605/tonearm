@@ -1,5 +1,6 @@
 //! A direct session runs on this app's LAN. The receiver pulls from a bounded
 //! HTTP relay on the interface facing it. Server credentials stay in Client.
+use std::fmt::Write as _;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,11 +16,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Manager, State as App};
 use tokio::sync::{Mutex, Semaphore, mpsc};
+use tonearm_cast::GainContext;
 use tonearm_cast::upnp::{AudioOutput, Policy, RoomAction, UpnpInfo};
 use tonearm_cast::{
     CastMetadata, Command, Control, Device, Grants, Host, Media, Protocol, Snapshot,
 };
 use tonearm_client::Client;
+use tonearm_core::loudness::{AppliedGain, Normalization};
 use tower_http::cors::CorsLayer;
 
 use crate::{AppState, blocking};
@@ -33,6 +36,7 @@ mod tests;
 pub(super) struct Direct(Mutex<Option<Instance>>);
 struct Instance {
     channel_limit: Arc<AtomicU8>,
+    normalization: Arc<std::sync::Mutex<Normalization>>,
     device: Device,
     host: Host,
     relay: tokio::task::JoinHandle<()>,
@@ -143,16 +147,18 @@ async fn audio(
     if method == Method::GET {
         relay.grants.fetched(&key, tonearm_cast::Fetch::Audio);
     }
-    if id < 0 {
+    if id < 0 || relay.local.as_ref().is_some_and(|s| s.contains(&key)) {
         return match relay.local {
             Some(source) => local_media::serve(source, &key, method, headers, permit),
             None => StatusCode::NOT_FOUND.into_response(),
         };
     }
-    if let Some((file, media)) = relay
-        .downloads
-        .as_ref()
-        .and_then(|d| d.cast_media(id, relay.chromecast, &policy))
+    let gain = relay.grants.audio(&key).and_then(|a| a.normalization);
+    if gain.is_none()
+        && let Some((file, media)) = relay
+            .downloads
+            .as_ref()
+            .and_then(|d| d.cast_media(id, relay.chromecast, &policy))
     {
         return downloaded_audio(file, &media.mime, method, headers, permit).await;
     }
@@ -164,7 +170,8 @@ async fn audio(
     let Some(client) = relay.client else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let profile = audio_profile(relay.chromecast, &policy);
+    let mut profile = audio_profile(relay.chromecast, &policy);
+    append_gain(&mut profile, gain);
     let upstream = tokio::task::spawn_blocking(move || {
         client.cast_audio(id, head, &profile, range.as_deref())
     })
@@ -240,6 +247,7 @@ pub(crate) struct Description {
 
 pub(super) fn audio_format(f: &Value) -> AudioOutput {
     AudioOutput {
+        normalization: None,
         codec: f["codec"].as_str().unwrap_or_default().into(),
         sample_rate: f["sampleRate"].as_u64().and_then(|v| u32::try_from(v).ok()),
         bit_depth: f["bitDepth"].as_u64().and_then(|v| u8::try_from(v).ok()),
@@ -267,8 +275,79 @@ fn audio_profile(chromecast: bool, policy: &Policy) -> String {
     format!("chromecast={chromecast}&{}", policy.query())
 }
 
+// The initial description resolves the level. All subsequent requests use
+// that exact value, even if a measurement completes or a slider changes.
+fn append_gain(query: &mut String, gain: Option<AppliedGain>) {
+    if let Some(gain) = gain {
+        let v = serde_json::json!(gain);
+        let _ = write!(
+            query,
+            "&mode={}&source={}&gainMilliDb={}&limited={}",
+            v["mode"].as_str().unwrap_or_default(),
+            v["source"].as_str().unwrap_or_default(),
+            gain.gain_milli_db,
+            gain.peak_limited
+        );
+    }
+}
+
+fn lookup_profile(
+    chromecast: bool,
+    policy: &Policy,
+    settings: Normalization,
+    context: GainContext,
+) -> String {
+    let mut q = audio_profile(chromecast, policy);
+    match context {
+        GainContext::Retry(gain) => append_gain(&mut q, gain),
+        GainContext::Queue([prev, next]) if settings.enabled() => {
+            let v = serde_json::json!(settings);
+            let _ = write!(
+                q,
+                "&mode={}&source={}&target={}&protect={}",
+                v["mode"].as_str().unwrap_or_default(),
+                v["source"].as_str().unwrap_or_default(),
+                settings.target_lufs,
+                settings.peak_protection
+            );
+            for (name, id) in [("previous", prev), ("next", next)] {
+                if let Some(id) = id.filter(|n| *n > 0) {
+                    let _ = write!(q, "&{name}={id}");
+                }
+            }
+        }
+        GainContext::Queue(_) => {}
+    }
+    q
+}
+
+async fn inspect(device: &Device) -> Result<(std::net::IpAddr, UpnpInfo), String> {
+    let target = device.clone();
+    tokio::task::spawn_blocking(move || {
+        let info = if target.protocol == Protocol::Upnp {
+            target.upnp_info()?
+        } else {
+            UpnpInfo::default()
+        };
+        if info
+            .sonos
+            .as_ref()
+            .is_some_and(|room| room.coordinator != room.id)
+        {
+            return Err("Choose the Sonos group coordinator to play to this group.".to_owned());
+        }
+        target.local_ip().map(|ip| (ip, info))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 impl Instance {
-    fn apply_channels(&self, store: &tonearm_core::sound::SoundStore) {
+    fn apply_sound(&self, store: &tonearm_core::sound::SoundStore) {
+        *self
+            .normalization
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = store.normalization;
         let layout = store
             .resolve(&format!("direct:{}", self.device.id))
             .channels;
@@ -288,24 +367,7 @@ impl Instance {
         downloads: Option<Arc<crate::downloads::Downloads>>,
         device_library: Option<Arc<crate::device::Library>>,
     ) -> Result<Self, String> {
-        let target = device.clone();
-        let (ip, info) = tokio::task::spawn_blocking(move || {
-            let info = if target.protocol == Protocol::Upnp {
-                target.upnp_info()?
-            } else {
-                UpnpInfo::default()
-            };
-            if info
-                .sonos
-                .as_ref()
-                .is_some_and(|room| room.coordinator != room.id)
-            {
-                return Err("Choose the Sonos group coordinator to play to this group.".to_owned());
-            }
-            target.local_ip().map(|ip| (ip, info))
-        })
-        .await
-        .map_err(|e| e.to_string())??;
+        let (ip, info) = inspect(&device).await?;
         let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, 0))
             .await
             .map_err(|e| e.to_string())?;
@@ -330,9 +392,14 @@ impl Instance {
             });
         let channel_limit = Arc::new(AtomicU8::default());
         let next_limit = channel_limit.clone();
+        let normalization = Arc::new(std::sync::Mutex::new(Normalization::default()));
+        let next_levels = normalization.clone();
         let host = Host::new(
             device.clone(),
-            Arc::new(move |id, receiver, retry| {
+            Arc::new(move |id, receiver, retry, context| {
+                let settings = *next_levels
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let preload = info.next_uri && retry.is_none();
                 let policy = retry.unwrap_or_else(|| {
                     let limit = next_limit.load(Ordering::Relaxed);
@@ -346,15 +413,26 @@ impl Instance {
                 let downloaded = downloads
                     .as_ref()
                     .and_then(|d| d.cast_media(id, chromecast, &policy));
-                let item = if id < 0 {
+                let saved = (settings.enabled() || matches!(context, GainContext::Retry(Some(_))))
+                    && id > 0
+                    && local.is_some()
+                    && downloads.as_ref().is_some_and(|d| d.file(id).is_some());
+                let item = if id < 0 || saved {
                     let source = local.as_ref().ok_or("Device library is unavailable.")?;
-                    let (desc, asset) = source.prepare(id, chromecast, &policy)?;
+                    let (desc, asset) = source.prepare(
+                        id,
+                        chromecast,
+                        &policy,
+                        settings,
+                        context,
+                        downloads.as_deref(),
+                    )?;
                     device_asset = Some((source, asset));
                     desc
                 } else if let Some((_, media)) = downloaded {
                     media
                 } else {
-                    let profile = audio_profile(chromecast, &policy);
+                    let profile = lookup_profile(chromecast, &policy, settings, context);
                     let json = client
                         .as_ref()
                         .ok_or("Connect to a server to play this track.")?
@@ -382,6 +460,7 @@ impl Instance {
         });
         Ok(Self {
             channel_limit,
+            normalization,
             device,
             host,
             relay,
@@ -390,9 +469,9 @@ impl Instance {
 }
 
 impl Direct {
-    pub fn apply_channels(&self, store: &tonearm_core::sound::SoundStore) {
+    pub fn apply_sound(&self, store: &tonearm_core::sound::SoundStore) {
         if let Some(instance) = self.0.blocking_lock().as_ref() {
-            instance.apply_channels(store);
+            instance.apply_sound(store);
         }
     }
 
@@ -551,7 +630,7 @@ pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result
             })
             .await?;
     }
-    new.apply_channels(s.playback().sound());
+    new.apply_sound(s.playback().sound());
     let snapshot = new.host.snapshot();
     *active = Some(new);
     Ok(snapshot)

@@ -15,7 +15,8 @@ use sqlx::SqlitePool;
 use tempfile::NamedTempFile;
 use tokio::sync::Mutex;
 use tonearm_cast::upnp::{AudioOutput, Format, Limits, Policy};
-use tonearm_cast::{Fetch, SegmentKind, Video};
+use tonearm_cast::{Fetch, GainContext, SegmentKind, Video};
+use tonearm_core::loudness::{AppliedGain, GainSource, Normalization, NormalizationMode};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::ToSchema;
@@ -43,6 +44,8 @@ struct Source {
     cut: bool,
     codec: String,
     chromecast: bool,
+    #[sqlx(skip)]
+    gain: Option<AppliedGain>,
     sample_rate: Option<i64>,
     bit_depth: Option<i64>,
     channels: Option<i64>,
@@ -54,6 +57,7 @@ impl Source {
         let bits = self.bit_depth.and_then(|n| u8::try_from(n).ok());
         let channels = self.channels.and_then(|n| u8::try_from(n).ok());
         let original = AudioOutput {
+            normalization: None,
             codec: self.codec.clone(),
             sample_rate: rate,
             bit_depth: bits,
@@ -61,7 +65,14 @@ impl Source {
             converted: false,
         };
         let limits = policy.limits;
-        let format = policy.fallback();
+        let format = if self.gain.is_some() && limits.format == Format::Original {
+            // With a gain requested, negotiate an encodable representation.
+            let mut adjusted = policy.clone();
+            adjusted.limits.format = Format::Auto;
+            adjusted.fallback()
+        } else {
+            policy.fallback()
+        };
         let beyond = rate.zip(limits.max_rate).is_some_and(|(r, max)| r > max)
             || bits
                 .zip(policy.max_depth_for(&mime))
@@ -82,7 +93,10 @@ impl Source {
             Format::Wav => mime == "audio/wav" && !beyond,
             Format::Mp3 => mime == "audio/mpeg" && !beyond,
         };
-        if !convert && (compatible || format == Format::Original && !beyond) {
+        if (self.gain.is_none() || format == Format::Original)
+            && !convert
+            && (compatible || format == Format::Original && !beyond)
+        {
             return (policy.mime_for(&mime), original);
         }
         let (codec, mime) = match format {
@@ -116,6 +130,7 @@ impl Source {
         (
             policy.mime_for(mime),
             AudioOutput {
+                normalization: self.gain,
                 codec: codec.into(),
                 sample_rate,
                 bit_depth,
@@ -139,6 +154,10 @@ impl Source {
             cmd.arg("-ac").arg(channels.to_string());
         }
         cmd.args(["-map", "0:a:0", "-map_metadata", "-1"]);
+        if let Some(gain) = output.normalization {
+            cmd.arg("-af")
+                .arg(format!("volume={:.3}dB:precision=double", gain.db()));
+        }
         match output.codec.as_str() {
             "PCM" => cmd.args([
                 "-c:a",
@@ -242,6 +261,7 @@ fn generated(
             duration_ms: mix.duration_ms(),
             mime: "audio/wav".into(),
             audio: AudioOutput {
+                normalization: None,
                 codec: "PCM".into(),
                 sample_rate: Some(format.sample_rate),
                 bit_depth: Some(format.bit_depth),
@@ -270,6 +290,7 @@ impl MediaCache {
         id: i64,
         chromecast: bool,
         policy: &Policy,
+        gain: Option<AppliedGain>,
     ) -> ApiResult<Ready> {
         let db = &ctx.db;
         if tonearm_core::is_provider_id(id) {
@@ -291,6 +312,7 @@ impl MediaCache {
                     title: t.title,
                     duration_ms: 0,
                     audio: AudioOutput {
+                        normalization: None,
                         codec: if mime == "audio/mpeg" { "MP3" } else { "AAC" }.into(),
                         sample_rate: None,
                         bit_depth: None,
@@ -314,6 +336,7 @@ impl MediaCache {
             }
             let input = self.1.get(ctx, user, id).await?;
             let row = Source {
+                gain: None,
                 id,
                 title: t.title,
                 artist: t.artist.name,
@@ -337,13 +360,16 @@ impl MediaCache {
                 .await
                 .map(Ready::File);
         }
-        let row:Source=sqlx::query_as(
+        let mut row:Source=sqlx::query_as(
             "SELECT t.id,t.title,ar.name AS artist,al.title AS album,al.artwork_id,
                     f.path,f.mtime,f.size,t.duration_ms,t.start_ms,t.end_ms,
                     t.cue_file_id IS NOT NULL AS cut,t.codec,t.sample_rate,t.bit_depth,t.channels,? AS chromecast
              FROM tracks t JOIN files f ON f.id=t.file_id
              JOIN artists ar ON ar.id=t.artist_id JOIN albums al ON al.id=t.album_id WHERE t.id=?")
             .bind(chromecast).bind(id).fetch_optional(db).await?.ok_or(ApiError::NotFound("track"))?;
+        if !row.codec.eq_ignore_ascii_case("DSD") && row.sample_rate.is_none_or(|r| r <= 768_000) {
+            row.gain = gain;
+        }
         if !tokio::fs::metadata(&row.path)
             .await
             .is_ok_and(|m| m.is_file())
@@ -450,6 +476,19 @@ pub struct Profile {
     #[serde(default)]
     sonos: bool,
     accepts: Option<String>,
+    /// Per-load preferences from a direct app. Shared receivers use their saved profile.
+    #[serde(default)]
+    mode: NormalizationMode,
+    #[serde(default)]
+    source: GainSource,
+    target: Option<i16>,
+    protect: Option<bool>,
+    previous: Option<i64>,
+    next: Option<i64>,
+    /// Direct range requests pin the decision from the description.
+    #[serde(rename = "gainMilliDb")]
+    gain_milli_db: Option<i32>,
+    limited: Option<bool>,
 }
 impl Profile {
     fn policy(&self) -> ApiResult<Policy> {
@@ -487,6 +526,69 @@ impl Profile {
     }
 }
 
+pub(super) async fn gain(
+    db: &SqlitePool,
+    id: i64,
+    settings: Normalization,
+    context: GainContext,
+) -> ApiResult<Option<AppliedGain>> {
+    let neighbors = match context {
+        GainContext::Queue(neighbors) => neighbors,
+        GainContext::Retry(value) => return Ok(value),
+    };
+    if !settings.enabled() || tonearm_core::is_provider_id(id) {
+        return Ok(None);
+    }
+    let track = super::library::load_track(db, id).await?;
+    let track = super::library::track_dto(track, false);
+    let album_run: bool = if settings.mode == NormalizationMode::Auto {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM tracks WHERE album_id=? AND id!=? AND id IN (?,?))",
+        )
+        .bind(track.album.id)
+        .bind(id)
+        .bind(neighbors[0])
+        .bind(neighbors[1])
+        .fetch_one(db)
+        .await?
+    } else {
+        false
+    };
+    Ok(settings.resolve(track.loudness, track.replay_gain, album_run))
+}
+
+impl Profile {
+    fn preferences(&self) -> Normalization {
+        Normalization {
+            mode: self.mode,
+            source: self.source,
+            target_lufs: self.target.unwrap_or(-18),
+            peak_protection: self.protect.unwrap_or(true),
+        }
+        .clamped()
+    }
+
+    fn pinned(&self) -> ApiResult<Option<AppliedGain>> {
+        let Some(gain_milli_db) = self.gain_milli_db else {
+            return Ok(None);
+        };
+        if !(-80_000..=12_000).contains(&gain_milli_db)
+            || !matches!(
+                self.mode,
+                NormalizationMode::Track | NormalizationMode::Album
+            )
+        {
+            return Err(ApiError::BadRequest("Invalid receiver gain.".into()));
+        }
+        Ok((gain_milli_db != 0).then_some(AppliedGain {
+            mode: self.mode,
+            source: self.source,
+            gain_milli_db,
+            peak_limited: self.limited.unwrap_or(false),
+        }))
+    }
+}
+
 /// Metadata and actual representation that a direct sender will relay.
 #[utoipa::path(get,path="/cast/tracks/{id}",tag="casting",params(("id"=i64,Path),Profile),responses((status=200,body=Description)),security(("bearer"=["stream"]),("cookie"=[])))]
 pub async fn description(
@@ -496,6 +598,18 @@ pub async fn description(
     axum::extract::Query(profile): axum::extract::Query<Profile>,
 ) -> ApiResult<Json<Description>> {
     p.require(Scope::Stream)?;
+    let level = match profile.pinned()? {
+        Some(gain) => Some(gain),
+        None => {
+            gain(
+                &s.db,
+                id,
+                profile.preferences(),
+                GainContext::Queue([profile.previous, profile.next]),
+            )
+            .await?
+        }
+    };
     let ready = s
         .casting
         .cache
@@ -505,6 +619,7 @@ pub async fn description(
             id,
             profile.chromecast,
             &profile.policy()?,
+            level,
         )
         .await?;
     Ok(Json(match ready {
@@ -549,7 +664,14 @@ async fn serve(
     let file = s
         .casting
         .cache
-        .prepare(&ctx, Some(user), id, profile.chromecast, &profile.policy()?)
+        .prepare(
+            &ctx,
+            Some(user),
+            id,
+            profile.chromecast,
+            &profile.policy()?,
+            profile.pinned()?,
+        )
         .await?;
     let Ready::File(file) = file else {
         return Err(ApiError::NotFound("track"));

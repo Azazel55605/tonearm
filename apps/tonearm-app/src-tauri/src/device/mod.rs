@@ -2,6 +2,7 @@
 mod covers;
 mod index;
 mod listening;
+mod loudness;
 mod playlists;
 mod query;
 mod storage;
@@ -33,6 +34,7 @@ pub(crate) struct Library {
     async_pool: tokio::sync::OnceCell<sqlx::SqlitePool>,
     thumbnail_work: Mutex<()>,
     catalog_revision: AtomicU64,
+    meter: loudness::Worker,
     scans: Mutex<BTreeMap<i64, u64>>,
     errors: Mutex<BTreeMap<i64, String>>,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -81,7 +83,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=7 => {}
+            2..=8 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -102,13 +104,16 @@ impl Library {
             ) STRICT;",
             )?;
         }
-        if version < 7 {
-            if version >= 2 {
-                migration.execute_batch("DROP VIEW IF EXISTS track_rows;")?;
-                migration.execute_batch(include_str!("schema.sql"))?;
-                migration.execute_batch("INSERT OR IGNORE INTO dirty_dirs(root,dir) SELECT DISTINCT root,dir FROM files;")?;
-            }
-            migration.pragma_update(None, "user_version", 7)?;
+        if (2..7).contains(&version) {
+            migration.execute_batch(
+                "INSERT OR IGNORE INTO dirty_dirs(root,dir) SELECT DISTINCT root,dir FROM files;",
+            )?;
+        }
+        if version < 8 {
+            migration.execute_batch(include_str!("loudness.sql"))?;
+            migration.execute_batch("DROP VIEW IF EXISTS track_rows;")?;
+            migration.execute_batch(include_str!("schema.sql"))?;
+            migration.pragma_update(None, "user_version", 8)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {
@@ -117,6 +122,7 @@ impl Library {
             async_pool: tokio::sync::OnceCell::new(),
             thumbnail_work: Mutex::default(),
             catalog_revision: AtomicU64::default(),
+            meter: loudness::Worker::default(),
             scans: Mutex::default(),
             errors: Mutex::default(),
             changed: Box::new(changed),
@@ -154,10 +160,11 @@ impl Library {
                 "trackCount": r.get::<_,i64>(4)?, "issueCount": issue_count, "issues": issues
             }))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let loudness = self.meter.status(&db)?;
         let scan = (!scans.is_empty()).then(|| json!({"found":scans.values().sum::<u64>()}));
         let errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(
-            json!({"folders":folders,"scan":scan,"error":errors.values().next(),
+            json!({"folders":folders,"scan":scan,"loudness":loudness,"error":errors.values().next(),
             "catalogRevision":self.catalog_revision.load(Ordering::Relaxed)}),
         )
     }
@@ -237,7 +244,7 @@ impl Library {
         Ok(())
     }
 
-    fn run_scan(&self, id: i64, locator: &str, name: &str) {
+    fn run_scan(self: &Arc<Self>, id: i64, locator: &str, name: &str) {
         let result = self.scan(id, locator);
         let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
         if scans.remove(&id).is_some()
@@ -249,6 +256,7 @@ impl Library {
                 .insert(id, format!("Couldn't finish scanning {name}: {e}"));
         }
         drop(scans);
+        self.resume_measurement();
         (self.changed)();
     }
 
@@ -305,6 +313,26 @@ struct DeviceTrack {
     extension: Option<String>,
 }
 impl StreamOpener for DeviceTrack {
+    fn cached_loudness(&self) -> Option<tonearm_core::loudness::Loudness> {
+        self.library
+            .db()
+            .query_row(
+                "SELECT x.lufs,x.peak_db,a.lufs,a.peak_db FROM tracks t
+             JOIN device_levels x ON x.track_id=t.id
+             LEFT JOIN device_album_levels a ON a.album_id=t.album WHERE t.id=?",
+                [key(self.id).ok()?],
+                |r| {
+                    Ok(tonearm_core::loudness::Loudness {
+                        track_lufs: r.get(0)?,
+                        track_peak_db: r.get(1)?,
+                        album_lufs: r.get(2)?,
+                        album_peak_db: r.get(3)?,
+                    })
+                },
+            )
+            .ok()
+    }
+
     fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>> {
         let f = self
             .library

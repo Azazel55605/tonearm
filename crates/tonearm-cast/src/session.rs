@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock, mpsc};
 use std::time::{Duration, Instant};
 use utoipa::ToSchema;
 
-use super::{Device, Media, MediaSource, Observation, Result, Transport};
+use super::{Device, GainContext, Media, MediaSource, Observation, Result, Transport};
 
 const MAX_QUEUE: usize = 10_000;
 const POLL: Duration = Duration::from_secs(1);
@@ -301,8 +301,8 @@ impl Session {
             .ok_or_else(|| "Receiver connection failed.".into())
     }
 
-    fn load(&mut self, id: i64) -> Result<()> {
-        let mut media = (self.source)(id, &self.device, None)?;
+    fn load(&mut self, id: i64, context: GainContext) -> Result<()> {
+        let mut media = (self.source)(id, &self.device, None, context)?;
         let result = match self.transport()? {
             Transport::Upnp(r) => r.load(&media),
             Transport::Cast(r) => r.load(&media),
@@ -349,7 +349,17 @@ impl Session {
             return None;
         };
         let policy = media.grant.policy.get()?.sonos_retry()?;
-        let retry = (self.source)(media.grant.track, &self.device, Some(policy));
+        let gain = media
+            .grant
+            .audio
+            .get()
+            .and_then(|output| output.normalization);
+        let retry = (self.source)(
+            media.grant.track,
+            &self.device,
+            Some(policy),
+            GainContext::Retry(gain),
+        );
         Some(retry.and_then(|pcm| {
             renderer.start(&pcm, true)?;
             pcm.grant.note_startup(
@@ -433,12 +443,13 @@ impl Session {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let context = GainContext::at(&self.state.queue, self.state.index + 1, self.state.shuffle);
         let source = self.source.clone();
         let device = self.device.clone();
         if std::thread::Builder::new()
             .name("tonearm-next".into())
             .spawn(move || {
-                let _ = tx.send(source(next, &device, None).ok());
+                let _ = tx.send(source(next, &device, None, context).ok());
             })
             .is_ok()
         {
@@ -543,7 +554,10 @@ impl Session {
             .queue
             .get(index)
             .ok_or("That track is no longer in the queue.")?;
-        self.load(id)?;
+        self.load(
+            id,
+            GainContext::at(&self.state.queue, index, self.state.shuffle),
+        )?;
         self.state.index = index;
         Ok(())
     }
@@ -668,7 +682,7 @@ impl Session {
                 } else {
                     Vec::new()
                 };
-                self.load(id)?;
+                self.load(id, GainContext::at(&ids, index, self.state.shuffle))?;
                 self.unshuffled = original;
                 self.state.queue = ids;
                 self.state.index = index;
@@ -711,7 +725,15 @@ impl Session {
                 }
                 if index == self.state.index && self.media.is_some() {
                     if index + 1 < len {
-                        self.load(self.state.queue[index + 1])?;
+                        let mut context =
+                            GainContext::at(&self.state.queue, index + 1, self.state.shuffle);
+                        if let GainContext::Queue(ids) = &mut context {
+                            ids[0] = index
+                                .checked_sub(1)
+                                .filter(|_| !self.state.shuffle)
+                                .map(|i| self.state.queue[i]);
+                        }
+                        self.load(self.state.queue[index + 1], context)?;
                     } else {
                         self.command(Command::Stop)?;
                     }

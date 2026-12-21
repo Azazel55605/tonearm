@@ -500,9 +500,29 @@ impl std::fmt::Debug for Media {
     }
 }
 
+/// Only adjacent tracks can establish album playback. A Sonos format
+/// retry keeps exactly the gain negotiated for the original load.
+#[derive(Clone, Copy, Debug)]
+pub enum GainContext {
+    Queue([Option<i64>; 2]),
+    Retry(Option<tonearm_core::loudness::AppliedGain>),
+}
+
+impl GainContext {
+    fn at(queue: &[i64], index: usize, shuffle: bool) -> Self {
+        let neighbor = |i: usize| {
+            queue
+                .get(i)
+                .copied()
+                .filter(|id| !shuffle && Some(id) != queue.get(index))
+        };
+        Self::Queue([index.checked_sub(1).and_then(neighbor), neighbor(index + 1)])
+    }
+}
+
 /// The optional override prepares a new file for a failed automatic selection.
 pub type MediaSource =
-    Arc<dyn Fn(i64, &Device, Option<upnp::Policy>) -> Result<Media> + Send + Sync>;
+    Arc<dyn Fn(i64, &Device, Option<upnp::Policy>, GainContext) -> Result<Media> + Send + Sync>;
 
 enum Transport {
     Upnp(Box<upnp::Renderer>),

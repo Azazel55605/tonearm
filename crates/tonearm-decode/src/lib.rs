@@ -7,6 +7,8 @@
 //! trimmed so tracks join without gaps, and a track can be limited to a frame
 //! range for CUE sheets.
 
+pub mod loudness;
+
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -57,6 +59,11 @@ pub trait StreamOpener: Send + Sync {
     fn extension(&self) -> Option<String>;
     /// Transport stage summary, e.g. `Streamed from nas.local · original file`.
     fn describe(&self) -> String;
+    /// Local measurements may have arrived after the queue was built.
+    /// Called only when opening a decoder. Never fetch over the network here.
+    fn cached_loudness(&self) -> Option<tonearm_core::loudness::Loudness> {
+        None
+    }
     /// Never pre-open a live station while the preceding song is playing.
     fn live(&self) -> bool {
         false

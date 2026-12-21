@@ -163,6 +163,8 @@ pub struct SoundStore {
     pub outputs: BTreeMap<String, OutputSound>,
     #[serde(default)]
     pub crossfade: Crossfade,
+    #[serde(default)]
+    pub normalization: crate::loudness::Normalization,
 }
 
 /// What the engine applies for the current output.
@@ -315,6 +317,7 @@ impl SoundStore {
             p.validate();
         }
         self.crossfade.seconds = self.crossfade.seconds.clamp(1, 15);
+        self.normalization = self.normalization.clamped();
     }
 
     /// Finds a built-in or user preset.

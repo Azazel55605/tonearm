@@ -263,7 +263,7 @@ async fn stalled_or_rejected_uhd_retries_hls_without_replacing_the_queue() {
         let grants = Arc::new(Grants::default());
         let host = crate::Host::new(
             receiver,
-            Arc::new(move |_, _, _| {
+            Arc::new(move |_, _, _, _| {
                 let item = tv(&grants, false);
                 *item.grant.video() = Some(Arc::new(Room { dash: true }));
                 Ok(item)

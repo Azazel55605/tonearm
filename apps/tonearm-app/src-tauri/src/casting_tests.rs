@@ -334,7 +334,16 @@ async fn device_cast_serves_only_the_granted_cover_without_a_server() {
         .as_i64()
         .unwrap();
     let local = Arc::new(local_media::Source::new(library));
-    let (desc, asset) = local.prepare(id, true, &Policy::default()).unwrap();
+    let (desc, asset) = local
+        .prepare(
+            id,
+            true,
+            &Policy::default(),
+            Normalization::default(),
+            GainContext::Queue([None, None]),
+            None,
+        )
+        .unwrap();
     assert_eq!(desc.metadata.artist, "Singer");
     assert_eq!(desc.metadata.album, "Album");
     let device = Device {
@@ -430,6 +439,69 @@ async fn direct_receiver_pulls_generated_ranges_offline_without_music_files() {
             .unwrap();
         assert_eq!(res.status(), 206);
         assert_eq!(res.body_mut().read_to_vec().unwrap(), expected);
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test]
+async fn direct_device_cast_normalizes_once_and_keeps_seek_ranges_stable() {
+    use tonearm_core::loudness::NormalizationMode;
+    use tonearm_core::sound::SoundStore;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    std::fs::create_dir(&root).unwrap();
+    let samples: Vec<_> = (0..96_000)
+        .map(|i| if i % 96 < 48 { 12000 } else { -12000 })
+        .collect();
+    tonearm_engine::testing::write_wav(&root.join("tone.wav"), 48000, 16, 2, &samples);
+    let lib = crate::device::Library::open(&dir.path().join("index"), || {}).unwrap();
+    lib.index_fixture(&root);
+    lib.set_measurement(true);
+    for _ in 0..250 {
+        if lib.get("tracks/-1").unwrap()["loudness"]["trackLufs"].is_number() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let renderer = Renderer::start().await;
+    let instance = Instance::new(renderer.device.clone(), None, None, Some(lib))
+        .await
+        .unwrap();
+    instance.apply_sound(&SoundStore {
+        normalization: Normalization {
+            mode: NormalizationMode::Track,
+            ..Normalization::default()
+        },
+        ..SoundStore::default()
+    });
+    let state = instance
+        .host
+        .control(Control {
+            pause_history: false,
+            session_id: None,
+            revision: None,
+            command: Command::Load {
+                ids: vec![-1],
+                index: 0,
+            },
+        })
+        .await
+        .unwrap();
+    let gain = state.audio_output.unwrap().normalization.unwrap();
+    assert!(gain.gain_milli_db < 0);
+    let url = renderer.url();
+    instance.apply_sound(&SoundStore::default());
+    tokio::task::spawn_blocking(move || {
+        let mut res = ureq::get(&url)
+            .header("Range", "bytes=44-47")
+            .call()
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 206);
+        let bytes = res.body_mut().read_to_vec().unwrap();
+        let sample = i16::from_le_bytes([bytes[0], bytes[1]]);
+        assert!((f64::from(sample) - 12000.0 * gain.linear()).abs() < 2.0);
     })
     .await
     .unwrap();

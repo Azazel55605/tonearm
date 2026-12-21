@@ -3,6 +3,37 @@ use tonearm_cast::testing::Renderer;
 
 // Exercise all admin routes against an idle receiver. Discovery is deliberately
 // tested only as a listener so these tests never multicast onto the LAN.
+async fn normalization_settings(s: &Server, admin: &str, listener: &str, id: i64) {
+    let path = format!("/api/v1/cast/devices/{id}/normalization");
+    let defaults = json!({"mode":"off","source":"measured","targetLufs":-18,"peakProtection":true});
+    assert_eq!(s.get(&path, listener).await.json(), defaults);
+    let mut desired =
+        json!({"mode":"auto","source":"replayGain","targetLufs":-14,"peakProtection":false});
+    for (token, status) in [(listener, StatusCode::FORBIDDEN), (admin, StatusCode::OK)] {
+        assert_eq!(
+            s.call("PUT", &path, Some(token), Some(desired.clone()), &[])
+                .await
+                .status,
+            status
+        );
+    }
+    assert_eq!(s.get(&path, listener).await.json(), desired);
+    desired["targetLufs"] = json!(-9);
+    assert_eq!(
+        s.call("PUT", &path, Some(admin), Some(desired), &[])
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(s.get(&path, listener).await.json()["targetLufs"], -14);
+    assert_eq!(
+        s.call("PUT", &path, Some(admin), Some(defaults.clone()), &[])
+            .await
+            .json(),
+        defaults
+    );
+}
+
 async fn lighting_settings(s: &Server, admin: &str, listener: &str, id: i64) {
     let path = "/api/v1/lighting";
     assert_eq!(s.get(path, listener).await.status, StatusCode::FORBIDDEN);
@@ -134,6 +165,7 @@ async fn listeners_share_one_receiver_and_it_advances_after_the_starter_leaves()
     assert_eq!(list.as_array().unwrap().len(), 1);
     let id = saved["id"].as_i64().unwrap();
     lighting_settings(&s, &admin, &listener, id).await;
+    normalization_settings(&s, &admin, &listener, id).await;
     for (token, status) in [
         (&listener, StatusCode::FORBIDDEN),
         (&admin, StatusCode::BAD_REQUEST),
@@ -341,7 +373,7 @@ async fn only_a_successful_new_queue_changes_which_listener_gets_credit() {
     let grants = Arc::new(Grants::default());
     let host = Host::new(
         renderer.device.clone(),
-        Arc::new(move |id, _, _| {
+        Arc::new(move |id, _, _, _| {
             let grant = grants.issue(id)?;
             Ok(Media {
                 live: false,
@@ -415,6 +447,19 @@ async fn cast_tv() -> (Server, String, i64, i64, std::sync::mpsc::Receiver<Value
         44100 * 4,
         Some(&testing::png(32, 32, [24, 43, 65])),
     );
+    let file = s.music.join("One.wav");
+    let mut wav = std::fs::read(&file).unwrap();
+    let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    for (i, sample) in wav[data..data + 44100 * 4 * 4]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let v = if i % 200 < 100 { 16384_i16 } else { -16384 };
+        sample.copy_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(file, wav).unwrap();
     std::fs::write(s.music.join("One.lrc"), "[00:01.25]Words").unwrap();
     let setup = s
         .call(
@@ -469,6 +514,29 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
     let (s, token, id, target, loads) = cast_tv().await;
     let token = token.as_str();
     let devices = "/api/v1/cast/devices";
+    for _ in 0..100 {
+        let result = s
+            .get(&format!("/api/v1/tracks/{id}/analysis"), token)
+            .await
+            .json();
+        if result["loudnessLufs"].is_number() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let normalization = format!("{devices}/{target}/normalization");
+    assert_eq!(
+        s.call(
+            "PUT",
+            &normalization,
+            Some(token),
+            Some(json!({"mode":"track"})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
     let display = format!("{devices}/{target}/display");
     let session = format!("{devices}/{target}/session");
     let settings = json!({"mode":"listeningRoom","quality":"720p30","encoder":"software","bitrate":"standard","glow":"lively"});
@@ -484,6 +552,25 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
         .await
         .json();
     assert_eq!(playing["videoMode"], "listeningRoom", "{playing}");
+    let applied = &playing["audioOutput"]["normalization"];
+    assert_eq!(applied["mode"], "track", "{playing}");
+    assert!(applied["gainMilliDb"].as_i64().unwrap() < 0);
+    assert_eq!(
+        s.call(
+            "PUT",
+            &normalization,
+            Some(token),
+            Some(json!({"mode":"off"})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        &s.get(&session, token).await.json()["audioOutput"]["normalization"],
+        applied
+    );
     let saved = s.get(devices, token).await.json();
     assert_eq!(saved[0]["display"], settings);
     assert_eq!(

@@ -5867,6 +5867,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "tokio",
+ "tonearm-core",
  "ureq",
  "url",
  "utoipa",
@@ -5896,12 +5897,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "utoipa",
 ]
 
 [[package]]
 name = "tonearm-decode"
 version = "0.1.0"
 dependencies = [
+ "ebur128",
+ "serde",
  "symphonia",
  "tonearm-core",
  "tracing",
@@ -5991,7 +5995,6 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.23.1",
- "ebur128",
  "futures-util",
  "getrandom 0.4.4",
  "http-body-util",

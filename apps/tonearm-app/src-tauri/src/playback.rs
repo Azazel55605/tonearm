@@ -166,6 +166,10 @@ pub struct QueueTrack {
     pub id: i64,
     #[serde(default)]
     pub album_id: Option<i64>,
+    #[serde(default)]
+    pub loudness: tonearm_core::loudness::Loudness,
+    #[serde(default)]
+    pub replay_gain: tonearm_core::loudness::ReplayGain,
     pub file_name: String,
     #[serde(default)]
     pub start_ms: u64,
@@ -363,6 +367,9 @@ impl Playback {
     pub fn set_sound(&mut self, store: tonearm_core::sound::SoundStore) {
         let before = self.sound.resolve(self.sound_id());
         let old_length = self.sound.crossfade.seconds_if_enabled();
+        if store.normalization != self.sound.normalization {
+            self.send(Command::SetNormalization(store.normalization));
+        }
         self.sound = store;
         let settings = self.sound.resolve(self.sound_id());
         if before != settings {
@@ -423,6 +430,8 @@ pub(super) fn to_specs(items: Vec<QueueItem>) -> Vec<TrackSpec> {
             source,
             start_ms: t.start_ms,
             album_id: t.album_id.map(|id| id.to_string()),
+            loudness: t.loudness,
+            replay_gain: t.replay_gain,
             end_ms: t.end_ms,
         })
         .collect()
@@ -522,6 +531,8 @@ mod tests {
                     file_name: name.into(),
                     start_ms: 0,
                     album_id: None,
+                    loudness: tonearm_core::loudness::Loudness::default(),
+                    replay_gain: tonearm_core::loudness::ReplayGain::default(),
                     end_ms: None,
                     #[cfg(target_os = "android")]
                     metadata: serde_json::Map::new(),

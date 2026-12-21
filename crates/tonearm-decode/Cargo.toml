@@ -9,6 +9,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ebur128.workspace = true
+serde.workspace = true
 tonearm-core.workspace = true
 symphonia.workspace = true
 tracing.workspace = true

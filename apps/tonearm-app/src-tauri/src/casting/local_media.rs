@@ -1,19 +1,21 @@
 //! Granted, seekable device files. Receivers pull original bytes unless a CUE
-//! boundary or the receiver's format restrictions require a PCM representation.
+//! boundary, normalization or receiver format restrictions require PCM.
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use crate::downloads::Downloads;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream;
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
-use tonearm_cast::{Grant, representation};
+use tonearm_cast::{GainContext, Grant, representation};
 use tonearm_core::ambient::{Format, Mix, Wave};
+use tonearm_core::loudness::{AppliedGain, Normalization, NormalizationMode};
 use tonearm_core::signal_path::{AudioFormat, SampleEncoding};
 use tonearm_engine::{Block, Decoder, process::Converter};
 
@@ -77,16 +79,71 @@ impl Source {
             assets: Mutex::default(),
         }
     }
+    pub fn contains(&self, key: &str) -> bool {
+        self.assets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .is_some_and(|a| a.grant.strong_count() > 0)
+    }
+
+    fn metadata(&self, id: i64, downloads: Option<&Downloads>) -> Result<Value, String> {
+        if id < 0 {
+            return self
+                .library
+                .get(&format!("tracks/{id}"))
+                .map_err(|e| e.to_string());
+        }
+        let d = downloads.ok_or("Download unavailable.")?;
+        let mut track = d.metadata(id).ok_or("Download unavailable.")?;
+        if d.saved(id).is_some_and(|(_, q)| q.kbps().is_some()) {
+            track.file_name = "download.mp3".into();
+        }
+        serde_json::to_value(track).map_err(|e| e.to_string())
+    }
+
+    fn gain(
+        &self,
+        t: &Value,
+        settings: Normalization,
+        context: GainContext,
+        downloads: Option<&Downloads>,
+    ) -> Option<AppliedGain> {
+        let neighbors = match context {
+            GainContext::Retry(gain) => return gain,
+            GainContext::Queue(neighbors) => neighbors,
+        };
+        if !settings.enabled()
+            || t["format"]["codec"]
+                .as_str()
+                .is_some_and(|c| c.eq_ignore_ascii_case("DSD"))
+        {
+            return None;
+        }
+        let album_run = settings.mode == NormalizationMode::Auto
+            && t["album"]["id"].as_i64().is_some_and(|album| {
+                neighbors.into_iter().flatten().any(|id| {
+                    self.metadata(id, downloads)
+                        .is_ok_and(|v| v["album"]["id"] == album)
+                })
+            });
+        settings.resolve(
+            serde_json::from_value(t["loudness"].clone()).unwrap_or_default(),
+            serde_json::from_value(t["replayGain"].clone()).unwrap_or_default(),
+            album_run,
+        )
+    }
+
     pub fn prepare(
         &self,
         id: i64,
         cast: bool,
         policy: &tonearm_cast::upnp::Policy,
+        settings: Normalization,
+        context: GainContext,
+        downloads: Option<&Downloads>,
     ) -> Result<(Description, Asset), String> {
-        let t = self
-            .library
-            .get(&format!("tracks/{id}"))
-            .map_err(|e| e.to_string())?;
+        let t = self.metadata(id, downloads)?;
         let mut audio = super::audio_format(&t["format"]);
         let asset = if let Some(value) = t.get("ambient") {
             let mix: Mix = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
@@ -109,7 +166,22 @@ impl Source {
                 mime: "audio/wav".into(),
             }
         } else {
-            self.file(id, &t, cast, policy, &mut audio)?
+            // The offline relay encodes PCM. Keep playable originals on
+            // renderers that explicitly reject WAV, without reporting gain.
+            if cast || policy.sonos || policy.supports("audio/wav") {
+                audio.normalization = self.gain(&t, settings, context, downloads);
+            }
+            let file = if id < 0 {
+                self.library.open_file(id).map_err(|e| e.to_string())?
+            } else {
+                File::open(
+                    downloads
+                        .and_then(|d| d.file(id))
+                        .ok_or("Download unavailable.")?,
+                )
+                .map_err(|e| e.to_string())?
+            };
+            self.file(file, &t, cast, policy, &mut audio)?
         };
         let desc = Description {
             live: false,
@@ -124,18 +196,19 @@ impl Source {
 
     fn file(
         &self,
-        id: i64,
+        mut file: File,
         t: &Value,
         cast: bool,
         policy: &tonearm_cast::upnp::Policy,
         audio: &mut tonearm_cast::upnp::AudioOutput,
     ) -> Result<Asset, String> {
         let path = Path::new(t["fileName"].as_str().ok_or("Missing device file name.")?);
-        let mut file = self.library.open_file(id).map_err(|e| e.to_string())?;
+
         let format = &t["format"];
         let cut = t["startMs"].as_u64().unwrap_or_default() > 0 || !t["endMs"].is_null();
         let original = representation::original_mime(path);
-        let mime = if !policy.accepts_original(&original, audio)
+        let mime = if audio.normalization.is_some()
+            || !policy.accepts_original(&original, audio)
             || representation::needs_conversion(
                 path,
                 format["codec"].as_str().unwrap_or_default(),
@@ -156,9 +229,16 @@ impl Source {
                 policy.limits.max_rate.unwrap_or(u32::MAX)
             };
             let max_channels = if cast { 2 } else { policy.wav_channels() };
-            let (wave, channels) =
-                wave_file(&self.library.directory, file, path, t, limit, max_channels)
-                    .map_err(|e| e.to_string())?;
+            let (wave, channels) = wave_file(
+                &self.library.directory,
+                file,
+                path,
+                t,
+                limit,
+                max_channels,
+                audio.normalization,
+            )
+            .map_err(|e| e.to_string())?;
             file = wave;
             audio.channels = Some(channels);
             audio.codec = "PCM".into();
@@ -204,6 +284,7 @@ fn wave_file(
     track: &Value,
     limit: u32,
     max_channels: u8,
+    gain: Option<AppliedGain>,
 ) -> Result<(File, u8), Box<dyn std::error::Error>> {
     let mut dec = Decoder::open_stream(
         Box::new(crate::server::LocalFile::new(file)?),
@@ -232,7 +313,9 @@ fn wave_file(
             channels
         },
     };
-    let mut converter = (from != to).then(|| Converter::new(from, to)).transpose()?;
+    let mut converter = (from != to || gain.is_some())
+        .then(|| Converter::new(from, to))
+        .transpose()?;
     let wide = channels > 2;
     let header = if wide { 68_u32 } else { 44 };
     let mut out = tempfile::tempfile_in(dir)?;
@@ -240,7 +323,11 @@ fn wave_file(
     writer.write_all(&[0; 68][..header as usize])?;
     while let Some(block) = dec.next_block()? {
         let pcm = if let Some(convert) = &mut converter {
-            convert.process(&block)
+            if let Some(level) = gain {
+                convert.process_with_gain(&block, level)
+            } else {
+                convert.process(&block)
+            }
         } else {
             block
         };
@@ -329,6 +416,9 @@ fn local_surround_mix_adapts_to_the_receiver_and_preserves_range_offsets() {
                     max_channels,
                     ..Limits::default()
                 }),
+                Normalization::default(),
+                GainContext::Queue([None, None]),
+                None,
             )
             .unwrap();
         assert_eq!(desc.audio.unwrap().channels, Some(channels));

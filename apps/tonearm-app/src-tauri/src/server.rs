@@ -530,6 +530,14 @@ impl StreamReader for LocalFile {
     }
 }
 impl StreamOpener for ServerTrack {
+    fn cached_loudness(&self) -> Option<tonearm_core::loudness::Loudness> {
+        if !self.local.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut track = self.downloads.metadata(self.id)?;
+        serde_json::from_value(track.metadata.remove("loudness")?).ok()
+    }
+
     fn ambient(&self) -> bool {
         // The ambient provider alone emits PCM containers. Ordinary WAV
         // library files also have this extension but are not provider IDs.
@@ -931,6 +939,8 @@ mod tests {
                 source: tonearm_engine::TrackSource::Stream(opener.clone()),
                 start_ms: 0,
                 album_id: None,
+                loudness: tonearm_core::loudness::Loudness::default(),
+                replay_gain: tonearm_core::loudness::ReplayGain::default(),
                 end_ms: None,
             }],
             start: 0,
