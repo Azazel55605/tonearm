@@ -383,6 +383,13 @@ for timing, invitation and API details.
 
 Update the server and apps together. The server analyses existing and newly scanned tracks one at a time, including individual CUE ranges. The first pass can take a while on a large library. Playback and seeking work immediately. Opening a track gives it priority in the queue. The server caches results in its database and leaves the music files untouched. Both server images support analysis.
 
+[Loudness normalization](docs/loudness.md) is off by default. The server
+keeps earlier track measurements during a one-time background pass for
+album loudness. Choose **Settings → Playback** on desktop and phone, or
+**Settings → Loudness normalization** on Android TV. Direct casts follow
+the app. For shared receivers, open **Cast receivers → Audio settings**
+in the server admin.
+
 - Open **⋯ → Info** on a server track or **Now playing → Details**. Audio analysis shows estimated tempo and key, integrated loudness in LUFS, true peak in dBTP, peak-to-loudness ratio (PLR) and loudness range in LU. Tempo and key use up to the first five minutes. A dash means no useful reading. The waveform replaces the seek line when ready. Device files, offline playback and unsupported formats keep the standard seek bar.
 - Use the expand button in **Now playing** to enter the listening room and switch between the cover and the visualizer. On Android, the button appears only in landscape. Rotating to portrait returns to the player and keeps the music playing. Use the collapse button or press Escape on desktop to exit. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback.
 - On desktop, the window button beside expand opens a separate visualizer with independent fullscreen and play/pause controls. **Settings → Keyboard shortcuts** lets you change, clear or reset shortcuts for the main window. The defaults are Space for play/pause, left/right for ten seconds back/forward, Shift with left/right for previous/next, S for shuffle, R for repeat, F for the listening room, V for the visualizer window and M for the mini player.

@@ -360,11 +360,16 @@ remain open. Phase 11 is deferred.
 
 ### Phase 14 — Loudness and continuous mixes
 
-- [ ] **Loudness analysis and normalization**. Extend Phase 7's track LUFS
-      and true peak readings to albums. Support measured gain and ReplayGain
-      tags, track and album modes, an automatic mode, a loudness target and
-      peak protection. Default to off. Report applied gain in Signal Path and
-      verify sample-exact playback when bypassed.
+- [x] **[Loudness analysis and normalization backend](loudness.md)**.
+      Track and album readings, ReplayGain fallback, automatic selection,
+      a configurable target and peak protection. The app and direct casts
+      share settings. Hosted receivers store individual profiles. Off by
+      default, with Signal Path reporting and sample-exact bypass tests.
+- [x] **[Loudness controls](loudness.md#where-to-find-the-controls)**.
+      Desktop, mobile and TV playback settings, per-receiver controls in
+      server admin, and measured levels and ReplayGain status in track details.
+- [ ] **[Loudness hardware checks](loudness.md#manual-checks)**.
+      Verify local, offline and receiver playback on physical devices.
 - [ ] **Endless mixes and radio playlists**. Start a station from a track,
       artist, album, folder or playlist, or continue with similar music when
       a queue ends. Refill before the last track, preserve manual additions,
