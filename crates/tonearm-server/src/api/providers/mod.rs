@@ -2,7 +2,7 @@
 //! by (provider, kind, id). Playback URLs are resolved only when playing it.
 pub(super) mod ambient;
 mod archive;
-mod credentials;
+pub(crate) mod credentials;
 mod http;
 pub(crate) mod library;
 mod radio;

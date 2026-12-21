@@ -91,6 +91,14 @@ pub async fn healthz() -> Json<dto::Health> {
     })
 }
 
+fn metadata_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(enrichment::get, enrichment::configure))
+        .routes(routes!(enrichment::album_match, enrichment::set_match))
+        .routes(routes!(enrichment::acoustid, enrichment::set_acoustid))
+        .routes(routes!(enrichment::recording, enrichment::decide_recording))
+}
+
 /// Builds the API routes and the OpenAPI document.
 pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
     let v1 = OpenApiRouter::new()
@@ -111,8 +119,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(connect::schedules::schedule))
         .routes(routes!(connect::schedules::cancel))
         .routes(routes!(library::stats))
-        .routes(routes!(enrichment::get, enrichment::configure))
-        .routes(routes!(enrichment::album_match, enrichment::set_match))
+        .merge(metadata_routes())
         .routes(routes!(library::changes))
         .routes(routes!(library::analysis))
         .routes(routes!(recap::annual))

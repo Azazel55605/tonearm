@@ -178,7 +178,7 @@ pub struct AudioFormat {
     pub lossless: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayGain {
     pub track_gain: Option<f64>,
@@ -218,6 +218,17 @@ pub struct Track {
     pub path: Option<String>,
     pub replay_gain: ReplayGain,
     pub musicbrainz_recording_id: Option<String>,
+    pub musicbrainz_release_id: Option<String>,
+    pub acoustid_id: Option<String>,
+    pub has_acoustid_fingerprint: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_tags: Option<std::collections::HashMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identification_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identified_artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identified_title: Option<String>,
     pub has_lyrics: bool,
     pub artwork_id: Option<i64>,
     /// Range-capable URL of the original file.

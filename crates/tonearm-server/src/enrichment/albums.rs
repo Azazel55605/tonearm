@@ -76,8 +76,9 @@ impl Album {
 
     async fn tracks(&self, conn: &mut SqliteConnection) -> ApiResult<Vec<LocalTrack>> {
         Ok(sqlx::query_as(
-            "SELECT id,title,duration_ms,track_number AS number,disc_number AS disc,
-            musicbrainz_recording_id AS recording FROM tracks WHERE album_id=? ORDER BY id",
+            "SELECT t.id,t.title,t.duration_ms,t.track_number AS number,t.disc_number AS disc,
+            COALESCE(NULLIF(t.musicbrainz_recording_id,''),r.recording_id) AS recording
+            FROM tracks t LEFT JOIN recording_matches r ON r.track_id=t.id WHERE t.album_id=? ORDER BY t.id",
         )
         .bind(self.id)
         .fetch_all(conn)

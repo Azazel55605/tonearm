@@ -96,7 +96,8 @@ LABEL org.opencontainers.image.title="Tonearm server" \
 FROM debian:trixie-slim AS nvidia
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates ffmpeg fonts-dejavu-core gosu wget python3 \
+      ca-certificates ffmpeg libchromaprint-tools fonts-dejavu-core gosu wget python3 \
+ && fpcalc -version \
  && ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw h264_nvenc \
  && rm -rf /var/lib/apt/lists/*
 RUN ffmpeg -hide_banner -encoders 2>/dev/null | grep -qw hevc_nvenc
@@ -123,7 +124,7 @@ LABEL org.opencontainers.image.title="Tonearm server (NVIDIA)" \
 
 # Default target: adds ffmpeg, run as a separate process for transcoding (see docs/adr/0005).
 FROM slim AS full
-RUN apk add --no-cache ffmpeg font-dejavu python3 nodejs
+RUN apk add --no-cache ffmpeg chromaprint font-dejavu python3 nodejs && fpcalc -version
 COPY --from=youtube /opt/tonearm-ytmusic /opt/tonearm-ytmusic
 ENV TONEARM_YTMUSIC_PYTHON=/usr/bin/python3
 RUN node --version && python3 -I -c 'import sys; sys.path.insert(0,"/opt/tonearm-ytmusic"); import yt_dlp, yt_dlp_ejs, ytmusicapi'

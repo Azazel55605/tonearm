@@ -760,6 +760,45 @@ async fn library_end_to_end() {
         StatusCode::FORBIDDEN
     );
     let enrichment = "/api/v1/library/enrichment";
+    let acoustid = "/api/v1/library/acoustid";
+    let recording = format!("/api/v1/tracks/{copper_id}/acoustid");
+    let keys = json!({"enabled":false,"mode":"missing","applicationKey":"private-app","userKey":"private-user"});
+    let lookup = json!({"action":"lookup"});
+    for (route, body) in [(acoustid, &keys), (recording.as_str(), &lookup)] {
+        assert_eq!(s.get(route, &read_only).await.status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            s.call("PUT", route, Some(&sam), Some(body.clone()), &[])
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let acoustic_defaults = s.get(acoustid, &admin).await.json();
+    assert_eq!(acoustic_defaults["enabled"], false);
+    assert_eq!(acoustic_defaults["mode"], "missing");
+    let saved = s
+        .call("PUT", acoustid, Some(&admin), Some(keys), &[])
+        .await
+        .json();
+    assert_eq!(saved["hasUserKey"], true);
+    assert!(!saved.to_string().contains("private-"));
+    assert_eq!(
+        s.call("PUT", &recording, Some(&admin), Some(lookup), &[])
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    let forgotten = s
+        .call(
+            "PUT",
+            acoustid,
+            Some(&admin),
+            Some(json!({"enabled":false,"mode":"missing","forgetKeys":true})),
+            &[],
+        )
+        .await
+        .json();
+    assert_eq!(forgotten["hasApplicationKey"], false);
     let defaults = json!({"musicBrainz":false,"coverArt":false,"lrclib":false});
     let settings = json!({"musicBrainz":false,"coverArt":false,"lrclib":true});
     assert_eq!(s.get(enrichment, &admin).await.json()["settings"], defaults);
@@ -926,6 +965,8 @@ async fn openapi_document_lists_the_api() {
         "/api/v1/auth/login",
         "/api/v1/albums/{id}",
         "/api/v1/library/enrichment",
+        "/api/v1/library/acoustid",
+        "/api/v1/tracks/{id}/acoustid",
         "/api/v1/albums/{id}/enrichment",
         "/api/v1/tracks/{id}/stream",
         "/api/v1/providers/ytmusic/login",

@@ -7,6 +7,9 @@ use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::{Principal, Scope};
+use crate::enrichment::acoustid::{
+    AcoustidOptions, AcoustidSummary, RecordingDecision, RecordingMatch,
+};
 use crate::enrichment::{AlbumMatch, MatchAction, OnlineSources};
 use crate::error::ApiResult;
 
@@ -108,4 +111,57 @@ pub(crate) async fn set_match(
 ) -> ApiResult<Json<AlbumMatch>> {
     p.require(Scope::Admin)?;
     state.enrichment.decide(id, action).await.map(Json)
+}
+
+/// Inspect recording lookup permissions, progress and uncertain matches. Keys are write-only.
+#[utoipa::path(get,path="/library/acoustid",tag="library",
+    responses((status=200,body=AcoustidSummary)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(crate) async fn acoustid(
+    State(state): State<AppState>,
+    p: Principal,
+) -> ApiResult<Json<AcoustidSummary>> {
+    p.require(Scope::Admin)?;
+    state.enrichment.acoustid_summary().await.map(Json)
+}
+
+/// Configure consent and keys for the shared library.
+#[utoipa::path(put,path="/library/acoustid",tag="library",request_body=AcoustidOptions,
+    responses((status=200,body=AcoustidSummary)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(crate) async fn set_acoustid(
+    State(state): State<AppState>,
+    p: Principal,
+    Json(options): Json<AcoustidOptions>,
+) -> ApiResult<Json<AcoustidSummary>> {
+    p.require(Scope::Admin)?;
+    state.enrichment.configure_acoustid(options).await?;
+    state.enrichment.acoustid_summary().await.map(Json)
+}
+
+/// Inspect file identifiers and the current set of recording candidates.
+#[utoipa::path(get,path="/tracks/{id}/acoustid",tag="library",params(("id"=i64,Path)),
+    responses((status=200,body=RecordingMatch)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(crate) async fn recording(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<RecordingMatch>> {
+    p.require(Scope::Admin)?;
+    state.enrichment.recording(id).await.map(Json)
+}
+
+/// Queue an identification, choose a listed recording, or restore local tags.
+#[utoipa::path(put,path="/tracks/{id}/acoustid",tag="library",params(("id"=i64,Path)),request_body=RecordingDecision,
+    responses((status=200,body=RecordingMatch)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(crate) async fn decide_recording(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    Json(choice): Json<RecordingDecision>,
+) -> ApiResult<Json<RecordingMatch>> {
+    p.require(Scope::Admin)?;
+    state
+        .enrichment
+        .decide_recording(id, choice)
+        .await
+        .map(Json)
 }

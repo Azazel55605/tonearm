@@ -1,5 +1,6 @@
 //! Optional, read-only enrichment of the server library. Album lookups are
 //! separate from scanning. Lyric lookups are demand-driven.
+pub(crate) mod acoustid;
 mod albums;
 mod http;
 mod lyrics;
@@ -34,6 +35,8 @@ pub(crate) struct Enrichment {
     db: SqlitePool,
     sources: http::Sources,
     wake: Notify,
+    recording_wake: Notify,
+    config_dir: std::path::PathBuf,
     priority: Mutex<BTreeSet<i64>>,
     album_locks: [Mutex<()>; 32],
     lyric_locks: [Mutex<()>; 32],
@@ -50,20 +53,27 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 impl Enrichment {
-    fn new(db: SqlitePool, sources: http::Sources) -> Self {
+    fn new(db: SqlitePool, sources: http::Sources, config_dir: &std::path::Path) -> Self {
         Self {
             db,
             sources,
             wake: Notify::new(),
+            recording_wake: Notify::new(),
+            config_dir: config_dir.to_owned(),
             priority: Mutex::new(BTreeSet::new()),
             album_locks: std::array::from_fn(|_| Mutex::new(())),
             lyric_locks: std::array::from_fn(|_| Mutex::new(())),
         }
     }
 
-    pub(crate) fn start(db: SqlitePool, scanner: &Arc<Scanner>) -> Result<Arc<Self>, StartError> {
-        let service = Arc::new(Self::new(db, http::Sources::new()?));
+    pub(crate) fn start(
+        db: SqlitePool,
+        scanner: &Arc<Scanner>,
+        config_dir: &std::path::Path,
+    ) -> Result<Arc<Self>, StartError> {
+        let service = Arc::new(Self::new(db, http::Sources::new()?, config_dir));
         service.watch(scanner);
+        service.watch_recordings(scanner);
         Ok(service)
     }
 

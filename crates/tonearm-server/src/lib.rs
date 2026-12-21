@@ -77,7 +77,11 @@ impl AppState {
         let providers = Arc::new(api::providers::Providers::new()?);
         let state = Self {
             lighting: Arc::new(tonearm_lights::Hub::new(&settings.paths.config_dir)),
-            enrichment: enrichment::Enrichment::start(db.clone(), &scanner)?,
+            enrichment: enrichment::Enrichment::start(
+                db.clone(),
+                &scanner,
+                &settings.paths.config_dir,
+            )?,
             analysis: analysis::start(db.clone()),
             db,
             settings: Arc::new(settings),

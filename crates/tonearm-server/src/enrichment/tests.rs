@@ -105,7 +105,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let sources = http::Sources::local(&format!("http://{}", listener.local_addr().unwrap()));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let service = Enrichment::new(db, sources);
+        let service = Enrichment::new(db, sources, dir.path());
         let f = Self {
             dir,
             service,

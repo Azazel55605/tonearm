@@ -235,15 +235,27 @@ impl Scanner {
             )
             .fetch_all(&self.db)
             .await?;
+            // Libraries indexed before recording tags were added need one
+            // local re-read, even on an incremental scan.
+            let unindexed: HashSet<String> = sqlx::query_scalar(
+                "SELECT DISTINCT f.path FROM files f JOIN tracks t ON t.file_id=f.id
+                 LEFT JOIN recording_tags g ON g.track_id=t.id WHERE f.root_id=? AND g.track_id IS NULL",
+            )
+            .bind(root.id)
+            .fetch_all(&self.db)
+            .await?
+            .into_iter()
+            .collect();
             let known: HashMap<PathBuf, KnownFile> = known_rows
                 .into_iter()
                 .map(|r| {
+                    let refresh = full || unindexed.contains(&r.path);
                     (
                         PathBuf::from(r.path),
                         KnownFile {
                             size: u64::try_from(r.size).unwrap_or(0),
                             // A full rescan treats everything as changed.
-                            mtime: if full { i64::MIN } else { r.mtime },
+                            mtime: if refresh { i64::MIN } else { r.mtime },
                         },
                     )
                 })
@@ -703,7 +715,7 @@ async fn upsert_track(
     let bit_depth = a.bit_depth.map(i64::from);
     let channels = a.channels.map(i64::from);
     let bitrate = a.bitrate_kbps.map(i64::from);
-    Ok(sqlx::query_scalar!(
+    let id = sqlx::query_scalar!(
         r#"INSERT INTO tracks (file_id, cue_file_id, album_id, artist_id, title, track_number, disc_number,
             year, genre, composer, duration_ms, start_ms, end_ms, codec, sample_rate, bit_depth, channels,
             bitrate_kbps, lossless, musicbrainz_recording_id, replaygain_track_gain, replaygain_track_peak,
@@ -752,7 +764,24 @@ async fn upsert_track(
         now
     )
     .fetch_one(&mut **tx)
-    .await?)
+    .await?;
+    let missing_title = t.tags.title.is_none();
+    let incomplete = missing_title || t.artist == UNKNOWN_ARTIST || t.album == UNKNOWN_ALBUM;
+    sqlx::query(
+        "INSERT INTO recording_tags(track_id,acoustid_id,fingerprint,missing_title,incomplete,extra)
+         VALUES(?,?,?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET
+         acoustid_id=excluded.acoustid_id,fingerprint=excluded.fingerprint,
+         missing_title=excluded.missing_title,incomplete=excluded.incomplete,extra=excluded.extra",
+    )
+    .bind(id)
+    .bind(&g.acoustid_id)
+    .bind(&g.acoustid_fingerprint)
+    .bind(missing_title)
+    .bind(incomplete)
+    .bind(sqlx::types::Json(&g.recording_tags))
+    .execute(&mut **tx)
+    .await?;
+    Ok(id)
 }
 
 async fn tracks_of_files(

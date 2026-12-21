@@ -15,6 +15,7 @@ const UNAVAILABLE: ApiError =
 const INVALID: ApiError = ApiError::Provider("The lookup service sent an invalid response.");
 
 pub(super) struct Sources {
+    pub acoustid: Remote,
     pub music: Remote,
     pub art: Remote,
     pub lyrics: Remote,
@@ -54,6 +55,7 @@ impl Sources {
             .build()
             .map_err(|e| StartError::Setup(e.to_string()))?;
         Ok(Self {
+            acoustid: Remote::new(&client, "https://api.acoustid.org/v2", 400, 12),
             music: Remote::new(&client, "https://musicbrainz.org/ws/2", 1100, 12),
             art: Remote::new(&client, "https://coverartarchive.org", 1100, 15),
             lyrics: Remote::new(&client, "https://lrclib.net/api", 400, 5),
@@ -64,9 +66,14 @@ impl Sources {
     pub fn local(base: &str) -> Self {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = Client::builder().no_proxy().build().unwrap();
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
         let remote = || Remote::new(&client, base, 0, 3);
         Self {
+            acoustid: remote(),
             music: remote(),
             art: remote(),
             lyrics: remote(),
@@ -130,7 +137,7 @@ impl Remote {
         if !query.is_empty() {
             request = request.query(query);
         }
-        let mut response = request.timeout(self.timeout).send().await.map_err(|_| {
+        let response = request.timeout(self.timeout).send().await.map_err(|_| {
             *next = Instant::now() + Duration::from_secs(30);
             UNAVAILABLE
         })?;
@@ -152,6 +159,76 @@ impl Remote {
             return Err(UNAVAILABLE);
         }
         drop(next);
+        Self::body(response, limit).await.map(Some)
+    }
+
+    pub async fn wait_turn(&self) {
+        let mut next = self.next.lock().await;
+        tokio::time::sleep_until(*next).await;
+        *next = Instant::now() + self.interval;
+    }
+
+    pub async fn acoustid(
+        &self,
+        app: &str,
+        user: Option<&str>,
+        fields: &[(&str, &str)],
+    ) -> Result<serde_json::Value, super::acoustid::Failure> {
+        use super::acoustid::Failure;
+        let secret = |value: &str| {
+            let mut v = header::HeaderValue::from_str(value).map_err(|_| Failure::Keys)?;
+            v.set_sensitive(true);
+            Ok::<_, Failure>(v)
+        };
+        let mut req = self
+            .client
+            .post(format!("{}/lookup", self.root))
+            .header("Acoustid-App-Key", secret(app)?)
+            .form(fields)
+            .timeout(self.timeout);
+        if let Some(user) = user {
+            req = req.header("Acoustid-User-Key", secret(user)?);
+        }
+        let response = req.send().await.map_err(|_| Failure::Retry(0))?;
+        let status = response.status();
+        if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            return Err(Failure::Keys);
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+            let delay = response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()?.parse::<i64>().ok())
+                .unwrap_or_default();
+            return Err(Failure::Retry(delay.clamp(0, 86_400)));
+        }
+        let data = Self::body(response, 2 * 1024 * 1024)
+            .await
+            .map_err(|_| Failure::Retry(0))?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&data).map_err(|_| Failure::Retry(0))?;
+        if status.is_success() && value["status"] == "ok" {
+            return Ok(value);
+        }
+        let code = value["error"]["code"].as_i64();
+        let message = value["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if code == Some(14) {
+            return Err(Failure::Retry(0));
+        }
+        if code == Some(21)
+            || message.contains("key")
+            || message.contains("client")
+            || message.contains("user")
+        {
+            return Err(Failure::Keys);
+        }
+        Err(Failure::Rejected)
+    }
+
+    async fn body(mut response: reqwest::Response, limit: usize) -> ApiResult<Vec<u8>> {
         if response.content_length().is_some_and(|n| n > limit as u64) {
             return Err(INVALID);
         }
@@ -162,7 +239,7 @@ impl Remote {
             }
             data.extend_from_slice(&chunk);
         }
-        Ok(Some(data))
+        Ok(data)
     }
 }
 

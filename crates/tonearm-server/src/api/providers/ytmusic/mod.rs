@@ -2,8 +2,6 @@
 //! from the server's environment. There is no listener or separate service.
 mod worker;
 
-use std::io::Write;
-
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -37,28 +35,8 @@ pub(super) fn quality(key: Option<&str>) -> ProviderQuality {
     }
 }
 
-// Store the key separately from SQLite. A new key is created only on the
-// first successful link, with owner-only permissions and atomic no-clobber.
 fn key(s: &Context, create: bool) -> ApiResult<aead::LessSafeKey> {
-    let dir = &s.settings.paths.config_dir;
-    let path = dir.join("ytmusic.key");
-    if create && !path.try_exists()? {
-        let mut bytes = [0; 32];
-        getrandom::fill(&mut bytes).map_err(|_| credentials::crypto_error())?;
-        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        temp.write_all(&bytes)?;
-        temp.as_file().sync_all()?;
-        if let Err(e) = temp.persist_noclobber(&path)
-            && e.error.kind() != std::io::ErrorKind::AlreadyExists
-        {
-            return Err(e.error.into());
-        }
-    }
-    let bytes = std::fs::read(path).map_err(|_| ApiError::Conflict(RELINK.into()))?;
-    Ok(aead::LessSafeKey::new(
-        aead::UnboundKey::new(&aead::AES_256_GCM, &bytes)
-            .map_err(|_| credentials::crypto_error())?,
-    ))
+    credentials::file_key(&s.settings.paths.config_dir, "ytmusic.key", create, RELINK)
 }
 
 #[derive(Deserialize, ToSchema)]

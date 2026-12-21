@@ -9,16 +9,7 @@ use super::same;
 use crate::error::{ApiError, ApiResult};
 use crate::scanner::{UNKNOWN_ALBUM, UNKNOWN_ARTIST};
 
-pub(super) fn valid_id(s: &str) -> bool {
-    s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
-}
+pub(super) use tonearm_library::tags::valid_id;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
