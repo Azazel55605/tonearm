@@ -63,6 +63,9 @@ import {
   SelectField,
   type GlowLevel,
   CrossfadeSetting,
+  DEFAULT_NORMALIZATION,
+  NormalizationSetting,
+  type Normalization,
   EqEditor,
   SoundCard,
   exportApo,
@@ -335,6 +338,10 @@ function SoundDemo() {
     crossfeed: "medium",
   });
   const [crossfade, setCrossfade] = useState<Crossfade>({ enabled: true, seconds: 6 });
+  const [normalization, setNormalization] = useState<Normalization>({
+    ...DEFAULT_NORMALIZATION,
+    mode: "auto",
+  });
   const [message, setMessage] = useState<string | null>(null);
   const preset = presets.find((p) => p.id === output.preset) ?? presets[0] ?? exampleCorrection;
   const save = (p: EqPreset) => {
@@ -381,6 +388,11 @@ function SoundDemo() {
         <Glass as="section" className="g-sound__playback">
           <h2 className="ta-title">Playback</h2>
           <CrossfadeSetting value={crossfade} onChange={setCrossfade} />
+          <NormalizationSetting
+            value={normalization}
+            onChange={setNormalization}
+            onPreview={setNormalization}
+          />
         </Glass>
         {message && <pre className="ta-data g-sound__message">{message}</pre>}
       </div>

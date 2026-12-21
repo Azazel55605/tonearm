@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { flatGraphic, type SoundStore } from "@tonearm/design";
+import { DEFAULT_NORMALIZATION, flatGraphic, type SoundStore } from "@tonearm/design";
+import { DeviceStoreProvider, type DeviceStore } from "./device";
 import type * as Bridge from "./bridge";
 
 const calls: [string, unknown][] = [];
@@ -140,6 +141,64 @@ describe("sound settings in the app", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: /Crossfade between tracks/ }));
     await waitFor(() =>
       expect(calls.at(-1)?.[1]).toMatchObject({ save: true, s: { crossfade: { enabled: true } } }),
+    );
+  });
+
+  it("turns loudness normalization on for older settings and keeps the rest", async () => {
+    store = { ...store, crossfade: { enabled: true, seconds: 4 } };
+    render(<CrossfadeSection />, { wrapper: SoundProvider });
+    fireEvent.click(await screen.findByRole("radio", { name: "Track" }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toEqual({
+        save: true,
+        s: {
+          ...store,
+          normalization: { ...DEFAULT_NORMALIZATION, mode: "track" },
+        },
+      }),
+    );
+    // The target plays while it moves and is saved when it's let go.
+    const target = screen.getByRole("slider", { name: "Target loudness" });
+    fireEvent.change(target, { target: { value: "-14" } });
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toMatchObject({
+        save: false,
+        s: { normalization: { mode: "track", targetLufs: -14 } },
+      }),
+    );
+    fireEvent.pointerUp(target);
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toMatchObject({
+        save: true,
+        s: { crossfade: { seconds: 4 }, normalization: { mode: "track", targetLufs: -14 } },
+      }),
+    );
+  });
+
+  it("explains measuring on a phone and shows how far it has got", async () => {
+    store = { ...store, normalization: { ...DEFAULT_NORMALIZATION, mode: "album" } };
+    const snapshot = {
+      folders: [],
+      scan: null,
+      loaded: true,
+      unavailable: false,
+      error: null,
+      loudness: { enabled: true, running: true, pending: 12 },
+    };
+    const device = {
+      subscribe: () => () => undefined,
+      getSnapshot: () => snapshot,
+    } as unknown as DeviceStore;
+    render(
+      <DeviceStoreProvider value={device}>
+        <SoundProvider>
+          <CrossfadeSection phone />
+        </SoundProvider>
+      </DeviceStoreProvider>,
+    );
+    expect(await screen.findByText(/uses some CPU and battery/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Measuring music on this device: 12 tracks to go.",
     );
   });
 

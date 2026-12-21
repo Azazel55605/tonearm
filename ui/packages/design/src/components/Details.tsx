@@ -108,6 +108,16 @@ export function TrackDetails({
                 <Row term="Loudness" data>
                   {measurement(d.analysis.loudnessLufs, "LUFS")}
                 </Row>
+                {d.analysis.albumLufs !== undefined && (
+                  <Row term="Album loudness" data>
+                    {measurement(d.analysis.albumLufs, "LUFS")}
+                  </Row>
+                )}
+                {d.analysis.albumPeakDb !== undefined && (
+                  <Row term="Album true peak" data>
+                    {measurement(d.analysis.albumPeakDb, "dBTP")}
+                  </Row>
+                )}
                 <Row term="True peak" data>
                   {measurement(d.analysis.truePeakDb, "dBTP")}
                 </Row>
@@ -164,6 +174,25 @@ export function TrackDetails({
           </Row>
         </dl>
       </section>
+      {d.levels && d.analysis?.status !== "ready" && (
+        <section className="ta-details__section" aria-label="Measured levels">
+          <h3 className="ta-label">Measured levels</h3>
+          <dl>
+            <Row term="Loudness" data>
+              {measurement(d.levels.trackLufs, "LUFS")}
+            </Row>
+            <Row term="True peak" data>
+              {measurement(d.levels.trackPeakDb, "dBTP")}
+            </Row>
+            <Row term="Album loudness" data>
+              {measurement(d.levels.albumLufs, "LUFS")}
+            </Row>
+            <Row term="Album true peak" data>
+              {measurement(d.levels.albumPeakDb, "dBTP")}
+            </Row>
+          </dl>
+        </section>
+      )}
       {d.replayGain && (
         <section className="ta-details__section">
           <h3 className="ta-label">Loudness</h3>
@@ -191,8 +220,8 @@ export function TrackDetails({
           </dl>
           <p className="ta-tertiary ta-details__note">
             {replayGainApplied
-              ? "ReplayGain is on: playback volume is adjusted, so output is not bit-perfect."
-              : "ReplayGain is off. These values are read from the file and not applied."}
+              ? "Playing at the level of these values, so the output is not bit-perfect."
+              : "Read from the file. Loudness normalization can use them, but they aren't applied to this track now."}
           </p>
         </section>
       )}

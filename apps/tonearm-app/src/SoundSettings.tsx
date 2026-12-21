@@ -5,9 +5,11 @@ import {
   Button,
   Checkbox,
   CrossfadeSetting,
+  DEFAULT_NORMALIZATION,
   Dialog,
   EqEditor,
   Glass,
+  NormalizationSetting,
   SoundCard,
   SelectField,
   exportApo,
@@ -16,10 +18,12 @@ import {
   skippedNotice,
   type EqPreset,
   type AudioFormat,
+  type Normalization,
   type OutputSound,
   type SoundStore,
 } from "@tonearm/design";
 import { errorText, history, outputs, sound } from "./bridge";
+import { useDevice } from "./device";
 import { soundModified, useSound } from "./sound";
 import { speakerHint, speakerOptions, type SpeakerLayout } from "./speakers";
 
@@ -171,12 +175,24 @@ export function SoundSection({
   );
 }
 
-/** Settings → Playback. */
 /** Settings → Playback. `children` adds settings that live elsewhere, e.g. the end of the queue. */
-export function CrossfadeSection({ children }: { children?: ReactNode }) {
+export function CrossfadeSection({
+  phone = false,
+  children,
+}: {
+  /** Explains that measuring device music uses battery. */
+  phone?: boolean;
+  children?: ReactNode;
+}) {
   const settings = useContext(SoundContext);
   if (!settings?.view) return null;
   const { store } = settings.view;
+  const change = (next: Normalization, save: boolean) =>
+    // Older settings have no normalization yet; other sound settings stay as they are.
+    settings.update(
+      (s) => ({ ...s, normalization: { ...(s.normalization ?? DEFAULT_NORMALIZATION), ...next } }),
+      save,
+    );
   return (
     <Glass as="section" className="app-playback-settings" aria-labelledby="playback-title">
       <h2 id="playback-title" className="ta-title">
@@ -186,9 +202,47 @@ export function CrossfadeSection({ children }: { children?: ReactNode }) {
         value={store.crossfade}
         onChange={(crossfade) => settings.update((s) => ({ ...s, crossfade }), true)}
       />
+      <NormalizationSetting
+        value={store.normalization ?? DEFAULT_NORMALIZATION}
+        onChange={(next) => change(next, true)}
+        onPreview={(next) => change(next, false)}
+        hint="Casting from this app uses it from the next track. Shared receivers have their own setting in the server admin."
+      >
+        <Measuring phone={phone} />
+      </NormalizationSetting>
       {children}
       <QuickSettingsTile />
     </Glass>
+  );
+}
+
+/** How far measuring this device's music has got. Hidden where the app doesn't measure. */
+function Measuring({ phone }: { phone: boolean }) {
+  const { loudness } = useDevice();
+  if (!loudness) return null;
+  const left = loudness.pending;
+  const tracks = `${left} ${left === 1 ? "track" : "tracks"}`;
+  const progress = !loudness.enabled
+    ? null
+    : left === 0
+      ? "Music on this device is measured."
+      : loudness.running
+        ? `Measuring music on this device: ${tracks} to go.`
+        : `${tracks} on this device to measure. Measuring continues after a folder scan, or when the app opens again.`;
+  return (
+    <div className="app-measure">
+      {phone && (
+        <p className="ta-secondary">
+          Measuring music on this device uses some CPU and battery while the app runs. Measured
+          levels are kept when normalization is off.
+        </p>
+      )}
+      {progress && (
+        <p className="ta-secondary" role="status">
+          {progress}
+        </p>
+      )}
+    </div>
   );
 }
 

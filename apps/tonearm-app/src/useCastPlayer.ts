@@ -347,6 +347,7 @@ export function useCastPlayer(local: Player, desktop = false) {
       remember(ready);
       send({ type: "load", ids: ready.map((t) => t.id), index }, true);
     });
+  const gain = s?.audioOutput?.normalization;
   const p: Player = {
     ...local,
     ready: !!s,
@@ -400,6 +401,25 @@ export function useCastPlayer(local: Player, desktop = false) {
                     ? [transport]
                     : [],
               },
+              ...(gain
+                ? [
+                    {
+                      kind: "processing" as const,
+                      status: "modified" as const,
+                      summary: `Normalization: ${gain.gainMilliDb > 0 ? "+" : ""}${(gain.gainMilliDb / 1000).toFixed(2)} dB (${gain.mode}, ${gain.source === "measured" ? "measured" : "ReplayGain"}${gain.peakLimited ? ", peak protected" : ""})`,
+                      input: null,
+                      output: null,
+                      properties: [
+                        {
+                          key: "Normalization source",
+                          configured: null,
+                          reported: gain.source === "measured" ? "Measured" : "ReplayGain",
+                        },
+                      ],
+                      notes: [],
+                    },
+                  ]
+                : []),
               {
                 kind: "output",
                 status: "unknown",

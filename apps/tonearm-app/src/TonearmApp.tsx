@@ -183,7 +183,7 @@ import {
   StatsScreen,
   YouScreen,
 } from "./You";
-import { isDsd, processingFormat } from "./sound";
+import { isDsd, normalizationSource, processingFormat } from "./sound";
 import {
   ConnectPlayerScreen,
   ConnectPreferences,
@@ -1544,7 +1544,7 @@ function Connected({
               "gapless fade queue connect player remote lights lighting Govee LAN ambient reactive",
             content: (
               <>
-                <CrossfadeSection>
+                <CrossfadeSection phone={android}>
                   <QueueEndSetting signedIn={!!info} />
                 </CrossfadeSection>
                 <ConnectPreferences signedIn={!!info} />
@@ -1696,6 +1696,9 @@ function Connected({
 
   const menuHandlers: MenuHandlers = {
     playTracks: actions.playTracks,
+    // Only the playing track's Signal Path says which levels are applied.
+    replayGainApplied: (t) =>
+      t.id === p.current?.id && normalizationSource(p.signalPath) === "replayGain",
     enqueue: actions.enqueue,
     ...(playlistActions && {
       addToPlaylist: playlistActions.addTracks,

@@ -54,6 +54,8 @@ export type TrackAnalysis =
       bpm: number | null;
       key: string | null;
       loudnessLufs: number | null;
+      albumLufs?: number | null;
+      albumPeakDb?: number | null;
       truePeakDb: number | null;
       dynamicRangeDb: number | null;
       loudnessRangeLu: number | null;
@@ -104,6 +106,15 @@ export interface TrackDetailsData {
         albumGainDb?: number | null;
         trackPeak?: number | null;
         albumPeak?: number | null;
+      }
+    | undefined;
+  /** Levels Tonearm measured for loudness normalization; null where not measured yet. */
+  levels?:
+    | {
+        trackLufs: number | null;
+        trackPeakDb: number | null;
+        albumLufs: number | null;
+        albumPeakDb: number | null;
       }
     | undefined;
   musicBrainz?: { recordingId?: string; releaseId?: string } | undefined;

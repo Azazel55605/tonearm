@@ -1,13 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { tvTextField } from "../tvRemote";
 import {
+  DEFAULT_NORMALIZATION,
   LightingSettings,
+  TARGET_LUFS,
+  lufs,
   outputSound,
   sleepRemaining,
   updateMaterials,
   useMaterials,
   type GlowLevel,
+  type Normalization,
   type SleepTimerState,
 } from "@tonearm/design";
 import {
@@ -124,6 +128,7 @@ function Output() {
           fallback={list.soundKeys?.[1]}
         />
       )}
+      <Loudness />
     </>
   );
 }
@@ -192,6 +197,123 @@ function Sound({ output, fallback }: { output: string; fallback: string | undefi
         {data.notice && <p className="tv-hint">{data.notice}</p>}
       </Section>
     </>
+  );
+}
+
+const normalizationChoices: { mode: Normalization["mode"]; label: string; detail: string }[] = [
+  { mode: "off", label: "Off", detail: "Every track at its own level" },
+  { mode: "track", label: "Track", detail: "Every track at the same loudness" },
+  {
+    mode: "album",
+    label: "Album",
+    detail: "Every album at the same loudness, keeping the differences within it",
+  },
+  {
+    mode: "auto",
+    label: "Auto",
+    detail: "Album levels while an album plays in order, track levels otherwise",
+  },
+];
+
+/** Loudness normalization for this TV, saved once for every output. */
+function Loudness() {
+  const { say } = useTv();
+  const { data, error } = useTvLoad(() => sound.get(), "loudness");
+  const [changed, setChanged] = useState<Normalization>();
+  const saves = useRef(Promise.resolve());
+  if (error) return <p className="tv-error">{error}</p>;
+  if (!data) return null;
+  const value = changed ?? data.store.normalization ?? DEFAULT_NORMALIZATION;
+  const change = (patch: Partial<Normalization>) => {
+    const next = { ...value, ...patch };
+    setChanged(next);
+    // One save at a time, each on the latest store so other sound settings stay.
+    saves.current = saves.current
+      .then(async () => {
+        const { store } = await sound.get();
+        await sound.set({ ...store, normalization: next }, true);
+      })
+      .catch((e: unknown) => say(errorText(e)));
+  };
+  const on = value.mode !== "off";
+  const span = TARGET_LUFS.max - TARGET_LUFS.min;
+  return (
+    <Section id="tv-loudness" title="Loudness normalization">
+      <div role="radiogroup" aria-labelledby="tv-loudness-title" className="tv-choices">
+        {normalizationChoices.map((c) => (
+          <Choice
+            key={c.mode}
+            id={`tv-loudness-${c.mode}`}
+            selected={value.mode === c.mode}
+            label={c.label}
+            detail={c.detail}
+            onSelect={() => change({ mode: c.mode })}
+          />
+        ))}
+      </div>
+      {on && (
+        <>
+          <h3 id="tv-loudness-source" className="tv-settings__subtitle">
+            Prefer
+          </h3>
+          <div role="radiogroup" aria-labelledby="tv-loudness-source" className="tv-choices">
+            <Choice
+              id="tv-loudness-measured"
+              selected={value.source === "measured"}
+              label="Measured levels"
+              detail="ReplayGain tags where there are none"
+              onSelect={() => change({ source: "measured" })}
+            />
+            <Choice
+              id="tv-loudness-replaygain"
+              selected={value.source === "replayGain"}
+              label="ReplayGain tags"
+              detail="Measured levels where there are none"
+              onSelect={() => change({ source: "replayGain" })}
+            />
+          </div>
+          <h3 id="tv-loudness-target" className="tv-settings__subtitle">
+            Target loudness: {lufs(value.targetLufs)}
+          </h3>
+          <div className="tv-seek">
+            <span className="tv-seek__time">Quieter</span>
+            <span className="ta-seek__control tv-seek__control">
+              <input
+                type="range"
+                id="tv-loudness-level"
+                aria-labelledby="tv-loudness-target"
+                aria-valuetext={lufs(value.targetLufs)}
+                min={TARGET_LUFS.min}
+                max={TARGET_LUFS.max}
+                step={1}
+                value={value.targetLufs}
+                onChange={(e) => change({ targetLufs: Number(e.target.value) })}
+              />
+              <span className="tv-seek__rail" aria-hidden="true">
+                <span
+                  style={{ inlineSize: `${(100 * (value.targetLufs - TARGET_LUFS.min)) / span}%` }}
+                />
+              </span>
+            </span>
+            <span className="tv-seek__time">Louder</span>
+          </div>
+          <div className="tv-choices">
+            <Choice
+              kind="switch"
+              id="tv-loudness-peaks"
+              selected={value.peakProtection}
+              label="Peak protection"
+              detail="Keeps the loudest known peak 1 dB below full scale"
+              onSelect={() => change({ peakProtection: !value.peakProtection })}
+            />
+          </div>
+          <p className="tv-hint">
+            Changing the level changes the samples, so playback is no longer bit-perfect. Signal
+            Path shows what is applied.
+          </p>
+        </>
+      )}
+    </Section>
   );
 }
 

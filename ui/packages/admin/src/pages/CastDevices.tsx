@@ -11,7 +11,9 @@ import {
   castAudioLabel,
   ReceiverControls,
   Checkbox,
+  NormalizationSetting,
   TextField,
+  type Normalization,
   type UpnpOptions,
   protocolName,
   type Receiver,
@@ -115,6 +117,7 @@ export function CastDevices() {
                 Remove
               </Button>
             </div>
+            <AudioSettings id={s.id} name={s.device.name} />
             {s.device.protocol === "upnp" && s.display && (
               <UpnpSettings receiver={s} settings={s.display} saved={saved} busy={busy} run={run} />
             )}
@@ -334,6 +337,89 @@ function DisplaySettings({
           ? "The server renders the video with lossy AAC stereo audio at 48 kHz. If video can’t start, playback switches to audio only."
           : "Choose a video mode to show artwork and synced lyrics or a live spectrum on your TV."}
       </p>
+    </div>
+  );
+}
+
+/**
+ * Loudness normalization for one saved receiver, loaded when opened. Edits stay here,
+ * apart from the receiver list that refreshes in the background, until they're saved.
+ */
+function AudioSettings({ id, name }: { id: number; name: string }) {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState<Normalization | null>(null);
+  const [draft, setDraft] = useState<Normalization | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const editor = `cast-audio-${id}`;
+  const failed = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    setError(null);
+    if (!next) return;
+    setDraft(null);
+    api.castNormalization(id).then((value) => {
+      setSaved(value);
+      setDraft(value);
+    }, failed);
+  };
+  const save = async (value: Normalization) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const stored = await api.setCastNormalization(id, value);
+      setSaved(stored);
+      setDraft(stored);
+    } catch (e) {
+      failed(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changed = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
+  return (
+    <div className="admin-cast-audio">
+      <Button
+        variant="ghost"
+        aria-expanded={open}
+        aria-controls={editor}
+        aria-label={`Audio settings for ${name}`}
+        onClick={toggle}
+      >
+        {open ? "Hide audio settings" : "Audio settings"}
+      </Button>
+      {open && (
+        <div id={editor} role="group" aria-label={`Audio for ${name}`}>
+          {draft ? (
+            <NormalizationSetting
+              value={draft}
+              onChange={setDraft}
+              disabled={busy}
+              hint="Applies the next time this receiver loads a track, for everyone controlling it. For a Sonos group, set it on the group’s coordinator. Receiver volume stays as it is."
+            />
+          ) : (
+            !error && <p className="ta-secondary">Loading…</p>
+          )}
+          {error && (
+            <p className="admin-error" role="alert">
+              {error}
+            </p>
+          )}
+          {draft && (
+            <div className="admin-cast-audio__actions">
+              <Button disabled={busy || !changed} onClick={() => void save(draft)}>
+                Save audio settings
+              </Button>
+              {changed && saved && (
+                <Button variant="ghost" disabled={busy} onClick={() => setDraft(saved)}>
+                  Undo changes
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

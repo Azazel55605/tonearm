@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "./Button";
 import { Slider } from "./Slider";
 import { SelectField } from "./Form";
+import { appliedGain } from "./NormalizationSetting";
 
 export interface Room {
   id: string;
@@ -39,6 +40,12 @@ export interface UpnpOptions {
   preload: boolean;
 }
 export interface CastAudioOutput {
+  normalization?: {
+    mode: "track" | "album";
+    source: "measured" | "replayGain";
+    gainMilliDb: number;
+    peakLimited: boolean;
+  };
   codec: string;
   sampleRate: number | null;
   bitDepth: number | null;
@@ -52,6 +59,7 @@ export function castAudioLabel(output: CastAudioOutput) {
     output.sampleRate && `${output.sampleRate / 1000} kHz`,
     output.bitDepth && `${output.bitDepth}-bit`,
     output.channels && `${output.channels} ch`,
+    output.normalization && `Level ${appliedGain(output.normalization)}`,
   ]
     .filter(Boolean)
     .join(" · ");

@@ -3,7 +3,13 @@ import { cx } from "../util";
 
 export interface SliderProps extends Pick<
   InputHTMLAttributes<HTMLInputElement>,
-  "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture"
+  | "onPointerDown"
+  | "onPointerMove"
+  | "onPointerUp"
+  | "onPointerCancel"
+  | "onLostPointerCapture"
+  | "onKeyUp"
+  | "onBlur"
 > {
   /** Accessible name, e.g. "Seek" or "Volume". */
   label: string;
@@ -29,12 +35,12 @@ export function Slider({
   valueText,
   className,
   disabled,
-  ...pointerEvents
+  ...events
 }: SliderProps) {
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
     <input
-      {...pointerEvents}
+      {...events}
       type="range"
       className={cx("ta-slider", className)}
       aria-label={label}

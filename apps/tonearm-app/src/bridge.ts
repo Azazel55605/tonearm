@@ -129,6 +129,12 @@ export interface Track {
   identifiedArtist?: string;
   musicbrainzRecordingId?: string | null;
   musicbrainzReleaseId?: string | null;
+  loudness?: {
+    trackLufs: number | null;
+    trackPeakDb: number | null;
+    albumLufs: number | null;
+    albumPeakDb: number | null;
+  };
   replayGain?: {
     trackGain: number | null;
     trackPeak: number | null;
@@ -484,12 +490,14 @@ export const outputs = {
 export function queueTracks(tracks: Track[], withMetadata: boolean) {
   return withMetadata
     ? tracks.map((t) => ({ ...t, albumId: t.album.id }))
-    : tracks.map(({ id, fileName, startMs, endMs, album }) => ({
+    : tracks.map(({ id, fileName, startMs, endMs, album, loudness, replayGain }) => ({
         id,
         fileName,
         startMs,
         endMs,
         albumId: album.id,
+        ...(loudness && { loudness }),
+        ...(replayGain && { replayGain }),
       }));
 }
 

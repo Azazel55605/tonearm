@@ -3764,6 +3764,39 @@ button.ta-crumbs__item:hover {
   gap: var(--ta-space-3);
 }
 
+/* Loudness normalization ---------------------------------------------------- */
+.ta-normalization {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.ta-normalization__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
+.ta-normalization__head > div {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.ta-normalization__head h3 {
+  margin: 0;
+}
+.ta-normalization .ta-room-row > .ta-secondary:first-child {
+  min-inline-size: 7ch;
+}
+.ta-normalization .ta-room-row > .ta-data {
+  min-inline-size: 9ch;
+  text-align: end;
+}
+.ta-normalization__note {
+  margin: 0;
+  font-size: var(--ta-font-size-small);
+}
+
 /* Favourites -------------------------------------------------------------- */
 .ta-favourite[aria-pressed="true"] {
   color: var(--ta-color-accent-default);

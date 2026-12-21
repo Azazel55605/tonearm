@@ -56,6 +56,22 @@ body {
   min-inline-size: 0;
 }
 
+.admin-cast-audio {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-3);
+}
+.admin-cast-audio > [role="group"] {
+  display: grid;
+  gap: var(--ta-space-3);
+  justify-self: stretch;
+}
+.admin-cast-audio__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+
 .admin-cast-display {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));

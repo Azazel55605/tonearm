@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { flatGraphic } from "../sound/graphic";
-import type { EqPreset } from "../sound/types";
+import { DEFAULT_NORMALIZATION, type EqPreset } from "../sound/types";
 import { CrossfadeSetting } from "./CrossfadeSetting";
+import { NormalizationSetting } from "./NormalizationSetting";
+import { TrackDetails } from "./Details";
 import { EqEditor } from "./EqEditor";
 import { SoundCard } from "./SoundCard";
 import { BandSheet } from "./BandSheet";
@@ -264,5 +266,88 @@ describe("Sound card and crossfade", () => {
     expect(slider.getAttribute("aria-valuetext")).toBe("6 seconds");
     expect(slider.getAttribute("min")).toBe("1");
     expect(slider.getAttribute("max")).toBe("15");
+  });
+});
+
+describe("Loudness normalization", () => {
+  it("starts off and keeps the other choices when it's switched on or off", () => {
+    const onChange = vi.fn();
+    const kept = { ...DEFAULT_NORMALIZATION, source: "replayGain", targetLufs: -14 } as const;
+    const { rerender } = render(<NormalizationSetting value={kept} onChange={onChange} />);
+    expect(screen.queryByRole("slider", { name: "Target loudness" })).toBeNull();
+    expect(screen.getByText("Plays every track at its own level.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Album" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...kept, mode: "album" });
+
+    rerender(<NormalizationSetting value={{ ...kept, mode: "auto" }} onChange={onChange} />);
+    expect(screen.getByText(/no longer bit-perfect/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Off" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...kept, mode: "off" });
+  });
+
+  it("previews the target while it moves and saves it when let go", () => {
+    const onChange = vi.fn();
+    const onPreview = vi.fn();
+    const value = { ...DEFAULT_NORMALIZATION, mode: "track" } as const;
+    render(<NormalizationSetting value={value} onChange={onChange} onPreview={onPreview} />);
+    const slider = screen.getByRole("slider", { name: "Target loudness" });
+    expect(slider.getAttribute("min")).toBe("-23");
+    expect(slider.getAttribute("max")).toBe("-10");
+    expect(screen.getByText("−18 LUFS")).toBeTruthy();
+    fireEvent.change(slider, { target: { value: "-16" } });
+    expect(onPreview).toHaveBeenLastCalledWith({ ...value, targetLufs: -16 });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyUp(slider);
+    expect(onChange).toHaveBeenLastCalledWith({ ...value, targetLufs: -16 });
+    // Nothing left to save once it's done.
+    fireEvent.blur(slider);
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("radio", { name: "ReplayGain" }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...value, source: "replayGain" });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Peak protection/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...value, peakProtection: false });
+  });
+
+  it("saves every step without a preview", () => {
+    const onChange = vi.fn();
+    const value = { ...DEFAULT_NORMALIZATION, mode: "track" } as const;
+    render(<NormalizationSetting value={value} onChange={onChange} />);
+    fireEvent.change(screen.getByRole("slider", { name: "Target loudness" }), {
+      target: { value: "-20" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith({ ...value, targetLufs: -20 });
+  });
+});
+
+describe("Track details for loudness", () => {
+  it("shows measured levels, an empty reading where missing, and whether ReplayGain plays", () => {
+    const details = {
+      title: "Quiet one",
+      artist: "Artist",
+      album: "Album",
+      credits: [],
+      file: {
+        path: "/music/quiet.flac",
+        codec: "FLAC",
+        container: "FLAC",
+        sizeBytes: 1000,
+        bitrateKbps: 900,
+        sampleRate: 44100,
+        bitDepth: 16,
+        channels: 2,
+      },
+      levels: { trackLufs: -9.4, trackPeakDb: 0, albumLufs: null, albumPeakDb: null },
+      replayGain: { trackGainDb: -8.6, albumGainDb: null, trackPeak: 0.98, albumPeak: null },
+    };
+    const { rerender } = render(<TrackDetails details={details} />);
+    const levels = screen.getByRole("region", { name: "Measured levels" });
+    expect(levels.textContent).toContain("−9.4 LUFS");
+    // Zero is a reading; missing album levels are empty.
+    expect(levels.textContent).toContain("0.0 dBTP");
+    expect(levels.textContent).toContain("Album loudness—");
+    expect(screen.getByText(/aren't applied to this track now/)).toBeTruthy();
+    rerender(<TrackDetails details={details} replayGainApplied />);
+    expect(screen.getByText(/Playing at the level of these values/)).toBeTruthy();
   });
 });

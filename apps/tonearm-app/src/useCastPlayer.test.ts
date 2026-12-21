@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cast, type Target, type Snapshot } from "./castBridge";
 import { player as native, type Track } from "./bridge";
 import { initialPlayer, type Player } from "./usePlayer";
+import { normalizationSource } from "./sound";
 import { useCastPlayer } from "./useCastPlayer";
 import { connect, type ConnectTarget } from "./connectBridge";
 
@@ -138,6 +139,36 @@ describe("casting from the regular player", () => {
     await act(() => result.current.route.connect.playHere());
     expect(move).toHaveBeenLastCalledWith("studio", null);
     expect(result.current.route.target).toBeNull();
+  });
+
+  it("uses the receiver's actual normalization source until the next unmodified track", async () => {
+    vi.mocked(cast.join).mockResolvedValue({
+      ...snap,
+      audioOutput: {
+        codec: "PCM",
+        sampleRate: 48000,
+        bitDepth: 16,
+        channels: 2,
+        converted: true,
+        normalization: {
+          mode: "album",
+          source: "replayGain",
+          gainMilliDb: 1250,
+          peakLimited: true,
+        },
+      },
+    });
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(target));
+    expect(normalizationSource(result.current.p.signalPath)).toBe("replayGain");
+    expect(result.current.p.signalPath.stages[1]).toMatchObject({
+      kind: "processing",
+      status: "modified",
+      summary: "Normalization: +1.25 dB (album, ReplayGain, peak protected)",
+    });
+    vi.mocked(cast.snapshot).mockResolvedValue({ ...snap, revision: 8 });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(normalizationSource(result.current.p.signalPath)).toBeNull();
   });
 
   it("reports lossy video audio only while the receiver is playing video", async () => {

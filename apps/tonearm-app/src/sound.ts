@@ -17,6 +17,16 @@ export function isDsd(path: SignalPath): boolean {
   );
 }
 
+/** The active source after automatic fallback and protection. Works with
+ * local, Connect and receiver paths without parsing a display summary. */
+export function normalizationSource(path: SignalPath): "replayGain" | "measured" | null {
+  const reported = path.stages
+    .find((s) => s.kind === "processing")
+    ?.properties.find((p) => p.key === "Normalization source")?.reported;
+  if (reported === "Measured") return "measured";
+  return reported === "ReplayGain" ? "replayGain" : null;
+}
+
 /** The chain runs in the negotiated output format, after sample-rate conversion. */
 export function processingFormat(path: SignalPath): AudioFormat | undefined {
   return (

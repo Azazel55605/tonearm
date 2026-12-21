@@ -35,7 +35,22 @@ export interface Crossfade {
   seconds: number;
 }
 
+export interface Normalization {
+  mode: "off" | "track" | "album" | "auto";
+  source: "measured" | "replayGain";
+  targetLufs: number;
+  peakProtection: boolean;
+}
+
+export const DEFAULT_NORMALIZATION: Normalization = {
+  mode: "off",
+  source: "measured",
+  targetLufs: -18,
+  peakProtection: true,
+};
+
 export interface SoundStore {
+  normalization?: Normalization;
   presets: EqPreset[];
   outputs: Record<string, OutputSound>;
   crossfade: Crossfade;

@@ -76,6 +76,7 @@ export * from "./components/BandSheet";
 export * from "./components/EqEditor";
 export * from "./components/SoundCard";
 export * from "./components/CrossfadeSetting";
+export * from "./components/NormalizationSetting";
 export * from "./listening/rules";
 export * from "./components/Favourite";
 export * from "./components/SleepTimer";

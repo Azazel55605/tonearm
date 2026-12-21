@@ -32,6 +32,7 @@ export interface DeviceFolder {
 export interface DeviceState {
   /** Changes when library data is published, independently of scan status. */
   catalogRevision?: number;
+  loudness?: { enabled: boolean; running: boolean; pending: number };
   error?: string | null;
   folders: DeviceFolder[];
   /** Tracks found so far by the running scan. */

@@ -209,6 +209,73 @@ describe("App", () => {
     );
   });
 
+  it("edits a speaker's loudness normalization apart from the status poll and saves it whole", async () => {
+    const device = {
+      name: "Kitchen",
+      protocol: "sonos",
+      id: "sonos:1",
+      address: "192.0.2.5:1400",
+      audioOnly: true,
+    };
+    let stored = { mode: "off", source: "measured", targetLufs: -18, peakProtection: true };
+    const sent: unknown[] = [];
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [
+        200,
+        [
+          {
+            device,
+            id: 7,
+            status: "available",
+            checkedAt: 1,
+            lastSeen: 1,
+            active: true,
+            activeAudio: {
+              codec: "FLAC",
+              sampleRate: 44100,
+              bitDepth: 16,
+              channels: 2,
+              converted: true,
+              normalization: {
+                mode: "album",
+                source: "measured",
+                gainMilliDb: -6021,
+                peakLimited: false,
+              },
+            },
+          },
+        ],
+      ],
+      "GET /api/v1/cast/devices/7/normalization": () => [200, stored],
+      "PUT /api/v1/cast/devices/7/normalization": (init) => {
+        stored = JSON.parse(String(init?.body)) as typeof stored;
+        sent.push(stored);
+        return [200, stored];
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    expect(await screen.findByText(/Level −6.02 dB, album levels, measured/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Audio settings for Kitchen" }));
+    const group = await screen.findByRole("group", { name: "Audio for Kitchen" });
+    const save = await within(group).findByRole("button", { name: "Save audio settings" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(group).getByRole("radio", { name: "Track" }));
+    fireEvent.change(within(group).getByRole("slider", { name: "Target loudness" }), {
+      target: { value: "-14" },
+    });
+    expect(sent).toEqual([]);
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { mode: "track", source: "measured", targetLufs: -14, peakProtection: true },
+      ]),
+    );
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(true));
+  });
+
   it("shows a previously added Chromecast in the server scan under its advertised name", async () => {
     const receiver = {
       id: "cast:123",

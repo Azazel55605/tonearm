@@ -95,6 +95,8 @@ export interface MenuHandlers {
   showFolder: (at: FolderRef) => void;
   /** Opens a YouTube Music album or artist for a streamed track. */
   openProvider?: (place: ProviderPlace) => void;
+  /** Whether this is the playing track and its level comes from its ReplayGain tags. */
+  replayGainApplied?: (track: Track) => boolean;
   /** Opens the ambient mixer with this sound's mix, to change or save it. */
   openAmbient?: (track: Track) => void;
   /** Starts downloading; returns why it can't, if it can't. */
@@ -162,6 +164,7 @@ export function trackDetails(t: Track | null): TrackDetailsData {
       t?.identifiedTitle && (t.identifiedTitle !== t.title || t.identifiedArtist !== t.artist.name)
         ? [t.identifiedArtist, t.identifiedTitle].filter(Boolean).join(" · ")
         : undefined,
+    levels: t?.loudness,
     musicBrainz:
       t?.musicbrainzRecordingId || t?.musicbrainzReleaseId
         ? {
@@ -625,7 +628,7 @@ function Rows({ rows }: { rows: [string, ReactNode, boolean?][] }) {
 
 const length = (ms: number) => formatDuration(ms / 1000);
 
-function TrackInfo({ track }: { track: Track }) {
+function TrackInfo({ track, replayGainApplied }: { track: Track; replayGainApplied: boolean }) {
   const source = useLibrarySource();
   // Streamed music has no local analysis.
   const analysis = useAnalysis(
@@ -634,17 +637,27 @@ function TrackInfo({ track }: { track: Track }) {
   const attribution = track.provider?.provider === "archive" ? sourceOf(track.id) : undefined;
   return (
     <>
-      <TrackDetails details={{ ...trackDetails(track), analysis }} />
+      <TrackDetails
+        details={{ ...trackDetails(track), analysis }}
+        replayGainApplied={replayGainApplied}
+      />
       {attribution && <ArchiveAttribution source={attribution} />}
     </>
   );
 }
 
 /** What the Info dialog shows for an item. */
-export function ItemInfo({ item }: { item: MenuItem }) {
+export function ItemInfo({
+  item,
+  replayGainApplied = false,
+}: {
+  item: MenuItem;
+  /** For a track: it's playing at the level of its ReplayGain tags. */
+  replayGainApplied?: boolean;
+}) {
   switch (item.kind) {
     case "track":
-      return <TrackInfo track={item.track} />;
+      return <TrackInfo track={item.track} replayGainApplied={replayGainApplied} />;
     case "album": {
       const a = item.album;
       const format = a.format
@@ -786,7 +799,12 @@ export function ItemMenuHost({
         variant="sheet"
         swipeToClose
       >
-        {info && <ItemInfo item={info} />}
+        {info && (
+          <ItemInfo
+            item={info}
+            replayGainApplied={info.kind === "track" && !!handlers.replayGainApplied?.(info.track)}
+          />
+        )}
       </Dialog>
       <Dialog open={failure !== null} onClose={() => setFailure(null)} title={failure?.title ?? ""}>
         <p>{failure?.message}</p>

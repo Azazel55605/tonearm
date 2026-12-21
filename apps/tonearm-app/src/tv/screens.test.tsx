@@ -259,6 +259,43 @@ describe("TV output settings", () => {
       store: { ...store, outputs: { model, unit: { ...model, channels: "surround71" } } },
     });
   });
+
+  it("saves loudness normalization once for the TV, keeping other sound settings", async () => {
+    const outputs = { hdmi: { preset: "mine", crossfeed: "off", bypass: true } };
+    let store: Record<string, unknown> = {
+      presets: [],
+      outputs,
+      crossfade: { enabled: true, seconds: 5 },
+    };
+    invoke.mockImplementation(async (cmd: string, args: { store?: typeof store }) => {
+      if (cmd === "output_devices")
+        return { selected: "hdmi", devices: [{ id: "hdmi", name: "HDMI" }] };
+      if (cmd === "sound_get") return { store, builtins: [], notice: null };
+      if (cmd === "sound_set" && args.store) store = args.store;
+      if (cmd === "sleep_get") return { mode: "off", endsAt: null };
+    });
+    render(withTv(<TvSettings session={null} onSignOut={vi.fn()} />));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Track/ }));
+    await screen.findByRole("radio", { name: /^Track/, checked: true });
+    // The remote's Right steps the target by 1 LU.
+    fireEvent.change(screen.getByRole("slider", { name: /Target loudness/ }), {
+      target: { value: "-17" },
+    });
+    await vi.waitFor(() =>
+      expect(store).toEqual({
+        presets: [],
+        outputs,
+        crossfade: { enabled: true, seconds: 5 },
+        normalization: {
+          mode: "track",
+          source: "measured",
+          targetLufs: -17,
+          peakProtection: true,
+        },
+      }),
+    );
+    expect(screen.getByRole("heading", { name: "Target loudness: −17 LUFS" })).toBeTruthy();
+  });
 });
 
 describe("TV soundscapes", () => {

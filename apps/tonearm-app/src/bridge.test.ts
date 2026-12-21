@@ -50,6 +50,18 @@ describe("engine visualizer", () => {
 });
 
 describe("queue payloads", () => {
+  it("preserves levels in compact desktop queues and media session queues", () => {
+    const levels = {
+      loudness: { trackLufs: -12, trackPeakDb: -1, albumLufs: -15, albumPeakDb: -0.5 },
+      replayGain: { trackGain: -6, trackPeak: 0.9, albumGain: -3, albumPeak: 1 },
+    };
+    for (const full of [false, true]) {
+      expect(queueTracks([{ id: 1, album: { id: 2 }, ...levels } as never], full)[0]).toMatchObject(
+        levels,
+      );
+    }
+  });
+
   it("send each track's album, so one album never crossfades", () => {
     const track = {
       id: 1,

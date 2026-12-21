@@ -4,6 +4,7 @@ import type {
   Receiver,
   SavedReceiver,
   CastDisplay,
+  Normalization,
   RoomAction,
   LightingStatus,
   FoundLight,
@@ -492,6 +493,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<SavedReceiver>("POST", "/cast/devices", { protocol, address, name }),
     setCastDisplay: (id: number, display: CastDisplay) =>
       request<SavedReceiver>("PUT", `/cast/devices/${id}/display`, display),
+    castNormalization: (id: number) =>
+      request<Normalization>("GET", `/cast/devices/${id}/normalization`),
+    setCastNormalization: (id: number, settings: Normalization) =>
+      request<Normalization>("PUT", `/cast/devices/${id}/normalization`, settings),
     removeCastDevice: (id: number) => request<undefined>("DELETE", `/cast/devices/${id}`),
     setupStatus: () => request<{ needed: boolean }>("GET", "/setup"),
     setup: (username: string, password: string) =>
