@@ -316,3 +316,67 @@ pub async fn smart_delete(
 ) -> ApiResult<Response> {
     call(&s, &p, "DELETE", &format!("smart-playlists/{id}"), None).await
 }
+
+/// Fresh library radio selection for an authenticated listener. Does not record plays.
+#[utoipa::path(post,path="/radio/next",tag="listening",request_body=Value,
+    responses((status=200,description="Ordered tracks from a station seed"),(status=404,body=ErrorBody)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn radio_next(State(s): State<AppState>, p: Principal, b: Input) -> ApiResult<Response> {
+    call(&s, &p, "POST", "radio/next", body(b)?).await
+}
+
+/// Private reusable radio stations, most recently edited first.
+#[utoipa::path(get,path="/radio/stations",tag="listening",
+    responses((status=200,description="Saved stations")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn stations(State(s): State<AppState>, p: Principal) -> ApiResult<Response> {
+    call(&s, &p, "GET", "radio/stations", None).await
+}
+
+/// Creates a radio station.
+#[utoipa::path(post, path="/radio/stations", tag="listening", request_body=Value,
+    responses((status=201, description="The radio station"), (status=422, body=ErrorBody)),
+    security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn station_create(
+    State(s): State<AppState>,
+    p: Principal,
+    b: Input,
+) -> ApiResult<Response> {
+    let reply = call(&s, &p, "POST", "radio/stations", body(b)?).await?;
+    Ok((StatusCode::CREATED, reply).into_response())
+}
+
+/// One radio station's name and seed and discovery level.
+#[utoipa::path(get, path="/radio/stations/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=200, description="The radio station"), (status=404, body=ErrorBody)),
+    security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn station_get(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "GET", &format!("radio/stations/{id}"), None).await
+}
+
+/// Replaces a radio station's name and seed and discovery level.
+#[utoipa::path(put, path="/radio/stations/{id}", request_body=Value, tag="listening", params(("id"=String, Path)),
+    responses((status=200, description="The radio station"), (status=404, body=ErrorBody), (status=422, body=ErrorBody)),
+    security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn station_update(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    b: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "PUT", &format!("radio/stations/{id}"), body(b)?).await
+}
+
+/// Deletes a radio station.
+#[utoipa::path(delete, path="/radio/stations/{id}", tag="listening", params(("id"=String, Path)),
+    responses((status=204), (status=404, body=ErrorBody)), security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn station_delete(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "DELETE", &format!("radio/stations/{id}"), None).await
+}

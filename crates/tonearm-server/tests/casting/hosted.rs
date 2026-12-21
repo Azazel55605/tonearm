@@ -873,3 +873,103 @@ async fn check_4k_stream(dash: bool) {
 mod source_aac;
 #[path = "upnp.rs"]
 mod upnp;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn radio_receiver_refills_without_a_controller() {
+    let s = Server::new().await;
+    for n in 1..=16 {
+        testing::write_wav(
+            &s.music.join(format!("{n}.wav")),
+            &tags(&format!("Song {n}"), "Artist", "Album", n),
+            44100,
+            16,
+            44100,
+            None,
+        );
+    }
+    let login = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username":"admin","password":"correct horse"})),
+            &[],
+        )
+        .await
+        .json();
+    let token = login["token"].as_str().unwrap();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(token),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(token).await;
+    let seed = s.get("/api/v1/tracks/random?limit=1", token).await.json()[0]["id"].clone();
+    let receiver = Renderer::start().await;
+    let devices = "/api/v1/cast/devices";
+    let saved = s
+        .call(
+            "POST",
+            devices,
+            Some(token),
+            Some(json!({"name":"Kitchen","address":receiver.device.address,"protocol":"upnp"})),
+            &[],
+        )
+        .await
+        .json();
+    let session = format!("{devices}/{}/session", saved["id"]);
+    let control = |command| {
+        s.call(
+            "POST",
+            &session,
+            Some(token),
+            Some(json!({"command":command})),
+            &[],
+        )
+    };
+    let start = control(json!({"type":"radio","station":{"seed":{"kind":"track","id":seed}}}))
+        .await
+        .json();
+    assert_eq!(start["state"], "playing", "{start}");
+    assert_eq!(start["queue"][0], seed);
+    assert_eq!(start["queue"].as_array().unwrap().len(), 10);
+    assert_eq!(start["radio"]["discovery"], 50);
+    assert!(start["radio"].get("seed").is_none());
+    let jump = control(json!({"type":"jump","index":7})).await.json();
+    assert_eq!(jump["index"], 7, "{jump}");
+    let more = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let now = s.get(&session, token).await.json();
+            if now["queue"].as_array().unwrap().len() > 10 {
+                break now;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let queue = more["queue"].as_array().unwrap();
+    assert_eq!(queue.len(), 16);
+    assert_eq!(
+        queue
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        16
+    );
+    let stopped = control(json!({"type":"stopRadio"})).await.json();
+    assert!(stopped.get("radio").is_none());
+    assert_eq!(stopped["state"], "playing");
+    let again = control(json!({"type":"continueRadio","discovery":80}))
+        .await
+        .json();
+    assert_eq!(again["radio"]["continuing"], true);
+    let cleared = control(json!({"type":"clearUpcoming"})).await.json();
+    assert!(cleared.get("radio").is_none());
+    assert_eq!(cleared["queue"].as_array().unwrap().len(), 8);
+    control(json!({"type":"stop"})).await;
+}

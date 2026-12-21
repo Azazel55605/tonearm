@@ -724,3 +724,75 @@ fn device_loudness_runs_only_when_enabled_and_invalidates_changed_music() {
     assert!(current["loudness"]["albumLufs"].is_null());
     assert!(current["loudness"]["trackLufs"].is_null());
 }
+
+#[tokio::test]
+async fn radio_device_stations_use_the_negative_namespace_and_survive_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("catalog");
+    let root = dir.path().join("Music");
+    fs::create_dir_all(root.join("Jazz")).unwrap();
+    write_wav(
+        &root.join("Jazz/Song.wav"),
+        &FixtureTags::default(),
+        48000,
+        16,
+        48000,
+        None,
+    );
+    let lib = Library::open(&data, || {}).unwrap();
+    let root_id = lib.index_fixture(&root);
+    let song = lib.get("tracks/random").unwrap()[0].clone();
+    let id = song["id"].as_i64().unwrap();
+    assert!(id < 0);
+    let made = lib
+        .playlist_request(
+            "POST",
+            "playlists",
+            Some(json!({"name":"Source","trackIds":[id]})),
+        )
+        .await
+        .unwrap();
+    for seed in [
+        json!({"kind":"playlist","id":made["id"]}),
+        json!({"kind":"folder","rootId":root_id,"path":"Jazz"}),
+        json!({"kind":"artist","id":song["artist"]["id"]}),
+        json!({"kind":"album","id":song["album"]["id"]}),
+        json!({"kind":"track","id":id}),
+    ] {
+        let station = json!({"library":"device","seed":seed,"discovery":23});
+        let row = lib
+            .listening_request(
+                "POST",
+                "radio/stations",
+                Some(json!({"name":"Jazz","station":station})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(row["available"], true);
+        let batch = lib
+            .listening_request(
+                "POST",
+                "radio/next",
+                Some(json!({"station":row["station"]})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(batch["tracks"][0], song);
+    }
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    let stations = lib
+        .listening_request("GET", "radio/stations", None)
+        .await
+        .unwrap();
+    assert_eq!(stations.as_array().unwrap().len(), 5);
+    assert!(
+        lib.listening_request(
+            "POST",
+            "radio/next",
+            Some(json!({"station":{"seed":{"kind":"track","id":1}}}))
+        )
+        .await
+        .is_err()
+    );
+}

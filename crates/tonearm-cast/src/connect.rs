@@ -128,6 +128,10 @@ impl Request {
                     && self.revision.is_some()
             }
             Action::Transport { control } => match &control.command {
+                Command::Radio { station } => {
+                    station.valid() && !control.command.has_device_tracks()
+                }
+                Command::ContinueRadio { discovery } => *discovery <= 100,
                 Command::Load { ids, index } => valid_tracks(ids) && *index < ids.len(),
                 Command::Insert { ids, .. } => valid_tracks(ids),
                 Command::Seek { position_ms } => u32::try_from(*position_ms).is_ok(),

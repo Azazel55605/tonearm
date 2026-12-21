@@ -3,8 +3,7 @@
 mod clock;
 mod local;
 use crate::{AppState, playback::PlayerEvent, server::Server};
-#[cfg(target_os = "android")]
-pub(crate) use local::queue_rows;
+pub(crate) use local::{prepare_rows, queue_rows};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -25,6 +24,7 @@ pub enum EndAction {
     Stop,
     Restart,
     ShuffleLibrary,
+    Radio,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +33,8 @@ pub struct Settings {
     shared: bool,
     name: String,
     end_action: EndAction,
+    #[serde(default = "tonearm_core::radio::balanced")]
+    discovery: u8,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +55,7 @@ fn settings(file: &Path, account: Option<&str>) -> Settings {
         shared: false,
         name: crate::server::device_name(),
         end_action: EndAction::Stop,
+        discovery: tonearm_core::radio::balanced(),
     }
 }
 
@@ -208,6 +211,10 @@ impl Live {
                 self.natural = true;
                 return false;
             }
+            PlayerEvent::Radio { radio } => {
+                s.radio.clone_from(radio);
+                return false;
+            }
             PlayerEvent::QueueEnded => {
                 s.position_ms = 0;
                 self.resume_dirty = false;
@@ -253,6 +260,28 @@ impl Connect {
     fn lock(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
+    pub fn radio_status(&self) -> Option<tonearm_core::radio::Status> {
+        self.lock().snapshot.radio.clone()
+    }
+    pub fn radio_default(&self) -> tonearm_engine::Command {
+        let live = self.lock();
+        tonearm_engine::Command::AutoRadio(
+            (live.settings.end_action == EndAction::Radio)
+                .then_some(live.settings.discovery.min(100)),
+        )
+    }
+    pub fn radio_eligible(&self) -> bool {
+        let live = self.lock();
+        !live.mirror.active
+            && live.snapshot.state != State::Stopped
+            && (live.snapshot.radio.is_some()
+                || live
+                    .snapshot
+                    .queue
+                    .last()
+                    .and_then(|id| tonearm_core::radio::Station::from_track(*id, 50))
+                    .is_some())
+    }
     pub fn mirroring(&self) -> bool {
         self.lock().mirror.active
     }
@@ -273,7 +302,8 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
         if matches!(e, PlayerEvent::Track { .. }) && live.natural {
             live.snapshot.track_ends = Some(live.snapshot.track_ends.unwrap_or(0) + 1);
         }
-        let ended = live.event(e);
+        let playing_radio = live.snapshot.radio.is_some();
+        let ended = live.event(e) && !playing_radio;
         if live.mirror.active {
             live.resume_dirty = false;
         }
@@ -283,7 +313,7 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
         (ended, live.settings.end_action, live.snapshot.revision)
     };
     if end
-        && action != EndAction::Stop
+        && matches!(action, EndAction::Restart | EndAction::ShuffleLibrary)
         && s.sleep.get().mode == crate::sleep::Mode::Off
         && !s.cast_system.active()
         && let Some(app) = app.cloned()
@@ -310,6 +340,9 @@ pub fn connect_settings(state: tauri::State<'_, AppState>) -> Settings {
 #[tauri::command]
 pub async fn connect_configure(app: AppHandle, mut settings: Settings) -> Result<Settings, String> {
     crate::blocking(app, move |s| {
+        if settings.discovery > 100 {
+            return Err("Choose a discovery level from 0 to 100.".into());
+        }
         settings.name = settings.name.trim().into();
         if settings.name.is_empty() || settings.name.chars().count() > 64 {
             return Err("Use a player name of 1–64 characters.".into());
@@ -328,7 +361,13 @@ pub async fn connect_configure(app: AppHandle, mut settings: Settings) -> Result
                 settings: settings.clone(),
             },
         )?;
+        let old = s.connect.lock().settings.clone();
         s.connect.lock().settings = settings.clone();
+        if (old.end_action, old.discovery) != (settings.end_action, settings.discovery)
+            && !s.connect.mirroring()
+        {
+            s.playback().send(s.connect.radio_default());
+        }
         s.connect.wake.notify_one();
         Ok(settings)
     })

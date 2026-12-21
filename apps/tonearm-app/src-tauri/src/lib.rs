@@ -32,6 +32,7 @@ mod lighting;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod playback;
+mod radio;
 mod server;
 mod sleep;
 mod sound;
@@ -263,6 +264,8 @@ async fn server_connect(
             s.tv_art.clear();
         }
         s.connect.reset(&s.server);
+        s.playback().send(tonearm_engine::Command::StopRadio);
+        s.playback().send(s.connect.radio_default());
         s.history.connected(&s.server);
         Ok(info)
     })
@@ -293,6 +296,8 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
             s.tv_art.clear();
         }
         s.connect.reset(&s.server);
+        s.playback().send(tonearm_engine::Command::StopRadio);
+        s.playback().send(s.connect.radio_default());
         s.history.connected(&s.server);
         Ok(())
     })
@@ -924,6 +929,7 @@ fn build_state(
             }
         }),
     );
+    let radio_ui = ui.clone();
     let device = device::Library::open(&data_dir.join("device-music"), move || {
         if let Some(handle) = ui() {
             let _ = handle.emit("local-library-changed", ());
@@ -957,6 +963,7 @@ fn build_state(
         ambient: Mutex::new(()),
         config_dir,
     }));
+    radio::install(&state, radio_ui);
     lighting::start(&state);
     tauri::async_runtime::spawn(history::upload(state.clone()));
     Ok(state)
@@ -1146,6 +1153,10 @@ pub fn run() {
             #[cfg(any(target_os = "linux", windows))]
             desktop::visualizer_show,
             engine_self_test,
+            radio::radio_get,
+            radio::radio_start,
+            radio::radio_continue,
+            radio::radio_stop,
             connect::connect_settings,
             connect::connect_configure,
             connect::connect_action,

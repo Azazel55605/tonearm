@@ -611,8 +611,7 @@ impl Downloads {
             .collect()
     }
 
-    #[cfg(any(test, target_os = "android"))]
-    pub fn car_tracks(&self, key: Option<&str>) -> Result<Vec<Track>, String> {
+    pub fn saved_tracks(&self, key: Option<&str>) -> Result<Vec<Track>, String> {
         match key {
             Some(key) => self.tracks(&self.account, key),
             None => self.library(&self.account),

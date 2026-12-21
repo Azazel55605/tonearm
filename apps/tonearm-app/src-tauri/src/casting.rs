@@ -59,6 +59,14 @@ struct Relay {
 }
 
 impl Relay {
+    fn router(self) -> Router {
+        Router::new()
+            .route("/cast/media/{key}", get(audio))
+            .route("/cast/media/{key}/cover", get(cover))
+            .layer(CorsLayer::permissive())
+            .with_state(self)
+    }
+
     fn cover(&self, id: i64) -> Option<Vec<u8>> {
         if id < 0 {
             return self.local.as_ref()?.cover(id);
@@ -362,39 +370,37 @@ impl Instance {
     }
 
     async fn new(
+        state: std::sync::Weak<crate::AppData>,
         device: Device,
         client: Option<Client>,
         downloads: Option<Arc<crate::downloads::Downloads>>,
         device_library: Option<Arc<crate::device::Library>>,
     ) -> Result<Self, String> {
         let (ip, info) = inspect(&device).await?;
-        let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, 0))
-            .await
-            .map_err(|e| e.to_string())?;
-        let base = format!(
-            "http://{}",
-            listener.local_addr().map_err(|e| e.to_string())?
-        );
+        let (listener, base) = relay_listener(ip).await?;
         let grants = Arc::new(Grants::default());
+        let selector = crate::radio::direct(
+            state,
+            device_library.clone(),
+            client.clone(),
+            downloads.clone(),
+        );
         let local = device_library.map(|lib| Arc::new(local_media::Source::new(lib)));
-        let router = Router::new()
-            .route("/cast/media/{key}", get(audio))
-            .route("/cast/media/{key}/cover", get(cover))
-            .layer(CorsLayer::permissive())
-            .with_state(Relay {
-                chromecast: device.protocol == Protocol::Chromecast,
-                local: local.clone(),
-                downloads: downloads.clone(),
-                grants: grants.clone(),
-                client: client.clone(),
-                readers: Arc::new(Semaphore::new(8)),
-                displays: Arc::new(Semaphore::new(4)),
-            });
+        let router = Relay {
+            chromecast: device.protocol == Protocol::Chromecast,
+            local: local.clone(),
+            downloads: downloads.clone(),
+            grants: grants.clone(),
+            client: client.clone(),
+            readers: Arc::new(Semaphore::new(8)),
+            displays: Arc::new(Semaphore::new(4)),
+        }
+        .router();
         let channel_limit = Arc::new(AtomicU8::default());
         let next_limit = channel_limit.clone();
         let normalization = Arc::new(std::sync::Mutex::new(Normalization::default()));
         let next_levels = normalization.clone();
-        let host = Host::new(
+        let host = Host::with_radio(
             device.clone(),
             Arc::new(move |id, receiver, retry, context| {
                 let settings = *next_levels
@@ -454,6 +460,7 @@ impl Instance {
                     grant,
                 })
             }),
+            Some(selector),
         )?;
         let relay = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
@@ -613,6 +620,7 @@ pub(super) async fn cast_attach(app: tauri::AppHandle, device: Device) -> Result
         return Ok(instance.host.snapshot());
     }
     let new = Instance::new(
+        Arc::downgrade(&s.0),
         device,
         s.server.client().ok(),
         s.server.downloads().ok(),
@@ -684,4 +692,15 @@ pub(super) async fn cast_shared(
         serde_json::from_value(json).map_err(|e| e.to_string())
     })
     .await
+}
+
+async fn relay_listener(ip: std::net::IpAddr) -> Result<(tokio::net::TcpListener, String), String> {
+    let listener = tokio::net::TcpListener::bind(SocketAddr::new(ip, 0))
+        .await
+        .map_err(|e| e.to_string())?;
+    let base = format!(
+        "http://{}",
+        listener.local_addr().map_err(|e| e.to_string())?
+    );
+    Ok((listener, base))
 }

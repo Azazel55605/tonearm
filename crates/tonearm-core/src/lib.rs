@@ -9,6 +9,7 @@ pub mod glow;
 pub mod loudness;
 pub mod palette;
 pub mod pulse;
+pub mod radio;
 pub mod signal_path;
 pub mod tokens;
 

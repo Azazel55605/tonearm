@@ -10,6 +10,7 @@ mod favourites;
 mod mixes;
 mod model;
 mod plays;
+pub mod radio;
 mod route;
 pub mod rules;
 mod smart;
@@ -132,6 +133,11 @@ pub enum Request {
     RemovePlay(String),
     ClearPlays,
     Stats(Period),
+    Stations,
+    Station(String),
+    SaveStation(Option<String>, radio::SavedInput),
+    DeleteStation(String),
+    RadioNext(tonearm_core::radio::Next),
     Mixes,
     Mix(String),
     Smart(String),
@@ -154,6 +160,8 @@ impl Request {
                 | Self::CreateSmart(_)
                 | Self::UpdateSmart(..)
                 | Self::DeleteSmart(_)
+                | Self::SaveStation(..)
+                | Self::DeleteStation(_)
         )
     }
 }
@@ -206,6 +214,16 @@ pub async fn execute<C: Catalog>(
             None
         }
         Request::Stats(period) => Some(stats::stats(db, scope, catalog, period, now).await?),
+        Request::Stations => Some(radio::saved::list(db, scope).await?),
+        Request::Station(id) => Some(radio::saved::get(db, scope, &id).await?),
+        Request::SaveStation(id, input) => {
+            Some(radio::saved::save(db, scope, id, input, now).await?)
+        }
+        Request::DeleteStation(id) => {
+            radio::saved::delete(db, scope, &id).await?;
+            None
+        }
+        Request::RadioNext(next) => Some(radio::batch(db, scope, catalog, &next, now).await?),
         Request::Mixes => Some(Value::Array(mixes::list(db, scope, now).await?)),
         Request::Mix(id) => Some(mixes::open(db, scope, catalog, &id, now).await?),
         Request::Smart(id) => Some(smart::get(db, scope, &id).await?),

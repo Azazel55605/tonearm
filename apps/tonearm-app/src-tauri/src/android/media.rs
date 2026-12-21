@@ -20,6 +20,7 @@ struct Session {
     connection_epoch: u64,
     cast_art: Option<i64>,
     cast_track_id: Option<i64>,
+    radio: Option<tonearm_core::radio::Status>,
     shuffle: bool,
     repeat: &'static str,
     active: bool,
@@ -46,7 +47,7 @@ impl Session {
             "type":"snapshot", "state":self.state, "current":self.current(), "next":next,
             "index":self.index, "total":self.ids.len(), "revision":self.tv.revision,
             "positionMs":self.position, "bufferedMs":self.buffered, "output":self.output,
-            "shuffle":self.shuffle, "repeat":self.repeat, "error":self.error,
+            "radio":self.radio,"shuffle":self.shuffle, "repeat":self.repeat, "error":self.error,
             "skippedOffline":self.skipped_offline, "signal":crate::widget_signal::tv_line(&self.path, self.current()),
         });
         if self.tv.send(view) {
@@ -92,6 +93,7 @@ static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(|| {
         connection_epoch: 0,
         cast_art: None,
         cast_track_id: None,
+        radio: None,
         shuffle: false,
         repeat: "off",
         active: false,
@@ -245,6 +247,7 @@ pub fn reset() -> Option<Value> {
     s.cast_track_id = None;
     s.cast_art = None;
     s.tracks.clear();
+    s.radio = None;
     s.ids.clear();
     s.index = 0;
     s.position = 0;
@@ -272,7 +275,7 @@ pub fn snapshot() -> Option<Value> {
     Some(json!({
         "queue": s.ids.iter().filter_map(|id| s.tracks.get(id)).collect::<Vec<_>>(),
         "index": s.index, "state": s.state, "positionMs": s.position, "bufferedMs": s.buffered, "signalPath": s.path, "error": s.error,
-        "skippedOffline": skipped, "shuffle":s.shuffle, "repeat":s.repeat,
+        "skippedOffline": skipped,"radio":s.radio, "shuffle":s.shuffle, "repeat":s.repeat,
     }))
 }
 
@@ -492,7 +495,10 @@ pub fn event(event: &PlayerEvent) -> bool {
     // the engine opened the new tracks, including on an idle player.
     if s.ids.is_empty()
         && s.last_track_id.is_none()
-        && !matches!(event, PlayerEvent::Modes { .. } | PlayerEvent::Queue { .. })
+        && !matches!(
+            event,
+            PlayerEvent::Radio { .. } | PlayerEvent::Modes { .. } | PlayerEvent::Queue { .. }
+        )
     {
         return s.tv.compact;
     }
@@ -533,7 +539,20 @@ pub fn event(event: &PlayerEvent) -> bool {
             s.error = None;
             Some(json!({"type":"signal","signal":crate::widget_signal::line(path)}))
         }
+        PlayerEvent::Radio { radio } => {
+            s.radio.clone_from(radio);
+            None
+        }
         PlayerEvent::Queue { ids, index } => {
+            if s.radio.is_some() {
+                let keep = ids.iter().collect::<std::collections::HashSet<_>>();
+                let previous = std::mem::take(&mut s.ids);
+                for id in previous {
+                    if !keep.contains(&id) {
+                        s.tracks.remove(&id);
+                    }
+                }
+            }
             s.ids.clone_from(ids);
             s.index = *index;
             Some(json!({"type":"queue"}))

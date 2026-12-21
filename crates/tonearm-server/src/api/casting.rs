@@ -320,7 +320,20 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
     {
         return Ok(host.clone());
     }
-    let host = Host::new(device.clone(), media_source(s, id)).map_err(ApiError::Internal)?;
+    let db = s.db.clone();
+    let runtime = tokio::runtime::Handle::current();
+    let select: tonearm_core::radio::Source<i64> = Arc::new(move |owner, next| {
+        let user = owner.ok_or("Sign in to start radio.")?;
+        runtime
+            .block_on(tonearm_listening::radio::ids(
+                &db,
+                tonearm_listening::Scope::Server(user),
+                &next,
+            ))
+            .map_err(|_| "No radio tracks available from this source.".to_owned())
+    });
+    let host = Host::with_radio(device.clone(), media_source(s, id), Some(select))
+        .map_err(ApiError::Internal)?;
     hosts.insert(id, (device.address.clone(), host.clone()));
     Ok(host)
 }
@@ -883,6 +896,9 @@ pub async fn control(
     Json(c): Json<Control>,
 ) -> ApiResult<Json<Snapshot>> {
     p.require(Scope::Stream)?;
+    if c.command.selects_radio() {
+        p.require(Scope::Read)?;
+    }
     // Only the owner can introduce provider IDs. Other controllers can
     // operate an existing shared queue without gaining catalogue access.
     if let tonearm_cast::Command::Load { ids, .. } | tonearm_cast::Command::Insert { ids, .. } =

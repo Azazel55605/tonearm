@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock, mpsc};
 use std::time::{Duration, Instant};
+use tonearm_core::radio;
 use utoipa::ToSchema;
 
 use super::{Device, GainContext, Media, MediaSource, Observation, Result, Transport};
@@ -30,6 +31,8 @@ pub enum Repeat {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio: Option<radio::Status>,
     pub session_id: String,
     /// Identifies a specific playback even when another controller reloads the same track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,6 +75,9 @@ pub struct Snapshot {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    Radio { station: radio::Station },
+    ContinueRadio { discovery: u8 },
+    StopRadio,
     Load { ids: Vec<i64>, index: usize },
     Insert { ids: Vec<i64>, next: bool },
     Jump { index: usize },
@@ -92,9 +98,18 @@ pub enum Command {
 }
 
 impl Command {
+    /// These commands can start a selection using private listening data.
+    pub fn selects_radio(&self) -> bool {
+        matches!(self, Self::Radio { .. } | Self::ContinueRadio { .. })
+    }
+
     /// A shared receiver can only load IDs in its server's library.
     pub fn has_device_tracks(&self) -> bool {
-        matches!(self, Self::Load { ids, .. } | Self::Insert { ids, .. } if ids.iter().any(|&id|id<0))
+        match self {
+            Self::Radio { station } => station.library == radio::Library::Device,
+            Self::Load { ids, .. } | Self::Insert { ids, .. } => ids.iter().any(|&id| id < 0),
+            _ => false,
+        }
     }
 }
 
@@ -143,6 +158,18 @@ impl Host {
     /// # Errors
     /// Returns an error when the playback worker cannot start.
     pub fn new(device: Device, source: MediaSource) -> Result<Self> {
+        Self::with_radio(device, source, None)
+    }
+
+    /// The caller provides a library resolver, never the controller's credentials.
+    ///
+    /// # Errors
+    /// Returns an error when the playback worker cannot start.
+    pub fn with_radio(
+        device: Device,
+        source: MediaSource,
+        selection: Option<radio::Source<i64>>,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<(Control, Option<i64>, Reply)>(32);
         let initial = Snapshot {
             session_id: format!("{:016x}", getrandom::u64().map_err(|e| e.to_string())?),
@@ -158,7 +185,10 @@ impl Host {
         std::thread::Builder::new()
             .name("tonearm-cast".into())
             .spawn(move || {
+                let mut radio = radio::Runner::default();
+                radio.source = selection;
                 let mut session = Session {
+                    radio,
                     device,
                     source,
                     state: initial,
@@ -202,6 +232,7 @@ impl Host {
                     match rx.recv_timeout(wait) {
                         Ok((c, user, reply)) => {
                             let result = session.apply(c, user);
+                            session.refill();
                             publish(&session);
                             let _ = reply.send(result.map(|()| session.state.clone()));
                         }
@@ -221,6 +252,7 @@ impl Host {
                         } else {
                             offline_since = None;
                         }
+                        session.refill();
                         publish(&session);
                         poll_at = Instant::now() + POLL;
                     }
@@ -278,6 +310,7 @@ impl Host {
 }
 
 struct Session {
+    radio: radio::Runner<i64>,
     device: Device,
     source: MediaSource,
     state: Snapshot,
@@ -327,6 +360,7 @@ impl Session {
     }
 
     fn accept(&mut self, media: Media) {
+        self.radio.advance();
         self.state.load_id = Some(self.state.load_id.unwrap_or_default().wrapping_add(1));
         self.state.video_mode = media.grant.video_mode();
         self.state.video_output = media.grant.video().as_ref().map(|video| video.output());
@@ -563,6 +597,7 @@ impl Session {
     }
 
     fn stop(&mut self) {
+        self.radio.clear();
         self.queued = None;
         self.preparing = None;
         self.state.audio_output = None;
@@ -630,6 +665,23 @@ impl Session {
         }
     }
 
+    fn refill(&mut self) {
+        let s = &mut self.state;
+        if s.state == State::Playing
+            && s.repeat == Repeat::Off
+            && let Some(ids) = self.radio.poll(s.index, s.queue.len(), |i| s.queue[i])
+            && check_ids(&ids, 0).is_ok()
+        {
+            if s.index > radio::HISTORY * 2 {
+                s.queue.drain(..s.index - radio::HISTORY);
+                s.index = radio::HISTORY;
+            }
+            s.queue.extend(ids);
+            s.revision = s.revision.wrapping_add(1);
+        }
+        s.radio = self.radio.status().cloned();
+    }
+
     fn apply(&mut self, control: Control, user: Option<i64>) -> Result<()> {
         if control
             .session_id
@@ -646,8 +698,11 @@ impl Session {
         ) {
             return self.command(control.command);
         }
-        let replaces = matches!(control.command, Command::Load { .. })
-            || (self.state.queue.is_empty() && matches!(control.command, Command::Insert { .. }));
+        let replaces = matches!(
+            control.command,
+            Command::Load { .. } | Command::Radio { .. }
+        ) || (self.state.queue.is_empty()
+            && matches!(control.command, Command::Insert { .. }));
         let edit = matches!(
             control.command,
             Command::Insert { .. }
@@ -657,8 +712,51 @@ impl Session {
                 | Command::Shuffle { .. }
                 | Command::Repeat { .. }
         );
-        self.command(control.command)?;
+        match control.command {
+            Command::Radio { station } => {
+                if !station.valid() {
+                    return Err("Invalid radio station.".into());
+                }
+                let select = self.radio.source.as_ref().ok_or("Radio is unavailable.")?;
+                let ids = select(user, radio::Next::start(station.clone()))?;
+                self.load_queue(ids, 0, false)?;
+                self.state.repeat = Repeat::Off;
+                self.state.shuffle = false;
+                self.radio.start(station, user, false);
+            }
+            Command::ContinueRadio { discovery } => {
+                if discovery > 100 || self.radio.source.is_none() || self.media.is_none() {
+                    return Err(
+                        "Choose a playing library queue and a discovery level from 0 to 100."
+                            .into(),
+                    );
+                }
+                if self.radio.status().is_some() {
+                    self.radio.balance(discovery);
+                } else {
+                    let station = self
+                        .state
+                        .queue
+                        .last()
+                        .and_then(|id| radio::Station::from_track(*id, discovery))
+                        .ok_or("Choose a library track to continue from.")?;
+                    self.radio.start(station, user, true);
+                }
+            }
+            Command::StopRadio => self.radio.clear(),
+            command => {
+                let end = replaces || matches!(command, Command::ClearUpcoming | Command::Stop);
+                let jump = matches!(command, Command::Jump { .. } | Command::Previous);
+                self.command(command)?;
+                if end {
+                    self.radio.clear();
+                } else if jump {
+                    self.radio.invalidate();
+                }
+            }
+        }
         if edit {
+            self.radio.invalidate();
             self.clear_next();
         }
         if replaces {
@@ -669,24 +767,30 @@ impl Session {
         Ok(())
     }
 
+    fn load_queue(&mut self, mut ids: Vec<i64>, index: usize, shuffled: bool) -> Result<()> {
+        check_ids(&ids, 0)?;
+        let id = *ids.get(index).ok_or("Choose a track in the queue.")?;
+        let original = if shuffled {
+            let original = ids[index + 1..].to_vec();
+            shuffle(&mut ids[index + 1..])?;
+            original
+        } else {
+            Vec::new()
+        };
+        self.load(id, GainContext::at(&ids, index, shuffled))?;
+        self.unshuffled = original;
+        self.state.queue = ids;
+        self.state.index = index;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_lines)]
     fn command(&mut self, c: Command) -> Result<()> {
         match c {
-            Command::Load { mut ids, index } => {
-                check_ids(&ids, 0)?;
-                let id = *ids.get(index).ok_or("Choose a track in the queue.")?;
-                let original = if self.state.shuffle {
-                    let original = ids[index + 1..].to_vec();
-                    shuffle(&mut ids[index + 1..])?;
-                    original
-                } else {
-                    Vec::new()
-                };
-                self.load(id, GainContext::at(&ids, index, self.state.shuffle))?;
-                self.unshuffled = original;
-                self.state.queue = ids;
-                self.state.index = index;
+            Command::Radio { .. } | Command::ContinueRadio { .. } | Command::StopRadio => {
+                return Err("Invalid radio command.".into());
             }
+            Command::Load { ids, index } => self.load_queue(ids, index, self.state.shuffle)?,
             Command::Insert { ids, next } => {
                 check_ids(&ids, self.state.queue.len())?;
                 if self.state.queue.is_empty() {

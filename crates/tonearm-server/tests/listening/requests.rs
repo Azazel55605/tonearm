@@ -604,3 +604,113 @@ async fn check_loudness(s: &Server, admin: &str, id: &Value) {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn radio_uses_real_folders_and_private_playlists() {
+    use StatusCode as Code;
+    let s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "admin").await;
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username":"other","password":"listening fixture","role":"user"})),
+        &[],
+    )
+    .await;
+    let other = login(&s, "/api/v1/auth/login", "other").await;
+    for (n, dir) in [(1, "100%/A"), (2, "1000/A")] {
+        std::fs::create_dir_all(s.music.join(dir)).unwrap();
+        testing::write_wav(
+            &s.music.join(dir).join("song.wav"),
+            &tags(&format!("Song {n}"), "Artist", "Album", n),
+            44100,
+            16,
+            44100,
+            None,
+        );
+    }
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let songs = s.get("/api/v1/tracks/random?limit=2", &admin).await.json();
+    let song = songs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Song 1")
+        .unwrap();
+    let playlist = api(
+        &s,
+        &admin,
+        "POST",
+        "playlists",
+        Some(json!({"name":"Private","trackIds":[song["id"]]})),
+        Code::CREATED,
+    )
+    .await;
+    let seed = json!({"kind":"playlist","id":playlist["id"]});
+    let station = json!({"library":"server","seed":seed,"discovery":60});
+    let input = json!({"name":"Favourite music","station":station});
+    let path = "radio/stations";
+    let saved = api(&s, &admin, "POST", path, Some(input.clone()), Code::CREATED).await;
+    assert_eq!(saved["available"], true);
+    let at = format!("{path}/{}", saved["id"].as_str().unwrap());
+    assert_eq!(
+        api(&s, &other, "GET", path, None, Code::OK).await,
+        json!([])
+    );
+    api(&s, &other, "GET", &at, None, Code::NOT_FOUND).await;
+    api(
+        &s,
+        &other,
+        "POST",
+        "radio/next",
+        Some(json!({"station":station})),
+        Code::NOT_FOUND,
+    )
+    .await;
+    for source in [
+        seed,
+        json!({"kind":"folder","rootId":song["folder"]["rootId"],"path":"100%"}),
+        json!({"kind":"artist","id":song["artist"]["id"]}),
+        json!({"kind":"album","id":song["album"]["id"]}),
+        json!({"kind":"track","id":song["id"]}),
+    ] {
+        let response = api(
+            &s,
+            &admin,
+            "POST",
+            "radio/next",
+            Some(json!({"station":{"seed":source}})),
+            Code::OK,
+        )
+        .await;
+        assert_eq!(response["tracks"].as_array().unwrap().len(), 2);
+        if matches!(
+            source["kind"].as_str(),
+            Some("playlist" | "track" | "folder")
+        ) {
+            assert_eq!(response["tracks"][0]["id"], song["id"]);
+        }
+    }
+    api(&s, &admin, "PUT", &at, Some(input), Code::OK).await;
+    api(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("playlists/{}", playlist["id"].as_str().unwrap()),
+        None,
+        Code::NO_CONTENT,
+    )
+    .await;
+    let missing = api(&s, &admin, "GET", &at, None, Code::OK).await;
+    assert_eq!(missing["available"], false);
+    api(&s, &admin, "DELETE", &at, None, Code::NO_CONTENT).await;
+}

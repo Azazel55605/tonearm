@@ -83,7 +83,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=8 => {}
+            2..=9 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -113,7 +113,10 @@ impl Library {
             migration.execute_batch(include_str!("loudness.sql"))?;
             migration.execute_batch("DROP VIEW IF EXISTS track_rows;")?;
             migration.execute_batch(include_str!("schema.sql"))?;
-            migration.pragma_update(None, "user_version", 8)?;
+        }
+        if version < 9 {
+            migration.execute_batch(tonearm_listening::radio::SCHEMA)?;
+            migration.pragma_update(None, "user_version", 9)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {

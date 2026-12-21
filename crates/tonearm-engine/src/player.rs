@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use tonearm_core::ambient::Mix;
 use tonearm_core::loudness::{Loudness, Normalization, ReplayGain};
+use tonearm_core::radio;
 
 use tonearm_core::signal_path::{AudioFormat, SignalPath, Stage, StageKind, StageStatus};
 use tonearm_core::sound::SoundSettings;
@@ -101,6 +102,16 @@ pub enum PlaybackState {
 /// Something for the player to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Start a generated queue. Ordinary loads supersede it.
+    Radio {
+        station: radio::Station,
+        queue: Vec<TrackSpec>,
+    },
+    /// Switch on continuation for this queue, or change a station's balance.
+    ContinueRadio(u8),
+    StopRadio,
+    /// Default for ordinary local loads. Mirrored restores never opt in.
+    AutoRadio(Option<u8>),
     /// Blend a session-only soundscape with music on the local output.
     /// A missing mix or zero level restores the dry path.
     SetAmbientOverlay {
@@ -185,6 +196,7 @@ impl Command {
                 | Self::Next
                 | Self::Previous
                 | Self::Jump(_)
+                | Self::Radio { .. }
                 | Self::Load { .. }
                 | Self::Restore { .. }
         )
@@ -223,6 +235,7 @@ pub enum StopReason {
 /// What the player reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    Radio(Option<radio::Status>),
     Fence(u64),
     /// A decoder reached a natural boundary, including crossfade transitions.
     TrackEnded,
@@ -276,6 +289,7 @@ pub struct Player {
 }
 
 enum PlayerMessage {
+    RadioSource(radio::Source<TrackSpec>),
     Control(Command),
     Output(Box<dyn AudioOutput>, Option<SoundSettings>),
 }
@@ -309,6 +323,13 @@ impl Player {
     #[must_use]
     pub fn tap(&self) -> Arc<crate::analysis::Tap> {
         Arc::clone(&self.tap)
+    }
+
+    /// Fetches suggestions on a separate thread, never on the audio thread.
+    pub fn set_radio_source(&self, source: radio::Source<TrackSpec>) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(PlayerMessage::RadioSource(source));
+        }
     }
 
     /// Sends a command. Commands after the thread stopped are ignored.
@@ -558,6 +579,9 @@ fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
 }
 
 struct Engine {
+    radio: radio::Runner<TrackSpec>,
+    radio_report: Option<radio::Status>,
+    auto_radio: Option<u8>,
     sound: SoundSettings,
     normalization: Normalization,
     volume: u8,
@@ -604,6 +628,9 @@ impl Engine {
             sound: SoundSettings::default(),
             normalization: Normalization::default(),
             volume: 100,
+            radio: radio::Runner::default(),
+            radio_report: None,
+            auto_radio: None,
             crossfade: None,
             stop_after: None,
             pending_sleep: None,
@@ -665,6 +692,7 @@ impl Engine {
                 }
             };
             match command {
+                Some(PlayerMessage::RadioSource(source)) => self.radio.source = Some(source),
                 Some(PlayerMessage::Control(c)) => self.handle(c),
                 Some(PlayerMessage::Output(output, sound)) => {
                     self.change_output(output);
@@ -674,6 +702,7 @@ impl Engine {
                 }
                 None => self.pump(),
             }
+            self.refill();
         }
         // Let what was written finish before the session closes.
         if let Some(mut k) = self.sink.take() {
@@ -768,6 +797,7 @@ impl Engine {
             }
         }
         self.flush();
+        self.radio.clear();
         self.queue = queue;
         self.prepared = None;
         self.unshuffled = None;
@@ -793,6 +823,7 @@ impl Engine {
     }
 
     fn load(&mut self, queue: Vec<TrackSpec>, start: usize, play: bool) {
+        self.radio.clear();
         self.queue = queue;
         self.prepared = None;
         self.current = None;
@@ -837,11 +868,23 @@ impl Engine {
         }
     }
 
+    fn preview_ambient(&mut self, id: &str, mix: Option<&Mix>) {
+        if self.queue.get(self.index).is_some_and(|t| t.id == id)
+            && let Some(cur) = &mut self.current
+        {
+            cur.decoder.preview(mix);
+        }
+    }
+
     fn handle(&mut self, command: Command) {
         if command.cancels_sleep_fade() {
             self.cancel_sleep_fade();
         }
         match command {
+            c @ (Command::Radio { .. }
+            | Command::ContinueRadio(_)
+            | Command::AutoRadio(_)
+            | Command::StopRadio) => self.handle_radio(c),
             Command::Fence(id) => self.emit(Event::Fence(id)),
             Command::Restore {
                 queue,
@@ -863,13 +906,7 @@ impl Engine {
             }
             Command::StopAfter(point) => self.stop_after = point,
             Command::SetAmbientOverlay { mix, level } => self.set_overlay(mix, level),
-            Command::PreviewAmbient { id, mix } => {
-                if self.queue.get(self.index).is_some_and(|t| t.id == id)
-                    && let Some(cur) = &mut self.current
-                {
-                    cur.decoder.preview(mix.as_deref());
-                }
-            }
+            Command::PreviewAmbient { id, mix } => self.preview_ambient(&id, mix.as_deref()),
             Command::SleepFade => self.sleep_fade(),
             Command::SetSound(settings) => self.set_sound(settings),
             Command::SetNormalization(settings) => {
@@ -884,7 +921,12 @@ impl Engine {
                     self.report();
                 }
             }
-            Command::Load { queue, start, play } => self.load(queue, start, play),
+            Command::Load { queue, start, play } => {
+                self.load(queue, start, play);
+                if let Some(level) = self.auto_radio {
+                    self.continue_radio(level);
+                }
+            }
             Command::Play => self.play_current(),
             Command::Pause => {
                 if self.state == PlaybackState::Playing {
@@ -892,6 +934,7 @@ impl Engine {
                 }
             }
             Command::Stop => {
+                self.radio.clear();
                 self.flush();
                 self.report();
                 self.current = None;
@@ -923,6 +966,7 @@ impl Engine {
             | Command::SetShuffle(_)
             | Command::SetRepeat(_)) => self.handle_edit(edit),
             Command::Previous => {
+                self.radio.invalidate();
                 if self.index == 0
                     || (self.position_ms() > RESTART_AFTER_MS && !self.current_live())
                 {
@@ -933,6 +977,78 @@ impl Engine {
                     self.open_current();
                 }
             }
+        }
+    }
+
+    fn handle_radio(&mut self, command: Command) {
+        match command {
+            Command::Radio { station, queue } => {
+                self.repeat = Repeat::Off;
+                self.shuffle = false;
+                self.emit_modes();
+                self.load(queue, 0, true);
+                if self.current.is_some() {
+                    self.radio.start(station, None, false);
+                }
+            }
+            Command::ContinueRadio(level) => self.continue_radio(level),
+            Command::StopRadio => self.radio.clear(),
+            Command::AutoRadio(level) => {
+                self.auto_radio = level;
+                if self.radio.status().is_none_or(|s| s.continuing) {
+                    if let Some(level) = level {
+                        self.continue_radio(level);
+                    } else {
+                        self.radio.clear();
+                    }
+                }
+            }
+            _ => unreachable!("radio commands only"),
+        }
+    }
+
+    fn continue_radio(&mut self, level: u8) {
+        if self.radio.status().is_some() {
+            self.radio.balance(level);
+        } else if self.current.is_some()
+            && let Some(station) = self
+                .queue
+                .last()
+                .and_then(|t| t.id.parse().ok())
+                .and_then(|id| radio::Station::from_track(id, level))
+        {
+            self.radio.start(station, None, true);
+        }
+    }
+
+    fn refill(&mut self) {
+        if self.radio.status().is_none() && self.radio_report.is_none() {
+            return;
+        }
+        if self.state == PlaybackState::Playing
+            && self.repeat == Repeat::Off
+            && self.stop_after.is_none()
+            && self.pending_sleep.is_none()
+            && !self.sink.as_ref().is_some_and(|s| s.chain.sleeping())
+            && let Some(tracks) = self.radio.poll(self.index, self.queue.len(), |i| {
+                self.queue[i].id.parse().unwrap_or_default()
+            })
+        {
+            // Retain a bounded Back history without disturbing pending user edits.
+            if self.index > radio::HISTORY * 2 {
+                self.queue.drain(..self.index - radio::HISTORY);
+                self.index = radio::HISTORY;
+                self.prepared = None;
+            }
+            self.queue.extend(tracks);
+            if self.prepared.is_none() {
+                self.prepare_next();
+            }
+            self.emit_queue();
+        }
+        if self.radio.status() != self.radio_report.as_ref() {
+            self.radio_report = self.radio.status().cloned();
+            self.emit(Event::Radio(self.radio_report.clone()));
         }
     }
 
@@ -1044,6 +1160,7 @@ impl Engine {
 
     /// Queue edits, shuffle and repeat.
     fn handle_edit(&mut self, command: Command) {
+        self.radio.invalidate();
         match command {
             Command::Jump(i) => {
                 if i < self.queue.len() {
@@ -1104,6 +1221,7 @@ impl Engine {
                 self.emit_modes();
             }
             Command::ClearUpcoming => {
+                self.radio.clear();
                 self.queue.truncate(self.index + 1);
                 self.queue_changed();
             }
@@ -1392,6 +1510,7 @@ impl Engine {
 
     /// Makes `cur` the playing track at `self.index`.
     fn became_current(&mut self, cur: Current) {
+        self.radio.advance();
         if let Some(sink) = &mut self.sink {
             sink.chain.clear_clip();
         }
@@ -1490,6 +1609,7 @@ impl Engine {
     }
 
     fn finish_queue(&mut self) {
+        self.radio.clear();
         self.stop_after = None;
         if let Some(k) = self.sink.as_mut() {
             let _ = k.drain(&self.tap);
@@ -2331,6 +2451,96 @@ mod stop_tests {
         while engine.state == PlaybackState::Playing {
             engine.pump();
         }
+    }
+
+    #[test]
+    fn radio_refills_behind_manual_additions_and_obeys_sleep_and_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut e, events) = engine(&out);
+        let suggestion = track(dir.path(), "3", "y", 3000, 4800);
+        e.radio.source = Some(Arc::new(move |_, next| {
+            assert_eq!(next.exclude, vec![1, 2]);
+            assert_eq!(next.station.discovery, 30);
+            Ok(vec![suggestion.clone()])
+        }));
+        e.handle(Command::AutoRadio(Some(30)));
+        e.handle(Command::Load {
+            queue: vec![track(dir.path(), "1", "x", 1000, 4800)],
+            start: 0,
+            play: true,
+        });
+        e.handle(Command::Insert {
+            at: 1,
+            tracks: vec![track(dir.path(), "2", "x", 2000, 4800)],
+        });
+        e.handle(Command::StopAfter(Some(StopPoint::Track)));
+        e.refill();
+        assert!(!e.radio.status().unwrap().pending);
+        play_until_still(&mut e);
+        assert_eq!(e.state, PlaybackState::Paused);
+        assert_eq!(e.queue.len(), 2);
+        e.handle(Command::Jump(0));
+        e.handle(Command::StopAfter(None));
+        e.refill();
+        assert!(e.radio.status().unwrap().pending);
+        for _ in 0..500 {
+            e.refill();
+            if e.queue.len() > 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(
+            e.queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["1", "2", "3"]
+        );
+        assert!(
+            events
+                .try_iter()
+                .any(|e| matches!(e,Event::Radio(Some(s)) if s.continuing))
+        );
+        e.handle(Command::StopRadio);
+        e.refill();
+        assert_eq!(e.state, PlaybackState::Playing);
+        assert_eq!(e.queue.len(), 3);
+        assert!(e.radio.status().is_none());
+        e.handle(Command::ContinueRadio(50));
+        e.handle(Command::ClearUpcoming);
+        e.refill();
+        assert_eq!(e.queue.len(), 1);
+        assert!(e.radio.status().is_none());
+    }
+
+    #[test]
+    fn radio_drops_late_results_after_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut e, _events) = engine(&MemoryOutput::new());
+        let start = track(dir.path(), "1", "x", 1000, 4800);
+        let suggestion = track(dir.path(), "2", "x", 2000, 4800);
+        let (release, wait) = mpsc::channel();
+        let wait = std::sync::Mutex::new(wait);
+        let (done, finished) = mpsc::channel();
+        e.radio.source = Some(Arc::new(move |_, _| {
+            wait.lock().unwrap().recv().unwrap();
+            done.send(()).unwrap();
+            Ok(vec![suggestion.clone()])
+        }));
+        e.handle(Command::Radio {
+            station: radio::Station::from_track(1, 80).unwrap(),
+            queue: vec![start],
+        });
+        e.refill();
+        assert!(e.radio.status().unwrap().pending);
+        e.handle(Command::Stop);
+        release.send(()).unwrap();
+        finished
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        e.refill();
+        assert!(e.radio.status().is_none());
+        assert_eq!(e.state, PlaybackState::Stopped);
+        assert!(e.queue.len() <= 1);
     }
 
     fn ambient_track(mix: &Mix) -> TrackSpec {

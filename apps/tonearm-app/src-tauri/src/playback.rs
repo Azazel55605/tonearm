@@ -187,6 +187,9 @@ pub type QueueItem = (QueueTrack, TrackSource);
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PlayerEvent {
+    Radio {
+        radio: Option<tonearm_core::radio::Status>,
+    },
     #[serde(skip)]
     Fence(u64),
     #[serde(skip)]
@@ -260,6 +263,7 @@ impl From<Event> for PlayerEvent {
             Event::SignalPath(path) => Self::SignalPath { path },
             Event::Error { index, message } => Self::Error { index, message },
             Event::SkippedOffline(count) => Self::SkippedOffline { count },
+            Event::Radio(radio) => Self::Radio { radio },
             Event::QueueEnded => Self::QueueEnded,
             Event::Stopped(reason) => Self::Stopped {
                 reason: match reason {
@@ -282,6 +286,7 @@ impl From<Event> for PlayerEvent {
 
 /// The engine owns the decoder, queue and output session on its player thread.
 pub struct Playback {
+    radio_generation: std::sync::atomic::AtomicU64,
     player: Player,
     pub(crate) overlay: crate::ambient::Overlay,
     output: String,
@@ -299,6 +304,7 @@ impl Playback {
         let (player, events) = Player::spawn(open_output(output));
         spawn_forwarder(events, forward);
         Self {
+            radio_generation: std::sync::atomic::AtomicU64::default(),
             player,
             overlay: crate::ambient::Overlay::default(),
             output: output.to_owned(),
@@ -395,7 +401,43 @@ impl Playback {
         &self.output
     }
 
+    pub fn radio_source(&self, source: tonearm_core::radio::Source<TrackSpec>) {
+        self.player.set_radio_source(source);
+    }
+
+    pub fn radio_ticket(&self) -> u64 {
+        self.radio_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1)
+    }
+
+    pub fn current_ticket(&self, ticket: u64) -> bool {
+        self.radio_generation
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == ticket
+    }
+
     pub fn send(&self, c: Command) {
+        if matches!(
+            c,
+            Command::Load { .. }
+                | Command::Restore { .. }
+                | Command::Stop
+                | Command::StopRadio
+                | Command::Pause
+                | Command::SleepFade
+                | Command::StopAfter(_)
+                | Command::Radio { .. }
+                | Command::ClearUpcoming
+                | Command::Insert { .. }
+                | Command::Jump(_)
+                | Command::Next
+                | Command::Previous
+                | Command::Remove(_)
+                | Command::Move { .. }
+        ) {
+            self.radio_ticket();
+        }
         self.player.send(c);
     }
 
@@ -411,7 +453,7 @@ impl Playback {
     /// to, paused) at `position_ms` into that track.
     pub fn load(&self, queue: Vec<QueueItem>, start: usize, play: bool, position_ms: u64) {
         let specs = to_specs(queue);
-        self.player.send(Command::Load {
+        self.send(Command::Load {
             queue: specs,
             start,
             play,

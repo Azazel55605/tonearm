@@ -142,6 +142,13 @@ async fn players_are_private_until_shared_and_resume_stays_private() {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        let mut private = pause(1);
+        private["action"]["control"]["command"] =
+            json!({"type":"radio","station":{"seed":{"kind":"playlist","id":"private"}}});
+        assert_eq!(
+            post(&s, &other, &path, private).await.status,
+            StatusCode::CONFLICT
+        );
         let r = post(&s, &other, &path, pause(1)).await;
         assert_eq!(r.status, StatusCode::OK);
         assert_eq!(r.json()["revision"], 2);

@@ -545,7 +545,7 @@ impl<'a> Catalog<'a> {
     fn saved(&self, key: Option<&str>) -> Reply<Vec<Value>> {
         let store = self.server.downloads()?;
         store
-            .car_tracks(key)?
+            .saved_tracks(key)?
             .into_iter()
             .map(|t| serde_json::to_value(t).map_err(|e| e.to_string()))
             .collect()

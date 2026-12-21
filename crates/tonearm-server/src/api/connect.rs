@@ -197,6 +197,16 @@ impl Hub {
                 .get_mut(id)
                 .filter(|p| p.visible(user))
                 .ok_or_else(unavailable)?;
+            // A station must never evaluate a guest's seed against the
+            // player's private playlists or listening history.
+            if p.owner != user
+                && let tonearm_cast::connect::Action::Transport { control } = &request.action
+                && control.command.selects_radio()
+            {
+                return Err(ApiError::Conflict(
+                    "Start radio on a player signed into your account.".into(),
+                ));
+            }
             if p.owner != user && introduces_provider_tracks(&request) {
                 return Err(ApiError::Conflict(
                     "Choose a player on your account for provider music.".into(),

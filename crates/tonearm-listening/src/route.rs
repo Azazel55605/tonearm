@@ -72,6 +72,16 @@ pub fn request(method: &str, path: &str, body: Option<Value>) -> Result<Request,
         ("GET", ["stats"]) => {
             Request::Stats(Period::parse(param(query, "period").unwrap_or("week"))?)
         }
+        ("GET", ["radio", "stations"]) => Request::Stations,
+        ("GET", ["radio", "stations", s]) => Request::Station(id(s)),
+        ("POST", ["radio", "stations"]) => {
+            Request::SaveStation(None, serde_json::from_value(body)?)
+        }
+        ("PUT", ["radio", "stations", s]) => {
+            Request::SaveStation(Some(id(s)), serde_json::from_value(body)?)
+        }
+        ("DELETE", ["radio", "stations", s]) => Request::DeleteStation(id(s)),
+        ("POST", ["radio", "next"]) => Request::RadioNext(serde_json::from_value(body)?),
         ("GET", ["mixes"]) => Request::Mixes,
         ("GET", ["mixes", mix]) => Request::Mix(id(mix)),
         ("POST", ["smart-playlists", "preview"]) => {
@@ -93,6 +103,6 @@ pub fn is_listening_path(path: &str) -> bool {
     let head = path.split(['/', '?']).next().unwrap_or_default();
     matches!(
         head,
-        "favourites" | "plays" | "stats" | "mixes" | "smart-playlists"
+        "favourites" | "plays" | "stats" | "mixes" | "smart-playlists" | "radio"
     )
 }

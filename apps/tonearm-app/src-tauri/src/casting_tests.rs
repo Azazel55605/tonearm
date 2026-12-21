@@ -43,9 +43,15 @@ async fn direct_receiver_pulls_ranges_from_the_app_with_private_upstream_auth() 
         .unwrap()
         .with_token("test-credential");
     let r = Renderer::with_formats("http-get:*:audio/flac:*").await;
-    let instance = Instance::new(r.device.clone(), Some(client), None, None)
-        .await
-        .unwrap();
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        r.device.clone(),
+        Some(client),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     assert_receiver_audio(&instance, &r, addr).await;
 }
 
@@ -119,10 +125,32 @@ async fn incomplete_download_retries_then_casts_ranges_with_the_server_offline()
     source.abort();
     assert!(source.await.unwrap_err().is_cancelled());
     let r = Renderer::start().await;
-    let instance = Instance::new(r.device.clone(), Some(client), Some(downloads), None)
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        r.device.clone(),
+        Some(client),
+        Some(downloads),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_receiver_audio(&instance, &r, addr).await;
+    // A server station can still draw from completed downloads without
+    // contacting the now disconnected upstream.
+    let radio = instance
+        .host
+        .control(Control {
+            pause_history: false,
+            session_id: None,
+            revision: None,
+            command: Command::Radio {
+                station: tonearm_core::radio::Station::from_track(1, 50).unwrap(),
+            },
+        })
         .await
         .unwrap();
-    assert_receiver_audio(&instance, &r, addr).await;
+    assert_eq!(radio.queue, [1]);
+    assert!(radio.radio.is_some());
 }
 
 async fn assert_receiver_audio(instance: &Instance, r: &Renderer, addr: SocketAddr) {
@@ -197,9 +225,15 @@ async fn direct_sonos_rejection_retries_with_a_local_pcm_file() {
         .unwrap();
     let r = Renderer::sonos("RINCON_SHELF", "").await;
     r.reject_metadata();
-    let instance = Instance::new(r.device.clone(), None, None, Some(lib))
-        .await
-        .unwrap();
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        r.device.clone(),
+        None,
+        None,
+        Some(lib),
+    )
+    .await
+    .unwrap();
     let snapshot = instance
         .host
         .control(Control {
@@ -242,9 +276,15 @@ async fn direct_receiver_pulls_a_picked_file_and_a_cue_segment_without_a_server(
     let lib = crate::device::Library::open(&dir.path().join("index"), || {}).unwrap();
     let root_id = lib.index_fixture(&root);
     let renderer = Renderer::start().await;
-    let instance = Instance::new(renderer.device.clone(), None, None, Some(lib.clone()))
-        .await
-        .unwrap();
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        renderer.device.clone(),
+        None,
+        None,
+        Some(lib.clone()),
+    )
+    .await
+    .unwrap();
     for cut in [false, true] {
         if cut {
             std::fs::write(root.join("disc.cue"),"FILE \"disc.flac\" WAVE\nTRACK 01 AUDIO\n INDEX 01 00:00:00\nTRACK 02 AUDIO\n INDEX 01 00:01:00\n").unwrap();
@@ -400,9 +440,15 @@ async fn direct_receiver_pulls_generated_ranges_offline_without_music_files() {
     let metadata = lib.get(&format!("tracks/{id}")).unwrap();
     assert_eq!(metadata["ambient"]["rain"], 45);
     let renderer = Renderer::with_formats("http-get:*:audio/wav:*").await;
-    let instance = Instance::new(renderer.device.clone(), None, None, Some(lib))
-        .await
-        .unwrap();
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        renderer.device.clone(),
+        None,
+        None,
+        Some(lib),
+    )
+    .await
+    .unwrap();
     let status = instance
         .host
         .control(Control {
@@ -466,9 +512,15 @@ async fn direct_device_cast_normalizes_once_and_keeps_seek_ranges_stable() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     let renderer = Renderer::start().await;
-    let instance = Instance::new(renderer.device.clone(), None, None, Some(lib))
-        .await
-        .unwrap();
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        renderer.device.clone(),
+        None,
+        None,
+        Some(lib),
+    )
+    .await
+    .unwrap();
     instance.apply_sound(&SoundStore {
         normalization: Normalization {
             mode: NormalizationMode::Track,
@@ -505,4 +557,62 @@ async fn direct_device_cast_normalizes_once_and_keeps_seek_ranges_stable() {
     })
     .await
     .unwrap();
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn direct_device_radio_without_server_uses_native_library_and_renderer() {
+    use tonearm_core::radio::Station;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    std::fs::create_dir(&root).unwrap();
+    let signal = tonearm_engine::testing::signal(48_000, 2, 16, 10);
+    for n in 1..=4 {
+        tonearm_engine::testing::write_flac(
+            &root.join(format!("{n}.flac")),
+            48_000,
+            16,
+            2,
+            &signal,
+        );
+    }
+    let lib = crate::device::Library::open(&dir.path().join("index"), || {}).unwrap();
+    lib.index_fixture(&root);
+    let id = lib.get("tracks/random").unwrap()[0]["id"].as_i64().unwrap();
+    let r = Renderer::with_formats("http-get:*:audio/flac:*").await;
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        r.device.clone(),
+        None,
+        None,
+        Some(lib),
+    )
+    .await
+    .unwrap();
+    let run = |command| {
+        instance.host.control(Control {
+            pause_history: false,
+            session_id: None,
+            revision: None,
+            command,
+        })
+    };
+    let status = run(Command::Radio {
+        station: Station::from_track(id, 85).unwrap(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(status.queue.len(), 4);
+    assert_eq!(status.queue[0], id);
+    assert!(status.queue.iter().all(|i| *i < 0));
+    assert_eq!(status.radio.unwrap().discovery, 85);
+    assert_eq!(r.loads(), 1);
+    let url = r.url();
+    tokio::task::spawn_blocking(move || {
+        let mut res = ureq::get(&url).header("Range", "bytes=0-3").call().unwrap();
+        assert_eq!(res.body_mut().read_to_vec().unwrap(), b"fLaC");
+    })
+    .await
+    .unwrap();
+    assert!(run(Command::Stop).await.unwrap().radio.is_none());
 }

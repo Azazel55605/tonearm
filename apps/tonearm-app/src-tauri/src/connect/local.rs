@@ -189,9 +189,17 @@ fn prepare(
     rows: &[Value],
     play: bool,
 ) -> Result<Vec<playback::QueueItem>, String> {
-    let state = app.state::<AppState>();
+    prepare_rows(&app.state::<AppState>(), Some(app), rows, play)
+}
+
+pub(crate) fn prepare_rows(
+    state: &AppState,
+    app: Option<&AppHandle>,
+    rows: &[Value],
+    play: bool,
+) -> Result<Vec<playback::QueueItem>, String> {
     let (queue, history) = queue_rows(rows)?;
-    let items = crate::openers(&state, queue)?;
+    let items = crate::openers(state, queue)?;
     #[cfg(target_os = "android")]
     {
         if play {
@@ -207,8 +215,10 @@ fn prepare(
     if crate::android::tv_compact() {
         return Ok(items);
     }
-    app.emit("player", json!({"type":"remember","tracks":rows}))
-        .map_err(|e| e.to_string())?;
+    if let Some(app) = app {
+        app.emit("player", json!({"type":"remember","tracks":rows}))
+            .map_err(|e| e.to_string())?;
+    }
     Ok(items)
 }
 fn repeat(mode: Repeat) -> tonearm_engine::Repeat {
@@ -226,6 +236,10 @@ fn transport(c: Transport, s: &Snapshot) -> Result<Command, String> {
         C::Move { from, to } if valid(from) && valid(to) => Command::Move { from, to },
         C::Jump { index } if valid(index) => Command::Jump(index),
         C::Remove { index } if valid(index) => Command::Remove(index),
+        C::ContinueRadio { discovery } if discovery <= 100 && !s.queue.is_empty() => {
+            Command::ContinueRadio(discovery)
+        }
+        C::StopRadio => Command::StopRadio,
         C::ClearUpcoming => Command::ClearUpcoming,
         C::Next => Command::Next,
         C::Previous => Command::Previous,
@@ -291,6 +305,21 @@ async fn media(
             output,
         } => (&queue.ids, *play, output.clone()),
         Action::Transport { control } => match &control.command {
+            Transport::Radio { station } => {
+                let next = tonearm_core::radio::Next::start(station.clone());
+                let rows = blocking(app.clone(), move |state| {
+                    crate::radio::local_rows(state, &next)
+                })
+                .await?;
+                check(&s, client, r, limit.is_some())?;
+                if rows.is_empty() {
+                    return Err("No playable tracks for this station.".into());
+                }
+                return Ok(Command::Radio {
+                    station: station.clone(),
+                    queue: playback::to_specs(prepare(app, &rows, true)?),
+                });
+            }
             Transport::Load { ids, .. } => (ids, true, None),
             Transport::Insert { ids, .. } if ids.len() + before.queue.len() <= MAX_QUEUE => {
                 (ids, false, None)
@@ -454,7 +483,7 @@ pub(super) async fn after_queue(
 ) -> Result<(), String> {
     let s = app.state::<AppState>();
     let command = match action {
-        EndAction::Stop => return Ok(()),
+        EndAction::Stop | EndAction::Radio => return Ok(()),
         EndAction::Restart => Command::Jump(0),
         EndAction::ShuffleLibrary => {
             let rows = blocking(app.clone(), |s| s.server.get("tracks/random?limit=100")).await?;

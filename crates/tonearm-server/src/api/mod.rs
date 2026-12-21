@@ -147,33 +147,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(playlists::reorder))
         .routes(routes!(playlists::members::list, playlists::members::share))
         .routes(routes!(playlists::members::remove))
-        .routes(routes!(listening::favourite_ids))
-        .routes(routes!(listening::favourites))
-        .routes(routes!(
-            listening::favourite_add,
-            listening::favourite_remove
-        ))
-        // An offline batch may include 5,000 titles, artists and album names.
-        .merge(
-            OpenApiRouter::new()
-                .routes(routes!(
-                    listening::plays_list,
-                    listening::plays_record,
-                    listening::plays_clear
-                ))
-                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
-        )
-        .routes(routes!(listening::play_remove))
-        .routes(routes!(listening::stats))
-        .routes(routes!(listening::mixes))
-        .routes(routes!(listening::mix))
-        .routes(routes!(listening::smart_create))
-        .routes(routes!(listening::smart_preview))
-        .routes(routes!(
-            listening::smart_get,
-            listening::smart_update,
-            listening::smart_delete
-        ))
+        .merge(listening_routes())
         .merge(room_routes())
         .merge(casting_routes())
         .routes(routes!(media::stream))
@@ -235,5 +209,43 @@ fn room_routes() -> OpenApiRouter<AppState> {
                 );
                 response
             },
+        ))
+}
+
+fn listening_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(listening::favourite_ids))
+        .routes(routes!(listening::favourites))
+        .routes(routes!(
+            listening::favourite_add,
+            listening::favourite_remove
+        ))
+        // An offline batch may include 5,000 titles, artists and album names.
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(
+                    listening::plays_list,
+                    listening::plays_record,
+                    listening::plays_clear
+                ))
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .routes(routes!(listening::play_remove))
+        .routes(routes!(listening::stats))
+        .routes(routes!(listening::radio_next))
+        .routes(routes!(listening::stations, listening::station_create))
+        .routes(routes!(
+            listening::station_get,
+            listening::station_update,
+            listening::station_delete
+        ))
+        .routes(routes!(listening::mixes))
+        .routes(routes!(listening::mix))
+        .routes(routes!(listening::smart_create))
+        .routes(routes!(listening::smart_preview))
+        .routes(routes!(
+            listening::smart_get,
+            listening::smart_update,
+            listening::smart_delete
         ))
 }
