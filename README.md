@@ -379,6 +379,15 @@ use a shared clock. Chromecast and UPnP timing depends on the receiver.
 **End room** leaves the leader playing. See the [shared listening guide](docs/shared-listening-ui.md)
 for timing, invitation and API details.
 
+## Endless mixes and radio playlists
+
+Open the **⋯** menu on a track, artist, album, folder or playlist and choose
+**Start radio** for a fresh mix. Choose **Save station…** to play it again
+from **You → Mixes → Your stations**. To keep an existing queue going, choose
+**Continue with similar music** in the queue. Automatic continuation is off
+by default. See the [radio guide](docs/radio.md) for the discovery slider,
+Android TV controls and receiver playback.
+
 ## Track analysis and immersive playback
 
 Update the server and apps together. The server analyses existing and newly scanned tracks one at a time, including individual CUE ranges. The first pass can take a while on a large library. Playback and seeking work immediately. Opening a track gives it priority in the queue. The server caches results in its database and leaves the music files untouched. Both server images support analysis.

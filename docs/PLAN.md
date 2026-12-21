@@ -370,12 +370,17 @@ remain open. Phase 11 is deferred.
       server admin, and measured levels and ReplayGain status in track details.
 - [ ] **[Loudness hardware checks](loudness.md#manual-checks)**.
       Verify local, offline and receiver playback on physical devices.
-- [ ] **Endless mixes and radio playlists**. Start a station from a track,
-      artist, album, folder or playlist, or continue with similar music when
-      a queue ends. Refill before the last track, preserve manual additions,
-      avoid recent repeats and use favourites, skips and listening history.
-      Let users balance familiar music and discovery. Keep the sleep timer
-      and explicit stop actions authoritative.
+- [x] **[Endless mixes and radio playlists backend](radio.md)**. Start or save
+      stations from tracks, artists, albums, folders or playlists. Continue an
+      existing queue with similar music. Native players and receivers refill
+      using favourites, skips, listening history and a discovery setting.
+      Manual additions, sleep timers and explicit stops take priority.
+- [x] **[Station and queue controls](radio.md#desktop-and-phone)**. Desktop
+      and phone support saved stations and a default queue action. All three
+      interfaces, including TV, support starting radio, continuing the queue
+      and adjusting discovery.
+- [ ] **[Radio playback checks](testing/manual-checklist.md#endless-mixes-and-radio-playlists)**.
+      Verify background, offline, direct and shared playback on real devices.
 
 ### Phase 15 — Sendspin and browser players
 

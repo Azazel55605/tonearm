@@ -870,6 +870,18 @@ Desktop:
 - [ ] Skip a track longer than 30 seconds three times within its first 30 seconds, with no counted play in the last 90 days. Check that it leaves the ready-made mixes. Play it past the counting threshold to make it eligible again.
 - [ ] Save a smart playlist with a favourite rule. Change a heart, reopen the mix and compare the tracks and duration with the editor preview. Check that removing an individual play and clearing history update Stats and mixes without removing favourites.
 
+## Endless mixes and radio playlists
+
+See the [radio guide](../radio.md) for the controls on each platform.
+
+- [ ] On desktop, phone and TV, start from a track, artist, album, nested folder and playlist. Check the first track comes from the source. Save a station and start it again. With a large library the later selections should vary.
+- [ ] Add songs to the source playlist and rescan a source folder. Reopen the stations. Remove and restore a CUE file, checking that the right segment returns. Check that removing playlist access makes the station unavailable.
+- [ ] Compare Familiar and Discovery with a mix of favourites, unheard songs and repeated skips. Sign in elsewhere with the same account and check the saved stations. Change accounts and confirm the list is private.
+- [ ] Continue an existing queue, reorder and insert songs near the end. Verify generated tracks follow the manual additions. Try Repeat, Stop radio, Clear upcoming and Stop during a refill. A sleep timer must still stop at the chosen boundary. Check that playback stays stopped after a delayed response.
+- [ ] With the Android screen off, cross two batches. Reopen the app and confirm the playing track, queue and station state. Test device music without a server and completed server downloads in offline mode. Try a one-song library and a two-song library.
+- [ ] Test a direct receiver with device files. Start a server station on a shared Chromecast and UPnP receiver, close the controller and join from a second device. Verify refills, history ownership and Stop radio. Check that a Connect player on the same account can host a station, while a shared guest cannot start one.
+- [ ] Let a long session pass 120 played entries. Check the playing title and position when the oldest entries are trimmed, Previous, and any remaining manually queued tracks.
+
 ## Sleep timer, Quick Settings tile and lock screen
 
 - [ ] Start a bit-perfect PCM track on Android, set **15 min** and turn off the screen. Check for a ten-second fade and pause. During the fade, Signal Path should show “Modified” and “Sleep fade”. Resume and check that full volume and Bit-perfect return.
