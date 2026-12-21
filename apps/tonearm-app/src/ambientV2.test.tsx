@@ -24,7 +24,8 @@ const { AmbientMixer, AmbientPanel } = await import("./Ambient");
 const { AmbientNowSettings } = await import("./AmbientNow");
 const { resetAmbientCatalogue, setApplied } = await import("./ambientHooks");
 const mixLogic = await import("./ambientMix");
-const { ambientCover, ambientWeights } = await import("./ambientArt");
+const { ambientCover, ambientLayers, ambientWeights } = await import("./ambientArt");
+const { MovingCover } = await import("./MovingCover");
 const { trackArt } = await import("./bridge");
 
 afterEach(() => {
@@ -362,9 +363,41 @@ describe("sound catalogue", () => {
     expect(trackArt(server)).toBe(
       ambientCover({ settings: { layers: { forest: { level: 30 } } } }),
     );
-    expect(
-      decodeURIComponent(ambientCover({ settings: { layers: { forest: { level: 30 } } } }, true)),
-    ).toContain("<animate");
+  });
+
+  it("moves an ambient cover only by layers the compositor can move", () => {
+    const mix = {
+      wind: 40,
+      settings: { layers: { forest: { level: 30 }, thunderstorm: { level: 50 } } },
+    };
+    const layers = ambientLayers(mix);
+    expect(ambientLayers(mix)).toBe(layers);
+    const moving = layers.filter((l) => l.motions.length > 0);
+    expect(moving.length).toBeGreaterThan(10);
+    for (const l of layers) {
+      // No SMIL: a moving SVG image is redrawn every frame.
+      expect(l.svg + l.defs).not.toContain("<animate");
+      const [, , w, h] = l.box;
+      expect(w).toBeGreaterThan(0);
+      expect(h).toBeGreaterThan(0);
+      for (const m of l.motions) {
+        expect(["x", "y", "rotate", "scale", "opacity"]).toContain(m.property);
+        expect(m.seconds).toBeGreaterThan(0);
+        expect(m.values.length).toBeGreaterThan(1);
+      }
+    }
+    // The still cover is every layer as it starts.
+    const still = decodeURIComponent(ambientCover(mix));
+    expect(still).not.toContain("<animate");
+    expect(still).toContain("<mask");
+    expect(still.match(/<path d="M-10 92/g)).toHaveLength(1);
+
+    render(<MovingCover layers={layers} />);
+    const images = document.querySelectorAll(".app-moving-cover img");
+    expect(images).toHaveLength(layers.length);
+    expect(document.querySelectorAll(".app-moving-cover [data-motion]")).toHaveLength(
+      layers.reduce((n, l) => n + l.motions.length, 0),
+    );
   });
 });
 

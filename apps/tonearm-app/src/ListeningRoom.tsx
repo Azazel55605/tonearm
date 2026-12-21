@@ -17,6 +17,8 @@ import {
 } from "@tonearm/design";
 import type { Player } from "./usePlayer";
 import { inTauri } from "./bridge";
+import type { CoverLayer } from "./ambientArt";
+import { MovingCover } from "./MovingCover";
 import { useMediaQuery } from "./useMediaQuery";
 import type { VolumeModel } from "./useVolume";
 
@@ -105,7 +107,8 @@ export function ListeningRoom({
   narrow: boolean;
   volume?: VolumeModel | null;
   /** A moving cover for ambient sound; only the room shows one. */
-  movingCover?: string | undefined;
+  /** An ambient cover's layers, moving over its still version. */
+  movingCover?: CoverLayer[] | undefined;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -159,14 +162,14 @@ export function ListeningRoom({
           />
         ) : (
           <Artwork
-            src={movingCover ?? track.artUrl}
+            src={track.artUrl}
             seed={`${track.artist} — ${track.album}`}
             alt={`Cover of ${track.album}`}
             glow
-            // The glow uses the still cover: a blurred moving one would redraw every frame.
-            glowSrc={movingCover ? track.artUrl : undefined}
             className="app-room__art"
-          />
+          >
+            {movingCover && <MovingCover layers={movingCover} />}
+          </Artwork>
         )}
       </div>
       <Glass className="app-room__transport">

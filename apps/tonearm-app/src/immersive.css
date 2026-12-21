@@ -66,6 +66,26 @@
   inline-size: min(100cqw, 100cqh);
   border-radius: var(--ta-radius-lg);
 }
+/* A moving ambient cover: layers the compositor moves, each framed to its own box. */
+.app-moving-cover {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+.app-moving-cover__layer {
+  position: absolute;
+}
+.app-moving-cover__layer div {
+  position: absolute;
+  inset: 0;
+}
+.app-moving-cover img,
+.app-moving-cover svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
 .app-room__stage .ta-visualizer {
   inline-size: 100%;
   min-block-size: 0;

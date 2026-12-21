@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { cx } from "../util";
 
 function hash(s: string): number {
@@ -46,6 +46,8 @@ export interface ArtworkProps {
   loading?: "eager" | "lazy";
   /** view-transition-name, so the cover can morph between views. Must be unique on screen. */
   transitionName?: string | undefined;
+  /** Drawn over the cover and clipped to it, e.g. a moving version of it. */
+  children?: ReactNode;
 }
 
 export function Artwork({
@@ -58,6 +60,7 @@ export function Artwork({
   glowSrc,
   loading = "lazy",
   transitionName,
+  children,
 }: ArtworkProps) {
   const [failed, setFailed] = useState<string>();
   const url = useMemo(
@@ -89,6 +92,7 @@ export function Artwork({
         }
         onError={() => setFailed(src)}
       />
+      {children && <span className="ta-artwork__overlay">{children}</span>}
     </span>
   );
 }

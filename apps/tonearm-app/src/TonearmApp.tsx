@@ -223,7 +223,7 @@ import {
 } from "./providers";
 import { AmbientPanel, AmbientScreen, presetOf } from "./Ambient";
 import { AmbientNowSettings } from "./AmbientNow";
-import { ambientCover } from "./ambientArt";
+import { ambientLayers } from "./ambientArt";
 import { ProviderScreen, StreamingScreen, StreamingSettings } from "./Streaming";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
@@ -954,8 +954,7 @@ function Connected({
   );
   // Ambient sound moves in the Listening Room, unless the system asks for less motion.
   const ambientMix = p.current?.ambient ?? p.current?.provider?.ambient;
-  const movingCover =
-    room && ambientMix && !reducedMotion ? ambientCover(ambientMix, true) : undefined;
+  const movingCover = room && ambientMix && !reducedMotion ? ambientLayers(ambientMix) : undefined;
   const roomView = room && (
     <ListeningRoom
       movingCover={movingCover}

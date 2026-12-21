@@ -509,6 +509,14 @@
     0 12px 32px -16px var(--ta-color-shadow-strong);
 }
 
+.ta-artwork__overlay {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
 /* The art lights the surface beneath it with its own colours. */
 .ta-artwork__glow {
   position: absolute;
