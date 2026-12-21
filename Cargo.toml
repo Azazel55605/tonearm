@@ -48,6 +48,8 @@ tonearm-playlists = { path = "crates/tonearm-playlists" }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 lofty = "0.26.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# Rasterises ambient cover layers for the TV; no text or embedded images.
+resvg = { version = "0.51.0", default-features = false }
 argon2 = "0.6.0"
 sha2 = "0.11.3"
 toml = "0.9.8"
@@ -107,6 +109,13 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.symphonia-bundle-flac]
+opt-level = 2
+
+# Rasterising the TV's moving ambient cover in tests.
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.resvg]
 opt-level = 2
 
 [profile.release]

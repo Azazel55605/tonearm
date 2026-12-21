@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Seek, SeekFrom};
 
 pub mod catalogue;
+pub mod cover;
 pub mod look;
 mod presets;
 mod scene;

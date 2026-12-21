@@ -744,3 +744,93 @@ async fn ambient_halo_moves_with_the_sound_and_has_a_cover() {
     let (low, high) = (means.iter().min().unwrap(), means.iter().max().unwrap());
     assert!(high - low >= 6, "the halo barely moves: {low}..{high}");
 }
+
+#[test]
+fn the_moving_cover_loops_seamlessly_and_starts_as_the_still() {
+    let mix = tonearm_core::ambient::Mix {
+        ocean: 60,
+        wind: 30,
+        ..Default::default()
+    };
+    let cover = moving_cover::Cover::draw(&mix, 205).unwrap();
+    let frame = |time: f64| {
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(205, 205).unwrap();
+        cover.frame(time, &mut pixmap);
+        pixmap.data().to_vec()
+    };
+    let difference = |a: &[u8], b: &[u8]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| u64::from(x.abs_diff(*y)))
+            .sum::<u64>()
+            / a.len() as u64
+    };
+    let start = frame(0.0);
+    let end = frame(f64::from(moving_cover::LOOP_SECONDS));
+    assert!(difference(&start, &end) == 0, "the loop jumps at its end");
+    let later = frame(3.0);
+    assert!(difference(&start, &later) > 0, "the cover doesn't move");
+    let still = cover.still();
+    assert_eq!(still.dimensions(), (205, 205));
+    let p = still.get_pixel(30, 170);
+    assert_eq!(p.0, start[(170 * 205 + 30) * 4..][..3]);
+}
+
+#[tokio::test]
+async fn ambient_cover_moves_on_the_tv_once_its_loop_is_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = tonearm_core::ambient::Mix {
+        ocean: 80,
+        minutes: 2,
+        ..Default::default()
+    };
+    let mut track = generated_source(&dir, "anullsrc=d=1");
+    track.ambient = Some(Arc::new(mix));
+    track.description.duration_ms = mix.duration_ms();
+    let mut scene = scene();
+    scene.lines.clear();
+    scene.cover = scene::ambient_cover(&mix);
+    let settings = Display {
+        quality: Quality::Hd,
+        mode: VideoMode::ListeningRoom,
+        glow: Glow::Lively,
+        encoder: Encoder::Software,
+        ..Display::default()
+    };
+    let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+        .await
+        .unwrap();
+    // How much the inside of the cover changes across one segment.
+    let change = |data: Vec<u8>| {
+        let file = dir.path().join("segment.ts");
+        std::fs::write(&file, data).unwrap();
+        let frames = extract(
+            &file,
+            &[
+                "-vf",
+                "crop=360:360:460:121,scale=90:90,format=gray",
+                "-f",
+                "rawvideo",
+            ],
+        );
+        let frames = frames.as_chunks::<8100>().0;
+        let (first, last) = (frames[0], frames[frames.len() - 1]);
+        first
+            .iter()
+            .zip(last)
+            .map(|(a, b)| u32::from(a.abs_diff(b)))
+            .sum::<u32>()
+    };
+    let still = change(stream.segment(1).await.unwrap());
+    let cover = stream.cover.as_ref().unwrap();
+    for _ in 0..600 {
+        if cover.ready().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(cover.ready().is_some(), "the loop took over a minute");
+    // A later batch picks the loop up.
+    let moving = change(stream.segment(BATCH_SIZE * 2 + 1).await.unwrap());
+    assert!(moving > still * 4 + 2000, "still {still}, moving {moving}");
+}

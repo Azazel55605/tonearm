@@ -141,21 +141,21 @@ fn ambient_glow_source(stream: &Stream, lead: u64) -> String {
     )
 }
 
-fn ambient_glow_filter(stream: &Stream, frames: u64) -> String {
+fn ambient_glow_filter(stream: &Stream, frames: u64, out: &str) -> String {
     let (width, _, _) = stream.settings.quality.dimensions();
     let (x, side) = stream.assets.glow_area(width);
     format!(
         ",anull[program];\
         [2:v]scale={side}:{side}:out_color_matrix=bt709:out_range=tv,format=yuva420p,\
         loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[bright];\
-        [bright][mask]alphamerge[halo];[room][halo]overlay={x}:0[base];[program]anull"
+        [bright][mask]alphamerge[halo];[room][halo]overlay={x}:0[{out}];[program]anull"
     )
 }
 
 // Two stills contain the resting and fully lit sleeve. Use the area of a
 // white RMS meter as a one-pixel opacity signal. Only the small halo region
 // needs compositing, with no live blur or per-frame artwork scaling.
-fn glow_filter(stream: &Stream, frames: u64, lead: u64) -> String {
+fn glow_filter(stream: &Stream, frames: u64, lead: u64, out: &str) -> String {
     let (width, _, fps) = stream.settings.quality.dimensions();
     let (x, side) = stream.assets.glow_area(width);
     let (decay, smooth) = envelope(stream.settings.glow, fps);
@@ -173,13 +173,38 @@ fn glow_filter(stream: &Stream, frames: u64, lead: u64) -> String {
         setpts=PTS-STARTPTS,scale={side}:{side}:flags=neighbor,setsar=1[mask];\
         [2:v]scale={side}:{side}:out_color_matrix=bt709:out_range=tv,format=yuva420p,\
         loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[bright];\
-        [bright][mask]alphamerge[halo];[room][halo]overlay={x}:0[base];[program]anull"
+        [bright][mask]alphamerge[halo];[room][halo]overlay={x}:0[{out}];[program]anull"
+    )
+}
+
+// Ambient sound's moving cover goes over the lit sleeve: the halo's patch
+// repaints the still cover. Pick the loop up where this batch starts, and
+// round its corners as the still's.
+fn moving_cover(stream: &Stream, input: usize, start: u64, frames: u64) -> String {
+    use super::moving_cover::{LOOP_FPS, LOOP_FRAMES};
+    let (w, _, fps) = stream.settings.quality.dimensions();
+    let (x, y, size, _) = stream.assets.cover_area(w);
+    let first = start * u64::from(LOOP_FPS) / 1000 % LOOP_FRAMES;
+    let count = (frames * u64::from(LOOP_FPS)).div_ceil(u64::from(fps)) + 1;
+    let corners = input + 1;
+    format!(
+        "[{input}:v]trim=start_frame={first}:end_frame={},setpts=N/{LOOP_FPS}/TB,scale={size}:{size},format=yuva444p[moving];\
+        [{corners}:v]format=gray,scale={size}:{size}:flags=neighbor,loop=loop=-1:size=1:start=0,trim=end_frame={count},setpts=N/{LOOP_FPS}/TB[corners];\
+        [moving][corners]alphamerge[cover];[under][cover]overlay={x}:{y}:eof_action=repeat[base];",
+        first + count
     )
 }
 
 // The only interpolated filter values are server constants and numbers.
 // Tags and lyrics are rendered from a separate, escaped subtitle file.
-fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Backend) -> String {
+fn filters(
+    stream: &Stream,
+    start: u64,
+    length: u64,
+    preroll: u64,
+    backend: &Backend,
+    moving: bool,
+) -> String {
     use std::fmt::Write as _;
     let (w, h, fps) = stream.settings.quality.dimensions();
     // Round up the last video frame. FFmpeg's output -t rounds to the
@@ -191,20 +216,27 @@ fn filters(stream: &Stream, start: u64, length: u64, preroll: u64, backend: &Bac
     // fallback after a 4K scene has already been painted for the GPU.
     let glow = stream.settings.glow != Glow::Off;
     let ambient = glow && matches!(stream.input, super::Input::Ambient(_));
-    let base = if glow { "room" } else { "base" };
+    let under = if moving { "under" } else { "base" };
+    let base = if glow { "room" } else { under };
     let audio = if ambient {
         ambient_glow_source(stream, lead)
     } else {
         "[0:a:0]".into()
     };
-    let mut graph = format!(
+    let mut graph = if moving {
+        moving_cover(stream, if glow { 3 } else { 2 }, start, frames)
+    } else {
+        String::new()
+    };
+    let _ = write!(
+        graph,
         "[1:v]scale={w}:{h}:out_color_matrix=bt709:out_range=tv,format=yuv420p,loop=loop=-1:size=1:start=0,trim=end_frame={frames},setpts=N[{base}];\
         {audio}aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.1,atrim=end_sample={samples},asetpts=N/SR/TB-{lead}"
     );
     if ambient {
-        graph.push_str(&ambient_glow_filter(stream, frames));
+        graph.push_str(&ambient_glow_filter(stream, frames, under));
     } else if glow {
-        graph.push_str(&glow_filter(stream, frames, lead));
+        graph.push_str(&glow_filter(stream, frames, lead, under));
     }
     if stream.settings.mode == VideoMode::Visualizer {
         // Paint the gaps and reflection at four pixels per band. Only
@@ -371,12 +403,9 @@ impl Batch {
             source.as_ref().map(super::ambient_glow::Source::channels),
         );
         let framerate = fps.to_string();
-        cmd.args(["-framerate", &framerate, "-i", "room.ppm"]);
-        if stream.settings.glow != Glow::Off {
-            cmd.args(["-framerate", &framerate, "-i", "glow.ppm"]);
-        }
+        let moving = video_inputs(&mut cmd, stream, &framerate);
         cmd.arg("-filter_complex")
-            .arg(filters(stream, start, length, preroll, backend))
+            .arg(filters(stream, start, length, preroll, backend, moving))
             .args(["-map", "[video]", "-map", "[audio]"]);
         backend.configure(&mut cmd, stream.settings, source.is_some());
         let rate = quality.bitrate_kbps(stream.settings.bitrate);
@@ -461,6 +490,24 @@ impl Batch {
             }
         }
     }
+}
+
+/// Adds the still scene, the lit sleeve and, once ready, the moving cover.
+/// Returns whether the moving cover is among them.
+fn video_inputs(cmd: &mut Command, stream: &Stream, framerate: &str) -> bool {
+    cmd.args(["-framerate", framerate, "-i", "room.ppm"]);
+    if stream.settings.glow != Glow::Off {
+        cmd.args(["-framerate", framerate, "-i", "glow.ppm"]);
+    }
+    // Until the moving cover is ready, a batch shows the still one.
+    let cover = stream.cover.as_ref().and_then(|c| c.ready());
+    if let Some(cover) = cover {
+        cmd.args(["-stream_loop", "-1", "-i"])
+            .arg(cover.path())
+            .arg("-i")
+            .arg(cover.corners());
+    }
+    cover.is_some()
 }
 
 /// Writes the halo's opacity track for an ambient batch; see `ambient_glow`.

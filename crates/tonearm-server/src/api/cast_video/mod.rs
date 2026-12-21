@@ -4,6 +4,7 @@ mod ambient_glow;
 mod dash;
 pub(super) mod dlna;
 mod encoder;
+mod moving_cover;
 mod scene;
 
 use std::fmt::Write as _;
@@ -257,6 +258,8 @@ struct Stream {
     backend: encoder::Backend,
     batches: Mutex<Batches>,
     assets: Arc<scene::Assets>,
+    // Ambient sound's moving cover, overlaid once it is ready.
+    cover: Option<Arc<moving_cover::Pending>>,
     presentation: Option<dash::Presentation>,
 }
 
@@ -298,11 +301,16 @@ impl Stream {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
+        let cover = track.ambient.as_ref().map(|mix| {
+            let (_, _, size, radius) = assets.cover_area(settings.quality.dimensions().0);
+            moving_cover::prepare(mix, size, radius)
+        });
         let mut stream = Self {
             settings,
             segment_timeout,
             duration_ms,
             assets: Arc::new(assets),
+            cover,
             input: if let Some(mix) = &track.ambient {
                 Input::Ambient(mix.clone())
             } else {
@@ -487,6 +495,7 @@ impl Video for Stream {
             keep: self.keep.clone(),
             backend: self.backend.clone(),
             assets: self.assets.clone(),
+            cover: self.cover.clone(),
             batches: Mutex::default(),
             presentation: None,
         }))

@@ -53,13 +53,13 @@ const SPOTS: &[(&str, [u16; 2])] = &[
 
 /// The app's FNV-1a hash, so a sound this table doesn't know yet still gets
 /// the same look everywhere.
-fn hash(id: &str) -> u32 {
+pub(crate) fn hash(id: &str) -> u32 {
     id.encode_utf16().fold(2_166_136_261_u32, |h, c| {
         (h ^ u32::from(c)).wrapping_mul(16_777_619)
     })
 }
 
-fn hsl(id: &str) -> [u16; 3] {
+pub(crate) fn hsl(id: &str) -> [u16; 3] {
     TINTS.iter().find(|(key, _)| *key == id).map_or_else(
         || [u16::try_from(hash(id) % 360).unwrap_or_default(), 40, 52],
         |&(_, t)| t,
@@ -71,8 +71,14 @@ fn hsl(id: &str) -> [u16; 3] {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn tint(id: &str) -> [u8; 3] {
     let [hue, sat, light] = hsl(id);
-    let hue = f32::from(hue);
-    let (sat, light) = (f32::from(sat) / 100.0, f32::from(light) / 100.0);
+    rgb([f32::from(hue), f32::from(sat), f32::from(light)])
+}
+
+/// Hue in degrees, saturation and lightness in percent, as in CSS.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn rgb([hue, sat, light]: [f32; 3]) -> [u8; 3] {
+    let (sat, light) = (sat / 100.0, light / 100.0);
     let chroma = sat * light.min(1.0 - light);
     let channel = |offset: f32| {
         let sector = (offset + hue / 30.0) % 12.0;
@@ -82,7 +88,6 @@ pub fn tint(id: &str) -> [u8; 3] {
     [channel(0.0), channel(8.0), channel(4.0)]
 }
 
-/// Where a sound's light sits on the 400 × 400 cover.
 #[must_use]
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 pub fn spot(id: &str) -> [f32; 2] {

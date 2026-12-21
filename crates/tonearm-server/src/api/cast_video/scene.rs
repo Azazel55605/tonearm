@@ -33,6 +33,13 @@ impl Assets {
         let left = if self.split { 28 } else { 336 };
         (left * width / 1280, 608 * width / 1280)
     }
+
+    /// The cover's left and top edge, size and corner radius.
+    pub(super) fn cover_area(&self, width: u32) -> (u32, u32, u32, u32) {
+        let scale = |v: u32| v * width / 1280;
+        let left = scale(if self.split { 128 } else { 435 });
+        (left, scale(96), scale(410), scale(24))
+    }
 }
 
 pub(super) struct Scene {
@@ -290,7 +297,7 @@ fn mix(a: Rgb<u8>, b: Rgb<u8>, amount: u16) -> Rgb<u8> {
     }))
 }
 
-fn rounded(x: u32, y: u32, width: u32, height: u32, radius: u32) -> bool {
+pub(super) fn rounded(x: u32, y: u32, width: u32, height: u32, radius: u32) -> bool {
     x < width
         && y < height
         && x.abs_diff(x.clamp(radius, width - radius)).pow(2)
@@ -387,9 +394,7 @@ fn square_cover(img: &RgbImage, size: u32) -> RgbImage {
 fn background(assets: &Assets, art: Option<&RgbImage>, display: Display) -> io::Result<()> {
     let (w, h, _) = display.quality.dimensions();
     let scale = |v: u32| v * w / 1280;
-    let size = scale(410);
-    let left = scale(if assets.split { 128 } else { 435 });
-    let top = scale(96);
+    let (left, top, size, radius) = assets.cover_area(w);
     let accent = rgb(COLOR_ACCENT_DEFAULT);
     let deep = rgb(COLOR_BASE_PLINTH_DEEP);
     let text = rgb(COLOR_TEXT_PRIMARY);
@@ -415,7 +420,7 @@ fn background(assets: &Assets, art: Option<&RgbImage>, display: Display) -> io::
         let gx = x.wrapping_sub(x0);
         let in_patch = peak.is_some() && gx < patch && y < patch;
         let (cx, cy) = (x.wrapping_sub(left), y.wrapping_sub(top));
-        if rounded(cx, cy, size, size, scale(24)) {
+        if rounded(cx, cy, size, size, radius) {
             *pixel = cover.as_ref().map_or_else(
                 || {
                     let d = distance2.isqrt();
@@ -481,72 +486,10 @@ fn background(assets: &Assets, art: Option<&RgbImage>, display: Display) -> io::
     ppm(&assets.path().join("room.ppm"), &bg)
 }
 
-/// Ambient sound has no artwork file. Paint the app's still cover for the
-/// mix: the average colour, a soft light for each sound in its place and the
-/// label of the loudest one. The app's moving patterns are left out.
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
+/// Ambient sound has no artwork file. Paint the app's cover for the mix as
+/// it starts; the TV's moving cover (see `moving_cover`) starts from it too.
 pub(super) fn ambient_cover(mix: &tonearm_core::ambient::Mix) -> Option<Vec<u8>> {
-    use tonearm_core::ambient::look;
-    const SIZE: u32 = 600;
-    let weights = look::weights(mix);
-    let (top, _) = *weights.first()?;
-    let mut mean = [0.0_f32; 3];
-    for &(id, weight) in &weights {
-        for (m, c) in mean.iter_mut().zip(look::tint(id)) {
-            *m += f32::from(c) * weight;
-        }
-    }
-    let single = weights.len() == 1;
-    // The loudest sound is drawn last, on top.
-    let lights: Vec<_> = weights
-        .iter()
-        .rev()
-        .map(|&(id, weight)| {
-            let at = if single {
-                [200.0, 200.0]
-            } else {
-                look::spot(id)
-            };
-            let radius = if single {
-                300.0
-            } else {
-                150.0 + 230.0 * weight
-            };
-            (at, radius, 0.45 + 0.5 * weight, look::tint(id))
-        })
-        .collect();
-    let label = look::tint(top).map(|c| (f32::from(c) * 1.15).min(255.0));
-    let centre = rgb(COLOR_BASE_PLINTH_DEEP).0.map(f32::from);
-    let image = RgbImage::from_fn(SIZE, SIZE, |x, y| {
-        let (cx0, cy0) = (
-            (x as f32 + 0.5) * 400.0 / SIZE as f32,
-            (y as f32 + 0.5) * 400.0 / SIZE as f32,
-        );
-        let along = (cx0 + cy0) / 800.0;
-        let mut px = mean.map(|m| m * (0.62 + (0.2 - 0.62) * along));
-        for &([cx, cy], radius, opacity, tint) in &lights {
-            let dist = (cx0 - cx).hypot(cy0 - cy);
-            if dist < radius {
-                let amount = opacity * (1.0 - dist / radius);
-                for (p, c) in px.iter_mut().zip(tint) {
-                    *p += (f32::from(c) - *p) * amount;
-                }
-            }
-        }
-        let dist = (cx0 - 200.0).hypot(cy0 - 200.0);
-        if dist < 3.0 {
-            px = centre;
-        } else if dist < 22.0 {
-            for (p, c) in px.iter_mut().zip(label) {
-                *p += (c - *p) * 0.9;
-            }
-        }
-        Rgb(px.map(|p| p.round().clamp(0.0, 255.0) as u8))
-    });
+    let image = super::moving_cover::Cover::draw(mix, 600)?.still();
     let mut png = io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).ok()?;
     Some(png.into_inner())
