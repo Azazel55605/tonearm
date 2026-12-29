@@ -3,10 +3,12 @@ import { AlbumCard, AlbumGrid, Button, EmptyState, SelectField, Tabs } from "@to
 import { ApiError, api, type Album, type LibraryRoot } from "../api";
 import { AlbumView } from "./AlbumView";
 import { Artists } from "./Artists";
+import { Editions } from "./Editions";
 import { Folders } from "./Folders";
+import { Health } from "./Health";
 
 type Sort = "title" | "artist" | "year" | "added";
-type View = "albums" | "artists" | "folders";
+type View = "albums" | "artists" | "folders" | "editions" | "health";
 const PAGE = 120;
 
 function formatBadge(a: Album): string | undefined {
@@ -24,6 +26,11 @@ export function Library({ onScan }: { onScan: () => void }) {
   const [openAlbum, setOpenAlbum] = useState<number | null>(null);
   const [sort, setSort] = useState<Sort>("added");
   const rootPaths = useMemo(() => new Map((roots ?? []).map((r) => [r.id, r.path])), [roots]);
+
+  const showAlbum = (id: number) => {
+    setOpenAlbum(id);
+    setView("albums");
+  };
 
   useEffect(() => {
     api.roots().then(setRoots, () => setRoots([]));
@@ -43,7 +50,9 @@ export function Library({ onScan }: { onScan: () => void }) {
             content:
               openAlbum !== null ? (
                 <AlbumView
+                  key={openAlbum}
                   id={openAlbum}
+                  onOpenAlbum={setOpenAlbum}
                   backLabel="All albums"
                   onBack={() => setOpenAlbum(null)}
                 />
@@ -64,6 +73,8 @@ export function Library({ onScan }: { onScan: () => void }) {
             label: "Folders",
             content: <Folders rootPaths={rootPaths} />,
           },
+          { id: "editions", label: "Editions", content: <Editions onOpenAlbum={showAlbum} /> },
+          { id: "health", label: "Health", content: <Health onOpenAlbum={showAlbum} /> },
         ]}
       />
     </section>

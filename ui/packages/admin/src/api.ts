@@ -16,6 +16,7 @@ import type {
   FoundLight,
   GoveeLight,
 } from "@tonearm/design";
+import { managementApi, type FolderSettings } from "./management";
 /** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
  * session cookie set at login, so no token handling is needed here. */
 
@@ -267,6 +268,7 @@ export interface Track {
     lossless: boolean;
   };
   fileName: string;
+  artworkId?: number | null;
   /** Only shown to admins. */
   path: string | null;
 }
@@ -278,6 +280,8 @@ export interface FolderRef {
 }
 
 export interface Folder extends FolderRef {
+  /** Only configured folders have these. */
+  settings?: FolderSettings;
   trackCount: number;
   /** A cover from the music inside. */
   artworkId: number | null;
@@ -408,6 +412,7 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
   }
 
   return {
+    ...managementApi(request),
     providers: () => request<ProviderStatus[]>("GET", "/providers"),
     enableProvider: (id: Provider, enabled: boolean) =>
       request<undefined>("PUT", `/providers/${id}`, { enabled }),
@@ -469,10 +474,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<SavedReceiver>("POST", `/cast/devices/${id}/room`, action),
     checkCast: (id: number) => request<SavedReceiver>("POST", `/cast/devices/${id}/check`, {}),
     castSearch: (q: string) =>
-      request<{ tracks: { id: number; title: string; artist: { name: string } }[] }>(
-        "GET",
-        `/search?q=${encodeURIComponent(q)}`,
-      ),
+      request<{
+        tracks: { id: number; title: string; artist: { name: string } }[];
+        albums?: Album[];
+      }>("GET", `/search?q=${encodeURIComponent(q)}`),
     castSession: (id: number) => request<CastSession>("GET", `/cast/devices/${id}/session`),
     castTest: async (id: number, session: CastSession, track?: number) => {
       if (track !== undefined && session.repeat !== "off") {
@@ -599,7 +604,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<undefined>("POST", `/streams/${encodeURIComponent(id)}/command`, { command }),
 
     scans: () => request<ScanJob[]>("GET", "/scans"),
-    startScan: (full = false) => request<ScanJob>("POST", "/scans", { full }),
+    /** Everything, or one folder and what is below it. */
+    startScan: (full = false, at?: { rootId: number; path: string }) =>
+      request<ScanJob>("POST", "/scans", { full, ...(at && { root: at.rootId, path: at.path }) }),
+    scan: (id: number) => request<ScanJob>("GET", `/scans/${id}`),
     cancelScan: () => request<undefined>("POST", "/scans/cancel"),
   };
 }
@@ -675,4 +683,8 @@ export function trackFormat(t: Track): string {
 export function formatLength(ms: number): string {
   const minutes = Math.round(ms / 60000);
   return minutes < 1 ? "under a minute" : `${minutes} min`;
+}
+
+export function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

@@ -2934,6 +2934,8 @@ button.ta-crumbs__item:hover {
 /* Forms ------------------------------------------------------------------ */
 .ta-field {
   display: grid;
+  /* A long select value shortens instead of widening the form. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-1);
 }
 
@@ -3993,6 +3995,61 @@ button.ta-crumbs__item:hover {
 .ta-normalization__note {
   margin: 0;
   font-size: var(--ta-font-size-small);
+}
+
+/* Editions ----------------------------------------------------------------- */
+.ta-dialog.ta-dialog--wide:not([data-variant="sheet"]) {
+  max-inline-size: min(calc(var(--ta-space-20) * 12), calc(100vw - 2 * var(--ta-space-4)));
+}
+.ta-editions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-4);
+  margin-block-start: var(--ta-space-3);
+}
+.ta-editions p {
+  margin: 0;
+}
+.ta-editions__scroll {
+  overflow-x: auto;
+  border-radius: var(--ta-radius-sm);
+}
+.ta-editions__table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--ta-font-size-small);
+}
+.ta-editions__table :is(th, td) {
+  /* Narrower columns scroll instead of squeezing three or more editions. */
+  inline-size: calc(var(--ta-space-16) * 2.4);
+  padding: var(--ta-space-3) var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+  font-weight: var(--ta-font-weight-regular);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.ta-editions__table :is(th, td) > span {
+  display: block;
+}
+.ta-editions__art {
+  inline-size: var(--ta-space-16);
+  margin-block-end: var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+}
+.ta-editions__title {
+  font-size: var(--ta-font-size-body);
+  font-weight: var(--ta-font-weight-semibold);
+}
+.ta-editions__table .ta-editions__track {
+  display: flex;
+  gap: var(--ta-space-2);
+}
+.ta-editions__badge,
+.ta-editions__match {
+  margin-block-start: var(--ta-space-1);
+  font-weight: var(--ta-font-weight-semibold);
 }
 
 /* Playback timeline -------------------------------------------------------- */

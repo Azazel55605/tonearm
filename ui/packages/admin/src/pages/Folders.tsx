@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Folder, FolderMinus, LayoutGrid, List } from "lucide-react";
+import { Folder, FolderMinus, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -19,6 +19,7 @@ import {
   type FolderRef,
 } from "../api";
 import { AlbumHeader, trackRows } from "./AlbumView";
+import { FolderDetails } from "./FolderDetails";
 
 type Layout = "tiles" | "list";
 const layoutKey = "tonearm.admin.folderLayout";
@@ -53,6 +54,7 @@ export function Folders({ rootPaths }: { rootPaths: Map<number, string> }) {
   const [excluding, setExcluding] = useState<FolderRef | null>(null);
   const [excludeError, setExcludeError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [details, setDetails] = useState(false);
   // The list is the default here: it has the Exclude buttons.
   const [layout, setLayout] = useState<Layout>(storedLayout);
   const chooseLayout = (l: Layout) => {
@@ -107,9 +109,34 @@ export function Folders({ rootPaths }: { rootPaths: Map<number, string> }) {
           }))}
         />
         {listing?.folder && (
-          <span className="ta-tertiary ta-data">{count(listing.folder.trackCount)}</span>
+          <>
+            <span className="ta-tertiary ta-data">{count(listing.folder.trackCount)}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<SlidersHorizontal size={16} />}
+              onClick={() => setDetails(true)}
+            >
+              Folder details
+            </Button>
+          </>
         )}
       </div>
+      {listing?.folder?.settings?.description && (
+        <p className="admin-description">{listing.folder.settings.description}</p>
+      )}
+      <FolderDetails
+        folder={details ? (listing?.folder ?? null) : null}
+        covers={[
+          ...new Set(
+            [...(listing?.tracks ?? []), ...(listing?.folders ?? []), listing?.folder].flatMap(
+              (x) => x?.artworkId ?? [],
+            ),
+          ),
+        ]}
+        onClose={() => setDetails(false)}
+        onSaved={() => setVersion((v) => v + 1)}
+      />
 
       {error && (
         <div>

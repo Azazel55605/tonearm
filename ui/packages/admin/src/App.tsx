@@ -35,7 +35,9 @@ import { Scans } from "./pages/Scans";
 import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 
+import { Backups } from "./pages/Backups";
 import { CastDevices } from "./pages/CastDevices";
+import { Moves } from "./pages/Moves";
 import { TraceDialog, type Trace } from "./pages/TraceDialog";
 import { useMediaQuery } from "./useMediaQuery";
 
@@ -230,6 +232,7 @@ export function App() {
       {page === "providers" && <Providers userId={me.id} />}
       {page === "scans" && (
         <div className="admin-stack">
+          <Moves />
           <LibraryFolders />
           <Scans />
         </div>
@@ -237,7 +240,12 @@ export function App() {
       {page === "users" && <Users me={me} />}
       {page === "streaming" && <LiveStreams />}
       {page === "receivers" && <CastDevices />}
-      {page === "settings" && <MaterialSettings />}
+      {page === "settings" && (
+        <div className="admin-stack">
+          <MaterialSettings />
+          <Backups />
+        </div>
+      )}
     </div>
   );
 

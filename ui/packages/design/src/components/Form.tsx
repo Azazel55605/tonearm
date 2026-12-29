@@ -6,6 +6,7 @@ import {
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
+  type TextareaHTMLAttributes,
 } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { cx } from "../util";
@@ -68,6 +69,32 @@ export function TextField({ label, hint, error, className, hideLabel, ...rest }:
       <input
         id={id}
         className="ta-input"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error || hint ? `${id}-msg` : undefined}
+        {...rest}
+      />
+    </FieldFrame>
+  );
+}
+
+export interface TextAreaFieldProps extends Omit<
+  TextareaHTMLAttributes<HTMLTextAreaElement>,
+  "id"
+> {
+  label: string;
+  hint?: ReactNode;
+  error?: string | null | undefined;
+}
+
+/** A labelled text input with room for a few sentences. */
+export function TextAreaField({ label, hint, error, className, ...rest }: TextAreaFieldProps) {
+  const id = useId();
+  return (
+    <FieldFrame label={label} hint={hint} error={error} id={id} className={className}>
+      <textarea
+        id={id}
+        className="ta-input"
+        rows={4}
         aria-invalid={error ? true : undefined}
         aria-describedby={error || hint ? `${id}-msg` : undefined}
         {...rest}

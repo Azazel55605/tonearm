@@ -661,3 +661,200 @@ body {
 .admin-trace .ta-timeline {
   margin-block-start: var(--ta-space-4);
 }
+
+/* Library management ------------------------------------------------------- */
+.admin-health-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: end;
+  gap: var(--ta-space-3);
+}
+.admin-health-filters > .ta-segmented {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.admin-findings,
+.admin-changes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-findings > li + li,
+.admin-changes > li + li {
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.admin-finding {
+  display: flex;
+  align-items: start;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-3);
+}
+.admin-finding > svg {
+  flex: none;
+  margin-block-start: var(--ta-space-1);
+  color: var(--ta-color-text-secondary);
+}
+.admin-finding--group {
+  inline-size: 100%;
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.admin-finding--group:hover {
+  background: var(--ta-color-line-hairline);
+}
+.admin-finding__text {
+  display: grid;
+  flex: 1;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.admin-changes > li {
+  display: grid;
+  gap: var(--ta-space-1);
+  padding-block: var(--ta-space-3);
+}
+.admin-changes .admin-link {
+  text-align: start;
+}
+.admin-changes > .admin-snapshot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-1) var(--ta-space-3);
+}
+.admin-snapshot > :last-child {
+  margin-inline-start: auto;
+}
+.admin-description {
+  margin: 0;
+  max-inline-size: 70ch;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.admin-covers,
+.admin-members {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.admin-covers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.admin-covers label {
+  position: relative;
+  cursor: pointer;
+}
+.admin-covers input {
+  position: absolute;
+  opacity: 0;
+}
+.admin-covers img,
+.admin-covers__auto {
+  display: grid;
+  place-items: center;
+  inline-size: var(--ta-space-20);
+  block-size: var(--ta-space-20);
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-line-hairline);
+  font-size: var(--ta-font-size-small);
+  object-fit: cover;
+}
+.admin-covers input:checked + * {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+.admin-covers input:focus-visible + * {
+  outline: 3px solid var(--ta-color-accent-default);
+  outline-offset: 4px;
+}
+.admin-members > div {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  padding-block: var(--ta-space-2);
+}
+.admin-members label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.admin-members input {
+  accent-color: var(--ta-color-accent-default);
+}
+.admin-move {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding-block-start: var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.admin-move p {
+  margin: 0;
+}
+.admin-move summary {
+  cursor: pointer;
+}
+.admin-move__pairs,
+.admin-split {
+  display: grid;
+  gap: var(--ta-space-2);
+  padding-block: var(--ta-space-2);
+  overflow-wrap: anywhere;
+}
+.admin-split {
+  max-block-size: 45dvh;
+  overflow-y: auto;
+}
+.admin-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  align-items: start;
+  gap: var(--ta-space-3);
+}
+.admin-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-3) var(--ta-space-6);
+  margin: 0;
+}
+.admin-facts dt {
+  color: var(--ta-color-text-secondary);
+  font-size: var(--ta-font-size-small);
+}
+.admin-facts dd {
+  margin: 0;
+}
+.admin-restore :is(h3, p, ul) {
+  margin-block: 0 var(--ta-space-2);
+}
+.admin-restore ul {
+  padding-inline-start: var(--ta-space-5);
+}
+.admin-restore__lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--ta-space-4);
+}
+.admin-command {
+  margin: 0 0 var(--ta-space-3);
+  padding: var(--ta-space-3);
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--ta-font-size-small);
+  user-select: all;
+}

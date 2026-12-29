@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { AlbumEditions } from "./Editions";
 import { AlbumLookup } from "./OnlineMetadata";
 import { RecordingLookup } from "./Acoustid";
 import { ArrowLeft } from "lucide-react";
@@ -63,10 +64,12 @@ export function AlbumView({
   id,
   backLabel,
   onBack,
+  onOpenAlbum,
 }: {
   id: number;
   backLabel: string;
   onBack: () => void;
+  onOpenAlbum: (id: number) => void;
 }) {
   const [album, setAlbum] = useState<AlbumDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +121,14 @@ export function AlbumView({
             onChanged={() =>
               void api.album(album.id).then(setAlbum, (err: Error) => setError(err.message))
             }
+          />
+          <AlbumEditions
+            album={album}
+            onChanged={() =>
+              void api.album(album.id).then(setAlbum, (err: Error) => setError(err.message))
+            }
+            onOpenAlbum={onOpenAlbum}
+            onGone={onBack}
           />
           <TrackList label={`Tracks on ${album.title}`}>{trackRows(album.tracks)}</TrackList>
         </>

@@ -36,7 +36,15 @@ export function Artists() {
     );
   }
   if (open && album !== null) {
-    return <AlbumView id={album} backLabel={open.name} onBack={() => setAlbum(null)} />;
+    return (
+      <AlbumView
+        key={album}
+        id={album}
+        backLabel={open.name}
+        onBack={() => setAlbum(null)}
+        onOpenAlbum={setAlbum}
+      />
+    );
   }
   if (open) {
     return (

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { FolderMinus, FolderPlus, FolderSearch, Trash2, Undo2 } from "lucide-react";
+import { FolderMinus, FolderPlus, FolderSearch, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { Button, Dialog, Glass, IconButton, TextField } from "@tonearm/design";
-import { ApiError, api, type LibraryRoot } from "../api";
+import { ApiError, api, errorMessage, formatDate, type LibraryRoot } from "../api";
+import type { RootStatus } from "../management";
+import { useScanEnd } from "../useScanEnd";
 import { FolderPicker } from "./FolderPicker";
 
 /** What the folder picker is choosing, if it's open. */
@@ -15,6 +17,20 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
   const [removing, setRemoving] = useState<LibraryRoot | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [picking, setPicking] = useState<Picking>(null);
+  const [checks, setChecks] = useState<RootStatus[]>([]);
+  // What the last walk of each folder found. Older servers don't say.
+  const loadChecks = useCallback(
+    () =>
+      api.folderActivity({ limit: 1 }).then(
+        (a) => setChecks(a.roots),
+        () => undefined,
+      ),
+    [],
+  );
+  useScanEnd(() => {
+    void loadChecks();
+    void api.roots().then(setRoots, () => undefined);
+  });
 
   const load = useCallback(async () => {
     setRoots(await api.roots());
@@ -22,10 +38,11 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
   }, [onChanged]);
 
   useEffect(() => {
+    void loadChecks();
     api
       .roots()
       .then(setRoots, (e: unknown) => setError(e instanceof ApiError ? e.message : String(e)));
-  }, []);
+  }, [loadChecks]);
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -54,6 +71,15 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "The folder couldn't be included again.");
+    }
+  };
+
+  const rescan = async (r: LibraryRoot) => {
+    setError(null);
+    try {
+      await api.startScan(false, { rootId: r.id, path: "" });
+    } catch (err) {
+      setError(errorMessage(err));
     }
   };
 
@@ -92,56 +118,76 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
               </tr>
             </thead>
             <tbody>
-              {roots.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <span className="ta-data admin-path">{r.path}</span>
-                    {!r.available && <span className="admin-note"> · Not found on the server</span>}
-                    {r.available && r.trackCount === 0 && (
-                      <span className="admin-note"> · Scan to add its music</span>
-                    )}
-                    {r.excludes.length > 0 && (
-                      <ul className="admin-excludes" aria-label={`Excluded from ${r.path}`}>
-                        {r.excludes.map((x) => (
-                          <li key={x.id}>
-                            <span className="ta-secondary">Excluded </span>
-                            <span className="ta-data admin-path">
-                              {x.path.startsWith(`${r.path}/`)
-                                ? x.path.slice(r.path.length + 1)
-                                : x.path}
-                            </span>
-                            <Button
-                              variant="ghost"
-                              icon={<Undo2 size={14} />}
-                              onClick={() => void include(x.id)}
-                            >
-                              Include again
-                            </Button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </td>
-                  <td data-numeric data-label="Tracks">
-                    {r.trackCount.toLocaleString()}
-                  </td>
-                  <td className="admin-actions">
-                    <IconButton
-                      label={`Exclude a subfolder of ${r.path}`}
-                      icon={<FolderMinus size={16} />}
-                      onClick={() => setPicking({ kind: "exclude", root: r })}
-                    />
-                    <IconButton
-                      label={`Remove ${r.path}`}
-                      icon={<Trash2 size={16} />}
-                      onClick={() => {
-                        setRemoveError(null);
-                        setRemoving(r);
-                      }}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {roots.map((r) => {
+                const check = checks.find((c) => c.rootId === r.id);
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      <span className="ta-data admin-path">{r.path}</span>
+                      {!r.available && (
+                        <span className="admin-note"> · Not found on the server</span>
+                      )}
+                      {r.available && r.trackCount === 0 && (
+                        <span className="admin-note"> · Scan to add its music</span>
+                      )}
+                      {check?.issue ? (
+                        <p className="admin-error">
+                          {check.issue} Its tracks stay in the library. Scan again once it&apos;s
+                          fixed.
+                        </p>
+                      ) : (
+                        check?.checkedAt && (
+                          <div className="admin-note">Checked {formatDate(check.checkedAt)}</div>
+                        )
+                      )}
+                      {r.excludes.length > 0 && (
+                        <ul className="admin-excludes" aria-label={`Excluded from ${r.path}`}>
+                          {r.excludes.map((x) => (
+                            <li key={x.id}>
+                              <span className="ta-secondary">Excluded </span>
+                              <span className="ta-data admin-path">
+                                {x.path.startsWith(`${r.path}/`)
+                                  ? x.path.slice(r.path.length + 1)
+                                  : x.path}
+                              </span>
+                              <Button
+                                variant="ghost"
+                                icon={<Undo2 size={14} />}
+                                onClick={() => void include(x.id)}
+                              >
+                                Include again
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </td>
+                    <td data-numeric data-label="Tracks">
+                      {r.trackCount.toLocaleString()}
+                    </td>
+                    <td className="admin-actions">
+                      <IconButton
+                        label={`Scan ${r.path}`}
+                        icon={<RefreshCw size={16} />}
+                        onClick={() => void rescan(r)}
+                      />
+                      <IconButton
+                        label={`Exclude a subfolder of ${r.path}`}
+                        icon={<FolderMinus size={16} />}
+                        onClick={() => setPicking({ kind: "exclude", root: r })}
+                      />
+                      <IconButton
+                        label={`Remove ${r.path}`}
+                        icon={<Trash2 size={16} />}
+                        onClick={() => {
+                          setRemoveError(null);
+                          setRemoving(r);
+                        }}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
