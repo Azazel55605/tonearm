@@ -403,16 +403,20 @@ remain open. Phase 11 is deferred.
 
 ### Phase 16 — Smart fades
 
-- [ ] Extend the existing tempo and key estimates with beat and downbeat
-      positions, energy curves, intro and outro boundaries and confidence
-      scores. Analyse both ends of long tracks and cache results on the server.
-- [ ] Choose transition points and fade lengths using rhythm, energy and key.
-      Preserve playback speed by default and fall back to standard transitions
-      when estimates are uncertain. Keep existing same-album, Repeat One,
-      DSD, short-track and incompatible-format protections.
-- [ ] Start with playback in the desktop and Android engines. For casting,
-      mix both tracks on the server into a continuous stream. Verify seeks,
-      skips, track metadata and playback timing on each receiver type.
+- [x] **[Track analysis](smart-fades.md#playback-behavior)**. Measure beats,
+      downbeats, energy, key, boundaries and confidence at both ends of a
+      track. Backfill the server library and cache device and download results.
+- [x] **[Native playback](smart-fades.md)**. Choose equal-power transitions
+      at the original playback speed. Use a fixed fade for uncertain timing
+      and keep album, repeat, format, length and DSD protections.
+- [x] **[Receiver playback](smart-fades.md#delivery-and-limits)**. Mix
+      audio-only runs for shared and direct receivers and timed Sendspin
+      groups. Keep video playback on its existing track changes.
+- [x] **[App and admin controls](smart-fades.md#where-to-find-the-controls)**.
+      Choose fixed or smart fades on desktop, phone and TV, and configure
+      each shared receiver or Sendspin group separately.
+- [ ] **[Playback checks](testing/manual-checklist.md#smart-fades)**. Verify
+      timing, sound, metadata, seeks and skips on real outputs.
 
 ### Phase 17 — Govee lighting
 
@@ -423,8 +427,9 @@ remain open. Phase 11 is deferred.
       and delay, and restore the previous state on stop. Apps follow local
       playback and direct casts. The server follows shared receivers and
       Sonos rooms. See [Govee lighting](lighting.md).
+- [x] Use confident beat and downbeat timestamps in measured passages,
+      with live tracking elsewhere.
 - [ ] Check physical timing on each output in the [manual checklist](testing/manual-checklist.md#govee-lighting).
-      Use beat timestamps when Phase 16 supplies them.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),

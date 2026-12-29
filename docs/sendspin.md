@@ -92,7 +92,7 @@ pending third-party players and can approve them.
 
 `GET /api/v1/sendspin` returns `{ serverId, players, pending }`.
 Each player has `{ id, name, kind, groupId, groupName, online, fallback,
-volume, muted, delayMs }`. The kind is `browser` or `sendspin`. A pending
+volume, muted, delayMs, crossfade }`. The kind is `browser` or `sendspin`. A pending
 player has `{ clientId, name }`. Use the saved player `id` for member
 edits, its `groupId` for playback and the pending public `clientId` only
 for approval.
@@ -105,6 +105,7 @@ for all edits. Edits return `{}`. Names are 1–64 characters.
 | `{ "type": "code" }` | Use `.code()` to get `{ code, expiresIn }`. |
 | `{ "type": "approve", "clientId": "…", "name": "Office" }` | Approve a waiting Sendspin key. |
 | `{ "type": "rename", "id": "…", "name": "Desk" }` | Rename a member. A solo group with the same name follows. |
+| `{ "type": "crossfade", "groupId": "…", "crossfade": { "enabled": true, "smart": true, "seconds": 6 } }` | Set [smart fades](smart-fades.md#sendspin-groups-and-browser-players) for the group. |
 | `{ "type": "renameGroup", "groupId": "…", "name": "Downstairs" }` | Change the Connect label. |
 | `{ "type": "join", "id": "…", "groupId": "…" }` | Move a player to an existing group. It joins playback in progress. |
 | `{ "type": "separate", "id": "…" }` | Create an idle solo group for that player. |

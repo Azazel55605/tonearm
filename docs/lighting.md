@@ -37,8 +37,10 @@ Sonos room follows its registered coordinator.
 ## Tune the effect
 
 **Ambient** holds a colour from the artwork, with warm amber as the fallback.
-**Reactive** also follows loudness, bass and bass attacks. It uses actual
-audio transients until track analysis supplies beat timestamps. Brightness
+**Reactive** also follows loudness, bass and bass attacks. Where available,
+it follows confident [beat and downbeat timing](smart-fades.md) in the intro
+and outro. It follows live beats in the middle and on tracks without reliable
+measurements. The lights work independently of the crossfade switch. Brightness
 sets the maximum from 1 to 100%. Higher smoothing softens brightness changes.
 Start with 50% brightness, 65% smoothing and zero delay. The controller sends
 at most eight commands per second to each light and skips unchanged values.

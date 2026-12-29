@@ -870,6 +870,41 @@ Desktop:
 - [ ] Skip a track longer than 30 seconds three times within its first 30 seconds, with no counted play in the last 90 days. Check that it leaves the ready-made mixes. Play it past the counting threshold to make it eligible again.
 - [ ] Save a smart playlist with a favourite rule. Change a heart, reopen the mix and compare the tracks and duration with the editor preview. Check that removing an individual play and clearing history update Stats and mixes without removing favourites.
 
+## Smart fades
+
+See the [settings and playback rules](../smart-fades.md). Choose long, rhythmically
+steady tracks from different albums with the same sample rate, depth and channel count.
+Use an obvious beat in the first track's outro and the second track's intro.
+
+- [ ] On desktop, phone and TV, compare Off, Fixed and Smart at six seconds. Reopen
+      settings and check that presets, gain and the chosen length survive. Listen for
+      aligned attacks without a pitch change or a cut to the start of the second song.
+- [ ] Check Signal Path during the overlap. Try speech or a quiet outro for a fixed
+      fallback. Same-album tracks, Repeat One, DSD, a track under 12 seconds and a
+      format change should keep their usual transitions. Turn off other processing
+      and verify bit-perfect output outside the fade on a compatible DAC.
+- [ ] Play a long track and a CUE cut, then re-scan a changed file. Check both ends
+      of the new analysis and confirm previous waveform and album loudness data
+      remain readable during the upgrade.
+- [ ] On a phone, repeat a downloaded and a device-only queue offline with the
+      screen locked. Check first-play battery use and replay after caching. Try
+      pause, seek, skip, stop, queue edits and a sleep timer near the overlap.
+- [ ] Use a shared Sonos room, an audio-only Google TV Streamer and an audio-only
+      UPnP receiver. Join from a second controller. Check incoming title, art, lyrics,
+      elapsed time, logical skips and history at the transition. Seek within both
+      tracks. Change one receiver's setting and verify others keep theirs.
+- [ ] Enable video on Chromecast and UPnP. Check that the picture, glow and normal
+      track changes remain active with the receiver's smart setting saved.
+- [ ] Test direct casts of server, downloaded and device tracks. Try a renderer
+      forced to a compressed format and confirm that it still plays individually.
+- [ ] Group a timed browser and a Tonearm Sendspin player. Listen through a join,
+      then pause, seek, edit the queue and change the group's length. Check that a
+      basic browser switches the group to individual playback. Separate and rejoin.
+- [ ] Give a synchronized room follower a different fade length from its leader.
+      Check for early advances or rewinds, then leave the room and confirm the
+      player's own setting still works. Check reactive lights on measured beats
+      and through the unmeasured middle of a long track.
+
 ## Endless mixes and radio playlists
 
 See the [radio guide](../radio.md) for the controls on each platform.
