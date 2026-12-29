@@ -1,8 +1,10 @@
 # Tonearm — Project Plan
 
-Phases 0–9 cover implemented work and remaining verification, including
-[Tonearm Connect](#phase-6--tonearm-connect). Architecture decisions
-are recorded in [`docs/adr/`](adr/).
+The 0.1.5 roadmap runs through Phase 17. [Advanced audio](#phase-11--advanced-audio)
+was deferred. Outstanding [device checks](testing/manual-checklist.md) stay open.
+The [next cycle](#next-cycle) starts with playback recovery and server library
+management. See [roadmap decisions and examples](roadmap-options.md) for feature scope
+and [architecture decisions](adr/) for established designs.
 
 ## 1. Goals
 
@@ -15,7 +17,8 @@ are recorded in [`docs/adr/`](adr/).
    and send playback to network renderers.
 4. **Audio quality** — broad format support including hi-res PCM (up to
    32-bit / 384 kHz) and DSD. Bit-perfect output is a first-class feature.
-5. **Network output** — UPnP/DLNA and Chromecast first; AirPlay and others later.
+5. **Network output** — support shared and direct playback, including
+   UPnP, Chromecast, Sonos, Tonearm Connect and Sendspin.
 
 ## 2. Architecture
 
@@ -65,7 +68,7 @@ OS/device says). The UI renders it live.
 Both the apps and the server can act as controller. UPnP/DLNA first (SSDP
 discovery, AVTransport / RenderingControl), then Chromecast (CASTv2). The
 server can host a cast session so playback continues when a phone sleeps.
-Local Sonos control uses the existing UPnP receivers. AirPlay is planned.
+Local Sonos control uses the existing UPnP receivers. AirPlay awaits a test receiver.
 
 ### Docker
 Multi-stage, multi-arch (amd64 + arm64), small final image, non-root with
@@ -296,10 +299,21 @@ The [device checks](testing/manual-checklist.md#shared-listening) remain open.
 
 ### Phase 11 — Advanced audio
 
-Evaluate advanced resampling, convolution, channel controls, DAC
-capability tests and blind ABX comparisons. Keep processing optional. Verify
-sample-exact bypass in automated tests and check each output on real hardware.
-Phase 14 covers ReplayGain and measured loudness.
+Deferred from the first cycle. Revisit in three parts. Keep processing optional,
+report each active stage in Signal Path and test sample-exact bypass.
+[Loudness normalization](loudness.md) shipped separately in Phase 14.
+
+- [ ] **11A · Headphones.** Add per-output headphone correction profiles and
+      binaural rendering of multichannel audio. Let listeners choose a head-related
+      transfer function (HRTF) and adjust virtual speaker placement and distance.
+- [ ] **11B · Room correction.** In server admin, import room impulse responses,
+      map filters to speakers, configure distance, delay, trim and bass management,
+      and assign a profile to a room or output. Preview, bypass and roll back.
+      Apply correction once, where that route can process PCM. Show unsupported
+      routes explicitly. Check channel order and timing on a physical 5.1 setup.
+- [ ] **11C · Enthusiast tools, last.** Advanced resampling and dither controls,
+      channel mapping, polarity, balance, mono checks, test signals, DAC capability
+      tests and level-matched blind ABX comparisons.
 
 ### Phase 12 — Expanded providers
 
@@ -430,6 +444,210 @@ remain open. Phase 11 is deferred.
 - [x] Use confident beat and downbeat timestamps in measured passages,
       with live tracking elsewhere.
 - [ ] Check physical timing on each output in the [manual checklist](testing/manual-checklist.md#govee-lighting).
+
+### Next cycle
+
+These are planned changes after 0.1.5. Start with **18**, then **19**.
+The later order is provisional. The [design notes](roadmap-options.md)
+explain the accepted features, examples and testing priorities.
+
+| Priority | Work |
+|---|---|
+| First | [18 · Playback and diagnostics](#phase-18--playback-continuity-and-diagnostics), [19 · Library management](#phase-19--server-library-management-and-recovery) |
+| Daily listening | [20 · Scenes](#phase-20--listening-scenes), [21 · Discovery and radio](#phase-21--personal-discovery-and-radio), [22 · Albums](#phase-22--albums-and-credits), [23 · Offline](#phase-23--dynamic-downloads) |
+| Outputs and home | [11A–B · Headphones and rooms](#phase-11--advanced-audio), [24 · Home Assistant and jukebox](#phase-24--home-assistant-and-music-cards) |
+| Library and clients | [25 · Playlists and search](#phase-25--personal-library-tools), [26 · Integrations](#phase-26--additional-integrations), [27 · Browser](#phase-27--browser-player) |
+| Experiments and later work | [28 · Soundscapes and visuals](#phase-28--soundscapes-and-visual-experiments), then [11C · Enthusiast tools](#phase-11--advanced-audio) |
+
+### Phase 18 — Playback continuity and diagnostics
+
+Start with a trace that can explain an interruption after playback recovers.
+Use it to check each subsequent change.
+
+- [ ] **18A · Diagnostics timeline.** Keep a bounded, timestamped history of
+      buffering, throughput, decoder stalls, underruns, format and route changes,
+      reconnects, encoder speed and group drift where measured. Relate app and
+      server events to the same playback session. Show local sessions in app
+      Diagnostics and hosted streams in server admin. Let the listener mark a
+      glitch, inspect the surrounding events and preview a redacted report before export.
+- [ ] **18B · Session recovery.** Save and reopen multiple queues with position,
+      order, shuffle, repeat and playback state. Recover after a restart. Support
+      undo and redo for queue edits, including accidental replacement. Protect
+      newer changes made by another controller.
+- [ ] **18C · Handoff.** Extend [Connect](#phase-6--tonearm-connect) to preserve
+      the active [station](radio.md), discovery setting, recent selections and
+      manual additions on eligible transfers. Only one player refills the queue.
+      Keep personal history and station choices within the owner's account.
+- [ ] **18D · Reconnect.** Recover from temporary receiver or network loss and
+      switch to a matching completed download at the current position when possible.
+      Respect explicit offline mode. Keep playing when headphones become the active
+      route. On mobile, offer opt-in resume for a remembered device after a disconnect
+      pause. A deliberate pause, stop, expired timer or active cast cancels auto-resume.
+      Wait for the correct output before sending sound.
+
+**First checks.** Move a station between players and listen beyond the transferred
+queue. Interrupt a downloaded track's network stream. Reconnect USB and Bluetooth
+headphones with the screen locked, then repeat after a deliberate pause. Verify
+that a temporary Bluetooth route change cannot start playback on the phone speaker.
+
+### Phase 19 — Server library management and recovery
+
+- [ ] **Library health in server admin.** Group findings by folder, album and
+      severity. Find unreadable files, incomplete or inconsistent tags, missing
+      artwork or lyrics, disc and track gaps, duplicate files, possible alternate
+      encodings, small covers and clipping indicators. Show evidence, affected paths,
+      scan time, filters, dismiss and rescan actions. Label uncertain findings,
+      including suspected lossy sources in lossless files. Keep scans read-only.
+- [ ] **Folder management.** Extend the existing Folders tab with recent changes,
+      per-folder rescans, artwork, descriptions, playback defaults and exclusions
+      from discovery. Distinguish an unavailable root from deleted music.
+      Preview moves and renames. Relink confirmed matches across playlists, hearts,
+      listening history, radio seeds and saved downloads, including CUE offsets.
+- [ ] **Backups and restore.** Schedule consistent snapshots of the catalog,
+      playlists, listening data, server settings and overrides to a folder or
+      mounted network share. Show retention, last success and failures. Describe
+      what is included, which credentials require re-entry and where the music
+      must be mounted. Validate a backup and preview restoration before replacing data.
+- [ ] **Editions, lower priority.** Group releases, choose a preferred edition
+      and compare track lists, formats, loudness and dynamics. Separate exact
+      duplicates from candidate recordings and alternate masters. Preserve files
+      and let the owner correct groupings. Use generated fixtures for initial tests.
+
+**First checks.** Move a multi-disc folder, temporarily unmount its library,
+then restore a snapshot into a clean server. Confirm that personal data, references
+and original audio survive. Review ambiguous matches without merging them.
+
+### Phase 20 — Listening scenes
+
+- [ ] Save an output or room, starting volume and ceiling, EQ, crossfeed,
+      normalization, fades, [lighting](lighting.md), ambient background and timer.
+      Allow individual settings to stay unchanged. Preview unavailable components,
+      run a scene manually and restore the previous settings.
+- [ ] Add scheduled activation, Android shortcuts and widgets, then optional
+      device triggers. Reuse Phase 18's headphone policy. Sync scene definitions
+      while keeping physical output mappings local to each installation.
+- [ ] Test two devices with the same name, Bluetooth codec changes, USB permission
+      prompts, reconnects and missing receivers. Ask for a mapping when identity
+      is ambiguous. Respect volume caps and manual changes throughout.
+
+### Phase 21 — Personal discovery and radio
+
+Use one **You → Discover** area for mixes, saved stations, scheduled stations
+and later the map and music universe. Keep existing [radio](radio.md) controls.
+
+- [ ] **Discovery.** Combine listening preferences with whole-track analysis
+      of tempo, energy, rhythm, timbre and key. Explain selections, rediscover
+      overlooked music and fall back to tags when analysis is unavailable.
+      Evaluate vocal and instrumentation estimates on the server.
+- [ ] **Mix builder.** Choose duration, sources, discovery balance, tempo and
+      an energy curve. Preview track order and [smart fades](smart-fades.md),
+      replace tracks and save the result as a playlist or reusable recipe.
+- [ ] **Personal radio.** Schedule programmes, playlists and mixes on a server
+      station with artwork, recent tracks and optional guest requests. Persist
+      the schedule and playhead so listeners join mid-song at the same point,
+      even after an idle period or restart. Start with private stations and
+      explicit sharing. Distinguish the programme clock from receiver sync accuracy.
+
+### Phase 22 — Albums and credits
+
+- [ ] Read local back covers, disc art, scans, liner notes and PDF booklets.
+      Browse them from albums and Listening Room. Extend optional Cover Art
+      Archive lookup to cache [back covers, disc art and booklet pages for the
+      matched release](roadmap-options.md#album-material-and-people). Keep local
+      art first. Test an album with no local scans and incomplete online coverage.
+- [ ] Index tagged performer, production and engineering credits. Follow a
+      person to other recordings in the collection. Offer a sourced online
+      lookup for additional relationships and profiles with match review.
+
+### Phase 23 — Dynamic downloads
+
+- [ ] Add an optional storage budget for rotating recent additions, favourites,
+      frequently played music and discovery mixes. Protect manually pinned
+      items and reuse the [existing synchronization rules](../README.md#offline-playback).
+- [ ] Choose charging-only, Wi-Fi-only or unmetered operation and collection
+      quality. Estimate storage and preview replacements. Check partial downloads,
+      low space, background restrictions and offline startup.
+
+### Phase 24 — Home Assistant and music cards
+
+- [ ] Connect [Home Assistant](roadmap-options.md#home-assistant) to selected
+      players, receivers and groups. Expose available controls, playback state,
+      metadata and scene actions. Test first with a browser player or Connect app.
+- [ ] Target the built-in Home Assistant Marketplace. Test installation from
+      a repository link and upgrades, pass Marketplace validation and Hassfest,
+      publish a stable integration release and submit it for catalog review.
+- [ ] Create printable QR cards and writable NFC tags for albums, playlists,
+      stations and scenes. Support a signed-in phone first, then a paired reader
+      that picks a room. Both use the same [jukebox mapping](roadmap-options.md#music-jukebox).
+      Verify repeated scans, card reassignment and revocation, offline rooms,
+      permissions and two readers bound to different outputs.
+
+### Phase 25 — Personal library tools
+
+- [ ] **Playlists.** Keep revision history with author, timestamp, changes,
+      preview and restore as a new revision. Handle concurrent edits and preserve
+      unavailable entries. Import and export M3U, M3U8 and XSPF with a review
+      step for unmatched paths.
+- [ ] **Playlist folders.** Organize playlists in private folders per user.
+      Moving playlists or removing a folder preserves their contents, sharing
+      and history. Keep folders independent of the music filesystem.
+- [ ] **Bookmarks, chapters and A–B repeat.** Save named timestamps, navigate
+      chapters and loop a selected passage on seekable tracks. Show the two
+      markers and a clear action in the waveform controls. Clear on track change.
+- [ ] **Personal tags.** Reuse one private tag model and picker across tracks,
+      albums and playlists. Support quick creation, rename, merge and removal,
+      search filters and smart playlist rules. Keep file metadata unchanged.
+      Use compact chips and a searchable sheet on phones. Test with long names,
+      many tags and the keyboard open.
+- [ ] **Search.** Find tracks by lyric fragments and jump to a matched line
+      when timed lyrics exist. Support queries like `genre:jazz year:1970-1980`
+      and a compact mobile filter sheet with removable chips. Test with the
+      keyboard open on small screens.
+- [ ] **Notes and updates.** Keep track and album notes private by default.
+      Allow an individual note to become a review visible on that server and
+      let the author unpublish it. Offer notifications for all new content or
+      selected sources, with a digest for bulk additions.
+
+### Phase 26 — Additional integrations
+
+- [ ] Start with independently testable integrations. Prioritize ListenBrainz
+      listening history and discovery, podcast RSS subscriptions, Discogs
+      release information and optional Discord Rich Presence on desktop.
+      Respect paused history and explicit sharing preferences.
+- [ ] Evaluate Last.fm, OpenSubsonic, Jellyfin, Audiobookshelf and access to
+      purchased Bandcamp music as test accounts, supported APIs and sample
+      libraries become available. Keep TIDAL pending full-track access.
+
+**Waiting for hardware.** Keep AirPlay and direct Hue, WLED, Nanoleaf, OpenRGB
+and DMX/Art-Net support on the candidate list. Test each on a compatible target
+before claiming support. Existing Govee control remains independent.
+
+### Phase 27 — Browser player
+
+- [ ] Add a signed-in web client alongside the [paired kiosk](sendspin.md#pair-a-browser).
+      Browse and search the server library, manage playlists, play in the
+      browser and control authorized outputs. Keep administration separate.
+      Report browser playback capabilities and any server conversion in Signal Path.
+
+### Phase 28 — Soundscapes and visual experiments
+
+- [ ] **Soundscape timelines.** Sequence [ambient mixes](ambient-soundscapes.md)
+      and interpolate layers, positions and room settings over time. Offer
+      weather reactions only after explicit consent to location processing.
+      Allow a manually chosen place, revocation and a weather-free fallback.
+      Never use a listener's location for a shared room without permission.
+- [ ] **Discovery views.** Add a music map for documented artist origins
+      and a music universe based on Phase 21's audio similarity. Link points
+      to playable selections. Keep unknown origins visible in a list.
+- [ ] **Visualizer.** Add a vinyl style with sleeve art, rotating record and
+      playback-linked tonearm. Support reduced motion and a lightweight fallback.
+- [ ] **[Spatial visualizer](roadmap-options.md#spatial-visualizer).** Offer
+      this style only during measured surround playback. Use the actual layout
+      after routing and downmix. Hide it on stereo and restore the previous
+      available style when the track or route changes to stereo.
+- [ ] **[Shader effects](roadmap-options.md#shader-effects), low priority.**
+      Prototype one audio-reactive GPU effect and measure its impact on frame
+      time, power and server video streaming before adding more styles.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),
