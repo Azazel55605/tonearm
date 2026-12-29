@@ -384,16 +384,22 @@ remain open. Phase 11 is deferred.
 
 ### Phase 15 — Sendspin and browser players
 
-- [ ] **Sendspin**. Make Tonearm a [Sendspin server](https://www.sendspin-audio.com/build/guide/concepts/)
-      first. Discover and pair players, stream timestamped audio, send artwork
-      and metadata, and control groups and individual volumes through Tonearm
-      Connect. Test drift, buffering, reconnects and differing output latency
-      on real players. Then let desktop and Android opt in as Sendspin players.
-- [ ] **Web kiosk**. Pair a browser as a named playback target without sharing
-      admin access. Offer fullscreen Listening Room, cover, lyrics, visualizer
-      and audio-only views. Reuse the Sendspin audio path where supported.
-      Allow ordinary browser playback as a fallback and handle initial user
-      interaction, wake lock availability and reconnection.
+- [x] **[Sendspin server and Connect groups](sendspin.md)**. Discover LAN
+      players, approve identities, stream timestamped PCM with metadata and
+      artwork, and adjust group volume, member volume and output delay.
+- [x] **[Desktop and Android receiver backend](sendspin.md#app-controls)**.
+      Opt in on a signed-in device, play through the selected output and
+      reconnect to the same server.
+- [x] **[Browser kiosk](sendspin.md#pair-a-browser)**. Pair with a
+      one-use code and switch between Listening Room, cover, lyrics,
+      visualizer and audio only. Support fullscreen, wake lock, reconnects
+      and basic browser playback.
+- [x] **[App and admin controls](sendspin.md#app-controls)**. Pair browsers,
+      approve speakers and adjust groups and individual players. Enable
+      receiver mode on desktop, phone and Android TV.
+- [ ] **[Playback checks](testing/manual-checklist.md#sendspin-and-browser-players)**.
+      Measure drift and buffering, reconnect and calibrate different output
+      latencies on real players.
 
 ### Phase 16 — Smart fades
 

@@ -905,6 +905,37 @@ See the [radio guide](../radio.md) for the controls on each platform.
 - [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.
 - [X] With the same account on two devices and the phone idle, start music on the desktop. Within about 15 seconds the phone shows "Playing on <name>" with Control; choosing it connects. The notice doesn't return while that music keeps playing, comes back after pausing and playing again, and never appears while the phone plays or controls a player.
 
+## Sendspin and browser players
+
+Use the [pairing guide](../sendspin.md) and a server library track with clear
+transients. Start at a low volume on each output.
+
+- [ ] From a signed-in controller pair a fresh browser profile at `/kiosk`.
+      Verify code expiry, replacement, single use and isolation from other
+      accounts. Confirm the player cannot browse the library or open admin
+      without signing in.
+- [ ] Choose Start audio, connect from the app and check Listening Room,
+      Cover, Lyrics, Visualizer, Audio only, fullscreen, reduced motion and
+      wake lock. Reload and verify the chosen view and saved pairing.
+      Check basic playback separately, including pause and seek.
+- [ ] Join a second browser during a track. Move a member, rename, separate
+      and rejoin it. Change group and member levels, test both mutes and
+      confirm that a solo group label survives a custom rename.
+- [ ] Enable receiver mode on desktop and Android. Check metadata, media
+      keys, headphone and speaker outputs, screen-off playback and switching
+      outputs. Confirm local playback and sign-out release the receiver.
+- [ ] With two real outputs, compare sharp transients at startup, after
+      seek and track changes and after 30 minutes. Record the measured
+      offset, drift and any dropouts. Check that adding 100 ms delay to the
+      earlier speaker moves it later. Repeat with a higher-latency output.
+- [ ] Interrupt Wi-Fi for ten seconds. Check that the player rejoins the
+      current group without replaying old audio. Restart the server and
+      verify saved membership, member levels and delays. Forget a player
+      during playback and check that its previous credentials stop working.
+- [ ] On TrueNAS verify discovery and approval on the LAN, then reconnect a
+      previously approved player. Test the kiosk over HTTPS with WebSocket
+      upgrades enabled. Check a device that lacks wake lock support.
+
 ## Shared listening
 
 See the [shared listening screens and API](../shared-listening-ui.md).

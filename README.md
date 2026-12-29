@@ -362,6 +362,13 @@ The player must stay signed in and running with the selected output available. A
 
 Under **Settings → Playback**, choose what happens at the end of the queue. With repeat off, the player can stop, replay the queue or shuffle the server library. A sleep timer takes priority.
 
+### Sendspin and browser players
+
+Open `/kiosk` on your Tonearm server to use a browser as a named player.
+A one-use code pairs it with your account. Choose the group in Tonearm
+Connect to play server library tracks. See [pairing and group controls](docs/sendspin.md)
+for the current setup, native receiver support and format requirements.
+
 ## Shared listening
 
 Update the server and apps together. To collaborate on a server playlist,

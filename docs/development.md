@@ -375,7 +375,7 @@ commented defaults on first start). Environment variables override the file:
 | `TONEARM_LIBRARY` | – | More library folders, separated like `PATH` (`:`) |
 | `TONEARM_SCAN_ON_STARTUP` | `true` | Scan for changes when the server starts |
 | `TONEARM_SESSION_DAYS` | `30` | How long an unused sign-in lasts |
-| `TONEARM_MDNS` | `true` | Announce `_tonearm._tcp` on the local network |
+| `TONEARM_MDNS` | `true` | Announce `_tonearm._tcp` and `_sendspin-server._tcp`, and discover [Sendspin players](sendspin.md) |
 | `TONEARM_MDNS_NAME` | `Tonearm` | Name apps show for this server |
 | `TONEARM_ADMIN_USER`, `TONEARM_ADMIN_PASSWORD` | – | First admin, if no account exists |
 | `TONEARM_LOG` | `info` | Log filter, e.g. `debug` or `info,tonearm_server=debug` |
