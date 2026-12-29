@@ -24,10 +24,14 @@ count. The browser starts with the same list and checks `/api/releases/latest`
 on this site for updates. A failed request, older cached tag or release
 without installers leaves the built links in place.
 
-The Worker caches the release for ten minutes, or one minute before the
-first release and while installers are missing. Vite serves the same endpoint
-during development and preview. Both checks use the same release and filename
-validation and need no GitHub token. If neither check finds a release, the
+Both the build and the Worker try GitHub's releases API first. If that
+request fails, they check the public latest release redirect and read its
+asset list on github.com. Only the expected repository, stable version tags
+and known installer names are accepted. No GitHub token is required.
+
+The Worker caches the release for ten minutes. Before the first release or
+while installers are missing it checks again after one minute. Vite serves
+the same endpoint during development and preview. If neither check finds a release, the
 page still links to GitHub Releases and source builds. The release PKGBUILD
 follows the displayed tag and the Git PKGBUILD follows main.
 

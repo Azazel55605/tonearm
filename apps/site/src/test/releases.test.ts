@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { latestRelease } from "../releases";
+import { repo, repository } from "../links";
 import worker from "../worker";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -79,18 +80,69 @@ it("refreshes soon before the first release and while installers are missing", a
   }
 });
 
-it("never caches a failed check or an invalid release", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi
+it.each([403, 429, 503])(
+  "uses only the latest public tag's installer links after HTTP %i",
+  async (status) => {
+    const tag = "v0.1.5";
+    const path = `/${repository}/releases/download/${tag}`;
+    const files = release.assets.map((a) => a.name.replace("0.1.0", "0.1.5"));
+    const html = [
+      ...files.map((file) => `<a href="${path}/${file}">Download</a>`),
+      `<a href="${path}/tonearm-debug.apk">Debug</a>`,
+      `<a href="${path}/tonearm-0.1.5.aab">Bundle</a>`,
+      `<a href="/${repository}/releases/download/v0.1.0/Tonearm-old.exe">Older</a>`,
+      `<a href="https://other.invalid${path}/tonearm-other.exe">Other</a>`,
+      `<a href="${path}/tonearm-../unsafe.exe">Invalid</a>`,
+      `<a href="/${repository}/archive/refs/tags/${tag}.zip">Source</a>`,
+    ].join("\n");
+    const github = vi
       .fn()
-      .mockRejectedValueOnce(new Error("network"))
-      .mockResolvedValueOnce(new Response(null, { status: 403 }))
-      .mockResolvedValueOnce(Response.json({ ...release, prerelease: true }))
-      .mockResolvedValueOnce(Response.json({ ...release, draft: true }))
-      .mockResolvedValueOnce(Response.json({ ...release, tag_name: "../main" })),
-  );
-  for (let i = 0; i < 5; i++) {
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(Response.redirect(`${repo}/releases/tag/${tag}`))
+      .mockResolvedValueOnce(new Response(html));
+    vi.stubGlobal("fetch", github);
+    const response = await latestRelease();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=600");
+    expect(await response.json()).toEqual({ tag, files });
+    expect(github).toHaveBeenNthCalledWith(
+      2,
+      `${repo}/releases/latest`,
+      expect.objectContaining({ redirect: "manual" }),
+    );
+    expect(github).toHaveBeenNthCalledWith(
+      3,
+      `${repo}/releases/expanded_assets/${tag}`,
+      expect.anything(),
+    );
+  },
+);
+
+it.each([
+  "https://other.invalid/releases/tag/v0.1.5",
+  `${repo}/releases/tag/v0.1.5-beta`,
+  `${repo}/releases/tag/main`,
+])("rejects an unexpected latest release redirect to %s", async (url) => {
+  const github = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce(Response.redirect(url));
+  vi.stubGlobal("fetch", github);
+  expect((await latestRelease()).status).toBe(503);
+  expect(github).toHaveBeenCalledTimes(2);
+});
+
+it("never caches a failed check or an invalid release", async () => {
+  for (const invalid of [
+    new Response(null, { status: 403 }),
+    Response.json({ ...release, prerelease: true }),
+    Response.json({ ...release, draft: true }),
+    Response.json({ ...release, tag_name: "../main" }),
+  ]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(invalid).mockRejectedValue(new Error("network")),
+    );
     const response = await latestRelease();
     expect(response.status).toBe(503);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
