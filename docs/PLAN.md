@@ -461,34 +461,34 @@ explain the accepted features, examples and testing priorities.
 
 ### Phase 18 — Playback continuity and diagnostics
 
-Start with a trace that can explain an interruption after playback recovers.
-Use it to check each subsequent change.
+The [UI handoff](playback-continuity.md) covers the app commands, event
+fields, server endpoints and recovery behavior.
 
-- [ ] **18A · Diagnostics timeline.** Keep a bounded, timestamped history of
+- [x] **18A · Diagnostics timeline.** Keep a bounded, timestamped history of
       buffering, throughput, decoder stalls, underruns, format and route changes,
       reconnects, encoder speed and group drift where measured. Relate app and
-      server events to the same playback session. Show local sessions in app
-      Diagnostics and hosted streams in server admin. Let the listener mark a
-      glitch, inspect the surrounding events and preview a redacted report before export.
-- [ ] **18B · Session recovery.** Save and reopen multiple queues with position,
-      order, shuffle, repeat and playback state. Recover after a restart. Support
+      server events to the same playback session. Support marking a glitch,
+      inspecting surrounding events and previewing a redacted report before export.
+- [x] **18B · Session recovery.** Save and reopen multiple queues with position,
+      order, shuffle, repeat and playback state. Restore paused after a restart. Support
       undo and redo for queue edits, including accidental replacement. Protect
       newer changes made by another controller.
-- [ ] **18C · Handoff.** Extend [Connect](#phase-6--tonearm-connect) to preserve
+- [x] **18C · Handoff.** Extend [Connect](#phase-6--tonearm-connect) to preserve
       the active [station](radio.md), discovery setting, recent selections and
       manual additions on eligible transfers. Only one player refills the queue.
       Keep personal history and station choices within the owner's account.
-- [ ] **18D · Reconnect.** Recover from temporary receiver or network loss and
+- [x] **18D · Reconnect.** Recover from temporary receiver or network loss and
       switch to a matching completed download at the current position when possible.
       Respect explicit offline mode. Keep playing when headphones become the active
       route. On mobile, offer opt-in resume for a remembered device after a disconnect
       pause. A deliberate pause, stop, expired timer or active cast cancels auto-resume.
       Wait for the correct output before sending sound.
 
-**First checks.** Move a station between players and listen beyond the transferred
-queue. Interrupt a downloaded track's network stream. Reconnect USB and Bluetooth
-headphones with the screen locked, then repeat after a deliberate pause. Verify
-that a temporary Bluetooth route change cannot start playback on the phone speaker.
+- [x] **App and admin screens.** Add saved queues and undo/redo, the Android
+      per-output resume switch, and playback timelines in app Diagnostics and
+      server admin with markers, report preview and export.
+- [ ] **Device checks.** Run the [continuity checklist](testing/manual-checklist.md#playback-continuity-and-diagnostics)
+      on desktop, phone, TV and receivers.
 
 ### Phase 19 — Server library management and recovery
 

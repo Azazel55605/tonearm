@@ -1365,3 +1365,40 @@ output and light delay for each run. Start with one light at low brightness.
       different brightness levels. Check restoration on pause, stop,
       queue end, sleep timer, disabling, removal and normal host shutdown.
       Test a lost lamp connection and UDP 4002 in use. Audio should continue.
+
+## Playback continuity and diagnostics
+
+- [ ] On desktop, phone and TV, save a shuffled queue with duplicate tracks,
+      repeat and a nonzero position. Close while playing and reopen. Check
+      the order, current occurrence, position and silence until Play. Reopen
+      the Android UI during background playback and check it keeps playing.
+- [ ] Open two named saves, including device music and completed downloads
+      offline. Try a missing file and a different account. Neither should
+      replace a working queue with a partial one or expose another user's saves.
+- [ ] Undo and redo queue replacement, removal and reorder. Edit from a
+      second Connect controller while the first menu is open. Check that the
+      stale action cannot overwrite the new queue.
+- [ ] Move a station with manual additions between same-account Connect
+      players. Listen beyond the transferred queue. Check discovery, recent
+      tracks and a single refill owner. Check guest, older player and room
+      follower views for private station data.
+- [ ] Drop the network during a stream with a matching completed download.
+      Repeat with a CUE track and with explicit offline mode. Listen for
+      position jumps and check for further network requests. Try again
+      without a download and restore the connection during retries.
+- [ ] Disconnect and reconnect a Chromecast and a UPnP receiver during
+      direct and shared playback. Check the retained stream and position.
+      Repeat after Pause, Stop and a takeover by another app. Tonearm must
+      leave the new media alone.
+- [ ] On Android, switch to Bluetooth and USB headphones during playback.
+      Test disconnect and reconnect with the screen locked, first with the
+      option off, then enabled for just one device. Check the 60-second
+      window and both shared and exclusive USB. Listen for speaker leakage.
+- [ ] Repeat with a different headset, missing permissions, a deliberate
+      pause, stop, timer expiry, output change and active cast. None should
+      trigger a local restart.
+- [ ] Mark a glitch during a stalled stream. Match the trace ID in app and
+      admin, inspect buffering and transfer speed, then check encoder speed
+      on a video receiver and drift in a synchronized room. Compare the
+      preview and exported report. Check for paths, names, credentials and
+      URLs, then switch accounts and check the old app trace is gone.

@@ -84,7 +84,9 @@ On Android TV, choose **Start radio** on an album, artist, folder or playlist. I
 | Server receiver | Server library | Server, even after the controller disconnects |
 | Tonearm Connect | Server library on a player signed into the same account | Remote player's native engine |
 
-Use the current queue's Continue action for a receiver. The app's end-of-queue preference applies to ordinary loads on that native player. It does not change receiver defaults. Shared receivers expose the queue and balance to controllers. Selections use the initiating listener's account. A Connect guest cannot start a personal station on someone else's player. Queue resume, transfer and room follower snapshots carry the concrete queue. Re-enable continuation after moving playback.
+Use the current queue's Continue action for a receiver. The app's end-of-queue preference applies to ordinary loads on that native player. It does not change receiver defaults. Shared receivers expose the queue and balance to controllers. Selections use the initiating listener's account. A Connect guest cannot start a personal station on someone else's player.
+
+[Connect handoff](playback-continuity.md#connect-handoff-and-recovery) between compatible native players on the same account preserves the station, discovery setting and manual additions. The destination uses up to 60 previous queue positions to avoid repeats and takes over refill after the source releases it. Guests, older players, Sendspin and room followers receive the concrete tracks only.
 
 Offline server playback draws from completed downloads using cached metadata and the recent queue. A playlist source needs its playlist download. Personal server history and favourites are considered again when online.
 
