@@ -2,7 +2,7 @@ use super::*;
 
 const TARGETS: &str = "/api/v1/cast/devices";
 
-async fn setup() -> (Server, String, i64) {
+pub(super) async fn setup() -> (Server, String, i64) {
     let s = Server::new().await;
     testing::write_wav(
         &s.music.join("Upnp.wav"),
@@ -40,7 +40,7 @@ async fn setup() -> (Server, String, i64) {
     (s, token, id)
 }
 
-async fn register(s: &Server, token: &str, receiver: &Renderer) -> (String, Value) {
+pub(super) async fn register(s: &Server, token: &str, receiver: &Renderer) -> (String, Value) {
     let saved = s
         .call(
             "POST",
@@ -59,7 +59,7 @@ async fn register(s: &Server, token: &str, receiver: &Renderer) -> (String, Valu
     (path, checked)
 }
 
-async fn send(s: &Server, token: &str, path: &str, action: Value) -> Value {
+pub(super) async fn send(s: &Server, token: &str, path: &str, action: Value) -> Value {
     let result = s
         .call(
             if path.ends_with("display") {
@@ -93,7 +93,7 @@ pub(super) fn inspect(bytes: &[u8]) -> Value {
     serde_json::from_slice::<Value>(&output.stdout).unwrap()["streams"].clone()
 }
 
-fn url_path(url: &str) -> String {
+pub(super) fn url_path(url: &str) -> String {
     url::Url::parse(url).unwrap().path().to_owned()
 }
 

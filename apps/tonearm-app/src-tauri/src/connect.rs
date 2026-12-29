@@ -70,10 +70,15 @@ struct Mirror {
 
 impl Mirror {
     fn queue(&mut self, ids: &[i64]) {
+        // A playing restore emits Queue, State and then Fence. Keep the
+        // confirmation through State so it isn't mistaken for a local restart.
         self.active = self
             .pending
-            .take()
+            .as_ref()
             .is_some_and(|(_, expected)| expected == ids);
+        if !self.active {
+            self.pending = None;
+        }
     }
 
     fn fence(&mut self, id: u64) {
@@ -154,7 +159,7 @@ impl Live {
                 self.played |= s.state == State::Playing;
                 if s.state == State::Playing {
                     self.position_at = Instant::now();
-                    if old == State::Stopped {
+                    if old == State::Stopped && self.mirror.pending.is_none() {
                         self.mirror.active = false;
                     }
                 }
@@ -299,12 +304,13 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
         s.connect.applied.send_replace(*id);
         return;
     }
-    let (end, action, revision) = {
+    let (end, action, revision, left_mirror) = {
         let mut live = s.connect.lock();
         if matches!(e, PlayerEvent::Track { .. }) && live.natural {
             live.snapshot.track_ends = Some(live.snapshot.track_ends.unwrap_or(0) + 1);
         }
         let playing_radio = live.snapshot.radio.is_some();
+        let was_mirror = live.mirror.active;
         let ended = live.event(e) && !playing_radio;
         if live.mirror.active {
             live.resume_dirty = false;
@@ -312,8 +318,22 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
         if live.resume_dirty {
             s.connect.progress.notify_one();
         }
-        (ended, live.settings.end_action, live.snapshot.revision)
+        (
+            ended,
+            live.settings.end_action,
+            live.snapshot.revision,
+            was_mirror && !live.mirror.active,
+        )
     };
+    if left_mirror {
+        // A local edit takes control of a follower queue. Do not clear the
+        // guard if a new room transfer has already entered the player queue.
+        let playback = s.playback();
+        let live = s.connect.lock();
+        if !live.mirror.active && live.mirror.pending.is_none() {
+            playback.send(tonearm_engine::Command::LeaveMirror);
+        }
+    }
     if end
         && matches!(action, EndAction::Restart | EndAction::ShuffleLibrary)
         && s.sleep.get().mode == crate::sleep::Mode::Off
@@ -365,6 +385,10 @@ pub async fn connect_configure(app: AppHandle, mut settings: Settings) -> Result
         )?;
         let old = s.connect.lock().settings.clone();
         s.connect.lock().settings = settings.clone();
+        if !settings.enabled {
+            s.connect.lock().mirror = Mirror::default();
+            s.playback().send(tonearm_engine::Command::LeaveMirror);
+        }
         if (old.end_action, old.discovery) != (settings.end_action, settings.discovery)
             && !s.connect.mirroring()
         {
@@ -411,8 +435,14 @@ pub async fn connect_action(
     if !request.valid_for(&id) {
         return Err("Only server tracks can play on another player.".into());
     }
-    let client = app.state::<AppState>().server.client()?;
-    remote(client, id, Some(request)).await
+    let state = app.state::<AppState>();
+    let mut request = request;
+    if is_sendspin(&id)
+        && let Action::Transport { control } = &mut request.action
+    {
+        control.pause_history = state.history.paused();
+    }
+    remote(state.server.client()?, id, Some(request)).await
 }
 
 #[tauri::command]
@@ -710,6 +740,7 @@ mod room_tests {
         assert!(!live.mirror.active);
         live.mirror.pending = Some((11, vec![7]));
         live.event(&queue);
+        live.event(&PlayerEvent::State { state: "playing" });
         live.mirror.fence(11);
         assert!(live.mirror.active);
         live.event(&PlayerEvent::State { state: "paused" });

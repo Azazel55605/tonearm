@@ -8,6 +8,7 @@
 //! range for CUE sheets.
 
 pub mod loudness;
+pub mod smart_fade;
 
 use std::fs::File;
 use std::io::{Read, Seek};
@@ -62,6 +63,16 @@ pub trait StreamOpener: Send + Sync {
     /// Local measurements may have arrived after the queue was built.
     /// Called only when opening a decoder. Never fetch over the network here.
     fn cached_loudness(&self) -> Option<tonearm_core::loudness::Loudness> {
+        None
+    }
+    /// Look up the track's edges, or analyse a separate reader on the
+    /// planning worker. Never seek the playback decoder for analysis.
+    fn smart_fade_analysis(
+        &self,
+        _start_ms: u64,
+        _end_ms: Option<u64>,
+        _active: &dyn Fn() -> bool,
+    ) -> Option<tonearm_core::smart_fade::Analysis> {
         None
     }
     /// Never pre-open a live station while the preceding song is playing.

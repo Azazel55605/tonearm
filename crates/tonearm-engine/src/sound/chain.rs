@@ -408,7 +408,7 @@ impl Chain {
     }
 
     #[must_use]
-    pub fn describe(&self, fading: bool) -> Vec<String> {
+    pub fn describe(&self, fading: Option<super::fade::Mode>) -> Vec<String> {
         let mut parts = if self.filters.active() {
             self.filters.describe()
         } else {
@@ -423,8 +423,12 @@ impl Chain {
         if let Some(summary) = self.gain.describe() {
             parts.insert(0, summary);
         }
-        if fading {
-            parts.insert(0, "Crossfade".into());
+        if let Some(mode) = fading {
+            let summary = match mode {
+                super::fade::Mode::Aligned(plan) => format!("Smart fade · {} ms", plan.length_ms),
+                super::fade::Mode::Fixed | super::fade::Mode::Fallback => "Crossfade".into(),
+            };
+            parts.insert(0, summary);
         }
         if self.sleep.is_some() {
             parts.insert(0, "Sleep fade".into());
@@ -483,7 +487,7 @@ mod tests {
         assert!((buf[500] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3);
         assert!(buf[1000..].iter().all(|&v| v == 0.0));
         assert!(chain.sleep_faded());
-        assert_eq!(chain.describe(false)[0], "Sleep fade");
+        assert_eq!(chain.describe(None)[0], "Sleep fade");
         chain.stop_sleep_fade();
         assert!(!chain.active() && !chain.sleeping());
     }

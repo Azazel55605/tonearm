@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use tonearm_decode::loudness::{Blocks, Meter};
 use tonearm_decode::{Block, Decoder};
 
-use super::{Job, music::Music};
+use super::Job;
+use tonearm_core::smart_fade::{Analysis, Analyzer};
 
 const BINS: usize = 512;
 
@@ -41,7 +42,8 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
         .or_else(|| frames(job.duration_ms))
         .filter(|n| *n > 0)?;
     let mut meter = Meter::new(format)?;
-    let mut music = Music::new(rate);
+    let duration_ms = length.checked_mul(1000)? / u64::from(rate);
+    let mut music = Analyzer::with_summary(rate, duration_ms);
     let mut waveform = [0_f32; BINS];
     let mut position = 0_u64;
     let scale = 2_f32.powi(1 - i32::from(format.bit_depth));
@@ -63,9 +65,7 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
             let i = ((position * BINS as u64 / length) as usize).min(BINS - 1);
             let peak = frame.iter().map(|f| f.abs()).fold(0., f32::max);
             waveform[i] = waveform[i].max(peak);
-            if position < u64::from(rate) * 300 {
-                music.add(peak, frame.iter().sum::<f32>() / channels as f32);
-            }
+            music.add(peak, frame.iter().sum::<f32>() / channels as f32);
             position += 1;
         }
     }
@@ -75,6 +75,9 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
     let (blocks, loudness, range) = meter.finish();
     let true_peak = blocks.peak_db;
     let (bpm, key) = music.estimates();
+    // Metadata for a truncated stream can point far beyond its real end.
+    // Keep useful waveform and loudness results but don't plan to a false tail.
+    let smart_fade = (length.abs_diff(position) <= u64::from(rate) / 20).then(|| music.finish());
     let waveform: Vec<_> = waveform
         .iter()
         .map(|v| (v.min(1.) * 255.).round() as u8)
@@ -82,11 +85,24 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
     Some((
         json!({
             "status":"ready","waveform":waveform,"bpm":bpm,"key":key,
+            "smartFade":smart_fade,
             "loudnessLufs": loudness, "truePeakDb":true_peak, "loudnessRangeLu": range,
             "dynamicRangeDb":true_peak.zip(loudness).map(|(p,l)| p-l)
         }),
         blocks,
     ))
+}
+
+/// An upgrade shouldn't remeasure loudness or walk an entire long file.
+/// Decode only its two edges, bounded by the track's CUE range.
+pub(super) fn edges(job: &Job, active: impl Fn() -> bool) -> Option<Analysis> {
+    let mut decoder = Decoder::open_file(job.path.as_ref()).ok()?;
+    tonearm_decode::smart_fade::analyse(
+        &mut decoder,
+        u64::try_from(job.start_ms).ok()?,
+        job.end_ms.map(u64::try_from).transpose().ok()?,
+        &active,
+    )
 }
 
 #[cfg(test)]
@@ -120,6 +136,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let cue = Job {
             generation: 1,
+            backfill: false,
             track_id: 1,
             path: path.to_string_lossy().into_owned(),
             start_ms: 1000,
@@ -132,5 +149,10 @@ mod tests {
         assert!(peaks.iter().all(|p| *p == 32));
         assert!(result["truePeakDb"].as_f64().unwrap() < -14.);
         assert!(analyse(&cue, || true).is_none());
+        let smart: Analysis = serde_json::from_value(result["smartFade"].clone()).unwrap();
+        assert_eq!(smart.duration_ms, 1000);
+        assert!(smart.intro.energy.iter().all(|level| *level < 190));
+        assert_eq!(edges(&cue, || true), Some(smart));
+        assert!(edges(&cue, || false).is_none());
     }
 }

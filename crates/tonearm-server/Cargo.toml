@@ -22,7 +22,6 @@ roxmltree.workspace = true
 tempfile.workspace = true
 tonearm-core = { workspace = true, features = ["utoipa"] }
 tonearm-decode.workspace = true
-realfft.workspace = true
 image.workspace = true
 resvg.workspace = true
 tonearm-library.workspace = true

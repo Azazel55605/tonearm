@@ -6072,7 +6072,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "futures-util",
  "getrandom 0.4.4",
+ "http-range-header",
  "if-addrs",
  "mdns-sd",
  "mime_guess",
@@ -6111,6 +6113,7 @@ dependencies = [
 name = "tonearm-core"
 version = "0.1.0"
 dependencies = [
+ "realfft",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6222,7 +6225,6 @@ dependencies = [
  "mdns-sd",
  "mime_guess",
  "rcgen",
- "realfft",
  "reqwest",
  "resvg",
  "ring",

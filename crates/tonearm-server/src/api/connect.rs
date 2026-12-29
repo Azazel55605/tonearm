@@ -200,7 +200,7 @@ impl Hub {
         if is_sendspin(id)
             && let Some(s) = &self.sendspin
         {
-            return s.control(user, id, request);
+            return s.control(user, id, request, mirror);
         }
         if !request.valid() {
             return Err(ApiError::BadRequest(

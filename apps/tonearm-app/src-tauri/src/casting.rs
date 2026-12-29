@@ -16,13 +16,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Manager, State as App};
 use tokio::sync::{Mutex, Semaphore, mpsc};
-use tonearm_cast::GainContext;
 use tonearm_cast::upnp::{AudioOutput, Policy, RoomAction, UpnpInfo};
 use tonearm_cast::{
     CastMetadata, Command, Control, Device, Grants, Host, Media, Protocol, Snapshot,
 };
+use tonearm_cast::{GainContext, blend};
 use tonearm_client::Client;
 use tonearm_core::loudness::{AppliedGain, Normalization};
+use tonearm_core::sound::Crossfade;
 use tower_http::cors::CorsLayer;
 
 use crate::{AppState, blocking};
@@ -34,9 +35,10 @@ mod tests;
 
 #[derive(Default)]
 pub(super) struct Direct(Mutex<Option<Instance>>);
+type MixSettings = Arc<std::sync::Mutex<(Normalization, Crossfade)>>;
 struct Instance {
     channel_limit: Arc<AtomicU8>,
-    normalization: Arc<std::sync::Mutex<Normalization>>,
+    sound: MixSettings,
     device: Device,
     host: Host,
     relay: tokio::task::JoinHandle<()>,
@@ -59,6 +61,76 @@ struct Relay {
 }
 
 impl Relay {
+    fn mix_source(
+        self,
+        base: String,
+        info: UpnpInfo,
+        limit: Arc<AtomicU8>,
+        sound: MixSettings,
+    ) -> tonearm_cast::MixSource {
+        Arc::new(move |ids, index, shuffled, device| {
+            let (levels, fade) = *sound
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !fade.enabled {
+                return Ok(None);
+            }
+            let policy = direct_policy(&info, &limit);
+            let Some(rate) = blend::rate(&policy) else {
+                return Ok(None);
+            };
+            let req = blend::Request::from_queue(ids, index, shuffled, fade, levels, rate);
+            let Some((parts, delivery)) = self.program(req) else {
+                return Ok(None);
+            };
+            blend::bind(&self.grants, device, &base, policy, parts, delivery).map(Some)
+        })
+    }
+
+    fn program(
+        &self,
+        mut req: blend::Request,
+    ) -> Option<(Vec<tonearm_cast::MixPart>, blend::Delivery)> {
+        let first = *req.ids.first()?;
+        // Never send device IDs to the server. An entirely saved run stays
+        // playable without a connection, including in explicit offline mode.
+        if (first < 0
+            || self
+                .downloads
+                .as_ref()
+                .is_some_and(|d| d.file(first).is_some()))
+            && let Some(local) = &self.local
+            && let Some(program) = local.mix(&req, self.downloads.as_ref())
+        {
+            return Some((program.parts().to_owned(), blend::Delivery::Local(program)));
+        }
+        let library = |id: &i64| *id > 0 && !tonearm_core::is_provider_id(*id);
+        if let Some(i) = req.ids.iter().position(|id| !library(id)) {
+            req.ids.truncate(i);
+            req.next = None;
+        }
+        if req.ids.len() < 2 {
+            return None;
+        }
+        req.previous = req.previous.filter(library);
+        req.next = req.next.filter(library);
+        let value = self
+            .client
+            .as_ref()?
+            .post_json("cast/mixes", &serde_json::to_value(req).ok()?)
+            .ok()?;
+        let plan: blend::Prepared = serde_json::from_value(value).ok()?;
+        if plan.key.len() != 32
+            || !plan
+                .key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return None;
+        }
+        Some((plan.parts, blend::Delivery::Remote(plan.key)))
+    }
+
     fn router(self) -> Router {
         Router::new()
             .route("/cast/media/{key}", get(audio))
@@ -155,6 +227,13 @@ async fn audio(
     if method == Method::GET {
         relay.grants.fetched(&key, tonearm_cast::Fetch::Audio);
     }
+    let mix = match relay.grants.program(&key) {
+        Some(blend::Delivery::Local(program)) => {
+            return blend::serve(program, &method, &headers, &policy.mime_for("audio/wav"));
+        }
+        Some(blend::Delivery::Remote(key)) => Some(key),
+        None => None,
+    };
     if id < 0 || relay.local.as_ref().is_some_and(|s| s.contains(&key)) {
         return match relay.local {
             Some(source) => local_media::serve(source, &key, method, headers, permit),
@@ -162,7 +241,8 @@ async fn audio(
         };
     }
     let gain = relay.grants.audio(&key).and_then(|a| a.normalization);
-    if gain.is_none()
+    if mix.is_none()
+        && gain.is_none()
         && let Some((file, media)) = relay
             .downloads
             .as_ref()
@@ -178,8 +258,34 @@ async fn audio(
     let Some(client) = relay.client else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut profile = audio_profile(relay.chromecast, &policy);
-    append_gain(&mut profile, gain);
+    let profile = if let Some(token) = &mix {
+        format!("mix={token}")
+    } else {
+        let mut profile = audio_profile(relay.chromecast, &policy);
+        append_gain(&mut profile, gain);
+        profile
+    };
+    relay_upstream(
+        client,
+        id,
+        range,
+        profile,
+        head,
+        permit,
+        mix.map(|_| policy.mime_for("audio/wav")),
+    )
+    .await
+}
+
+async fn relay_upstream(
+    client: Client,
+    id: i64,
+    range: Option<String>,
+    profile: String,
+    head: bool,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    mixed_mime: Option<String>,
+) -> Response {
     let upstream = tokio::task::spawn_blocking(move || {
         client.cast_audio(id, head, &profile, range.as_deref())
     })
@@ -202,9 +308,17 @@ async fn audio(
         "transfermode.dlna.org",
         "contentfeatures.dlna.org",
     ] {
+        if key == "content-type" && mixed_mime.is_some() && status.is_success() {
+            continue;
+        }
         if let Some(value) = response.headers().get(key) {
             res = res.header(key, value);
         }
+    }
+    if let Some(mime) = mixed_mime
+        && status.is_success()
+    {
+        res = res.header(header::CONTENT_TYPE, mime);
     }
     let body = if head {
         Body::empty()
@@ -350,12 +464,21 @@ async fn inspect(device: &Device) -> Result<(std::net::IpAddr, UpnpInfo), String
     .map_err(|e| e.to_string())?
 }
 
+fn direct_policy(info: &UpnpInfo, limit: &AtomicU8) -> Policy {
+    let n = limit.load(Ordering::Relaxed);
+    info.policy(tonearm_cast::upnp::Limits {
+        max_channels: (n != 0).then_some(n),
+        ..Default::default()
+    })
+}
+
 impl Instance {
     fn apply_sound(&self, store: &tonearm_core::sound::SoundStore) {
         *self
-            .normalization
+            .sound
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = store.normalization;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            (store.normalization, store.crossfade);
         let layout = store
             .resolve(&format!("direct:{}", self.device.id))
             .channels;
@@ -386,7 +509,7 @@ impl Instance {
             downloads.clone(),
         );
         let local = device_library.map(|lib| Arc::new(local_media::Source::new(lib)));
-        let router = Relay {
+        let relay = Relay {
             chromecast: device.protocol == Protocol::Chromecast,
             local: local.clone(),
             downloads: downloads.clone(),
@@ -394,26 +517,26 @@ impl Instance {
             client: client.clone(),
             readers: Arc::new(Semaphore::new(8)),
             displays: Arc::new(Semaphore::new(4)),
-        }
-        .router();
+        };
         let channel_limit = Arc::new(AtomicU8::default());
         let next_limit = channel_limit.clone();
-        let normalization = Arc::new(std::sync::Mutex::new(Normalization::default()));
-        let next_levels = normalization.clone();
-        let host = Host::with_radio(
+        let sound = MixSettings::default();
+        let next_levels = sound.clone();
+        let mixer = relay.clone().mix_source(
+            base.clone(),
+            info.clone(),
+            channel_limit.clone(),
+            sound.clone(),
+        );
+        let router = relay.router();
+        let host = Host::with_mixes(
             device.clone(),
             Arc::new(move |id, receiver, retry, context| {
-                let settings = *next_levels
+                let (settings, _) = *next_levels
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let preload = info.next_uri && retry.is_none();
-                let policy = retry.unwrap_or_else(|| {
-                    let limit = next_limit.load(Ordering::Relaxed);
-                    info.policy(tonearm_cast::upnp::Limits {
-                        max_channels: (limit != 0).then_some(limit),
-                        ..Default::default()
-                    })
-                });
+                let policy = retry.unwrap_or_else(|| direct_policy(&info, &next_limit));
                 let chromecast = receiver.protocol == Protocol::Chromecast;
                 let mut device_asset = None;
                 let downloaded = downloads
@@ -461,13 +584,14 @@ impl Instance {
                 })
             }),
             Some(selector),
+            Some(mixer),
         )?;
         let relay = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
         Ok(Self {
             channel_limit,
-            normalization,
+            sound,
             device,
             host,
             relay,

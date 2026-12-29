@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::f64::consts::FRAC_PI_2;
 
 use tonearm_core::signal_path::{AudioFormat, SampleEncoding};
+use tonearm_core::smart_fade::Transition;
 
 use crate::decode::Block;
 use crate::process::to_f64;
@@ -42,9 +43,19 @@ pub fn fade_frames(check: &FadeCheck<'_>) -> Option<u64> {
     (out_len >= 2 * frames && in_len >= 2 * frames).then_some(frames)
 }
 
+/// What actually plays, recorded for Signal Path even if the user changes
+/// the settings while a transition is already running.
+#[derive(Debug, Clone, Copy)]
+pub enum Mode {
+    Fixed,
+    Fallback,
+    Aligned(Transition),
+}
+
 /// Mixes the end of one track into the start of the next with cos/sin gains.
 #[derive(Debug)]
 pub struct FadeMix {
+    pub mode: Mode,
     format: AudioFormat,
     channels: usize,
     total: u64,
@@ -60,6 +71,7 @@ impl FadeMix {
     #[must_use]
     pub fn new(format: AudioFormat, total: u64) -> Self {
         Self {
+            mode: Mode::Fixed,
             format,
             channels: usize::from(format.channels.max(1)),
             total: total.max(1),

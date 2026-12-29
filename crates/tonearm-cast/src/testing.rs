@@ -264,3 +264,6 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
     format!("<Envelope><Body><{action}Response>{response}</{action}Response></Body></Envelope>")
         .into_response()
 }
+
+#[cfg(test)]
+mod mixes;

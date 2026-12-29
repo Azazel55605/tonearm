@@ -121,6 +121,7 @@ impl Library {
                 [number(&q, "limit", 200)?.clamp(1, 500)]
             )?)),
             ["tracks", s] => one(&db, "track_rows", key(s.parse()?)?),
+            ["tracks", s, "analysis"] => analysis(&db, key(s.parse()?)?),
             ["tracks", s, "lyrics"] => {
                 let (text, source): (String, String) = db.query_row(
                     "SELECT lyrics,lyrics_source FROM tracks WHERE id=? AND lyrics IS NOT NULL",
@@ -146,6 +147,18 @@ impl Library {
             _ => Err("Unknown device library path.".into()),
         }
     }
+}
+
+/// A details view never schedules work on the phone.
+fn analysis(db: &Connection, id: i64) -> Result<Value> {
+    let (cache, lufs, peak): (Option<String>, Option<f64>, Option<f64>) = db.query_row(
+        "SELECT f.result,x.lufs,x.peak_db FROM device_levels x
+         LEFT JOIN device_fades f ON f.generation=x.generation WHERE x.track_id=?",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let fade = cache.and_then(|s| serde_json::from_str(&s).ok());
+    Ok(crate::sound::analysis_view(fade.as_ref(), lufs, peak))
 }
 
 fn page(db: &Connection, path: &str, q: &Query) -> Result<Value> {

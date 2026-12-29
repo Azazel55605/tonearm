@@ -236,13 +236,13 @@ async fn session(ss: Arc<Service>, socket: Socket, browser: bool) -> Result<()> 
     let result = run(&ss, &id, serial, &mut wire, &mut state).await;
     let mut net = ss.lock();
     if net.players.get(&id).is_some_and(|p| p.serial == serial) {
-        net.players.remove(&id);
+        net.detach(&ss, &id);
     }
     result
 }
 
 async fn admit(
-    ss: &Service,
+    ss: &Arc<Service>,
     wire: &mut Wire,
     key: &str,
     name: &str,

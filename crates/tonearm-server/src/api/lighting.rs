@@ -124,6 +124,16 @@ impl Sources {
         Some((color, meter))
     }
 
+    fn beats(&self, id: i64) -> Option<tonearm_core::smart_fade::Analysis> {
+        if tonearm_core::is_provider_id(id) {
+            return None;
+        }
+        let grid:Option<String>=self.runtime.block_on(sqlx::query_scalar(
+            "SELECT json_extract(result,'$.smartFade') FROM track_analysis WHERE track_id=?"
+        ).bind(id).fetch_one(&self.db)).ok()?;
+        serde_json::from_str(&grid?).ok()
+    }
+
     fn open(&self, id: i64, reactive: bool) -> (Option<String>, Option<Meter>) {
         if tonearm_core::is_provider_id(id) {
             return self
@@ -219,7 +229,12 @@ pub(crate) fn start(s: &AppState) {
                         track.load,
                         reactive,
                         track.position_ms,
-                        move || input.open(id, reactive),
+                        None,
+                        move || {
+                            let (color, meter) = input.open(id, reactive);
+                            let grid = meter.as_ref().and_then(|_| input.beats(id));
+                            (color, meter, grid)
+                        },
                     );
                     for target in devices {
                         frames.insert(target, frame.clone());

@@ -25,6 +25,8 @@ use tonearm_cast::{Snapshot, State, connect::Request};
 use tonearm_core::signal_path::{
     AudioFormat, SampleEncoding, SignalPath, Stage, StageKind, StageStatus,
 };
+use tonearm_core::sound::Crossfade;
+use tonearm_listening::{Scope, count::entry_key, now_ms};
 use utoipa::ToSchema;
 
 const REJOIN: Duration = Duration::from_secs(30);
@@ -42,6 +44,8 @@ struct Member {
     volume: i64,
     muted: bool,
     delay_ms: i64,
+    #[sqlx(json)]
+    crossfade: Crossfade,
 }
 
 #[derive(Debug)]
@@ -117,10 +121,33 @@ impl Service {
         });
         let weak = Arc::downgrade(&service);
         tokio::spawn(async move {
+            let mut listeners = super::casting::Listeners::default();
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut last_sweep = Instant::now();
             loop {
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                tick.tick().await;
                 let Some(service) = weak.upgrade() else { break };
-                service.sweep().await;
+                let plays = {
+                    let net = service.lock();
+                    listeners.observe(net.playing(service.now()), now_ms())
+                };
+                for (user, play) in plays {
+                    if let Err(e) = tonearm_listening::record_plays(
+                        &service.db,
+                        Scope::Server(user),
+                        vec![play],
+                        now_ms(),
+                    )
+                    .await
+                    {
+                        tracing::warn!("couldn't record Sendspin play: {e}");
+                    }
+                }
+                if last_sweep.elapsed() >= Duration::from_secs(3) {
+                    service.sweep().await;
+                    last_sweep = Instant::now();
+                }
             }
         });
         Ok(service)
@@ -161,7 +188,7 @@ impl Service {
     }
 
     async fn register(
-        &self,
+        self: &Arc<Self>,
         credential: &str,
         kind: &str,
         fallback: bool,
@@ -187,6 +214,7 @@ impl Service {
         net.serial = net.serial.wrapping_add(1);
         let serial = net.serial;
         let id = m.id.clone();
+        let group = m.group_id.clone();
         net.players.insert(
             id.clone(),
             Live {
@@ -196,6 +224,7 @@ impl Service {
                 fallback,
             },
         );
+        net.refresh_group(self, &group);
         Ok((id, serial))
     }
     pub(super) fn list(&self, user: i64) -> Vec<Target> {
@@ -225,6 +254,7 @@ impl Service {
         user: i64,
         id: &str,
         request: Request,
+        mirror: bool,
     ) -> ApiResult<Snapshot> {
         let mut net = self.lock();
         if !net.visible(user, id) {
@@ -233,12 +263,35 @@ impl Service {
         net.groups
             .get_mut(id)
             .ok_or(ApiError::NotFound("group"))?
-            .apply(self, id, request)?;
+            .apply(self, id, request, user, mirror)?;
         Ok(net.snapshot(id, &net.groups[id], self.now()))
     }
 }
 
 impl Network {
+    /// One history source per audible group, regardless of speaker count.
+    fn playing(&self, now: i64) -> impl Iterator<Item = (i64, tonearm_cast::Playback)> {
+        self.groups.iter().filter_map(move |(id, g)| {
+            let user = g.listener?;
+            if g.state.state == State::Stopped || !self.visible(user, id) {
+                return None;
+            }
+            let track = g.track.as_ref()?;
+            Some((
+                entry_key(&g.state.session_id).cast_signed(),
+                tonearm_cast::Playback {
+                    user: Some(user),
+                    session_id: g.state.session_id.clone(),
+                    load: g.state.load_id?,
+                    track_id: track.id,
+                    duration_ms: u64::try_from(track.duration_ms).ok()?,
+                    playing: g.state.state == State::Playing && g.start.is_some_and(|t| t <= now),
+                    position_ms: g.position(now),
+                },
+            ))
+        })
+    }
+
     fn snapshot(&self, id: &str, group: &audio::Group, now: i64) -> Snapshot {
         let mut view = group.snapshot(now);
         let mut members = self.players.values().filter(|p| p.member.group_id == id);
@@ -263,6 +316,13 @@ impl Network {
                 stage
                     .notes
                     .push("Some browsers use basic playback with approximate timing.".into());
+            } else if let Some(part) = view.transition {
+                let kind = if part.smart {
+                    "Smart fade"
+                } else {
+                    "Crossfade"
+                };
+                stage.notes.push(format!("{kind} · {} ms", part.overlap_ms));
             }
             stage
         } else {
@@ -287,6 +347,23 @@ impl Network {
             .values()
             .any(|p| p.member.owner == user && p.member.group_id == id)
     }
+    // A basic browser reads a single file URL. While one is connected the
+    // whole group must use that same single-track clock.
+    fn refresh_group(&mut self, ss: &Arc<Service>, id: &str) {
+        let mut members = self.players.values().filter(|p| p.member.group_id == id);
+        let Some(first) = members.next() else { return };
+        let basic = first.fallback || members.any(|p| p.fallback);
+        if let Some(group) = self.groups.get_mut(id) {
+            group.configure(ss, id, first.member.crossfade, basic);
+        }
+    }
+
+    fn detach(&mut self, ss: &Arc<Service>, id: &str) {
+        if let Some(live) = self.players.remove(id) {
+            self.refresh_group(ss, &live.member.group_id);
+        }
+    }
+
     fn attach(&mut self, member: &Member) -> ApiResult<()> {
         let group = match self.groups.entry(member.group_id.clone()) {
             std::collections::hash_map::Entry::Vacant(e) => e.insert(audio::Group::new()?),

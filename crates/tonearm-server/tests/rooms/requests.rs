@@ -18,11 +18,20 @@ async fn post(s: &Server, token: &str, path: &str, body: Value) -> Value {
 }
 
 async fn fixture() -> (Server, String, Renderer, Value, Vec<i64>) {
+    library(false).await
+}
+
+async fn library(separate_albums: bool) -> (Server, String, Renderer, Value, Vec<i64>) {
     let s = Server::new().await;
     for n in 1..=4 {
+        let album = if separate_albums {
+            format!("Album {n}")
+        } else {
+            "Album".into()
+        };
         testing::write_wav(
             &s.music.join(format!("{n}.wav")),
-            &tags(&format!("Song {n}"), "Artist", "Album", n),
+            &tags(&format!("Song {n}"), "Artist", &album, n),
             44100,
             16,
             44100 * 12,
@@ -435,7 +444,7 @@ async fn receiver_follows_connect_and_stops_when_the_host_signs_out() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn cast_follower_preloads_the_winner_instead_of_the_previous_next_track() {
-    let (s, host, _speaker, leader, ids) = fixture().await;
+    let (s, host, _speaker, leader, ids) = library(true).await;
     let (addr, loads) = tonearm_cast::testing::television();
     let tv = post(
         &s,
@@ -447,6 +456,19 @@ async fn cast_follower_preloads_the_winner_instead_of_the_previous_next_track() 
     let target = json!({"type":"cast","device":tv["id"]});
     let leader_path = format!("/api/v1/cast/devices/{}/session", leader["device"]);
     let follower_path = format!("/api/v1/cast/devices/{}/session", tv["id"]);
+    let fades = format!("/api/v1/cast/devices/{}/crossfade", tv["id"]);
+    assert!(
+        s.call(
+            "PUT",
+            &fades,
+            Some(&host),
+            Some(json!({"enabled":true,"smart":true,"seconds":5})),
+            &[]
+        )
+        .await
+        .status
+        .is_success()
+    );
     post(
         &s,
         &host,
@@ -463,10 +485,11 @@ async fn cast_follower_preloads_the_winner_instead_of_the_previous_next_track() 
     .await;
     let path = format!("{ROOMS}/{}", room["id"].as_str().unwrap());
     post(&s, &host, &path, json!({"type":"attach","target":target})).await;
-    wait(&s, &host, &follower_path, |v| {
+    let follower = wait(&s, &host, &follower_path, |v| {
         v["queue"] == json!([ids[0], ids[1]])
     })
     .await;
+    assert!(follower.get("transition").is_none());
     assert!(
         loads.try_recv().unwrap()["contentId"]
             .as_str()

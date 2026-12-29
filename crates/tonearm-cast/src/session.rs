@@ -1,10 +1,15 @@
+mod mixes;
+
+use crate::timeline::{Prepared, Timeline};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock, mpsc};
 use std::time::{Duration, Instant};
 use tonearm_core::radio;
 use utoipa::ToSchema;
 
-use super::{Device, GainContext, Media, MediaSource, Observation, Result, Transport};
+use super::{
+    Device, GainContext, Media, MediaSource, MixPart, MixSource, Observation, Result, Transport,
+};
 
 const MAX_QUEUE: usize = 10_000;
 const POLL: Duration = Duration::from_secs(1);
@@ -65,6 +70,9 @@ pub struct Snapshot {
     /// What the previous startup attempt reached, even after a successful retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playback_note: Option<String>,
+    /// Currently overlapping track or the next planned join in this stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<MixPart>,
     pub error: Option<String>,
 }
 
@@ -170,6 +178,18 @@ impl Host {
         source: MediaSource,
         selection: Option<radio::Source<i64>>,
     ) -> Result<Self> {
+        Self::with_mixes(device, source, selection, None)
+    }
+
+    /// Add a host-supplied resolver for continuous, seekable queue mixes.
+    /// # Errors
+    /// Returns an error when the playback worker cannot start.
+    pub fn with_mixes(
+        device: Device,
+        source: MediaSource,
+        selection: Option<radio::Source<i64>>,
+        mixer: Option<MixSource>,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<(Control, Option<i64>, Reply)>(32);
         let initial = Snapshot {
             session_id: format!("{:016x}", getrandom::u64().map_err(|e| e.to_string())?),
@@ -191,6 +211,9 @@ impl Host {
                     radio,
                     device,
                     source,
+                    mixer,
+                    timeline: None,
+                    mix_rejected: false,
                     state: initial,
                     user: None,
                     media: None,
@@ -211,15 +234,7 @@ impl Host {
                         && !s.waiting_for_play
                         && s.state.error.is_none())
                     .then_some(s.last_playing);
-                    view.playback = s.media.as_ref().map(|media| Playback {
-                        user: s.user,
-                        session_id: s.state.session_id.clone(),
-                        load: s.state.load_id.unwrap_or_default(),
-                        track_id: media.grant.track,
-                        duration_ms: media.duration_ms,
-                        playing: s.state.state == State::Playing,
-                        position_ms: s.state.position_ms,
-                    });
+                    view.playback = s.playback();
                 };
                 let mut offline_since: Option<Instant> = None;
                 let mut poll_at = Instant::now() + POLL;
@@ -254,7 +269,7 @@ impl Host {
                         }
                         session.refill();
                         publish(&session);
-                        poll_at = Instant::now() + POLL;
+                        poll_at = Instant::now() + session.poll_interval();
                     }
                 }
             })
@@ -313,11 +328,14 @@ struct Session {
     radio: radio::Runner<i64>,
     device: Device,
     source: MediaSource,
+    mixer: Option<MixSource>,
+    timeline: Option<Timeline>,
+    mix_rejected: bool,
     state: Snapshot,
     user: Option<i64>,
     media: Option<Media>,
-    queued: Option<Media>,
-    preparing: Option<mpsc::Receiver<Option<Media>>>,
+    queued: Option<Prepared>,
+    preparing: Option<mpsc::Receiver<Option<Prepared>>>,
     next_attempted: bool,
     transport: Option<Transport>,
     last_playing: Instant,
@@ -334,13 +352,38 @@ impl Session {
             .ok_or_else(|| "Receiver connection failed.".into())
     }
 
-    fn load(&mut self, id: i64, context: GainContext) -> Result<()> {
-        let mut media = (self.source)(id, &self.device, None, context)?;
-        let result = match self.transport()? {
-            Transport::Upnp(r) => r.load(&media),
-            Transport::Cast(r) => r.load(&media),
+    fn start(&mut self, media: &Media) -> Result<()> {
+        match self.transport()? {
+            Transport::Upnp(r) => r.load(media),
+            Transport::Cast(r) => r.load(media),
+        }
+    }
+
+    fn load(
+        &mut self,
+        id: i64,
+        context: GainContext,
+        mixed: Result<Option<Prepared>>,
+    ) -> Result<()> {
+        let note = match mixed {
+            Ok(Some(item)) => {
+                if self.start(&item.media).is_ok() {
+                    self.clear_next();
+                    self.accept(item);
+                    self.refresh_volume();
+                    return Ok(());
+                }
+                self.mix_rejected = true;
+                Some(mixes::REJECTED)
+            }
+            Ok(None) => None,
+            Err(_) => Some("Could not prepare a continuous mix. Playing individual tracks."),
         };
-        if let Err(error) = result {
+        let mut media = (self.source)(id, &self.device, None, context)?;
+        if let Some(reason) = note {
+            media.grant.note_startup(reason);
+        }
+        if let Err(error) = self.start(&media) {
             if self.is_sonos() && error.starts_with("Receiver rejected ") {
                 self.state.playback_note = Some("Sonos rejected the playback command.".into());
                 if let Some(retry) = self.sonos_pcm(&media) {
@@ -354,12 +397,16 @@ impl Session {
             }
         }
         self.clear_next();
-        self.accept(media);
+        self.accept(media.into());
         self.refresh_volume();
         Ok(())
     }
 
-    fn accept(&mut self, media: Media) {
+    fn accept(&mut self, item: Prepared) {
+        let Prepared { media, timeline } = item;
+        self.timeline = timeline;
+        self.state.transition = None;
+        self.record_position(0);
         self.radio.advance();
         self.state.load_id = Some(self.state.load_id.unwrap_or_default().wrapping_add(1));
         self.state.video_mode = media.grant.video_mode();
@@ -450,11 +497,11 @@ impl Session {
                 Err(mpsc::TryRecvError::Disconnected) => None,
             };
             self.preparing = None;
-            if let Some(media) = item
-                && media.grant.video_mode().is_none()
-                && r.set_next(Some(&media)).is_ok()
+            if let Some(prepared) = item
+                && prepared.media.grant.video_mode().is_none()
+                && r.set_next(Some(&prepared.media)).is_ok()
             {
-                self.queued = Some(media);
+                self.queued = Some(prepared);
             }
             return;
         }
@@ -462,6 +509,10 @@ impl Session {
             return;
         };
         if self.next_attempted
+            || self
+                .timeline
+                .as_ref()
+                .is_some_and(|t| t.next_start().is_some())
             || self.state.video_mode.is_some()
             || !media.grant.preload.get().copied().unwrap_or(false)
             || self.state.repeat == Repeat::One
@@ -480,10 +531,20 @@ impl Session {
         let context = GainContext::at(&self.state.queue, self.state.index + 1, self.state.shuffle);
         let source = self.source.clone();
         let device = self.device.clone();
+        let mix = self.mixer().map(|m| (m.clone(), self.state.queue.clone()));
+        let index = self.state.index + 1;
+        let shuffled = self.state.shuffle;
         if std::thread::Builder::new()
             .name("tonearm-next".into())
             .spawn(move || {
-                let _ = tx.send(source(next, &device, None, context).ok());
+                let mixed = mix.and_then(|(m, ids)| {
+                    Prepared::mix(Some(&m), &ids, index, shuffled, &device)
+                        .ok()
+                        .flatten()
+                });
+                let _ = tx.send(
+                    mixed.or_else(|| source(next, &device, None, context).ok().map(Into::into)),
+                );
             })
             .is_ok()
         {
@@ -591,6 +652,13 @@ impl Session {
         self.load(
             id,
             GainContext::at(&self.state.queue, index, self.state.shuffle),
+            Prepared::mix(
+                self.mixer(),
+                &self.state.queue,
+                index,
+                self.state.shuffle,
+                &self.device,
+            ),
         )?;
         self.state.index = index;
         Ok(())
@@ -607,6 +675,8 @@ impl Session {
         self.state.video_mode = None;
         self.state.video_output = None;
         self.media = None;
+        self.timeline = None;
+        self.state.transition = None;
         self.transport = None;
         self.state.state = State::Stopped;
         self.state.position_ms = 0;
@@ -637,7 +707,7 @@ impl Session {
     fn observe(&mut self) -> Result<Observation> {
         let media = self.media.as_ref().ok_or("There is no active track.")?;
         let url = media.cast_url();
-        let next = self.queued.as_ref().map(Media::cast_url);
+        let next = self.queued.as_ref().map(|item| item.media.cast_url());
         match self.transport()? {
             Transport::Upnp(r) => r.observe(&url, next.as_deref()),
             Transport::Cast(r) => r.observe(&url),
@@ -712,6 +782,7 @@ impl Session {
                 | Command::Shuffle { .. }
                 | Command::Repeat { .. }
         );
+        self.sync_mix(&control, edit)?;
         match control.command {
             Command::Radio { station } => {
                 if !station.valid() {
@@ -758,6 +829,15 @@ impl Session {
         if edit {
             self.radio.invalidate();
             self.clear_next();
+            if self
+                .timeline
+                .as_ref()
+                .is_some_and(|t| !t.matches(&self.state))
+            {
+                // A renderer may have buffered the entire stream. New grants
+                // alone cannot retract samples for a now-removed track.
+                self.reopen_at(self.state.position_ms, true)?;
+            }
         }
         if replaces {
             self.user = user.filter(|_| !control.pause_history);
@@ -777,7 +857,12 @@ impl Session {
         } else {
             Vec::new()
         };
-        self.load(id, GainContext::at(&ids, index, shuffled))?;
+        self.mix_rejected = false;
+        self.load(
+            id,
+            GainContext::at(&ids, index, shuffled),
+            Prepared::mix(self.mixer(), &ids, index, shuffled, &self.device),
+        )?;
         self.unshuffled = original;
         self.state.queue = ids;
         self.state.index = index;
@@ -829,15 +914,19 @@ impl Session {
                 }
                 if index == self.state.index && self.media.is_some() {
                     if index + 1 < len {
-                        let mut context =
-                            GainContext::at(&self.state.queue, index + 1, self.state.shuffle);
-                        if let GainContext::Queue(ids) = &mut context {
-                            ids[0] = index
-                                .checked_sub(1)
-                                .filter(|_| !self.state.shuffle)
-                                .map(|i| self.state.queue[i]);
-                        }
-                        self.load(self.state.queue[index + 1], context)?;
+                        let mut remaining = self.state.queue.clone();
+                        remaining.remove(index);
+                        self.load(
+                            remaining[index],
+                            GainContext::at(&remaining, index, self.state.shuffle),
+                            Prepared::mix(
+                                self.mixer(),
+                                &remaining,
+                                index,
+                                self.state.shuffle,
+                                &self.device,
+                            ),
+                        )?;
                     } else {
                         self.command(Command::Stop)?;
                     }
@@ -890,28 +979,7 @@ impl Session {
                     return Err(message);
                 }
             }
-            Command::Seek { position_ms } => {
-                if self.media.as_ref().is_some_and(|media| media.live) {
-                    return Err("Live radio cannot seek.".into());
-                }
-                let duration = self
-                    .media
-                    .as_ref()
-                    .ok_or("There is no active track.")?
-                    .duration_ms;
-                let ms = if duration == 0 {
-                    position_ms
-                } else {
-                    position_ms.min(duration)
-                };
-                self.confirm_media()?;
-                match self.transport()? {
-                    Transport::Upnp(r) => r.seek(ms),
-                    Transport::Cast(r) => r.control("SEEK", Some(ms)),
-                }?;
-                self.state.position_ms = ms;
-                self.last_playing = Instant::now();
-            }
+            Command::Seek { position_ms } => self.seek(position_ms)?,
             Command::Volume { level } => self.set_volume(level)?,
             Command::AdjustVolume { delta } => self.adjust_volume(delta)?,
             Command::Mute { muted } => self.set_mute(muted)?,
@@ -933,16 +1001,35 @@ impl Session {
     }
 
     fn poll(&mut self) -> Result<()> {
+        self.read_status()?;
+        if self.media.is_some() {
+            self.preload();
+            self.refresh_volume();
+        }
+        Ok(())
+    }
+
+    fn accept_next(&mut self, ms: u64) -> Result<()> {
+        let next = self.queued.take().ok_or("Missing queued track.")?;
+        self.state.index += 1;
+        self.accept(next);
+        self.waiting_for_play = false;
+        self.record_position(ms);
+        self.state.track_ends = Some(self.state.track_ends.unwrap_or_default().wrapping_add(1));
+        Ok(())
+    }
+
+    fn read_status(&mut self) -> Result<()> {
         let Some(media) = self.media.as_ref() else {
             return Ok(());
         };
         let duration = media.duration_ms;
         let obs = self.observe()?;
-        // A Cast receiver can sit on its launch logo indefinitely, including
-        // reporting PLAYING with a clock stuck at zero. Only retry during
-        // startup. Never restart a paused track or a track that made progress.
+        // Some receivers report PLAYING with the clock stuck at zero.
+        // Never retry a paused track or one that already made progress.
         let sonos = self.is_sonos() && !self.media.as_ref().is_some_and(|media| media.live);
         let obs = if (sonos
+            || self.timeline.is_some()
             || (self.device.protocol == crate::Protocol::Chromecast
                 && self.state.video_mode.is_some()))
             && self.waiting_for_play
@@ -955,25 +1042,16 @@ impl Session {
         let before = (self.state.state, self.state.index);
         self.state.error = None;
         match obs {
-            Observation::Next(ms) => {
-                let next = self.queued.take().ok_or("Missing queued track.")?;
-                self.accept(next);
-                self.state.index += 1;
-                self.waiting_for_play = false;
-                self.last_playing = Instant::now();
-                self.state.position_ms = ms;
-                self.state.track_ends =
-                    Some(self.state.track_ends.unwrap_or_default().wrapping_add(1));
-            }
+            Observation::Next(ms) => self.accept_next(ms)?,
             Observation::Playing(ms) => {
                 self.waiting_for_play = false;
                 self.state.state = State::Playing;
-                self.state.position_ms = ms;
+                self.record_position(ms);
                 self.last_playing = Instant::now();
             }
             Observation::Paused(ms) => {
                 self.state.state = State::Paused;
-                self.state.position_ms = ms;
+                self.record_position(ms);
             }
             Observation::Finished => self.finish()?,
             // AVTransport reports STOPPED for both EOF and a physical stop.
@@ -981,6 +1059,16 @@ impl Session {
             Observation::TransportStopped(0)
                 if self.waiting_for_play
                     && self.last_playing.elapsed() < Duration::from_secs(3) => {}
+            Observation::Failed if self.timeline.is_some() => self.retry_individual()?,
+            Observation::TransportStopped(0) | Observation::Loading
+                if self.timeline.is_some()
+                    && self.waiting_for_play
+                    && self.state.state == State::Playing
+                    && (!matches!(obs, Observation::Loading)
+                        || self.last_playing.elapsed() >= VIDEO_START_TIMEOUT) =>
+            {
+                self.retry_individual()?;
+            }
             Observation::TransportStopped(0) | Observation::Failed | Observation::Loading
                 if sonos
                     && self.waiting_for_play
@@ -1010,7 +1098,7 @@ impl Session {
                 if self.state.state == State::Playing
                     && duration > 0
                     && ms
-                        .max(self.state.position_ms.saturating_add(elapsed.min(2500)))
+                        .max(self.stream_position().saturating_add(elapsed.min(2500)))
                         .saturating_add(1500)
                         >= duration
                 {
@@ -1025,10 +1113,6 @@ impl Session {
                 self.state.error = Some("The receiver could not play this track.".into());
             }
         }
-        if self.media.is_some() {
-            self.preload();
-            self.refresh_volume();
-        }
         if before != (self.state.state, self.state.index) {
             self.state.revision = self.state.revision.wrapping_add(1);
         }
@@ -1036,6 +1120,13 @@ impl Session {
     }
 
     fn finish(&mut self) -> Result<()> {
+        // A short final part (or a receiver position jump) can reach EOF
+        // without ever appearing in a poll.
+        if self.timeline.is_some()
+            && let Some(media) = &self.media
+        {
+            self.record_position(media.duration_ms);
+        }
         self.state.track_ends = Some(self.state.track_ends.unwrap_or_default().wrapping_add(1));
         if let Err(e) = self.advance(true) {
             self.stop();

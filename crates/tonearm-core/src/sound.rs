@@ -128,10 +128,15 @@ pub struct OutputSound {
 
 /// Fading from one track into the next. A playback setting, the same for every output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Crossfade {
     pub enabled: bool,
+    /// Fixed length, or the maximum and fallback when using smart fades.
     pub seconds: u32,
+    /// Let compatible transitions use a shorter, beat-aligned overlap.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smart: bool,
 }
 
 impl Default for Crossfade {
@@ -139,6 +144,7 @@ impl Default for Crossfade {
         Self {
             enabled: false,
             seconds: 6,
+            smart: false,
         }
     }
 }
@@ -501,6 +507,20 @@ mod tests {
         assert_eq!(store.resolve("bypassed").eq, None);
         assert_eq!(store.resolve("unknown"), SoundSettings::default());
         assert_eq!(store.crossfade.seconds_if_enabled(), Some(8));
+        assert!(!store.crossfade.smart);
+        assert!(
+            serde_json::to_value(store.crossfade)
+                .unwrap()
+                .get("smart")
+                .is_none()
+        );
+        let smart = Crossfade {
+            smart: true,
+            ..store.crossfade
+        };
+        let json = serde_json::to_value(smart).unwrap();
+        assert_eq!(json["smart"], true);
+        assert_eq!(serde_json::from_value::<Crossfade>(json).unwrap(), smart);
         assert_eq!(Crossfade::default().seconds_if_enabled(), None);
     }
 

@@ -1,5 +1,6 @@
-//! A single ffmpeg process per playing group. Timestamp from the number of
+//! A single PCM stream per playing group. Timestamp from the number of
 //! decoded frames, never from socket writes or timer wake-ups.
+mod mix;
 use super::{Service, key};
 use crate::error::{ApiError, ApiResult};
 use std::{
@@ -10,9 +11,10 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, process::Command as Process, task::AbortHandle};
 use tonearm_cast::{
-    Command, Repeat, Snapshot, State,
+    Command, Repeat, Snapshot, State, blend,
     connect::{Action, Details, MAX_QUEUE, Request},
 };
+use tonearm_core::{loudness::Normalization, sound::Crossfade};
 use tonearm_listening::now_ms;
 
 const RATE: i64 = 48_000;
@@ -44,6 +46,10 @@ pub(super) struct Group {
     pub chunks: VecDeque<Chunk>,
     pub start: Option<i64>,
     pub generation: u64,
+    pub listener: Option<i64>,
+    crossfade: Crossfade,
+    basic: bool,
+    mirror: bool,
     task: Option<AbortHandle>,
     order: Vec<i64>,
 }
@@ -74,6 +80,10 @@ impl Group {
             chunks: VecDeque::new(),
             start: None,
             generation: 0,
+            listener: None,
+            crossfade: Crossfade::default(),
+            basic: false,
+            mirror: false,
             task: None,
             order: vec![],
             state: Snapshot {
@@ -105,6 +115,28 @@ impl Group {
         }
     }
 
+    fn can_mix(&self) -> bool {
+        self.crossfade.enabled && !self.basic && !self.mirror && self.state.repeat != Repeat::One
+    }
+
+    pub fn configure(&mut self, ss: &Arc<Service>, id: &str, crossfade: Crossfade, basic: bool) {
+        let before = self.can_mix().then_some(self.crossfade);
+        self.crossfade = crossfade;
+        self.basic = basic;
+        if before != self.can_mix().then_some(crossfade)
+            && self.state.state == State::Playing
+            && (self.state.index + 1 < self.state.queue.len() || self.state.transition.is_some())
+        {
+            self.state.position_ms = self.position(ss.now());
+            self.state.revision = self.state.revision.wrapping_add(1);
+            self.restart(ss, id, None);
+        }
+    }
+
+    fn new_load(&mut self) {
+        self.state.load_id = Some(self.state.load_id.unwrap_or_default().wrapping_add(1));
+    }
+
     fn restart(&mut self, service: &Arc<Service>, id: &str, at: Option<i64>) {
         if let Some(task) = self.task.take() {
             task.abort();
@@ -113,7 +145,7 @@ impl Group {
         self.start = None;
         self.chunks.clear();
         self.state.error = None;
-        self.state.load_id = Some(self.generation);
+        self.state.transition = None;
         let Some(&track) = self.state.queue.get(self.state.index) else {
             self.track = None;
             self.state.state = State::Stopped;
@@ -129,11 +161,28 @@ impl Group {
             offset: self.state.position_ms,
             playing: self.state.state == State::Playing,
             at,
+            mix: (self.can_mix() && self.state.index + 1 < self.state.queue.len()).then(|| {
+                blend::Request::from_queue(
+                    &self.state.queue,
+                    self.state.index,
+                    self.state.shuffle,
+                    self.crossfade,
+                    Normalization::default(),
+                    48_000,
+                )
+            }),
         };
         self.task = Some(tokio::spawn(job.run(service.clone())).abort_handle());
     }
 
-    pub fn apply(&mut self, service: &Arc<Service>, id: &str, request: Request) -> ApiResult<()> {
+    pub fn apply(
+        &mut self,
+        service: &Arc<Service>,
+        id: &str,
+        request: Request,
+        user: i64,
+        mirror: bool,
+    ) -> ApiResult<()> {
         if !request.matches(&self.state) {
             return Err(ApiError::Conflict("Playback changed. Try again.".into()));
         }
@@ -151,6 +200,10 @@ impl Group {
                 at = Some(service.now() + delay * 1000);
                 self.state.position_ms = position_ms;
                 self.state.state = State::Playing;
+                self.mirror = mirror;
+                if mirror {
+                    self.listener = None;
+                }
                 true
             }
             Action::Transfer { queue, play, .. } => {
@@ -162,9 +215,32 @@ impl Group {
                 self.state.repeat = queue.repeat;
                 self.state.position_ms = queue.position_ms;
                 self.state.state = if play { State::Playing } else { State::Paused };
+                self.mirror = mirror;
+                // Transfers do not carry the controller's history preference.
+                self.listener = None;
+                self.new_load();
                 true
             }
-            Action::Transport { control } => self.command(control.command, service.now())?,
+            Action::Transport { control } => {
+                let replaces = matches!(control.command, Command::Load { .. })
+                    || (self.state.queue.is_empty()
+                        && matches!(control.command, Command::Insert { .. }));
+                let new_load = replaces
+                    || matches!(
+                        control.command,
+                        Command::Next | Command::Previous | Command::Jump { .. } | Command::Stop
+                    )
+                    || matches!(control.command, Command::Remove{index} if index == self.state.index);
+                let restart = self.command(control.command, service.now())?;
+                if replaces {
+                    self.mirror = mirror;
+                    self.listener = (!mirror && !control.pause_history).then_some(user);
+                }
+                if new_load {
+                    self.new_load();
+                }
+                restart
+            }
             _ => {
                 return Err(ApiError::BadRequest(
                     "Select outputs in Sendspin settings.".into(),
@@ -196,6 +272,23 @@ impl Group {
     #[allow(clippy::too_many_lines)]
     fn command(&mut self, cmd: Command, now: i64) -> ApiResult<bool> {
         let position = self.position(now);
+        // The PCM producer has already planned the upcoming queue. Discard
+        // that immutable plan if an edit can change the audible sequence.
+        let replan = self.crossfade.enabled
+            && !self.basic
+            && !self.mirror
+            && self.state.state == State::Playing
+            && match &cmd {
+                Command::Repeat { mode } => {
+                    (*mode == Repeat::One) != (self.state.repeat == Repeat::One)
+                }
+                Command::Insert { .. }
+                | Command::Remove { .. }
+                | Command::Move { .. }
+                | Command::ClearUpcoming
+                | Command::Shuffle { .. } => self.state.repeat != Repeat::One,
+                _ => false,
+            };
         let s = &mut self.state;
         let len = s.queue.len();
         match cmd {
@@ -321,7 +414,10 @@ impl Group {
             }
             _ => return Err(invalid()),
         }
-        Ok(false)
+        if replan {
+            s.position_ms = position;
+        }
+        Ok(replan)
     }
 }
 
@@ -332,6 +428,7 @@ struct Decoder {
     offset: u64,
     playing: bool,
     at: Option<i64>,
+    mix: Option<blend::Request>,
 }
 impl Decoder {
     fn group<'a>(&self, net: &'a mut super::Network) -> Option<&'a mut Group> {
@@ -354,11 +451,13 @@ impl Decoder {
                     .into(),
             );
             g.start = None;
+            g.state.transition = None;
             g.chunks.clear();
             g.generation += 1;
         } else if self.playing {
             g.state.track_ends = Some(g.state.track_ends.unwrap_or_default() + 1);
             g.advance(true);
+            g.new_load();
             g.restart(&service, &self.id, None);
         } else {
             return;
@@ -382,6 +481,11 @@ impl Decoder {
         }
         if !self.playing {
             return Ok(());
+        }
+        if let Some(req) = &self.mix
+            && let Some(mix) = mix::Run::build(service, req, offset).await
+        {
+            return self.play_mix(service, offset, mix).await;
         }
         let mut cmd = Process::new("ffmpeg");
         cmd.kill_on_drop(true)
@@ -429,19 +533,11 @@ impl Decoder {
             }
             let base =
                 *start.get_or_insert_with(|| self.at.unwrap_or_else(|| service.now() + LEAD));
-            let at = base + frames * 1_000_000 / RATE;
-            wait(service, at - LEAD).await;
-            let mut net = service.lock();
-            let Some(g) = self.group(&mut net) else {
+            if !self
+                .enqueue(service, base, frames, Arc::from(&data[..read]))
+                .await
+            {
                 return Ok(());
-            };
-            g.start = Some(base);
-            g.chunks.push_back(Chunk {
-                at,
-                bytes: Arc::from(&data[..read]),
-            });
-            while g.chunks.len() > 100 {
-                g.chunks.pop_front();
             }
             frames += i64::try_from(read / 4)?;
         }
@@ -449,6 +545,27 @@ impl Decoder {
             child.wait().await?.success() && frames > 0,
             "ffmpeg returned no playable audio"
         );
+        self.finish(service, start.unwrap_or_default(), frames)
+            .await;
+        Ok(())
+    }
+
+    async fn enqueue(&self, service: &Service, base: i64, frames: i64, bytes: Arc<[u8]>) -> bool {
+        let at = base + frames * 1_000_000 / RATE;
+        wait(service, at - LEAD).await;
+        let mut net = service.lock();
+        let Some(g) = self.group(&mut net) else {
+            return false;
+        };
+        g.start.get_or_insert(base);
+        g.chunks.push_back(Chunk { at, bytes });
+        while g.chunks.len() > 100 {
+            g.chunks.pop_front();
+        }
+        true
+    }
+
+    async fn finish(&self, service: &Service, base: i64, frames: i64) {
         // Let the slowest calibrated speaker finish its last queued block.
         let tail = service
             .lock()
@@ -458,12 +575,7 @@ impl Decoder {
             .map(|p| p.member.delay_ms.max(0) * 1000)
             .max()
             .unwrap_or_default();
-        wait(
-            service,
-            start.unwrap_or_default() + frames * 1_000_000 / RATE + tail,
-        )
-        .await;
-        Ok(())
+        wait(service, base + frames * 1_000_000 / RATE + tail).await;
     }
 }
 async fn wait(service: &Service, until: i64) {
@@ -473,4 +585,46 @@ async fn wait(service: &Service, until: i64) {
 }
 fn seconds(ms: i64) -> String {
     format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic_players_mirrors_and_repeat_one_use_individual_files() {
+        let mut group = Group::new().unwrap();
+        group.crossfade.enabled = true;
+        group.state.state = State::Playing;
+        group.state.queue = vec![1, 2, 3];
+        group.start = Some(1_000_000);
+        assert!(group.can_mix());
+        for (basic, mirror) in [(true, false), (false, true)] {
+            group.basic = basic;
+            group.mirror = mirror;
+            assert!(!group.can_mix());
+        }
+        group.mirror = false;
+        // gain changes don't interrupt the underlying stream
+        assert!(
+            !group
+                .command(Command::Volume { level: 42 }, 7_000_000)
+                .unwrap()
+        );
+        assert!(
+            group
+                .command(Command::Remove { index: 1 }, 7_000_000)
+                .unwrap()
+        );
+        assert_eq!(group.state.queue, vec![1, 3]);
+        assert_eq!(group.state.position_ms, 6000);
+        group.start = Some(8_000_000);
+        assert!(
+            group
+                .command(Command::Repeat { mode: Repeat::One }, 9_000_000)
+                .unwrap()
+        );
+        assert_eq!(group.state.position_ms, 7000);
+        assert!(!group.can_mix());
+    }
 }

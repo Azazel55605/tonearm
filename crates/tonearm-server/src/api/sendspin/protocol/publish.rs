@@ -196,11 +196,15 @@ impl Peer {
             }
             wire.json("stream/start", payload).await?;
             self.streaming = true;
-            if !self.art.is_empty()
-                && let Some(hash) = update.track.as_ref().and_then(|t| t.hash.as_deref())
-            {
-                self.cover(ss, wire, hash, update.start).await?;
-            }
+        }
+        // A mixed stream keeps the same generation across track changes.
+        // Replace (or clear) its cover without flushing buffered audio.
+        if self.streaming
+            && !self.art.is_empty()
+            && (reset || self.sent.as_ref().is_some_and(|old| old.track != s.track))
+        {
+            let hash = update.track.as_ref().and_then(|t| t.hash.as_deref());
+            self.cover(ss, wire, hash, update.start).await?;
         }
         for chunk in update.chunks {
             let at = chunk.at + s.delay;
@@ -286,7 +290,13 @@ impl Peer {
         Ok(())
     }
 
-    async fn cover(&self, ss: &Service, wire: &mut Wire, hash: &str, at: i64) -> Result<()> {
+    async fn cover(
+        &self,
+        ss: &Service,
+        wire: &mut Wire,
+        hash: Option<&str>,
+        at: i64,
+    ) -> Result<()> {
         for (i, c) in self
             .art
             .iter()
@@ -298,8 +308,9 @@ impl Peer {
                 .unwrap_or(512)
                 .max(c.height.unwrap_or(512))
                 .clamp(64, 1024);
-            let Ok(bytes) = ss.art.read(hash, Some(size)).await else {
-                continue;
+            let bytes = match hash {
+                Some(hash) => ss.art.read(hash, Some(size)).await.unwrap_or_default(),
+                None => Vec::new(),
             };
             let channel = u8::try_from(i)?;
             wire.binary(

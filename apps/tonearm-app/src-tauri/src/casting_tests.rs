@@ -616,3 +616,93 @@ async fn direct_device_radio_without_server_uses_native_library_and_renderer() {
     .unwrap();
     assert!(run(Command::Stop).await.unwrap().radio.is_none());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn direct_cast_hides_the_authenticated_mix_and_forwards_pcm_ranges() {
+    const KEY: &str = "abcdefghijklmnopqrstuv0123456789";
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = server.local_addr().unwrap();
+    let app = Router::new()
+        .route(
+            "/api/v1/cast/mixes",
+            axum::routing::post(
+                |headers: HeaderMap, Json(req): Json<blend::Request>| async move {
+                    assert_eq!(headers[header::AUTHORIZATION], "Bearer test-credential");
+                    assert!(req.crossfade.smart);
+                    assert_eq!(req.ids, [1, 2]);
+                    assert_eq!(req.next, None);
+                    Json(json!({"key":KEY,"parts":[
+                        {"id":1,"durationMs":32000,"overlapMs":0,"smart":false},
+                        {"id":2,"durationMs":58000,"overlapMs":5150,"smart":true}
+                    ]}))
+                },
+            ),
+        )
+        .route(
+            "/api/v1/cast/tracks/1/audio",
+            get(|headers: HeaderMap, uri: axum::http::Uri| async move {
+                assert_eq!(headers[header::AUTHORIZATION], "Bearer test-credential");
+                assert_eq!(uri.query().unwrap(), format!("mix={KEY}"));
+                assert_eq!(headers[header::RANGE], "bytes=0-3");
+                Response::builder()
+                    .status(206)
+                    .header(header::CONTENT_TYPE, "audio/wav")
+                    .header(header::CONTENT_RANGE, "bytes 0-3/16291244")
+                    .body(Body::from("RIFF"))
+                    .unwrap()
+            }),
+        );
+    tokio::spawn(async move {
+        let _ = axum::serve(server, app).await;
+    });
+    let client = Client::new(&format!("http://{addr}"))
+        .unwrap()
+        .with_token("test-credential");
+    let r = Renderer::with_formats("http-get:*:audio/wav:*").await;
+    let instance = Instance::new(
+        std::sync::Weak::new(),
+        r.device.clone(),
+        Some(client),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    instance.apply_sound(&tonearm_core::sound::SoundStore {
+        crossfade: Crossfade {
+            enabled: true,
+            seconds: 6,
+            smart: true,
+        },
+        ..Default::default()
+    });
+    let snap = instance
+        .host
+        .control(Control {
+            pause_history: false,
+            session_id: None,
+            revision: None,
+            command: Command::Load {
+                ids: vec![1, 2, -3],
+                index: 0,
+            },
+        })
+        .await
+        .unwrap();
+    let part = snap.transition.unwrap();
+    assert!(part.smart);
+    assert_eq!((part.id, part.overlap_ms), (2, 5150));
+    let url = r.url();
+    assert_eq!(url.rsplit('.').next(), Some("wav"));
+    assert!(!url.contains(KEY));
+    assert!(!url.contains("test-credential"));
+    instance.apply_sound(&tonearm_core::sound::SoundStore::default());
+    tokio::task::spawn_blocking(move || {
+        let mut res = ureq::get(&url).header("Range", "bytes=0-3").call().unwrap();
+        assert_eq!(res.status(), 206);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "audio/wav");
+        assert_eq!(res.body_mut().read_to_string().unwrap(), "RIFF");
+    })
+    .await
+    .unwrap();
+}

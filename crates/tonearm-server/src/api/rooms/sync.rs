@@ -217,15 +217,13 @@ async fn load(
     id: i64,
 ) -> ApiResult<Snapshot> {
     f.check(snap)?;
-    let mut ids = vec![id];
-    ids.extend(view.next);
     let loaded = match &f.output.target {
         Target::Connect { .. } => {
             // Restore paused first. Network and decoder setup happen before
             // the timed cue. Resolve on the target using its own credentials.
             let offset = f.lock().offset;
             let queue = Queue {
-                ids,
+                ids: std::iter::once(id).chain(view.next).collect(),
                 index: 0,
                 shuffle: false,
                 repeat: Repeat::Off,
@@ -245,8 +243,19 @@ async fn load(
                 .await?
         }
         Target::Cast { .. } => {
-            f.control(s, r, snap, Command::Load { ids, index: 0 })
-                .await?
+            // Only the leader chooses the transition. Load one item, then
+            // let preload() attach the next URI after alignment. A multi-
+            // track URL here could advance this speaker up to 15 s early.
+            f.control(
+                s,
+                r,
+                snap,
+                Command::Load {
+                    ids: vec![id],
+                    index: 0,
+                },
+            )
+            .await?
         }
     };
     f.lock().queue = Some(loaded.queue.clone());

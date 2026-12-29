@@ -1,4 +1,5 @@
 //! Shared LAN receiver discovery, transport and playback for both casting hosts.
+pub mod blend;
 mod check;
 mod chromecast;
 pub mod connect;
@@ -7,6 +8,7 @@ pub mod representation;
 mod session;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod timeline;
 pub mod upnp;
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
@@ -21,6 +23,7 @@ use utoipa::ToSchema;
 pub use check::Availability;
 pub use discovery::discover;
 pub use session::{Command, Control, Host, Playback, Repeat, Snapshot, State};
+pub use timeline::{MixPart, MixSource, MixedMedia, Timeline};
 
 pub type Result<T> = std::result::Result<T, String>;
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -159,6 +162,7 @@ pub struct Grant {
     failure: std::sync::OnceLock<String>,
     file: std::sync::OnceLock<Arc<dyn AudioFile>>,
     preload: std::sync::OnceLock<bool>,
+    program: std::sync::OnceLock<blend::Delivery>,
 }
 
 /// A Cast device can fetch only the artwork of the playing track. The
@@ -327,6 +331,7 @@ impl Grants {
             failure: std::sync::OnceLock::new(),
             file: std::sync::OnceLock::new(),
             preload: std::sync::OnceLock::new(),
+            program: std::sync::OnceLock::new(),
         });
         self.0
             .lock()
@@ -361,6 +366,10 @@ impl Grants {
     /// The negotiated format, fixed across range requests for this grant.
     pub fn audio(&self, key: &str) -> Option<upnp::AudioOutput> {
         self.active(key)?.audio.get().cloned()
+    }
+
+    pub fn program(&self, key: &str) -> Option<blend::Delivery> {
+        self.active(key)?.program.get().cloned()
     }
 
     pub fn file(&self, key: &str) -> Option<Arc<dyn AudioFile>> {

@@ -372,7 +372,7 @@ impl Playback {
 
     pub fn set_sound(&mut self, store: tonearm_core::sound::SoundStore) {
         let before = self.sound.resolve(self.sound_id());
-        let old_length = self.sound.crossfade.seconds_if_enabled();
+        let previous = self.sound.crossfade;
         if store.normalization != self.sound.normalization {
             self.send(Command::SetNormalization(store.normalization));
         }
@@ -382,8 +382,11 @@ impl Playback {
             self.send(Command::SetSound(settings));
         }
         let length = self.sound.crossfade.seconds_if_enabled();
-        if old_length != length {
-            self.send(Command::SetCrossfade(length));
+        if previous != self.sound.crossfade {
+            self.send(match length {
+                Some(seconds) if self.sound.crossfade.smart => Command::SetSmartCrossfade(seconds),
+                _ => Command::SetCrossfade(length),
+            });
         }
     }
 

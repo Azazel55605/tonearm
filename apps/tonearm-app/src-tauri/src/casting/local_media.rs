@@ -1,5 +1,7 @@
 //! Granted, seekable device files. Receivers pull original bytes unless a CUE
 //! boundary, normalization or receiver format restrictions require PCM.
+mod mix;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -73,6 +75,14 @@ pub(super) struct Source {
     assets: Mutex<HashMap<String, GrantedAsset>>,
 }
 impl Source {
+    pub(super) fn mix(
+        &self,
+        req: &tonearm_cast::blend::Request,
+        downloads: Option<&Arc<Downloads>>,
+    ) -> Option<Arc<tonearm_cast::blend::Program>> {
+        mix::build(self, req, downloads)
+    }
+
     pub fn new(library: Arc<Library>) -> Self {
         Self {
             library,

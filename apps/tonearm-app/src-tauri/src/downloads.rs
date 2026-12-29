@@ -756,6 +756,7 @@ impl Downloads {
         {
             let _ = fs::remove_file(old.path(&self.dir, *id));
             let _ = fs::remove_file(self.dir.join(format!("lyrics-{id}.json")));
+            let _ = fs::remove_file(self.dir.join(format!("fade-{id}.json")));
         }
         let art_ids = |c: &Catalog| {
             c.entries
@@ -1009,6 +1010,64 @@ impl Downloads {
     }
     pub fn lyrics(&self, id: i64) -> Option<Value> {
         serde_json::from_slice(&fs::read(self.dir.join(format!("lyrics-{id}.json"))).ok()?).ok()
+    }
+
+    pub fn analysis(&self, id: i64) -> Option<Value> {
+        let t = self.metadata(id)?.metadata;
+        let start = t.get("startMs").and_then(Value::as_u64).unwrap_or_default();
+        let end = t.get("endMs").and_then(Value::as_u64);
+        let levels = t.get("loudness");
+        let fade = self.smart_fade(id, None, start, end, None);
+        Some(crate::sound::analysis_view(
+            fade.as_ref(),
+            levels.and_then(|v| v["trackLufs"].as_f64()),
+            levels.and_then(|v| v["trackPeakDb"].as_f64()),
+        ))
+    }
+
+    /// Analyse the saved copy, including downloads predating smart fades.
+    /// The sidecar follows the account-scoped file and its CUE range.
+    /// With no worker callback, only return cached results.
+    pub fn smart_fade(
+        &self,
+        id: i64,
+        extension: Option<&str>,
+        start_ms: u64,
+        end_ms: Option<u64>,
+        active: Option<&dyn Fn() -> bool>,
+    ) -> Option<tonearm_core::smart_fade::Analysis> {
+        let (path, quality) = self.saved(id)?;
+        let meta = fs::metadata(&path).ok()?;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|v| v.duration_since(UNIX_EPOCH).ok());
+        let key = json!([quality, meta.len(), modified, start_ms, end_ms]);
+        let cache = self.dir.join(format!("fade-{id}.json"));
+        if modified.is_some()
+            && let Ok(data) = fs::read(&cache)
+            && let Ok((saved_key, analysis)) = serde_json::from_slice::<(Value, _)>(&data)
+            && saved_key == key
+        {
+            return Some(analysis);
+        }
+        let active = active?;
+        if !active() {
+            return None;
+        }
+        let file = fs::File::open(&path).ok()?;
+        let hint = if quality == Quality::Original {
+            extension
+        } else {
+            Some("mp3")
+        };
+        let mut decoder = tonearm_engine::Decoder::open(Box::new(file), hint).ok()?;
+        let analysis =
+            tonearm_engine::decode::smart_fade::analyse(&mut decoder, start_ms, end_ms, active)?;
+        if modified.is_some() && self.file(id).as_ref() == Some(&path) {
+            let _ = crate::save_json(&cache, &(key, &analysis));
+        }
+        Some(analysis)
     }
 }
 // Keep one foreground grant across consecutive tracks and extras. Drop it

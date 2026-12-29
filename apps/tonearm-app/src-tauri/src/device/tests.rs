@@ -651,6 +651,56 @@ async fn device_listening_uses_negative_ids_and_survives_reattachment() {
 }
 
 #[test]
+fn smart_fade_cache_migrates_on_demand_and_follows_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    let data = dir.path().join("data");
+    let file = root.join("song.wav");
+    let record = |frames| write_wav(&file, &FixtureTags::default(), 48_000, 16, frames, None);
+    record(96_000);
+    let lib = Library::open(&data, || {}).unwrap();
+    lib.index_fixture(&root);
+    lib.db()
+        .execute_batch("DROP TABLE device_fades; PRAGMA user_version=9")
+        .unwrap();
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    let count = || {
+        lib.db()
+            .query_row("SELECT count(*) FROM device_fades", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let t = lib.track(-1, "song.wav");
+    assert!(t.smart_fade_analysis(0, None, &|| false).is_none());
+    assert!(t.smart_fade_analysis(0, Some(500), &|| true).is_none());
+    assert_eq!(
+        lib.get("tracks/-1/analysis").unwrap()["status"],
+        "unavailable"
+    );
+    assert_eq!(count(), 0);
+    let first = t.smart_fade_analysis(0, None, &|| true).unwrap();
+    assert_eq!(first.duration_ms, 2000);
+    let details = lib.get("tracks/-1/analysis").unwrap();
+    assert_eq!(details["status"], "ready");
+    assert_eq!(details["smartFade"], json!(first));
+    assert_eq!(count(), 1);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(t.smart_fade_analysis(0, None, &|| true).unwrap(), first);
+    record(48_000);
+    lib.index_fixture(&root);
+    assert_eq!(count(), 0);
+    assert_eq!(
+        t.smart_fade_analysis(0, None, &|| true)
+            .unwrap()
+            .duration_ms,
+        1000
+    );
+}
+
+#[test]
 fn device_loudness_runs_only_when_enabled_and_invalidates_changed_music() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("Music");

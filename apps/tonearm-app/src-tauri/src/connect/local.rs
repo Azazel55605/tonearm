@@ -277,6 +277,7 @@ fn restore(
     items: Vec<playback::QueueItem>,
     queue: Queue,
     play: bool,
+    mirror: bool,
     deadline: Instant,
 ) -> Command {
     Command::Restore {
@@ -286,6 +287,7 @@ fn restore(
         play,
         shuffle: queue.shuffle,
         repeat: repeat(queue.repeat),
+        mirror,
         deadline,
     }
 }
@@ -295,6 +297,7 @@ async fn media(
     client: &Client,
     r: &Request,
     limit: Option<Instant>,
+    mirror: bool,
 ) -> Result<Command, String> {
     let s = app.state::<AppState>();
     let before = check(&s, client, r, limit.is_some())?;
@@ -356,6 +359,7 @@ async fn media(
             items,
             queue.clone(),
             play,
+            mirror,
             limit.unwrap_or_else(|| Instant::now() + Duration::from_secs(12)),
         )),
         Action::Transport { control } => match control.command {
@@ -405,7 +409,7 @@ pub(super) async fn execute(
             set_sound(app, output.clone(), sound.clone()).await?;
             None
         }
-        _ => Some(media(app, client, &r, limit).await?),
+        _ => Some(media(app, client, &r, limit, mirror).await?),
     };
     let mut receiver = s.connect.applied.subscribe();
     let id = s

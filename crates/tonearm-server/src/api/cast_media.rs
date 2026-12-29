@@ -461,6 +461,8 @@ impl MediaCache {
 
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
 pub struct Profile {
+    /// Opaque direct-relay plan. Valid only for its owner and first track.
+    mix: Option<String>,
     #[serde(default)]
     chromecast: bool,
     #[serde(rename = "maxRate")]
@@ -734,6 +736,15 @@ pub async fn direct(
     req: Request,
 ) -> ApiResult<Response> {
     p.require(Scope::Stream)?;
+    if let Some(key) = profile.mix.as_deref() {
+        let program = s.casting.mixes.lookup(p.user_id, id, key)?;
+        return Ok(tonearm_cast::blend::serve(
+            program,
+            req.method(),
+            req.headers(),
+            "audio/wav",
+        ));
+    }
     serve(&s, p.user_id, id, profile, req).await
 }
 
@@ -754,7 +765,18 @@ pub async fn granted(
     if req.method() == axum::http::Method::GET {
         s.casting.grants.fetched(&key, Fetch::Audio);
     }
-    let mut res = if let Some(file) = grants.file(&key) {
+    let mut res = if let Some(tonearm_cast::blend::Delivery::Local(program)) = grants.program(&key)
+    {
+        let (_, policy) = grants
+            .relay_profile(&key)
+            .ok_or(ApiError::NotFound("cast stream"))?;
+        tonearm_cast::blend::serve(
+            program,
+            req.method(),
+            req.headers(),
+            &policy.mime_for("audio/wav"),
+        )
+    } else if let Some(file) = grants.file(&key) {
         serve_file(file.as_ref(), req).await?
     } else {
         let (id, user) = provider.ok_or(ApiError::NotFound("cast stream"))?;

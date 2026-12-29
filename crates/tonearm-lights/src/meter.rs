@@ -12,6 +12,7 @@ use std::{
 use tonearm_core::{
     ambient::{Mix, Wave},
     glow::Glow,
+    smart_fade::Analysis,
 };
 use tonearm_decode::{Block, Decoder, StreamReader};
 
@@ -130,8 +131,43 @@ impl Meter {
 
 #[derive(Default, Debug)]
 struct Reading {
+    analysis: Option<Analysis>,
     color: Option<String>,
     levels: Option<(u64, Levels)>,
+}
+
+/// Only use reliable timestamps inside measured passages. Live hits keep
+/// their strength, and the beat tracker takes over in the unmeasured middle.
+fn align_pulse(grid: &Analysis, at: u64, levels: &mut Levels) {
+    let Some(pulse) = levels.pulse.as_mut() else {
+        return;
+    };
+    let Some(edge) = [&grid.intro, &grid.outro]
+        .into_iter()
+        .filter(|e| {
+            (0.6..=1.).contains(&e.beat_confidence)
+                && (e.start_ms..e.end_ms).contains(&at)
+                && e.beats_ms.first().is_some_and(|&t| at >= t)
+                && e.beats_ms
+                    .last()
+                    .is_some_and(|&t| at <= t.saturating_add(100))
+        })
+        .max_by(|a, b| a.beat_confidence.total_cmp(&b.beat_confidence))
+    else {
+        return;
+    };
+    let i = edge.beats_ms.partition_point(|&ms| ms <= at);
+    let Some(&beat) = edge.beats_ms[..i].last() else {
+        return;
+    };
+    pulse.confidence = edge.beat_confidence;
+    pulse.beat = if at.saturating_sub(beat) >= 100 || levels.loudness < 0.08 {
+        0.
+    } else if edge.downbeat_confidence >= 0.5 && edge.downbeats_ms.binary_search(&beat).is_ok() {
+        1.
+    } else {
+        0.5 + 0.4 * edge.beat_confidence
+    };
 }
 
 #[derive(Debug)]
@@ -155,7 +191,8 @@ impl Follow {
         load: u64,
         reactive: bool,
         position: u64,
-        open: impl FnOnce() -> (Option<String>, Option<Meter>) + Send + 'static,
+        tap: Option<Levels>,
+        open: impl FnOnce() -> (Option<String>, Option<Meter>, Option<Analysis>) + Send + 'static,
     ) -> Frame {
         let identity = (track, load, reactive);
         let now = Instant::now();
@@ -173,12 +210,12 @@ impl Follow {
             let _ = std::thread::Builder::new()
                 .name("lighting-meter".into())
                 .spawn(move || {
-                    let (color, meter) = open();
+                    let (color, meter, analysis) = open();
                     if let Some(live) = weak.upgrade() {
-                        live.reading
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .color = color;
+                        let mut reading =
+                            live.reading.lock().unwrap_or_else(PoisonError::into_inner);
+                        reading.color = color;
+                        reading.analysis = analysis;
                     }
                     let Some(mut meter) = meter else {
                         return;
@@ -212,14 +249,20 @@ impl Follow {
         };
         live.position.store(at, Ordering::Relaxed);
         let reading = live.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut levels = tap.or_else(|| {
+            reading
+                .levels
+                .filter(|(pos, _)| at.abs_diff(*pos) < 450)
+                .map(|(_, v)| v)
+        });
+        if let (Some(grid), Some(value)) = (&reading.analysis, &mut levels) {
+            align_pulse(grid, at, value);
+        }
         Frame {
             track,
             position_ms: at,
             color: reading.color.clone(),
-            levels: reading
-                .levels
-                .filter(|(pos, _)| at.abs_diff(*pos) < 450)
-                .map(|(_, v)| v),
+            levels,
         }
     }
 }
@@ -228,6 +271,37 @@ impl Follow {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn cached_beats_respect_measured_windows_and_preserve_live_kicks() {
+        let mut grid = Analysis::default();
+        grid.intro.end_ms = 2_000;
+        grid.intro.beat_confidence = 0.8;
+        grid.intro.downbeat_confidence = 0.7;
+        grid.intro.beats_ms = vec![200, 700, 1200, 1700];
+        grid.intro.downbeats_ms = vec![200];
+        let live = tonearm_core::pulse::Pulse {
+            hit: 0.65,
+            beat: 0.3,
+            confidence: 0.4,
+        };
+        let mut reading = Levels {
+            loudness: 0.75,
+            bass: 0.5,
+            pulse: Some(live),
+        };
+        align_pulse(&grid, 250, &mut reading);
+        let aligned = reading.pulse.unwrap();
+        assert!(aligned.beat > 0.99 && (aligned.hit - live.hit).abs() < 0.001);
+        align_pulse(&grid, 400, &mut reading);
+        assert!(reading.pulse.unwrap().beat.abs() < 0.001);
+        reading.pulse = Some(live);
+        align_pulse(&grid, 20_000, &mut reading);
+        assert_eq!(reading.pulse, Some(live));
+        grid.intro.beat_confidence = 0.1;
+        align_pulse(&grid, 205, &mut reading);
+        assert_eq!(reading.pulse, Some(live));
+    }
 
     // Real mono PCM. One second of silence, then low bass, then silence.
     // The test simulates a receiver jumping in either direction and a CUE cut.

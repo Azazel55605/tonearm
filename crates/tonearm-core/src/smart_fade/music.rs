@@ -1,10 +1,6 @@
 //! Estimated tempo from onset autocorrelation and key from pitch-class
 //! profiles. Both can be ambiguous, so permit missing estimates.
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
+use super::{EDGE_MS, Edge, rhythm};
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex32};
 use std::sync::Arc;
 
@@ -16,6 +12,7 @@ pub(super) struct Music {
     energy: f32,
     previous: f32,
     onsets: Vec<f32>,
+    levels: Vec<f32>,
     stride: u32,
     sum: f32,
     count: u32,
@@ -24,7 +21,7 @@ pub(super) struct Music {
     fft: Arc<dyn RealToComplex<f32>>,
     output: Vec<Complex32>,
     scratch: Vec<Complex32>,
-    chroma: [f32; 12],
+    pub(super) chroma: [f32; 12],
 }
 
 impl Music {
@@ -36,6 +33,7 @@ impl Music {
             energy: 0.,
             previous: 0.,
             onsets: vec![],
+            levels: vec![],
             stride: (rate / 11_025).max(1),
             sum: 0.,
             count: 0,
@@ -57,6 +55,9 @@ impl Music {
         if self.tick >= self.rate {
             let level = (self.energy * 100. / self.rate as f32).sqrt();
             self.onsets.push((level - self.previous).max(0.));
+            if self.levels.len() < (EDGE_MS / 10) as usize {
+                self.levels.push(level);
+            }
             self.previous = level;
             self.energy = 0.;
             self.tick -= self.rate;
@@ -97,7 +98,25 @@ impl Music {
     }
 
     pub(super) fn estimates(&self) -> (Option<u16>, Option<String>) {
-        (tempo(&self.onsets), key(&self.chroma))
+        (tempo(&self.onsets), key(&self.chroma).0)
+    }
+
+    pub(super) fn edge(&self, start_ms: u64, end_ms: u64, chroma: &[f32; 12], outro: bool) -> Edge {
+        let (key, key_confidence) = key(chroma);
+        let mut edge = Edge {
+            start_ms,
+            end_ms,
+            key,
+            key_confidence,
+            ..Edge::default()
+        };
+        rhythm::measure(
+            &mut edge,
+            &self.levels,
+            &self.onsets[..self.levels.len()],
+            outro,
+        );
+        edge
     }
 }
 
@@ -126,14 +145,15 @@ fn tempo(onsets: &[f32]) -> Option<u16> {
 }
 
 // Krumhansl-Schmuckler major/minor templates, rotated through all twelve tonics.
-fn key(notes: &[f32; 12]) -> Option<String> {
-    const NAMES: [&str; 12] = [
-        "C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B",
-    ];
+pub(super) const NAMES: [&str; 12] = [
+    "C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B",
+];
+fn key(notes: &[f32; 12]) -> (Option<String>, f32) {
     let mut best = (0.45, 0, "");
+    let mut second: f32 = 0.;
     let mean = notes.iter().sum::<f32>() / 12.;
     if mean == 0. || notes.iter().filter(|&&n| n > mean).count() < 3 {
-        return None;
+        return (None, 0.);
     }
     for (mode, profile) in [
         (
@@ -161,11 +181,18 @@ fn key(notes: &[f32; 12]) -> Option<String> {
             }
             let score = dot / (a * b).sqrt();
             if score > best.0 {
+                second = best.0;
                 best = (score, root, mode);
+            } else {
+                second = second.max(score);
             }
         }
     }
-    (!best.2.is_empty()).then(|| format!("{} {}", NAMES[best.1], best.2))
+    if best.2.is_empty() {
+        return (None, 0.);
+    }
+    let confidence = best.0 * ((best.0 - second) * 5.).clamp(0., 1.);
+    (Some(format!("{} {}", NAMES[best.1], best.2)), confidence)
 }
 
 #[cfg(test)]

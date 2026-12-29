@@ -861,7 +861,8 @@ mod tests {
 }
 
 /// Returns pending, unavailable, or ready with 512 linear waveform peaks
-/// (0–255), estimated bpm/key, integrated LUFS, dBTP, PLR and loudness range.
+/// (0–255), estimated bpm/key, integrated LUFS, dBTP, PLR, loudness range
+/// and smartFade intro/outro timing when available.
 #[utoipa::path(get, path = "/tracks/{id}/analysis", tag = "library", params(("id" = i64, Path)),
     responses((status = 200, description = "Track analysis and status"), (status = 404, body = ErrorBody)),
     security(("bearer" = ["read"]), ("cookie" = [])))]
@@ -891,6 +892,9 @@ pub(super) async fn track_analysis(
     .await?
     .ok_or(ApiError::NotFound("track"))?;
     if let Some(result) = result {
+        if result.0["status"] == "ready" && result.0.get("smartFade").is_none() {
+            let _ = analysis.try_send(id);
+        }
         return Ok(result.0);
     }
     let _ = analysis.try_send(id);

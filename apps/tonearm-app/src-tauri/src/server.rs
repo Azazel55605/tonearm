@@ -297,6 +297,12 @@ impl Server {
                         .map(|id| id.parse().ok().and_then(|id| conn.downloads.metadata(id)))
                         .collect();
                     tracks.map(|tracks| serde_json::json!(tracks))
+                } else if let Some(id) = path
+                    .strip_prefix("tracks/")
+                    .and_then(|p| p.strip_suffix("/analysis"))
+                    .and_then(|p| p.parse().ok())
+                {
+                    conn.downloads.analysis(id)
                 } else {
                     path.strip_prefix("tracks/")
                         .and_then(|id| id.parse().ok())
@@ -530,6 +536,48 @@ impl StreamReader for LocalFile {
     }
 }
 impl StreamOpener for ServerTrack {
+    fn smart_fade_analysis(
+        &self,
+        start_ms: u64,
+        end_ms: Option<u64>,
+        active: &dyn Fn() -> bool,
+    ) -> Option<tonearm_core::smart_fade::Analysis> {
+        if !active() || tonearm_core::is_provider_id(self.id) {
+            return None;
+        }
+        if let Some(saved) = self.downloads.smart_fade(
+            self.id,
+            self.extension.as_deref(),
+            start_ms,
+            end_ms,
+            Some(active),
+        ) {
+            return Some(saved);
+        }
+        // Fetch only the server's measurements. A pending result prioritises
+        // background analysis there. A failed request never takes us offline.
+        let path = format!("tracks/{}/analysis", self.id);
+        for delay in [0, 5, 15, 30] {
+            for _ in 0..delay {
+                if !active() {
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            if !active() || self.client.offline() || self.offline.load(Ordering::Acquire) {
+                return None;
+            }
+            let mut result = self.client.get_json(&path).ok()?;
+            if !result["smartFade"].is_null() {
+                return serde_json::from_value(result["smartFade"].take()).ok();
+            }
+            if !matches!(result["status"].as_str(), Some("ready" | "pending")) {
+                break;
+            }
+        }
+        None
+    }
+
     fn cached_loudness(&self) -> Option<tonearm_core::loudness::Loudness> {
         if !self.local.load(Ordering::Relaxed) {
             return None;

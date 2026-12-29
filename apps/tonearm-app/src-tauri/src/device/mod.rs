@@ -83,7 +83,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=9 => {}
+            2..=10 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -116,7 +116,17 @@ impl Library {
         }
         if version < 9 {
             migration.execute_batch(tonearm_listening::radio::SCHEMA)?;
-            migration.pragma_update(None, "user_version", 9)?;
+        }
+        if version < 10 {
+            // Reuse the generation invalidated on file replacement, CUE edits
+            // and deletion even when loudness measurement is switched off.
+            migration.execute_batch(
+                "CREATE TABLE IF NOT EXISTS device_fades (
+                    generation INTEGER PRIMARY KEY REFERENCES device_levels(generation) ON DELETE CASCADE,
+                    result TEXT NOT NULL
+                ) STRICT;",
+            )?;
+            migration.pragma_update(None, "user_version", 10)?;
         }
         migration.commit()?;
         Ok(Arc::new(Self {
@@ -303,6 +313,30 @@ impl Library {
                 .map(str::to_ascii_lowercase),
         })
     }
+
+    pub(crate) fn cached_fade(
+        &self,
+        id: i64,
+        start_ms: u64,
+        end_ms: Option<u64>,
+    ) -> Option<(i64, Option<tonearm_core::smart_fade::Analysis>)> {
+        let start = i64::try_from(start_ms).ok()?;
+        let end = end_ms.map(i64::try_from).transpose().ok()?;
+        let (generation, cached): (i64, Option<String>) = self
+            .db()
+            .query_row(
+                "SELECT x.generation,f.result FROM device_levels x JOIN tracks t ON t.id=x.track_id
+             LEFT JOIN device_fades f ON f.generation=x.generation
+             WHERE t.id=? AND t.start=? AND (t.metadata->>'$.endMs') IS ?",
+                params![key(id).ok()?, start, end],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()?;
+        Some((
+            generation,
+            cached.and_then(|s| serde_json::from_str(&s).ok()),
+        ))
+    }
 }
 fn key(id: i64) -> Result<i64> {
     id.checked_neg()
@@ -316,6 +350,40 @@ struct DeviceTrack {
     extension: Option<String>,
 }
 impl StreamOpener for DeviceTrack {
+    fn smart_fade_analysis(
+        &self,
+        start_ms: u64,
+        end_ms: Option<u64>,
+        active: &dyn Fn() -> bool,
+    ) -> Option<tonearm_core::smart_fade::Analysis> {
+        if !active() {
+            return None;
+        }
+        let (generation, cached) = self.library.cached_fade(self.id, start_ms, end_ms)?;
+        if let Some(result) = cached {
+            return Some(result);
+        }
+
+        // Never hold the scanner's connection while opening a document URI
+        // or reading the file. A rescan during analysis invalidates this write.
+        let mut decoder =
+            tonearm_engine::Decoder::open_stream(self.open().ok()?, self.extension.as_deref())
+                .ok()?;
+        let result =
+            tonearm_engine::decode::smart_fade::analyse(&mut decoder, start_ms, end_ms, active)?;
+        let json = serde_json::to_string(&result).ok()?;
+        let saved = self
+            .library
+            .db()
+            .execute(
+                "INSERT OR REPLACE INTO device_fades(generation,result)
+             SELECT generation,? FROM device_levels WHERE generation=?",
+                params![json, generation],
+            )
+            .ok()?;
+        (saved == 1).then_some(result)
+    }
+
     fn cached_loudness(&self) -> Option<tonearm_core::loudness::Loudness> {
         self.library
             .db()

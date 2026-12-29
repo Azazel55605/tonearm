@@ -1,7 +1,7 @@
 use super::{Member, Service, digest, key, random};
 use crate::{
     AppState,
-    api::{cast_media, library},
+    api::{cast_media, library, mixes},
     auth::{Principal, Role, Scope},
     error::{ApiError, ApiResult},
 };
@@ -12,8 +12,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tonearm_core::sound::Crossfade;
 use utoipa::ToSchema;
+
+#[cfg(test)]
+mod tests;
 
 fn account(p: &Principal) -> ApiResult<i64> {
     p.require(Scope::Read)?;
@@ -126,6 +133,10 @@ pub enum Action {
     RenameGroup {
         group_id: String,
         name: String,
+    },
+    Crossfade {
+        group_id: String,
+        crossfade: Crossfade,
     },
     Forget {
         id: String,
@@ -312,7 +323,13 @@ pub async fn action(
             if changed.rows_affected() == 0 {
                 return Err(unavailable());
             }
-            ss.lock().players.remove(&id);
+            ss.lock().detach(ss, &id);
+        }
+        Action::Crossfade {
+            group_id,
+            crossfade,
+        } => {
+            set_crossfade(ss, user, &group_id, crossfade).await?;
         }
         Action::RenameGroup {
             group_id,
@@ -346,7 +363,36 @@ pub async fn action(
     }
     Ok(Json(ResultBody::default()))
 }
-async fn update(ss: &Service, user: i64, change: Action) -> ApiResult<()> {
+async fn set_crossfade(
+    ss: &Arc<Service>,
+    user: i64,
+    group_id: &str,
+    crossfade: Crossfade,
+) -> ApiResult<()> {
+    mixes::validate(crossfade)?;
+    let changed =
+        sqlx::query("UPDATE sendspin_players SET crossfade=? WHERE owner=? AND group_id=?")
+            .bind(sqlx::types::Json(crossfade))
+            .bind(user)
+            .bind(group_id)
+            .execute(&ss.db)
+            .await?;
+    if changed.rows_affected() == 0 {
+        return Err(unavailable());
+    }
+    let mut net = ss.lock();
+    for live in net
+        .players
+        .values_mut()
+        .filter(|p| p.member.group_id == group_id && p.member.owner == user)
+    {
+        live.member.crossfade = crossfade;
+    }
+    net.refresh_group(ss, group_id);
+    Ok(())
+}
+
+async fn update(ss: &Arc<Service>, user: i64, change: Action) -> ApiResult<()> {
     let id = match &change {
         Action::Rename { id, .. }
         | Action::Level { id, .. }
@@ -360,6 +406,7 @@ async fn update(ss: &Service, user: i64, change: Action) -> ApiResult<()> {
         .fetch_optional(&ss.db)
         .await?
         .ok_or_else(unavailable)?;
+    let previous = m.group_id.clone();
     match change {
         Action::Rename { name: label, .. } => {
             let new_name = name(&label)?;
@@ -391,8 +438,8 @@ async fn update(ss: &Service, user: i64, change: Action) -> ApiResult<()> {
             m.delay_ms = delay_ms;
         }
         Action::Join { group_id, .. } => {
-            m.group_name = sqlx::query_scalar(
-                "SELECT group_name FROM sendspin_players WHERE group_id=? AND owner=? LIMIT 1",
+            let target: Member = sqlx::query_as(
+                "SELECT * FROM sendspin_players WHERE group_id=? AND owner=? LIMIT 1",
             )
             .bind(&group_id)
             .bind(user)
@@ -400,15 +447,18 @@ async fn update(ss: &Service, user: i64, change: Action) -> ApiResult<()> {
             .await?
             .ok_or_else(unavailable)?;
             m.group_id = group_id;
+            m.group_name = target.group_name;
+            m.crossfade = target.crossfade;
         }
         Action::Separate { .. } => {
             m.group_id = format!("spin-{}", key()?);
             m.group_name.clone_from(&m.name);
+            m.crossfade = Crossfade::default();
         }
         _ => return Err(unavailable()),
     }
     sqlx::query(
-        "UPDATE sendspin_players SET name=?,group_id=?,group_name=?,volume=?,muted=?,delay_ms=?
+        "UPDATE sendspin_players SET name=?,group_id=?,group_name=?,volume=?,muted=?,delay_ms=?,crossfade=?
          WHERE id=? AND owner=?",
     )
     .bind(&m.name)
@@ -417,6 +467,7 @@ async fn update(ss: &Service, user: i64, change: Action) -> ApiResult<()> {
     .bind(m.volume)
     .bind(m.muted)
     .bind(m.delay_ms)
+    .bind(sqlx::types::Json(m.crossfade))
     .bind(&id)
     .bind(user)
     .execute(&ss.db)
@@ -424,8 +475,13 @@ async fn update(ss: &Service, user: i64, change: Action) -> ApiResult<()> {
     let mut net = ss.lock();
     if net.players.contains_key(&id) {
         net.attach(&m)?;
+        let current = m.group_id.clone();
         if let Some(live) = net.players.get_mut(&id) {
             live.member = m;
+        }
+        if previous != current {
+            net.refresh_group(ss, &previous);
+            net.refresh_group(ss, &current);
         }
     }
     Ok(())

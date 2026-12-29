@@ -267,6 +267,7 @@ async fn server_connect(
             s.tv_art.clear();
         }
         s.connect.reset(&s.server);
+        s.playback().send(tonearm_engine::Command::LeaveMirror);
         s.playback().send(tonearm_engine::Command::StopRadio);
         s.playback().send(s.connect.radio_default());
         s.history.connected(&s.server);
@@ -300,6 +301,7 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
             s.tv_art.clear();
         }
         s.connect.reset(&s.server);
+        s.playback().send(tonearm_engine::Command::LeaveMirror);
         s.playback().send(tonearm_engine::Command::StopRadio);
         s.playback().send(s.connect.radio_default());
         s.history.connected(&s.server);

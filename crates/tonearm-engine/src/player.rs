@@ -6,6 +6,7 @@
 //! drains the session, opens a new one and reports a new Signal Path.
 
 mod input;
+mod smart;
 use input::Input;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use crate::output::{AudioOutput, OutputRequest, OutputSession};
 use crate::process::{Converter, choose_format};
 use crate::report;
 use crate::sound::chain::Chain;
-use crate::sound::fade::{FadeCheck, FadeMix, fade_frames};
+use crate::sound::fade::{FadeCheck, FadeMix, Mode as FadeMode, fade_frames};
 use crate::sound::overlay::Overlay;
 
 /// Where a track's audio comes from.
@@ -130,6 +131,10 @@ pub enum Command {
     SetVolume(u8),
     /// Fade length in seconds for automatic track changes, or `None` for no crossfade.
     SetCrossfade(Option<u32>),
+    /// Beat-aligned transitions with the maximum and fallback in seconds.
+    SetSmartCrossfade(u32),
+    /// Return transition timing to this player after leaving a shared room.
+    LeaveMirror,
 
     /// Restore the exact play order. Unlike Load, never skip a broken entry
     /// or shuffle a queue a second time during a handoff.
@@ -140,6 +145,8 @@ pub enum Command {
         play: bool,
         shuffle: bool,
         repeat: Repeat,
+        /// A room follower takes its track changes from the leader.
+        mirror: bool,
         deadline: std::time::Instant,
     },
     /// Acknowledge prior commands in order on the event channel.
@@ -388,6 +395,7 @@ struct Prepared {
     index: usize,
     receiver: Receiver<tonearm_core::Result<Current>>,
     ready: Option<tonearm_core::Result<Current>>,
+    lookup: Option<smart::Lookup>,
 }
 
 impl Prepared {
@@ -545,7 +553,7 @@ impl Sink {
 
 /// The Processing stage: conversion, the sound chain and a running crossfade, or `None` when
 /// samples pass through untouched.
-fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
+fn processing_stage(k: &Sink, fading: Option<FadeMode>) -> Option<Stage> {
     let parts = k.chain.describe(fading);
     let converted = k.converter.as_ref().map(|c| c.stage(&k.reason));
     if parts.is_empty() {
@@ -562,6 +570,19 @@ fn processing_stage(k: &Sink, fading: bool) -> Option<Stage> {
         stage.output = Some(k.accepted);
         stage
     };
+    match fading {
+        Some(FadeMode::Aligned(plan)) => {
+            let aligned = if plan.downbeat { "Downbeats" } else { "Beats" };
+            stage.notes.push(format!(
+                "{aligned} aligned with {:.0}% confidence. Playback speed is unchanged.",
+                plan.confidence * 100.
+            ));
+        }
+        Some(FadeMode::Fallback) => stage.notes.push(
+            "Using a standard crossfade because reliable beat alignment was unavailable.".into(),
+        ),
+        _ => {}
+    }
     if let Some(gain) = k.chain.gain.applied() {
         let source = match gain.source {
             tonearm_core::loudness::GainSource::ReplayGain => "ReplayGain",
@@ -586,6 +607,10 @@ struct Engine {
     normalization: Normalization,
     volume: u8,
     crossfade: Option<u32>,
+    smart: Option<smart::Planner>,
+    /// Separate from user preferences so edits made while following apply
+    /// to the next independent queue, without advancing this one early.
+    mirror: bool,
     /// A sleep timer's stop point.
     stop_after: Option<StopPoint>,
     /// Holds the ramp between closing one output and opening its replacement.
@@ -632,6 +657,8 @@ impl Engine {
             radio_report: None,
             auto_radio: None,
             crossfade: None,
+            smart: None,
+            mirror: false,
             stop_after: None,
             pending_sleep: None,
             pending_overlay: Overlay::default(),
@@ -660,6 +687,9 @@ impl Engine {
     }
 
     fn set_state(&mut self, s: PlaybackState) {
+        if s == PlaybackState::Stopped {
+            self.mirror = false;
+        }
         if self.state != s {
             self.state = s;
             self.tap.set_playing(s == PlaybackState::Playing);
@@ -744,6 +774,7 @@ impl Engine {
         play: bool,
         shuffle: bool,
         repeat: Repeat,
+        mirror: bool,
         deadline: std::time::Instant,
     ) -> tonearm_core::Result<()> {
         use tonearm_core::Error;
@@ -804,6 +835,7 @@ impl Engine {
         self.index = index;
         self.shuffle = shuffle;
         self.repeat = repeat;
+        self.mirror = mirror;
         self.emit_queue();
         self.emit_modes();
         self.became_current(current);
@@ -823,6 +855,7 @@ impl Engine {
     }
 
     fn load(&mut self, queue: Vec<TrackSpec>, start: usize, play: bool) {
+        self.mirror = false;
         self.radio.clear();
         self.queue = queue;
         self.prepared = None;
@@ -886,6 +919,7 @@ impl Engine {
             | Command::AutoRadio(_)
             | Command::StopRadio) => self.handle_radio(c),
             Command::Fence(id) => self.emit(Event::Fence(id)),
+            Command::LeaveMirror => self.mirror = false,
             Command::Restore {
                 queue,
                 index,
@@ -893,11 +927,19 @@ impl Engine {
                 play,
                 shuffle,
                 repeat,
+                mirror,
                 deadline,
             } => {
-                if let Err(e) =
-                    self.restore(queue, index, position_ms, play, shuffle, repeat, deadline)
-                {
+                if let Err(e) = self.restore(
+                    queue,
+                    index,
+                    position_ms,
+                    play,
+                    shuffle,
+                    repeat,
+                    mirror,
+                    deadline,
+                ) {
                     self.emit(Event::Error {
                         index: Some(index),
                         message: e.to_string(),
@@ -915,12 +957,8 @@ impl Engine {
                 self.report();
             }
             Command::SetVolume(level) => self.set_volume(level),
-            Command::SetCrossfade(seconds) => {
-                self.crossfade = seconds.map(|s| s.clamp(1, 15));
-                if self.crossfade.is_none() && self.fade.take().is_some() {
-                    self.report();
-                }
-            }
+            Command::SetCrossfade(seconds) => self.set_crossfade(seconds, false),
+            Command::SetSmartCrossfade(seconds) => self.set_crossfade(Some(seconds), true),
             Command::Load { queue, start, play } => {
                 self.load(queue, start, play);
                 if let Some(level) = self.auto_radio {
@@ -942,22 +980,7 @@ impl Engine {
                 self.set_state(PlaybackState::Stopped);
             }
             Command::Seek(ms) => self.seek(ms),
-            Command::Next => {
-                // Next skips the track even when repeating it.
-                let next = if self.index + 1 < self.queue.len() {
-                    Some(self.index + 1)
-                } else {
-                    (self.repeat != Repeat::Off && !self.queue.is_empty()).then_some(0)
-                };
-                if let Some(n) = next {
-                    self.flush();
-                    self.index = n;
-                    self.prepared = None;
-                    self.open_current();
-                } else if self.fade.take().is_some() {
-                    self.report();
-                }
-            }
+            Command::Next => self.skip_next(),
             edit @ (Command::Jump(_)
             | Command::Insert { .. }
             | Command::Remove(_)
@@ -977,6 +1000,23 @@ impl Engine {
                     self.open_current();
                 }
             }
+        }
+    }
+
+    /// Next skips the track even when repeating it.
+    fn skip_next(&mut self) {
+        let next = if self.index + 1 < self.queue.len() {
+            Some(self.index + 1)
+        } else {
+            (self.repeat != Repeat::Off && !self.queue.is_empty()).then_some(0)
+        };
+        if let Some(n) = next {
+            self.flush();
+            self.index = n;
+            self.prepared = None;
+            self.open_current();
+        } else if self.fade.take().is_some() {
+            self.report();
         }
     }
 
@@ -1604,6 +1644,7 @@ impl Engine {
                 index: next,
                 receiver: rx,
                 ready: None,
+                lookup: None,
             });
         }
     }
@@ -1627,7 +1668,7 @@ impl Engine {
             && k.source == cur.decoder.info().format
         {
             let spec = &self.queue[self.index];
-            let processing = processing_stage(k, self.fade.is_some());
+            let processing = processing_stage(k, self.fade.as_ref().map(|(_, mix)| mix.mode));
             let mut path = report::build(
                 &spec.source,
                 cur.decoder.info(),
@@ -1777,9 +1818,27 @@ impl Engine {
         Ok(())
     }
 
+    fn set_crossfade(&mut self, seconds: Option<u32>, smart: bool) {
+        self.crossfade = seconds.map(|s| s.clamp(1, 15));
+        if let Some(prepared) = self.prepared.as_mut() {
+            prepared.lookup = None;
+        }
+        if !smart {
+            self.smart = None;
+        } else if self.smart.is_none() {
+            self.smart = smart::Planner::start();
+        }
+        if self.crossfade.is_none() && self.fade.take().is_some() {
+            self.report();
+        }
+    }
+
     /// If this block crosses the precise fade boundary, take the already-open next track.
     /// A slow or failed prefetch leaves the ordinary gapless transition in charge.
     fn next_fade(&mut self, frames: usize) -> Option<(usize, usize, Current, FadeMix)> {
+        if self.mirror {
+            return None;
+        }
         let seconds = self.crossfade?;
         let cur = self.current.as_ref()?;
         let next = self.next_index()?;
@@ -1794,37 +1853,60 @@ impl Engine {
         let format = info.format;
         let end = cur.decoder.end().or(info.total_frames)?;
         let length = end.saturating_sub(cur.start_frame);
-        let total = u64::from(seconds) * u64::from(format.sample_rate);
+        let rate = u64::from(format.sample_rate);
+        let total = u64::from(seconds) * rate;
         if length < 2 * total {
             return None;
         }
-        let boundary = end - total;
+        let earliest = end - total;
         let after = cur.decoder.position();
         let before = after.saturating_sub(frames as u64);
-        if !(before..after).contains(&boundary) {
+        if self.smart.is_none() && !(before..after).contains(&earliest) {
             return None;
         }
-        let next_track = self.prepared.as_mut().filter(|p| p.index == next)?.peek()?;
+        let prepared = self.prepared.as_mut().filter(|p| p.index == next)?;
+        let next_track = prepared.peek()?;
         let in_info = next_track.decoder.info();
         let in_length = next_track
             .decoder
             .end()
             .or(in_info.total_frames)
             .map(|n| n.saturating_sub(next_track.start_frame));
-        let count = fade_frames(&FadeCheck {
+        let mut count = fade_frames(&FadeCheck {
             seconds: Some(seconds),
             repeat_one: false,
             albums: (from.album_id.as_deref(), to.album_id.as_deref()),
             formats: (format, in_info.format),
             lengths: (Some(length), in_length),
         })?;
+        let mut mode = FadeMode::Fixed;
+        if let Some(planner) = &self.smart {
+            if prepared.lookup.is_none() && before < earliest {
+                let durations = (
+                    length.checked_mul(1000)? / rate,
+                    in_length?.checked_mul(1000)? / rate,
+                );
+                prepared.lookup = planner.request(from, to, durations, seconds * 1000);
+            }
+            if after <= earliest {
+                return None;
+            }
+            mode = if let Some(plan) = prepared.lookup.as_mut().and_then(smart::Lookup::transition)
+            {
+                count = ms_to_frames(u64::from(plan.length_ms), format.sample_rate);
+                FadeMode::Aligned(plan)
+            } else {
+                FadeMode::Fallback
+            };
+        }
+        let boundary = end - count;
+        if !(before..after).contains(&boundary) {
+            return None;
+        }
         let prefix = usize::try_from(boundary - before).ok()? * usize::from(format.channels);
-        Some((
-            prefix,
-            next,
-            self.prepared.take()?.finish()?,
-            FadeMix::new(format, count),
-        ))
+        let mut mix = FadeMix::new(format, count);
+        mix.mode = mode;
+        Some((prefix, next, self.prepared.take()?.finish()?, mix))
     }
 
     fn write_track_block(&mut self, mut block: Block) -> tonearm_core::Result<()> {
@@ -2171,7 +2253,7 @@ mod output_tests {
         write(&mut engine, 1);
         assert!((out.log().int[0] - 4000).abs() <= 1);
         assert!((out.log().int[1] + 2000).abs() <= 1);
-        let stage = processing_stage(engine.sink.as_ref().unwrap(), false).unwrap();
+        let stage = processing_stage(engine.sink.as_ref().unwrap(), None).unwrap();
         assert_eq!(stage.status, StageStatus::Modified);
         assert!(stage.summary.contains("50%") && stage.summary.contains("Dither"));
         engine.state = PlaybackState::Playing;
@@ -2184,7 +2266,7 @@ mod output_tests {
         engine.handle(Command::SetVolume(100));
         write(&mut engine, 550);
         assert_eq!(out.log().int[2 * (501 + 240)..], [16000, -8000].repeat(310));
-        assert!(processing_stage(engine.sink.as_ref().unwrap(), false).is_none());
+        assert!(processing_stage(engine.sink.as_ref().unwrap(), None).is_none());
     }
 
     fn preamp(db: f64) -> SoundSettings {
@@ -2296,7 +2378,7 @@ mod output_tests {
         assert_eq!(log.int.len(), 12_000);
         let expected = 1.25 * 10f64.powf(-6.0 / 20.0) * 8_388_608.0;
         assert!((f64::from(log.int[6000]) - expected).abs() < 2.0);
-        let stage = processing_stage(sink, true).unwrap();
+        let stage = processing_stage(sink, Some(FadeMode::Fixed)).unwrap();
         assert!(stage.summary.contains("Crossfade") && stage.summary.contains("Dither to 24-bit"));
         assert!(!stage.summary.contains("Clipped"));
     }
@@ -2334,7 +2416,7 @@ mod output_tests {
                     .set(Some(Box::new(Mix::presets()[0].1)), 100, false);
                 sink.chain.overlay.bind(Some(sink.accepted));
             }
-            assert!(processing_stage(sink, false).is_none());
+            assert!(processing_stage(sink, None).is_none());
             if encoding == PcmFloat {
                 let samples = vec![0.124_999_99, -0.500_000_06, 1.01, -0.0];
                 sink.write(&Block::Float(samples.clone()), &engine.tap)
@@ -2763,6 +2845,7 @@ mod stop_tests {
                 true,
                 false,
                 Repeat::Off,
+                false,
                 std::time::Instant::now() + std::time::Duration::from_secs(5),
             )
             .unwrap();
@@ -2927,6 +3010,61 @@ mod stop_tests {
     }
 
     #[test]
+    fn a_room_follower_obeys_the_leader_and_keeps_its_local_fade_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let queue = vec![
+            track(dir.path(), "x", "a", 111, 144_000),
+            track(dir.path(), "y", "b", 222, 144_000),
+        ];
+        let restore = || Command::Restore {
+            queue: queue.clone(),
+            index: 0,
+            position_ms: 0,
+            play: false,
+            shuffle: false,
+            repeat: Repeat::Off,
+            mirror: true,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        };
+        let prepare = |engine: &mut Engine| {
+            let p = engine.prepared.as_mut().unwrap();
+            p.ready = Some(p.receiver.recv().unwrap());
+        };
+        for preference in [
+            Command::SetSmartCrossfade(1),
+            Command::SetCrossfade(Some(1)),
+        ] {
+            let out = MemoryOutput::new();
+            let (mut engine, _) = engine(&out);
+            engine.handle(restore());
+            engine.handle(preference);
+            prepare(&mut engine);
+            engine.handle(Command::Play);
+            engine.pump();
+            assert!(engine.prepared.as_ref().unwrap().lookup.is_none());
+            play_until_still(&mut engine);
+            assert_eq!(
+                out.log().int,
+                [vec![111; 144_000], vec![222; 144_000]].concat()
+            );
+            assert!(!engine.mirror);
+
+            engine.handle(restore());
+            engine.handle(Command::LeaveMirror);
+            prepare(&mut engine);
+            engine.handle(Command::Play);
+            play_until_still(&mut engine);
+            assert_eq!(out.log().int.len(), 288_000 + 240_000);
+            engine.handle(restore());
+            engine.load(queue.clone(), 0, true);
+            assert!(!engine.mirror);
+            prepare(&mut engine);
+            play_until_still(&mut engine);
+            assert_eq!(out.log().int.len(), 288_000 + 2 * 240_000);
+        }
+    }
+
+    #[test]
     fn connect_restore_keeps_order_position_and_exact_audio() {
         let dir = tempfile::tempdir().unwrap();
         let out = MemoryOutput::new();
@@ -2943,6 +3081,7 @@ mod stop_tests {
             play: true,
             shuffle: true,
             repeat: Repeat::Off,
+            mirror: false,
             deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
         });
         engine.handle(Command::Fence(12));
@@ -2988,12 +3127,14 @@ mod stop_tests {
             play: true,
             shuffle: true,
             repeat: Repeat::All,
+            mirror: true,
             deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
         });
         assert!(rx.try_iter().any(|e| matches!(e, Event::Error { .. })));
         assert_eq!(engine.queue.len(), 1);
         assert_eq!(engine.state, PlaybackState::Playing);
         assert!(!engine.shuffle);
+        assert!(!engine.mirror);
         play_until_still(&mut engine);
         assert_eq!(out.log().int, vec![123; 4800]);
     }

@@ -103,6 +103,37 @@ impl Library {
 }
 
 #[test]
+fn smart_fade_analysis_works_online_and_for_downloads_in_offline_mode() {
+    let lib = Library::new();
+    let file = lib.scan("test.flac", 7);
+    let id = file["id"].as_i64().unwrap();
+    let source = lib.server.track(id, "test.flac").unwrap();
+    let online = source.smart_fade_analysis(0, None, &|| true).unwrap();
+    let key = format!("track:{id}");
+    lib.save(&key, json!([file]));
+    wait(|| lib.downloads().file(id).is_some());
+    lib.act(json!({"kind":"setOffline","value":true}));
+    let offline = source.smart_fade_analysis(0, None, &|| true).unwrap();
+    let details = lib.server.get(&format!("tracks/{id}/analysis")).unwrap();
+    assert_eq!(details["smartFade"], json!(offline));
+    assert!(online.duration_ms.abs_diff(offline.duration_ms) <= 1);
+    assert_eq!(online.intro.energy, offline.intro.energy);
+    let sidecar = lib
+        .downloads()
+        .file(id)
+        .unwrap()
+        .with_file_name(format!("fade-{id}.json"));
+    assert!(sidecar.is_file());
+    assert_eq!(
+        source.smart_fade_analysis(0, None, &|| true).unwrap(),
+        offline
+    );
+    lib.act(json!({"kind":"remove","key":key}));
+    assert!(!sidecar.exists());
+    assert!(source.smart_fade_analysis(0, None, &|| true).is_none());
+}
+
+#[test]
 fn parent_follows_nested_files_and_refreshes_metadata_even_when_ids_overlap() {
     let mut lib = Library::new();
     let track = lib.scan("R&B + Rock/first.flac", 1);

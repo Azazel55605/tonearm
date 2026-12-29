@@ -9,8 +9,9 @@ use axum::{Json, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as DbJson;
 use tokio::sync::RwLock;
+use tonearm_cast::blend;
 use tonearm_cast::{Availability, Control, Device, Grants, Host, Media, Protocol, Snapshot};
-use tonearm_core::loudness::Normalization;
+use tonearm_core::{loudness::Normalization, sound::Crossfade};
 use tonearm_listening::count::{Counter, Entry, Observation, entry_key};
 use tonearm_listening::{NewPlay, Scope as ListeningScope};
 use utoipa::ToSchema;
@@ -32,6 +33,7 @@ use tonearm_cast::{
 pub struct Casting {
     pub grants: Arc<Grants>,
     pub cache: Arc<MediaCache>,
+    pub(super) mixes: super::mixes::Cache,
     hosts: Mutex<HashMap<i64, (String, Host)>>,
     last_scan: Mutex<Option<(Instant, Vec<Device>)>>,
     registry: RwLock<()>,
@@ -332,8 +334,13 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
             ))
             .map_err(|_| "No radio tracks available from this source.".to_owned())
     });
-    let host = Host::with_radio(device.clone(), media_source(s, id), Some(select))
-        .map_err(ApiError::Internal)?;
+    let host = Host::with_mixes(
+        device.clone(),
+        media_source(s, id),
+        Some(select),
+        Some(mix_source(s, id)),
+    )
+    .map_err(ApiError::Internal)?;
     hosts.insert(id, (device.address.clone(), host.clone()));
     Ok(host)
 }
@@ -378,16 +385,60 @@ fn receiver_policy(
 async fn receiver_settings(
     db: &sqlx::SqlitePool,
     target: i64,
-) -> Result<(Display, Normalization), String> {
-    let (DbJson(display), DbJson(levels)) =
-        sqlx::query_as::<_, (DbJson<Display>, DbJson<Normalization>)>(
-            "SELECT display,normalization FROM cast_devices WHERE id=?",
+) -> Result<(Display, Normalization, Crossfade), String> {
+    let (DbJson(display), DbJson(levels), DbJson(fades)) =
+        sqlx::query_as::<_, (DbJson<Display>, DbJson<Normalization>, DbJson<Crossfade>)>(
+            "SELECT display,normalization,crossfade FROM cast_devices WHERE id=?",
         )
         .bind(target)
         .fetch_one(db)
         .await
         .map_err(|e| e.to_string())?;
-    Ok((display, levels))
+    Ok((display, levels, fades))
+}
+
+fn mix_source(s: &AppState, target: i64) -> tonearm_cast::MixSource {
+    let db = s.db.clone();
+    let grants = s.casting.grants.clone();
+    let config = s.settings.config.server.clone();
+    let checks = s.casting.checks.clone();
+    let runtime = tokio::runtime::Handle::current();
+    Arc::new(move |ids, index, shuffled, receiver| {
+        let (mut display, levels, fade) = runtime.block_on(receiver_settings(&db, target))?;
+        if !fade.enabled {
+            return Ok(None);
+        }
+        let (policy, _) = receiver_policy(&checks, target, receiver, None, &mut display)?;
+        if !receiver.audio_only && display.mode != VideoMode::AudioOnly {
+            return Ok(None);
+        }
+        let Some(rate) = blend::rate(&policy) else {
+            return Ok(None);
+        };
+        let req = blend::Request::from_queue(ids, index, shuffled, fade, levels, rate);
+        let Some(program) = runtime
+            .block_on(super::mixes::build(&db, &req))
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(None);
+        };
+        let base = match &config.cast_base_url {
+            Some(base) => base.clone(),
+            None => format!(
+                "http://{}",
+                SocketAddr::new(receiver.local_ip()?, config.port)
+            ),
+        };
+        blend::bind(
+            &grants,
+            receiver,
+            &base,
+            policy,
+            program.parts().to_owned(),
+            blend::Delivery::Local(program),
+        )
+        .map(Some)
+    })
 }
 
 fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
@@ -408,7 +459,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
                 SocketAddr::new(receiver.local_ip()?, config.port)
             ),
         };
-        let (mut settings, levels) = runtime.block_on(receiver_settings(&db, target))?;
+        let (mut settings, levels, _) = runtime.block_on(receiver_settings(&db, target))?;
         let (policy, mut preload) =
             receiver_policy(&checks, target, receiver, retry, &mut settings)?;
         let gain = runtime
@@ -940,10 +991,10 @@ pub async fn control(
 /// Only the authenticated queue loader owns history. A new owner (or a queue
 /// with history paused) ends the previous owner's observation, including skips.
 #[derive(Default)]
-struct Listeners(HashMap<(i64, i64), Counter>);
+pub(super) struct Listeners(HashMap<(i64, i64), Counter>);
 
 impl Listeners {
-    fn observe(
+    pub(super) fn observe(
         &mut self,
         receivers: impl IntoIterator<Item = (i64, tonearm_cast::Playback)>,
         now: i64,

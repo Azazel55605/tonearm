@@ -1,7 +1,6 @@
 //! One bounded background worker per server. Scans only enqueue jobs in SQLite.
 //! Opening a track may bump it ahead of the backlog, never waits for decoding.
 mod measure;
-mod music;
 
 use std::time::Duration;
 
@@ -12,6 +11,7 @@ use tonearm_decode::loudness::Blocks;
 #[derive(sqlx::FromRow)]
 struct Job {
     generation: i64,
+    backfill: bool,
     track_id: i64,
     path: String,
     start_ms: i64,
@@ -52,11 +52,14 @@ async fn run_one(
         return Ok(true);
     }
     let job = sqlx::query_as::<_, Job>(
-        "SELECT a.generation, a.track_id, f.path, t.start_ms, t.end_ms, t.duration_ms
+        "SELECT a.generation, a.track_id, f.path, t.start_ms, t.end_ms, t.duration_ms,
+                a.blocks IS NOT NULL AS backfill
          FROM track_analysis a JOIN tracks t ON t.id=a.track_id JOIN files f ON f.id=t.file_id
-         WHERE a.blocks IS NULL AND a.generation=coalesce(
+         WHERE (a.blocks IS NULL OR (a.fade_version=0 AND a.blocks!='null'))
+           AND a.generation=coalesce(
              (SELECT generation FROM track_analysis WHERE track_id=?),
-             (SELECT min(generation) FROM track_analysis WHERE blocks IS NULL))",
+             (SELECT min(generation) FROM track_analysis WHERE blocks IS NULL),
+             (SELECT min(generation) FROM track_analysis WHERE fade_version=0 AND blocks!='null'))",
     )
     .bind(priority)
     .fetch_optional(db)
@@ -65,6 +68,27 @@ async fn run_one(
     let id = job.track_id;
     let generation = job.generation;
     let stop = cancel.clone();
+    if job.backfill {
+        let edges =
+            tokio::task::spawn_blocking(move || measure::edges(&job, || stop.strong_count() > 0))
+                .await
+                .ok()
+                .flatten();
+        if cancel.strong_count() > 0 {
+            // A missing file gets a JSON null. As for a full measurement,
+            // a new file generation invalidates even the unavailable result.
+            sqlx::query(
+                "UPDATE track_analysis
+                SET result=json_set(result, '$.smartFade', json(?)), fade_version=1
+                WHERE generation=?",
+            )
+            .bind(sqlx::types::Json(edges))
+            .bind(generation)
+            .execute(db)
+            .await?;
+        }
+        return Ok(true);
+    }
     let measurement =
         tokio::task::spawn_blocking(move || measure::analyse(&job, || stop.strong_count() == 0))
             .await
@@ -81,7 +105,7 @@ async fn run_one(
         // A JSON null distinguishes an unsupported file from a pending SQL NULL.
         sqlx::query(
             "UPDATE track_analysis SET result=CASE WHEN ? THEN ? ELSE coalesce(result,?) END,
-            blocks=?,lufs=coalesce(?,lufs),peak_db=coalesce(?,peak_db) WHERE generation=?",
+            blocks=?,lufs=coalesce(?,lufs),peak_db=coalesce(?,peak_db),fade_version=1 WHERE generation=?",
         )
         .bind(blocks.is_some())
         .bind(sqlx::types::Json(&result))
@@ -136,4 +160,83 @@ async fn aggregate_one(db: &SqlitePool) -> sqlx::Result<bool> {
         .execute(db)
         .await?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tonearm_library::testing::{FixtureTags, write_wav};
+
+    #[tokio::test]
+    async fn backfills_only_missing_edges_and_invalidates_changed_files_and_cue_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::open(&dir.path().join("test.db")).await.unwrap();
+        let path = dir.path().join("album.wav");
+        write_wav(&path, &FixtureTags::default(), 48_000, 16, 144_000, None);
+        sqlx::raw_sql(
+            "INSERT INTO library_roots (id,path,created_at) VALUES (1,'test',0);
+             INSERT INTO artists (id,name) VALUES (1,'Artist');
+             INSERT INTO albums (id,title,artist_id,folder,created_at) VALUES (1,'Album',1,'test',0);"
+        ).execute(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO files (id,root_id,path,kind,size,mtime,scanned_at)
+            VALUES (1,1,?,'audio',1,1,1)",
+        )
+        .bind(path.to_string_lossy().as_ref())
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO tracks (id,file_id,album_id,artist_id,title,duration_ms,start_ms,end_ms,
+                     codec,lossless,created_at,updated_at)
+                VALUES (1,1,1,1,'Middle',1000,1000,2000,'wav',1,0,0);
+               UPDATE track_analysis SET result='{"status":"ready","bpm":112,"waveform":[17]}',
+                  blocks='{}',lufs=-19.5 WHERE track_id=1;
+               UPDATE album_loudness SET dirty=0,lufs=-21.0;"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let (tx, _rx) = mpsc::channel::<i64>(1);
+        assert!(run_one(&db, None, tx.downgrade()).await.unwrap());
+        assert!(!run_one(&db, Some(1), tx.downgrade()).await.unwrap());
+        let (generation, result, lufs, blocks, dirty): (
+            i64,
+            sqlx::types::Json<serde_json::Value>,
+            f32,
+            String,
+            bool,
+        ) = sqlx::query_as(
+            "SELECT x.generation,x.result,x.lufs,x.blocks,a.dirty FROM track_analysis x
+                JOIN album_loudness a ON a.album_id=1 WHERE x.track_id=1",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(result["smartFade"]["durationMs"], 1000);
+        assert_eq!(result["waveform"][0], 17);
+        assert_eq!(result["bpm"], 112);
+        assert!((lufs + 19.5).abs() < 0.001);
+        assert_eq!(blocks, "{}");
+        assert!(!dirty);
+        sqlx::query("UPDATE tracks SET end_ms=2500,duration_ms=1500 WHERE id=1")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(run_one(&db, Some(1), tx.downgrade()).await.unwrap());
+        let (next, duration):(i64,i64)=sqlx::query_as(
+            "SELECT generation,result->>'$.smartFade.durationMs' FROM track_analysis WHERE track_id=1")
+            .fetch_one(&db).await.unwrap();
+        assert_ne!(generation, next);
+        assert_eq!(duration, 1500);
+        sqlx::query("UPDATE files SET mtime=2 WHERE id=1")
+            .execute(&db)
+            .await
+            .unwrap();
+        let stale:bool=sqlx::query_scalar(
+            "SELECT generation=? OR result IS NOT NULL OR fade_version!=0 FROM track_analysis WHERE track_id=1")
+            .bind(next).fetch_one(&db).await.unwrap();
+        assert!(!stale);
+        db.close().await;
+    }
 }

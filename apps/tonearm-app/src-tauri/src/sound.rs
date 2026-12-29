@@ -12,6 +12,26 @@ use crate::AppState;
 
 const FILE: &str = "sound.json";
 
+/// Match the server's track details. The edge windows cannot supply a full
+/// waveform or reliably describe a tempo or key change partway through.
+pub(crate) fn analysis_view(
+    fade: Option<&tonearm_core::smart_fade::Analysis>,
+    lufs: Option<f64>,
+    peak: Option<f64>,
+) -> serde_json::Value {
+    let Some(fade) = fade else {
+        return serde_json::json!({"status":"unavailable"});
+    };
+    let (a, b) = (&fade.intro, &fade.outro);
+    let bpm = a.bpm.filter(|n| Some(*n) == b.bpm);
+    let key = a.key.as_ref().filter(|s| Some(*s) == b.key.as_ref());
+    serde_json::json!({
+        "status":"ready","smartFade":fade,"waveform":[], "bpm":bpm,"key":key,
+        "loudnessLufs":lufs,"truePeakDb":peak,
+        "dynamicRangeDb":peak.zip(lufs).map(|(p,l)| p-l),"loudnessRangeLu":null
+    })
+}
+
 /// Recovers damaged settings without discarding the original file.
 pub fn load(dir: &Path) -> (SoundStore, Option<String>) {
     let path = dir.join(FILE);

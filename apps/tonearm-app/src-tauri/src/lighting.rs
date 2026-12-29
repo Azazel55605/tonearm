@@ -178,6 +178,27 @@ fn open(s: &AppState, id: i64, meter: bool) -> (Option<String>, Option<Meter>) {
     )
 }
 
+/// Read each grid once on the lighting loader. No decode, playback retries
+/// or change to the server's offline state.
+fn beats(s: &AppState, id: i64) -> Option<tonearm_core::smart_fade::Analysis> {
+    if tonearm_core::is_provider_id(id) {
+        return None;
+    }
+    let path = format!("tracks/{id}/analysis");
+    let mut value = if id < 0 {
+        s.device.get(&path).ok()?
+    } else if let Some(cached) = s.server.downloads().ok()?.analysis(id) {
+        cached
+    } else {
+        let client = s.server.client().ok()?;
+        if client.offline() {
+            return None;
+        }
+        client.get_json(&path).ok()?
+    };
+    serde_json::from_value(value.get_mut("smartFade")?.take()).ok()
+}
+
 type Targets = BTreeMap<String, bool>;
 
 /// One subscription feeds all lamps following the current output, independent
@@ -224,14 +245,22 @@ impl Local {
             self.subscription = None;
         }
         let state = s.clone();
-        let mut frame = self
-            .color
-            .frame(id, cursor.load, false, cursor.position, move || {
-                open(&state, id, false)
-            });
-        if self.subscription.is_some() {
-            frame.levels = *self.levels.lock().unwrap_or_else(PoisonError::into_inner);
-        }
+        let reactive = self.subscription.is_some();
+        let levels = self
+            .subscription
+            .as_ref()
+            .and_then(|_| *self.levels.lock().unwrap_or_else(PoisonError::into_inner));
+        let frame = self.color.frame(
+            id,
+            cursor.load,
+            reactive,
+            cursor.position,
+            levels,
+            move || {
+                let (color, meter) = open(&state, id, false);
+                (color, meter, reactive.then(|| beats(&state, id)).flatten())
+            },
+        );
         for key in keys {
             if targets.contains_key(key) {
                 frames.insert(key.to_owned(), frame.clone());
@@ -255,7 +284,12 @@ async fn direct(s: &AppState, targets: &Targets, follow: &mut Follow, frames: &m
                 track.load,
                 reactive,
                 track.position_ms,
-                move || open(&state, track.track_id, reactive),
+                None,
+                move || {
+                    let (color, meter) = open(&state, track.track_id, reactive);
+                    let grid = meter.as_ref().and_then(|_| beats(&state, track.track_id));
+                    (color, meter, grid)
+                },
             );
             for key in keys {
                 if targets.contains_key(key) {
