@@ -1402,3 +1402,33 @@ output and light delay for each run. Start with one light at low brightness.
       on a video receiver and drift in a synchronized room. Compare the
       preview and exported report. Check for paths, names, credentials and
       URLs, then switch accounts and check the old app trace is gone.
+## Library management and recovery
+
+Use a disposable server, a **copy** of a multi-disc album and a private
+backup dataset. Keep the music mount read-only in Tonearm. Follow the
+[API and restore guide](../library-management.md).
+
+- [ ] Run a baseline scan. Add a duplicate, a different encoding, a broken file,
+      a track gap and a small cover. Check grouping and severity, dismiss one
+      finding, restore it, then add an LRC and rescan only its folder.
+- [ ] Set a description, cover and playback defaults. Exclude a subtree from
+      discovery. Confirm it remains browsable and downloadable, while random
+      tracks, mixes and radio avoid it. Check sibling folders with similar names.
+- [ ] Save a playlist, favourite, play, track and folder stations, and phone
+      downloads containing multiple CUE offsets. Unmount the music root and
+      scan. Check the root warning and unchanged catalog, then remount.
+- [ ] Move both discs on the NAS. Review old and new paths, restore a changed
+      CUE sheet after testing rejection and approve the complete move. Check
+      IDs, cuts, audio bytes, activity, stations and artwork. Repeat with
+      ambiguous copies. Confirm independent files are never silently merged.
+- [ ] Sync the phone and desktop, disconnect, restart offline and play the
+      renamed folder and a separately saved track without downloading them again.
+- [ ] Compare editions, change the preferred album, separate an untagged copy,
+      rescan and undo the split. Confirm the original audio is unchanged.
+- [ ] Run a scheduled snapshot to the intended share. Check permissions, a
+      failed write, last success, retries and retention of unrelated files.
+      Validate a copy and check that a damaged copy fails before replacement.
+- [ ] Stop the test server. Restore into an empty configuration using the
+      reviewed checksum. Reattach the same music mounts, sign in and verify
+      personal data, artwork, settings, revoked sessions and credentials that
+      need re-entry. Repeat over a test instance and check its rollback files.

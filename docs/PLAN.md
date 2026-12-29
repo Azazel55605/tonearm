@@ -492,30 +492,33 @@ fields, server endpoints and recovery behavior.
 
 ### Phase 19 — Server library management and recovery
 
-- [ ] **Library health in server admin.** Group findings by folder, album and
+- [x] **Library health API.** Group findings by folder, album and
       severity. Find unreadable files, incomplete or inconsistent tags, missing
       artwork or lyrics, disc and track gaps, duplicate files, possible alternate
       encodings, small covers and clipping indicators. Show evidence, affected paths,
       scan time, filters, dismiss and rescan actions. Label uncertain findings,
       including suspected lossy sources in lossless files. Keep scans read-only.
-- [ ] **Folder management.** Extend the existing Folders tab with recent changes,
+- [x] **Folder management API.** Provide recent changes,
       per-folder rescans, artwork, descriptions, playback defaults and exclusions
       from discovery. Distinguish an unavailable root from deleted music.
       Preview moves and renames. Relink confirmed matches across playlists, hearts,
       listening history, radio seeds and saved downloads, including CUE offsets.
-- [ ] **Backups and restore.** Schedule consistent snapshots of the catalog,
+- [x] **Backups and restore.** Schedule consistent snapshots of the catalog,
       playlists, listening data, server settings and overrides to a folder or
       mounted network share. Show retention, last success and failures. Describe
       what is included, which credentials require re-entry and where the music
       must be mounted. Validate a backup and preview restoration before replacing data.
-- [ ] **Editions, lower priority.** Group releases, choose a preferred edition
+- [x] **Editions.** Group releases, choose a preferred edition
       and compare track lists, formats, loudness and dynamics. Separate exact
       duplicates from candidate recordings and alternate masters. Preserve files
       and let the owner correct groupings. Use generated fixtures for initial tests.
 
-**First checks.** Move a multi-disc folder, temporarily unmount its library,
-then restore a snapshot into a clean server. Confirm that personal data, references
-and original audio survive. Review ambiguous matches without merging them.
+- [x] **Admin and app screens.** Review [library health, moves and backups](library-management.md)
+      in server admin. Compare editions and use folder playback defaults on
+      desktop, mobile and TV.
+- [ ] **TrueNAS and device checks.** Run the [recovery checklist](testing/manual-checklist.md#library-management-and-recovery)
+      with a disposable dataset and a separate test configuration. Confirm physical
+      downloads, read-only mounts and recovery from the intended backup share.
 
 ### Phase 20 — Listening scenes
 
