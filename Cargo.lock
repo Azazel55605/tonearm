@@ -6225,6 +6225,7 @@ dependencies = [
  "mdns-sd",
  "mime_guess",
  "rcgen",
+ "realfft",
  "reqwest",
  "resvg",
  "ring",

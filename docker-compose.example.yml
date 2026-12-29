@@ -18,6 +18,7 @@ services:
       PUID: "1000"
       PGID: "1000"
       TONEARM_LOG: info
+      # TONEARM_BACKUP_DIR: /backups  # optional separate writable mount below
       # TONEARM_PORT: "8350"  # HTTP listening port in host mode
       # With a port mapping or reverse proxy, use the address receivers can reach.
       # TONEARM_CAST_BASE_URL: http://nas.local:8350
@@ -29,6 +30,7 @@ services:
       # TONEARM_ADMIN_USER: admin
       # TONEARM_ADMIN_PASSWORD: change-me-please
     volumes:
+      # - /path/to/private/backups:/backups  # owned by PUID:PGID
       - ./config:/config # database, artwork cache, settings
       - /path/to/music:/music:ro # read-only: Tonearm never changes your files
       # More music folders: mount each one somewhere else in the container,

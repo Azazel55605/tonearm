@@ -341,7 +341,11 @@ impl Server {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if (method == "POST" && matches!(path, "providers/ambient/mix" | "sendspin"))
+        if (method == "POST"
+            && matches!(
+                path,
+                "providers/ambient/mix" | "sendspin" | "library/editions/compare"
+            ))
             || sharing_request(method, path)
             || matches!(
                 (method, path),

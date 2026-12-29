@@ -4,6 +4,7 @@
 //! | Variable | Overrides |
 //! |---|---|
 //! | `TONEARM_CONFIG_DIR` | config folder (default `./config`; `/config` in the image) |
+//! | `TONEARM_BACKUP_DIR` | optional existing private snapshot directory (default `<config>/backups`) |
 //! | `TONEARM_CACHE_DIR` | artwork cache (default `<config>/cache`) |
 //! | `TONEARM_BIND`, `TONEARM_PORT` | `server.bind`, `server.port` |
 //! | `TONEARM_MUSIC_DIR` | adds a library folder if it exists (`/music` in the image) |
@@ -184,6 +185,20 @@ fn add_root(roots: &mut Vec<PathBuf>, p: PathBuf) {
     }
 }
 
+/// Locate the live data and cache without parsing settings. An operator can
+/// still recover a corrupt configuration from the offline CLI.
+#[must_use]
+pub fn paths(env: &dyn Fn(&str) -> Option<String>) -> Paths {
+    let config_dir = PathBuf::from(env("TONEARM_CONFIG_DIR").unwrap_or_else(|| "config".into()));
+    let cache_dir =
+        env("TONEARM_CACHE_DIR").map_or_else(|| config_dir.join("cache"), PathBuf::from);
+    Paths {
+        database: config_dir.join("tonearm.db"),
+        config_dir,
+        cache_dir,
+    }
+}
+
 /// Loads settings. `env` looks up an environment variable (injected for tests).
 /// Creates the config folder and a commented `tonearm.toml` if missing.
 ///
@@ -191,12 +206,13 @@ fn add_root(roots: &mut Vec<PathBuf>, p: PathBuf) {
 /// Returns [`ConfigError`] when files can't be read or written, the TOML is
 /// invalid, or an environment variable has an invalid value.
 pub fn load(env: &dyn Fn(&str) -> Option<String>) -> Result<Settings, ConfigError> {
-    let config_dir = PathBuf::from(env("TONEARM_CONFIG_DIR").unwrap_or_else(|| "config".into()));
+    let paths = paths(env);
+    let config_dir = &paths.config_dir;
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| ConfigError::Io { path, source }
     };
-    std::fs::create_dir_all(&config_dir).map_err(io(&config_dir))?;
+    std::fs::create_dir_all(config_dir).map_err(io(config_dir))?;
 
     let file = config_dir.join(CONFIG_FILE);
     if !file.exists() {
@@ -261,9 +277,7 @@ pub fn load(env: &dyn Fn(&str) -> Option<String>) -> Result<Settings, ConfigErro
         config.auth.session_days = parse_num("TONEARM_SESSION_DAYS", &v)?;
     }
 
-    let cache_dir =
-        env("TONEARM_CACHE_DIR").map_or_else(|| config_dir.join("cache"), PathBuf::from);
-    std::fs::create_dir_all(&cache_dir).map_err(io(&cache_dir))?;
+    std::fs::create_dir_all(&paths.cache_dir).map_err(io(&paths.cache_dir))?;
 
     let initial_admin = match (env("TONEARM_ADMIN_USER"), env("TONEARM_ADMIN_PASSWORD")) {
         (Some(username), Some(password)) if !username.trim().is_empty() => Some(InitialAdmin {
@@ -274,12 +288,8 @@ pub fn load(env: &dyn Fn(&str) -> Option<String>) -> Result<Settings, ConfigErro
     };
 
     Ok(Settings {
-        paths: Paths {
-            database: config_dir.join("tonearm.db"),
-            config_dir,
-            cache_dir,
-        },
         config,
+        paths,
         initial_admin,
     })
 }

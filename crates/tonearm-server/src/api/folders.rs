@@ -143,6 +143,7 @@ async fn top_level(state: &AppState) -> ApiResult<FolderListing> {
         folders: roots
             .into_iter()
             .map(|r| Folder {
+                settings: None,
                 root_id: r.id,
                 path: String::new(),
                 name: last_name(&r.path),
@@ -197,7 +198,7 @@ pub async fn list_folders(
 ) -> ApiResult<Json<FolderListing>> {
     p.require(Scope::Read)?;
     let Some(root_id) = q.root else {
-        return Ok(Json(top_level(&state).await?));
+        return super::maintenance::decorate(&state, top_level(&state).await?).await;
     };
 
     let root_path = sqlx::query_scalar!("SELECT path FROM library_roots WHERE id = ?", root_id)
@@ -243,6 +244,7 @@ pub async fn list_folders(
     let mut folders: Vec<Folder> = children
         .into_iter()
         .map(|(name, r)| Folder {
+            settings: None,
             root_id,
             path: if rel.is_empty() {
                 name.clone()
@@ -269,29 +271,26 @@ pub async fn list_folders(
 
     let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
     let parents = breadcrumbs(root_id, &root_path, &parts);
-    let folder = if rel.is_empty() {
-        Folder {
-            root_id,
-            path: String::new(),
-            name: last_name(&root_path),
-            track_count: total,
-            artwork_id: here.artwork,
-        }
-    } else {
-        Folder {
-            root_id,
-            name: parts.last().copied().unwrap_or_default().to_owned(),
-            path: rel,
-            track_count: total,
-            artwork_id: here.artwork,
-        }
+    let folder = Folder {
+        settings: None,
+        root_id,
+        name: parts
+            .last()
+            .map_or_else(|| last_name(&root_path), |name| (*name).to_owned()),
+        path: rel,
+        track_count: total,
+        artwork_id: here.artwork,
     };
-    Ok(Json(FolderListing {
-        folder: Some(folder),
-        parents,
-        folders,
-        tracks: rows.into_iter().map(|t| track_dto(t, admin)).collect(),
-    }))
+    super::maintenance::decorate(
+        &state,
+        FolderListing {
+            folder: Some(folder),
+            parents,
+            folders,
+            tracks: rows.into_iter().map(|t| track_dto(t, admin)).collect(),
+        },
+    )
+    .await
 }
 
 /// Most tracks returned for one folder with everything below it.
@@ -300,6 +299,8 @@ const MAX_FOLDER_TRACKS: i64 = 5000;
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct FolderTracksQuery {
+    /// Apply folder playback order and recursion. Downloads always use the complete tree.
+    pub playback: Option<bool>,
     /// Library folder id.
     pub root: i64,
     /// Path inside the library folder. Leave out for all of it.
@@ -333,10 +334,21 @@ pub async fn folder_tracks(
         format!("{base}{rel}/")
     };
     let end = subtree_end(&prefix);
+    let defaults: Option<(bool, String)> = if q.playback == Some(true) {
+        sqlx::query_as(
+            "SELECT recursive,play_order FROM folder_settings WHERE root_id=? AND path=?",
+        )
+        .bind(q.root)
+        .bind(&rel)
+        .fetch_optional(&state.db)
+        .await?
+    } else {
+        None
+    };
     let rows: Vec<TrackRow> = sqlx::query_as(
         "SELECT td.* FROM track_details td JOIN files f ON f.id = td.file_id
-         WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ?
-         ORDER BY f.dir, td.album_title COLLATE NOCASE, td.album_id,
+         WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ? AND (? OR f.dir=?)
+         ORDER BY f.dir, CASE WHEN ? THEN td.path END COLLATE NOCASE,td.album_title COLLATE NOCASE, td.album_id,
                   COALESCE(td.disc_number, 1), COALESCE(td.track_number, 1000000),
                   td.start_ms, td.path, td.id
          LIMIT ? OFFSET ?",
@@ -344,6 +356,9 @@ pub async fn folder_tracks(
     .bind(q.root)
     .bind(&prefix)
     .bind(&end)
+    .bind(defaults.as_ref().is_none_or(|(recursive,_)|*recursive))
+    .bind(&prefix)
+    .bind(defaults.is_some_and(|(_,order)|order=="filename"))
     .bind(MAX_FOLDER_TRACKS)
     .bind(q.offset.unwrap_or_default())
     .fetch_all(&state.db)

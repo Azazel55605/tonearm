@@ -123,6 +123,8 @@ impl Default for Settings {
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Catalog {
+    #[serde(default)]
+    moves_through: Option<(String, i64)>,
     entries: Vec<Entry>,
     paused: bool,
     settings: Settings,

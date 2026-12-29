@@ -27,6 +27,8 @@ use crate::artwork_store::ArtworkStore;
 use crate::db::now;
 use crate::error::ApiError;
 
+pub(crate) mod changes;
+
 pub use tonearm_library::directory::{UNKNOWN_ALBUM, UNKNOWN_ARTIST};
 
 /// Live progress of a scan.
@@ -55,7 +57,7 @@ pub struct Scanner {
     db: SqlitePool,
     store: ArtworkStore,
     events: broadcast::Sender<ScanProgress>,
-    current: Mutex<Option<i64>>,
+    pub(crate) current: Mutex<Option<i64>>,
     cancel: AtomicBool,
 }
 
@@ -107,6 +109,15 @@ impl Scanner {
         full: bool,
         started_by: Option<i64>,
     ) -> Result<i64, ApiError> {
+        self.start_in(full, started_by, None).await
+    }
+
+    pub(crate) async fn start_in(
+        self: &Arc<Self>,
+        full: bool,
+        started_by: Option<i64>,
+        scope: Option<(i64, String)>,
+    ) -> Result<i64, ApiError> {
         let mut current = self.current.lock().await;
         if current.is_some() {
             return Err(ApiError::Conflict("A scan is already running.".into()));
@@ -133,7 +144,7 @@ impl Scanner {
                 ..ScanProgress::default()
             };
             me.publish(&progress);
-            let result = me.run(full, &mut progress).await;
+            let result = me.run(full, scope, &mut progress).await;
             progress.phase = "done".into();
             match result {
                 Ok(()) if me.cancel.load(Ordering::SeqCst) => progress.status = "cancelled".into(),
@@ -199,13 +210,19 @@ impl Scanner {
 
     async fn walk_roots(
         &self,
-        roots: Vec<RootRow>,
+        roots: &[RootRow],
+        scope: Option<&(i64, String)>,
         full: bool,
         progress: &mut ScanProgress,
     ) -> Result<Vec<(i64, Vec<FoundFile>, scan::Changes)>, ApiError> {
         let mut plans = Vec::new();
         for root in roots {
-            let path = PathBuf::from(&root.path);
+            if scope.is_some_and(|(id, _)| *id != root.id) {
+                continue;
+            }
+            let base = PathBuf::from(&root.path);
+            let path = scope.map_or_else(|| base.clone(), |(_, path)| base.join(path));
+            let subtree = path.clone();
             let exclude: Vec<PathBuf> = sqlx::query_scalar!(
                 "SELECT path FROM library_excludes WHERE root_id = ?",
                 root.id
@@ -215,17 +232,24 @@ impl Scanner {
             .into_iter()
             .map(PathBuf::from)
             .collect();
-            let (found, walk_errors) =
-                tokio::task::spawn_blocking(move || scan::walk(&path, &exclude))
+            let (found, walk_errors, identity, lyrics) =
+                tokio::task::spawn_blocking(move || changes::walk(&base, &path, &exclude))
                     .await
                     .map_err(|e| ApiError::Internal(e.to_string()))?;
-            if !Path::new(&root.path).is_dir() {
+            let empty = !found.iter().any(|f| f.kind == FileKind::Audio);
+            if let Some(issue) = changes::availability(
+                &self.db,
+                root,
+                scope.is_none_or(|(_, rel)| rel.is_empty()),
+                identity,
+                empty,
+                &walk_errors,
+            )
+            .await?
+            {
                 progress.errors += 1;
-                progress.message = Some(format!("Library folder not found: {}", root.path));
-            }
-            progress.errors += i64::try_from(walk_errors.len()).unwrap_or(0);
-            for e in &walk_errors {
-                tracing::warn!(error = %e, "could not read folder entry");
+                progress.message = Some(issue);
+                continue;
             }
             progress.files_found += i64::try_from(found.len()).unwrap_or(0);
 
@@ -246,10 +270,18 @@ impl Scanner {
             .await?
             .into_iter()
             .collect();
+            let facts = changes::facts(&self.db, root.id).await?;
             let known: HashMap<PathBuf, KnownFile> = known_rows
                 .into_iter()
+                .filter(|r| Path::new(&r.path).starts_with(&subtree))
                 .map(|r| {
-                    let refresh = full || unindexed.contains(&r.path);
+                    let refresh = full
+                        || unindexed.contains(&r.path)
+                        || (FileKind::of(Path::new(&r.path)) == Some(FileKind::Audio)
+                            && facts.get(&r.path).is_none_or(|has_lyrics| {
+                                *has_lyrics
+                                    != lyrics.contains(&Path::new(&r.path).with_extension(""))
+                            }));
                     (
                         PathBuf::from(r.path),
                         KnownFile {
@@ -267,7 +299,12 @@ impl Scanner {
         Ok(plans)
     }
 
-    async fn run(&self, full: bool, progress: &mut ScanProgress) -> Result<(), ApiError> {
+    async fn run(
+        &self,
+        full: bool,
+        scope: Option<(i64, String)>,
+        progress: &mut ScanProgress,
+    ) -> Result<(), ApiError> {
         let roots = sqlx::query_as!(
             RootRow,
             r#"SELECT id AS "id!", path FROM library_roots ORDER BY id"#
@@ -279,8 +316,42 @@ impl Scanner {
         }
 
         // Walk every root first so the total is known before reading starts.
-        let plans = self.walk_roots(roots, full, progress).await?;
-        let dirs_total = plan_dirs(&plans);
+        let mut plans = self
+            .walk_roots(&roots, scope.as_ref(), full, progress)
+            .await?;
+        // Cross-folder moves must be recognised even on a scoped rescan.
+        // Look outside the subtree only when the file set changed.
+        if scope.is_some()
+            && plans
+                .iter()
+                .any(|(_, _, c)| !c.added.is_empty() || !c.removed.is_empty())
+        {
+            progress.files_found = 0;
+            let mut all = self.walk_roots(&roots, None, false, progress).await?;
+            for (id, _, diff) in &mut all {
+                if let Some((_, _, partial)) = plans.iter().find(|(root, _, _)| root == id) {
+                    diff.changed.clone_from(&partial.changed);
+                }
+            }
+            plans = all;
+        }
+        let mut dirs_total = plan_dirs(&plans);
+        if self.cancel.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let held = changes::review(&self.db, &plans, scope.is_none(), &self.cancel).await?;
+        if !held.is_empty() {
+            progress.message = Some(format!("{} folders held for move review.", held.len()));
+        }
+        dirs_total.retain(|d| {
+            !held.contains(&d.dir)
+                && scope.as_ref().is_none_or(|(id, path)| {
+                    *id == d.root_id
+                        && roots.iter().any(|r| {
+                            r.id == *id && d.dir.starts_with(Path::new(&r.path).join(path))
+                        })
+                })
+        });
         progress.files_to_read = dirs_total
             .iter()
             .map(|d| i64::try_from(d.files.len()).unwrap_or(0))
@@ -337,8 +408,14 @@ impl Scanner {
         )
         .execute(&mut *tx)
         .await?;
-        let orphans = sqlx::query_scalar!(
+        sqlx::query(
+            "DELETE FROM folder_changes WHERE id <= (SELECT max(id) FROM folder_changes)-20000",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let orphans:Vec<String> = sqlx::query_scalar(
             "DELETE FROM artwork WHERE id NOT IN (SELECT artwork_id FROM albums WHERE artwork_id IS NOT NULL)
+             AND id NOT IN (SELECT artwork_id FROM folder_settings WHERE artwork_id IS NOT NULL)
              RETURNING hash"
         )
         .fetch_all(&mut *tx)
@@ -358,24 +435,20 @@ impl Scanner {
     async fn index_dir(&self, work: &DirWork) -> Result<DirOutcome, ApiError> {
         // Read everything from disk before opening a transaction.
         let files = work.files.clone();
-        let read =
-            tokio::task::spawn_blocking(move || read_dir_files(&files, |p| std::fs::File::open(p)))
-                .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let inspect = work.inspect.clone();
+        let (read, facts) = tokio::task::spawn_blocking(move || {
+            let read = read_dir_files(&files, |p| std::fs::File::open(p));
+            let facts = changes::inspect(&inspect);
+            (read, facts)
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
 
         let mut outcome = DirOutcome::default();
         let now = now();
         let mut tx = self.db.begin().await?;
 
-        for p in &work.removed {
-            let path = p.to_string_lossy().into_owned();
-            let kind = sqlx::query_scalar!("DELETE FROM files WHERE path = ? RETURNING kind", path)
-                .fetch_optional(&mut *tx)
-                .await?;
-            if kind.as_deref() == Some("audio") {
-                outcome.removed_audio += 1;
-            }
-        }
+        outcome.removed_audio = remove_files(&mut tx, work).await?;
 
         // Upsert every file in the folder and remember its id.
         let mut file_ids: HashMap<PathBuf, i64> = HashMap::new();
@@ -409,6 +482,16 @@ impl Scanner {
             )
             .fetch_one(&mut *tx)
             .await?;
+            if let Some((digest, lyrics)) = facts.get(&f.path) {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO file_facts(file_id,digest,has_lrc) VALUES(?,?,?)",
+                )
+                .bind(id)
+                .bind(digest)
+                .bind(lyrics)
+                .execute(&mut *tx)
+                .await?;
+            }
             file_ids.insert(f.path.clone(), id);
         }
         outcome.errors += i64::try_from(read.errors.len()).unwrap_or(0);
@@ -425,7 +508,7 @@ impl Scanner {
             let cue_file_id = t.cue.as_ref().and_then(|c| file_ids.get(c).copied());
             let artist_id = artist_id(&mut tx, &t.artist).await?;
             let album_artist_id = artist_id_for_album(&mut tx, t, artist_id).await?;
-            let album_id = album_id(&mut tx, t, album_artist_id, &folder, now).await?;
+            let album_id = album_id(&mut tx, t, file_id, album_artist_id, &folder, now).await?;
             let choice = album_art.entry(album_id).or_default();
             if choice.is_none() {
                 *choice =
@@ -591,6 +674,14 @@ fn plan_dirs(plans: &[(i64, Vec<FoundFile>, scan::Changes)]) -> Vec<DirWork> {
             dirs_total.push(DirWork {
                 root_id: *root_id,
                 dir,
+                inspect: files
+                    .iter()
+                    .filter(|f| {
+                        f.kind == FileKind::Audio
+                            && (added.contains(&f.path) || changed.contains(&f.path))
+                    })
+                    .map(|f| f.path.clone())
+                    .collect(),
                 files,
                 removed: removed_here,
                 audio_added,
@@ -613,6 +704,7 @@ enum ArtChoice {
 
 struct DirWork {
     root_id: i64,
+    inspect: Vec<PathBuf>,
     dir: PathBuf,
     files: Vec<FoundFile>,
     removed: Vec<PathBuf>,
@@ -655,6 +747,7 @@ async fn artist_id_for_album(
 async fn album_id(
     tx: &mut Transaction<'_, Sqlite>,
     t: &NewTrack,
+    file_id: i64,
     artist_id: i64,
     folder: &str,
     now: i64,
@@ -663,12 +756,17 @@ async fn album_id(
     let year = t.tags.year;
     let genre = t.tags.genre.clone();
     let mbid = t.tags.musicbrainz_release_id.clone();
-    if let Some(id) = sqlx::query_scalar!(
-        "SELECT id FROM albums WHERE artist_id = ? AND title = ? AND release_key = ?",
-        artist_id,
-        t.album,
-        release_key
+    if let Some(id) = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM albums WHERE artist_id=?1 AND title=?2 AND release_key=coalesce((
+            SELECT a.release_key FROM tracks t JOIN albums a ON a.id=t.album_id
+            WHERE ?3='' AND t.file_id=?4 AND t.start_ms=?5 AND a.artist_id=?1 AND a.title=?2 AND a.release_key LIKE 'manual:%'
+        ),?3)",
     )
+    .bind(artist_id)
+    .bind(&t.album)
+    .bind(&release_key)
+    .bind(file_id)
+    .bind(t.start_ms)
     .fetch_optional(&mut **tx)
     .await?
     {
@@ -802,4 +900,24 @@ async fn tracks_of_files(
     out.sort_unstable();
     out.dedup();
     Ok(out)
+}
+
+async fn remove_files(tx: &mut Transaction<'_, Sqlite>, work: &DirWork) -> Result<i64, ApiError> {
+    let mut count = 0;
+    for p in &work.removed {
+        let path = p.to_string_lossy().into_owned();
+        if FileKind::of(p) == Some(FileKind::Cue) {
+            // A renamed CUE sheet may still describe exactly the old cuts.
+            sqlx::query("UPDATE tracks SET cue_file_id=NULL WHERE cue_file_id=(SELECT id FROM files WHERE path=?)")
+                .bind(&path).execute(&mut **tx).await?;
+        }
+        let kind = sqlx::query_scalar!("DELETE FROM files WHERE path = ? RETURNING kind", path)
+            .fetch_optional(&mut **tx)
+            .await?;
+        if kind.as_deref() == Some("audio") {
+            count += 1;
+        }
+    }
+
+    Ok(count)
 }

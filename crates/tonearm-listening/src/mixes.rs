@@ -114,7 +114,8 @@ async fn rows(
 ) -> Result<Vec<Row>, Error> {
     let mut qb = QueryBuilder::new("");
     push_base(&mut qb, owner, now);
-    qb.push(NOT_SKIPPED);
+    qb.push(NOT_SKIPPED)
+        .push(" AND t.id NOT IN (SELECT id FROM discovery_exclusions)");
     if !def.filter.is_empty() {
         qb.push(" AND ");
         qb.push(def.filter);

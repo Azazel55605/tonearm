@@ -1,0 +1,615 @@
+use super::*;
+use std::fs;
+
+async fn request(s: &Server, admin: &str, method: &str, route: &str, body: Option<Value>) -> Value {
+    let res = s
+        .call(method, &format!("/api/v1/{route}"), Some(admin), body, &[])
+        .await;
+    assert!(
+        res.status.is_success(),
+        "{route}: {} {}",
+        res.status,
+        String::from_utf8_lossy(&res.body)
+    );
+    if res.body.is_empty() {
+        Value::Null
+    } else {
+        res.json()
+    }
+}
+async fn setup(s: &Server) -> String {
+    let admin = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username":"admin","password":"management tests"})),
+            &[],
+        )
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    request(
+        s,
+        &admin,
+        "POST",
+        "library/roots",
+        Some(json!({"path":s.music})),
+    )
+    .await;
+    s.scan(&admin).await;
+    admin
+}
+async fn wait(s: &Server, admin: &str, id: &Value) {
+    for _ in 0..300 {
+        let job = request(s, admin, "GET", &format!("scans/{id}"), None).await;
+        if job["status"] != "running" {
+            assert_eq!(job["status"], "completed", "{job}");
+            assert_eq!(job["errors"], 0, "{job}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("scan took too long")
+}
+
+#[tokio::test]
+async fn health_folder_drilldown_matches_each_group_even_at_the_root() {
+    let s = Server::new().await;
+    for folder in ["", "Artist", "Artist/Album"] {
+        let dir = s.music.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("broken.flac"), b"broken").unwrap();
+    }
+    let admin = setup(&s).await;
+    let report = async |query: String| {
+        request(
+            &s,
+            &admin,
+            "GET",
+            &format!("library/health?kind=unreadable&{query}"),
+            None,
+        )
+        .await
+    };
+    let groups = report("groupBy=folder".into()).await;
+    assert_eq!(groups["total"], 3, "{groups}");
+    for group in groups["items"].as_array().unwrap() {
+        let filter = &group["filter"];
+        assert_eq!(filter["exactFolder"], true);
+        let folder = filter["path"].as_str().unwrap();
+        let page = report(format!(
+            "root={}&path={folder}&exactFolder=true",
+            filter["root"]
+        ))
+        .await;
+        assert_eq!(page["total"], group["count"]);
+        assert_eq!(page["items"][0]["folder"], folder);
+    }
+    assert_eq!(report("path=Artist".into()).await["total"], 2);
+}
+
+#[tokio::test]
+async fn cue_moves_check_bytes_and_offsets_preserve_references_and_survive_mount_loss() {
+    let s = Server::new().await;
+    build_library(&s.music);
+    let admin = setup(&s).await;
+    let get = |route: &'static str| request(&s, &admin, "GET", route, None);
+    let songs = get("tracks/random").await;
+    let song = songs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Café Carrier")
+        .unwrap();
+    let track = &song["id"];
+    let root = &song["folder"]["rootId"];
+    request(
+        &s,
+        &admin,
+        "PUT",
+        &format!("favourites/track/{track}"),
+        None,
+    )
+    .await;
+    let playlist = request(
+        &s,
+        &admin,
+        "POST",
+        "playlists",
+        Some(json!({"name":"Cues","trackIds":[track]})),
+    )
+    .await;
+    let path = format!("playlists/{}", playlist["id"].as_str().unwrap());
+    request(&s,&admin,"POST","plays",Some(json!({"plays":[{"id":"test","trackId":track,"startedAt":tonearm_server::db::now()*1000-61000,"playedMs":60000,"counted":true}]}))).await;
+    let folder = "Kito & Rhee/Slow Signal";
+    for seed in [
+        json!({"kind":"folder","rootId":root,"path":folder}),
+        json!({"kind":"track","id":track}),
+    ] {
+        request(
+            &s,
+            &admin,
+            "POST",
+            "radio/stations",
+            Some(json!({"name":"Cue station","station":{"seed":seed}})),
+        )
+        .await;
+    }
+    let settings = json!({"rootId":root,"path":folder,"description":"From the server","artworkId":null,"playOrder":"filename","recursive":false,"shuffle":true,"excludedFromDiscovery":true});
+    request(
+        &s,
+        &admin,
+        "PUT",
+        "library/folders/settings",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(get("tracks/random").await.as_array().unwrap().len(), 3);
+    let offline = s.dir.path().join("unmounted");
+    fs::rename(&s.music, &offline).unwrap();
+    assert_eq!(s.scan(&admin).await["removed"], 0);
+    assert_eq!(track_count(&s, &admin).await, 6);
+    assert_eq!(get("library/health?kind=unavailableRoot").await["total"], 1);
+    fs::create_dir(&s.music).unwrap();
+    assert_eq!(s.scan(&admin).await["removed"], 0);
+    fs::remove_dir(&s.music).unwrap();
+    fs::rename(&offline, &s.music).unwrap();
+    let new = s.music.join("Moved");
+    fs::rename(s.music.join(folder), &new).unwrap();
+    assert_eq!(s.scan(&admin).await["removed"], 0);
+    let pending = get("library/moves").await;
+    let m = &pending["moves"][0];
+    assert_eq!(m["offsets"], json!([0, 262_000, 420_000]), "{m}");
+    let confirm = json!({"ids":[m["id"]],"action":"relink"});
+    let cue = new.join("Slow Signal.cue");
+    let original = fs::read_to_string(&cue).unwrap();
+    fs::write(&cue, original.replace("04:22:00", "04:23:00")).unwrap();
+    assert_eq!(
+        s.call(
+            "POST",
+            "/api/v1/library/moves",
+            Some(&admin),
+            Some(confirm.clone()),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::CONFLICT
+    );
+    fs::write(&cue, original).unwrap();
+    let done = request(&s, &admin, "POST", "library/moves", Some(confirm)).await;
+    wait(&s, &admin, &done["scanId"]).await;
+    assert_eq!(track_count(&s, &admin).await, 6);
+    assert_eq!(get("library/moves").await["moves"], json!([]));
+    assert_eq!(
+        get("library/changes?since=0").await["folderMoves"][0]["toPath"],
+        "Moved"
+    );
+    let listing = request(
+        &s,
+        &admin,
+        "GET",
+        &format!("library/folders?root={root}&path=Moved"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        listing["folder"]["settings"]["description"],
+        "From the server"
+    );
+    let updated = request(&s, &admin, "GET", &path, None).await;
+    assert_eq!(updated["entries"][0]["track"]["id"], *track);
+    assert_eq!(updated["entries"][0]["track"]["folder"]["path"], "Moved");
+    let stations = get("radio/stations").await;
+    assert!(
+        stations
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["available"] == true),
+        "{stations}"
+    );
+    assert!(
+        stations
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["station"]["seed"]["path"] == "Moved"),
+        "{stations}"
+    );
+    // Delete and restore at the new location to exercise durable keys, not just IDs.
+    fs::rename(&new, &offline).unwrap();
+    s.scan(&admin).await;
+    fs::rename(&offline, &new).unwrap();
+    s.scan(&admin).await;
+    assert_eq!(
+        get("favourites?kind=track").await["items"][0]["item"]["title"],
+        "Café Carrier"
+    );
+    assert_eq!(
+        get("plays").await["plays"][0]["track"]["title"],
+        "Café Carrier"
+    );
+    assert_eq!(
+        request(&s, &admin, "GET", &path, None).await["entries"][0]["track"]["title"],
+        "Café Carrier"
+    );
+}
+
+#[tokio::test]
+async fn grouped_health_scoped_scan_duplicate_review_and_editions() {
+    let s = Server::new().await;
+    let a = s.music.join("First");
+    let b = s.music.join("Second");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    for (folder, title) in [(&a, "First"), (&b, "Second")] {
+        testing::write_flac(
+            &folder.join("03.flac"),
+            &tags("Echo", "Test", title, 3),
+            44100,
+            16,
+            44100,
+            None,
+        );
+    }
+    fs::copy(a.join("03.flac"), a.join("04.flac")).unwrap();
+    fs::write(a.join("broken.flac"), b"broken").unwrap();
+    let admin = setup(&s).await;
+    let get = |route: &'static str| request(&s, &admin, "GET", route, None);
+    let health = get("library/health?groupBy=severity").await;
+    assert_eq!(health["total"], 3, "{health}");
+    let dup = get("library/health?kind=duplicateFile").await;
+    assert_eq!(dup["total"], 1, "{dup}");
+    let id = &dup["items"][0]["id"];
+    request(
+        &s,
+        &admin,
+        "PUT",
+        "library/health/dismiss",
+        Some(json!({"id":id,"dismissed":true})),
+    )
+    .await;
+    assert_eq!(get("library/health?kind=duplicateFile").await["total"], 0);
+    assert_eq!(
+        get("library/health?kind=duplicateFile&dismissed=true").await["total"],
+        1
+    );
+    let albums = get("library/health?kind=trackGap&groupBy=album").await;
+    assert_eq!(albums["total"], 2, "{albums}");
+    let ids: Vec<_> = albums["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["filter"]["album"])
+        .collect();
+    let compare = request(
+        &s,
+        &admin,
+        "POST",
+        "library/editions/compare",
+        Some(json!({"albumIds":ids})),
+    )
+    .await;
+    assert_eq!(
+        compare["albums"][0]["tracks"][0]["matches"][0]["kind"], "candidateRecording",
+        "{compare}"
+    );
+    let group = request(
+        &s,
+        &admin,
+        "PUT",
+        "library/editions",
+        Some(json!({"name":"Echo","albumIds":ids,"preferredAlbumId":ids[1]})),
+    )
+    .await;
+    assert_eq!(
+        get("library/editions").await["groups"][0]["preferredAlbumId"],
+        *ids[1]
+    );
+    request(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("library/editions/{}", group["id"]),
+        None,
+    )
+    .await;
+    let root = &get("library/folders").await["folders"][0]["rootId"];
+    fs::write(a.join("03.lrc"), "[00:00.01] Test").unwrap();
+    fs::write(b.join("extra.flac"), b"broken again").unwrap();
+    let job = request(
+        &s,
+        &admin,
+        "POST",
+        "scans",
+        Some(json!({"root":root,"path":"First","full":true})),
+    )
+    .await;
+    for _ in 0..300 {
+        if request(&s, &admin, "GET", &format!("scans/{}", job["id"]), None).await["status"]
+            != "running"
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert_eq!(
+        get("library/health?kind=missingLyrics&path=First").await["total"],
+        1
+    );
+    assert_eq!(
+        get("library/health?kind=unreadable&path=Second").await["total"],
+        0
+    );
+    fs::rename(a.join("03.flac"), b.join("new.flac")).unwrap();
+    fs::rename(a.join("04.flac"), b.join("new2.flac")).unwrap();
+    s.scan(&admin).await;
+    let moves = get("library/moves").await;
+    let ms = moves["moves"].as_array().unwrap();
+    assert_eq!(ms.len(), 4);
+    assert!(ms.iter().all(|m| m["ambiguous"] == true));
+    let ids: Vec<_> = ms.iter().map(|m| &m["id"]).collect();
+    let invalid = json!({"ids":ids,"action":"relink"});
+    assert_eq!(
+        s.call(
+            "POST",
+            "/api/v1/library/moves",
+            Some(&admin),
+            Some(invalid),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let done = request(
+        &s,
+        &admin,
+        "POST",
+        "library/moves",
+        Some(json!({"ids":ids,"action":"separate"})),
+    )
+    .await;
+    assert_eq!(done["reviewed"], 4);
+}
+
+#[tokio::test]
+async fn backup_retention_preview_restore_and_bad_checksum() {
+    let s = Server::new().await;
+    build_library(&s.music);
+    let admin = setup(&s).await;
+    let get = |route: &'static str| request(&s, &admin, "GET", route, None);
+    request(
+        &s,
+        &admin,
+        "POST",
+        "users",
+        Some(json!({"username":"other","password":"management tests","role":"user"})),
+    )
+    .await;
+    let listener = s
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"username":"other","password":"management tests"})),
+            &[],
+        )
+        .await
+        .json();
+    for suffix in ["health", "moves", "backups", "folders/activity"] {
+        assert_eq!(
+            s.get(
+                &format!("/api/v1/library/{suffix}"),
+                listener["token"].as_str().unwrap()
+            )
+            .await
+            .status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let track = &get("tracks/random").await[0]["id"];
+    request(
+        &s,
+        &admin,
+        "POST",
+        "playlists",
+        Some(json!({"name":"Recover","trackIds":[track]})),
+    )
+    .await;
+    request(
+        &s,
+        &admin,
+        "PUT",
+        &format!("favourites/track/{track}"),
+        None,
+    )
+    .await;
+    request(
+        &s,
+        &admin,
+        "PUT",
+        "library/backups",
+        Some(json!({"enabled":true,"intervalHours":24,"retain":1})),
+    )
+    .await;
+    let mut filename = String::new();
+    for _ in 0..2 {
+        request(&s, &admin, "POST", "library/backups", None).await;
+        let mut status = get("library/backups").await;
+        for _ in 0..300 {
+            if status["running"] == false {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            status = get("library/backups").await;
+        }
+        assert!(status["schedule"]["lastError"].is_null(), "{status}");
+        assert_eq!(status["snapshots"].as_array().unwrap().len(), 1, "{status}");
+        let latest = status["snapshots"][0]["id"].as_str().unwrap();
+        assert_ne!(latest, filename);
+        latest.clone_into(&mut filename);
+    }
+    let preview = request(
+        &s,
+        &admin,
+        "GET",
+        &format!("library/backups/{filename}/preview"),
+        None,
+    )
+    .await;
+    assert_eq!(preview["mounts"][0]["available"], true);
+    assert_eq!(preview["counts"]["favourites"], 1);
+    assert_eq!(preview["counts"]["playlists"], 1);
+    let hash = preview["sha256"].as_str().unwrap();
+    let config_dir = s.dir.path().join("fresh");
+    let paths = Paths {
+        database: config_dir.join("tonearm.db"),
+        cache_dir: config_dir.join("cache"),
+        config_dir: config_dir.clone(),
+    };
+    fs::create_dir_all(config_dir.join("backups")).unwrap();
+    let snapshot = config_dir.join("backups").join(&filename);
+    fs::copy(
+        s.dir.path().join("config/backups").join(&filename),
+        &snapshot,
+    )
+    .unwrap();
+    let cli = |op: &str, extra: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tonearm-server"))
+            .env("TONEARM_CONFIG_DIR", &config_dir)
+            .env_remove("TONEARM_CACHE_DIR")
+            .env_remove("TONEARM_BACKUP_DIR")
+            .arg(op)
+            .arg(&filename)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    fs::write(config_dir.join("tonearm.toml"), "this file is damaged").unwrap();
+    assert!(cli("backup-preview", &[]).status.success());
+    assert!(!cli("restore", &["wrong"]).status.success());
+    assert!(!paths.database.exists());
+    let restored = cli("restore", &[hash]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored.stdout)
+    );
+    let db = tonearm_server::db::open(&paths.database).await.unwrap();
+    let counts:(i64,i64,i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM tracks),(SELECT count(*) FROM sessions),
+        (SELECT count(*) FROM favourites),(SELECT count(*) FROM playlist_entries),(SELECT count(*) FROM sqlite_master WHERE name='backup_resources'),(SELECT enabled FROM backup_schedule)")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(counts, (6, 0, 1, 1, 0, 0));
+    let cover: String = sqlx::query_scalar("SELECT hash FROM artwork LIMIT 1")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(paths.cache_dir.join("artwork").join(cover).is_file());
+    db.close().await;
+    assert!(cli("restore", &[hash]).status.success());
+    let original = fs::read(&paths.database).unwrap();
+    fs::write(&snapshot, "damaged").unwrap();
+    assert!(!cli("restore", &[hash]).status.success());
+    assert_eq!(original, fs::read(&paths.database).unwrap());
+}
+
+#[tokio::test]
+async fn multidisc_move_then_manual_split_survives_rescan_and_undo() {
+    let s = Server::new().await;
+    let album = s.music.join("Release");
+    for n in 1..=2 {
+        let disc = album.join(format!("CD{n}"));
+        fs::create_dir_all(&disc).unwrap();
+        let mut metadata = tags("Example", "Test", "Release", 1);
+        metadata.disc = Some((n, 2));
+        testing::write_flac(
+            &disc.join("song.flac"),
+            &metadata,
+            44100,
+            16,
+            44100 * u64::from(n),
+            None,
+        );
+    }
+    let admin = setup(&s).await;
+    let get = |route: &'static str| request(&s, &admin, "GET", route, None);
+    let tracks = get("tracks/random").await;
+    let album_id = &tracks[0]["album"]["id"];
+    let track_id = &tracks[0]["id"];
+    assert_eq!(album_id, &tracks[1]["album"]["id"]);
+    let root = &tracks[0]["folder"]["rootId"];
+    let dest = s.music.join("Renamed");
+    fs::rename(&album, &dest).unwrap();
+    fs::rename(dest.join("CD1/song.flac"), dest.join("CD1/new name.flac")).unwrap();
+    s.scan(&admin).await;
+    let pairs = get("library/moves").await;
+    let ids: Vec<_> = pairs["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["id"])
+        .collect();
+    assert_eq!(ids.len(), 2, "{pairs}");
+    let scan = request(
+        &s,
+        &admin,
+        "POST",
+        "library/moves",
+        Some(json!({"action":"relink","ids":ids})),
+    )
+    .await;
+    wait(&s, &admin, &scan["scanId"]).await;
+    let deltas = get("library/changes?since=0").await;
+    assert_eq!(
+        deltas["folderMoves"].as_array().unwrap().len(),
+        1,
+        "{deltas}"
+    );
+    assert_eq!(deltas["folderMoves"][0]["fromPath"], "Release");
+    assert_eq!(
+        deltas["fileMoves"][0]["toFile"],
+        "Renamed/CD1/new name.flac"
+    );
+    assert_eq!(deltas["fileMoves"][1]["toFile"], "Renamed/CD2/song.flac");
+    let stored = get("library/folders/activity?path=Renamed").await;
+    assert_eq!(stored["changes"][0]["kind"], "moved");
+    let split = request(
+        &s,
+        &admin,
+        "POST",
+        "library/editions/split",
+        Some(json!({"albumId":album_id,"trackIds":[track_id]})),
+    )
+    .await;
+    let job = request(
+        &s,
+        &admin,
+        "POST",
+        "scans",
+        Some(json!({"root":root,"path":"Renamed","full":true})),
+    )
+    .await;
+    wait(&s, &admin, &job["id"]).await;
+    let suggestions = get("library/editions").await;
+    assert_eq!(
+        suggestions["suggestions"][0]["reason"], "artistTitle",
+        "{suggestions}"
+    );
+    let updated = request(&s, &admin, "GET", &format!("tracks/{track_id}"), None).await;
+    assert_eq!(updated["album"]["id"], split["albumId"]);
+    request(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("library/editions/split/{}", split["albumId"]),
+        None,
+    )
+    .await;
+    let reverted = request(&s, &admin, "GET", &format!("tracks/{track_id}"), None).await;
+    assert_eq!(reverted["album"]["id"], *album_id);
+}

@@ -24,6 +24,7 @@ mod casting;
 mod connect;
 #[path = "listening/requests.rs"]
 mod listening;
+mod management;
 #[path = "playlists/requests.rs"]
 mod playlists;
 #[path = "rooms/requests.rs"]

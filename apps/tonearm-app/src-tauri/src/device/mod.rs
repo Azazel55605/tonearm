@@ -128,6 +128,10 @@ impl Library {
             )?;
             migration.pragma_update(None, "user_version", 10)?;
         }
+        // The shared mix/radio queries use this view. Only server folders can opt out.
+        migration.execute_batch(
+            "CREATE VIEW IF NOT EXISTS discovery_exclusions AS SELECT NULL AS id WHERE 0;",
+        )?;
         migration.commit()?;
         Ok(Arc::new(Self {
             directory: dir.to_owned(),

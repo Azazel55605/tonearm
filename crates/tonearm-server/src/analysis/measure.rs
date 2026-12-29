@@ -45,6 +45,7 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
     let duration_ms = length.checked_mul(1000)? / u64::from(rate);
     let mut music = Analyzer::with_summary(rate, duration_ms);
     let mut waveform = [0_f32; BINS];
+    let mut bandwidth = super::bandwidth::Probe::new(rate, length);
     let mut position = 0_u64;
     let scale = 2_f32.powi(1 - i32::from(format.bit_depth));
     let mut floats = Vec::new();
@@ -65,7 +66,9 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
             let i = ((position * BINS as u64 / length) as usize).min(BINS - 1);
             let peak = frame.iter().map(|f| f.abs()).fold(0., f32::max);
             waveform[i] = waveform[i].max(peak);
-            music.add(peak, frame.iter().sum::<f32>() / channels as f32);
+            let mono = frame.iter().sum::<f32>() / channels as f32;
+            music.add(peak, mono);
+            bandwidth.push(position, mono);
             position += 1;
         }
     }
@@ -84,7 +87,7 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
         .collect();
     Some((
         json!({
-            "status":"ready","waveform":waveform,"bpm":bpm,"key":key,
+            "status":"ready","suspiciousCutoffHz":bandwidth.cutoff(),"waveform":waveform,"bpm":bpm,"key":key,
             "smartFade":smart_fade,
             "loudnessLufs": loudness, "truePeakDb":true_peak, "loudnessRangeLu": range,
             "dynamicRangeDb":true_peak.zip(loudness).map(|(p,l)| p-l)

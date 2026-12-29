@@ -16,6 +16,7 @@ pub mod folders;
 pub mod library;
 pub(crate) mod lighting;
 pub mod listening;
+mod maintenance;
 pub mod media;
 mod mixes;
 pub mod playback;
@@ -125,6 +126,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(connect::schedules::cancel))
         .routes(routes!(library::stats))
         .merge(metadata_routes())
+        .merge(maintenance::routes())
         .routes(routes!(library::changes))
         .routes(routes!(library::analysis))
         .routes(routes!(recap::annual))

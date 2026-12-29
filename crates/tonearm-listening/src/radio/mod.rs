@@ -126,7 +126,7 @@ async fn select(
               OR t.artist_id IN (SELECT item_id FROM fav WHERE kind='artist')) AS favourite,
             coalesce(c.plays,0) AS plays, coalesce(c.plays90,0) AS plays90,
             coalesce(c.skips,0) AS skips,c.last_played
-        FROM listening_tracks t LEFT JOIN counts c ON c.track_id=t.id",
+        FROM listening_tracks t LEFT JOIN counts c ON c.track_id=t.id WHERE t.id NOT IN (SELECT id FROM discovery_exclusions)",
     )
     .bind(scope.owner())
     .bind(now - 90 * crate::DAY_MS)

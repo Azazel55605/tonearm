@@ -7,7 +7,67 @@ use std::sync::Arc;
 use url::form_urlencoded::Serializer;
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct FolderMove {
+    revision: i64,
+    from_root: i64,
+    from_path: String,
+    to_root: i64,
+    to_path: String,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct FileMove {
+    revision: i64,
+    track_id: i64,
+    start_ms: i64,
+    size: u64,
+    from_root: i64,
+    from_file: String,
+    to_root: i64,
+    to_name: String,
+    to_file: String,
+}
+
+impl FileMove {
+    fn apply(&self, track: &mut Track) -> bool {
+        let folder = track.metadata.get("folder");
+        let Some(folder) = folder else { return false };
+        let (old, name) = self
+            .from_file
+            .rsplit_once('/')
+            .unwrap_or(("", &self.from_file));
+        if track.id != self.track_id
+            || track.file_size != self.size
+            || track.file_name != name
+            || folder["rootId"] != self.from_root
+            || folder["path"] != old
+            || track
+                .metadata
+                .get("startMs")
+                .and_then(Value::as_i64)
+                .unwrap_or_default()
+                != self.start_ms
+        {
+            return false;
+        }
+        let (path, name) = self.to_file.rsplit_once('/').unwrap_or(("", &self.to_file));
+        name.clone_into(&mut track.file_name);
+        track.metadata.remove("path");
+        track.metadata.insert(
+            "folder".into(),
+            serde_json::json!({"rootId":self.to_root,"rootName":self.to_name,"path":path}),
+        );
+        true
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 struct Changes {
+    #[serde(default, rename = "fileMoves")]
+    files: Vec<FileMove>,
+    #[serde(default, rename = "folderMoves")]
+    moves: Vec<FolderMove>,
     instance: String,
     revision: i64,
     scanning: bool,
@@ -17,6 +77,74 @@ struct Changes {
     day: i64,
 }
 impl Changes {
+    fn relocate(&self, catalog: &mut super::Catalog) -> bool {
+        if self.files.is_empty() && self.moves.is_empty() {
+            return false;
+        }
+        if catalog
+            .moves_through
+            .as_ref()
+            .is_some_and(|(instance, _)| instance != &self.instance)
+        {
+            // A reinstalled server may have entirely different files under reused IDs.
+            catalog.moves_through = Some((self.instance.clone(), self.revision));
+            return true;
+        }
+        let mut files = std::collections::HashMap::<i64, Vec<_>>::new();
+        for m in &self.files {
+            files.entry(m.track_id).or_default().push(m);
+        }
+        let mut keys: std::collections::HashSet<_> =
+            catalog.entries.iter().map(|e| e.item.key.clone()).collect();
+        for entry in &mut catalog.entries {
+            let stamp = entry.revision.as_deref().and_then(|v| v.split_once(':'));
+            if stamp.is_some_and(|(server, _)| server != self.instance) {
+                continue;
+            }
+            let revision = stamp
+                .and_then(|(_, v)| v.split(':').next()?.parse::<i64>().ok())
+                .unwrap_or_default();
+            let mut moved = false;
+            for t in &mut entry.tracks {
+                if let Some(steps) = files.get(&t.id) {
+                    for m in steps.iter().filter(|m| m.revision > revision) {
+                        moved |= m.apply(t);
+                    }
+                }
+            }
+            if entry.item.kind != "folder" || (stamp.is_none() && !moved) {
+                continue;
+            }
+            let item = &mut entry.item;
+            for m in self
+                .moves
+                .iter()
+                .filter(|m| m.revision > revision && m.revision <= self.revision)
+            {
+                let prefix = format!("folder:{}:{}", m.from_root, m.from_path);
+                if let Some(tail) = item
+                    .key
+                    .strip_prefix(&prefix)
+                    .filter(|s| s.is_empty() || s.starts_with('/'))
+                {
+                    let path = format!("{}{tail}", m.to_path);
+                    let next = format!("folder:{}:{path}", m.to_root);
+                    if keys.contains(&next) {
+                        continue;
+                    }
+                    keys.remove(&item.key);
+                    keys.insert(next.clone());
+                    item.key = next;
+                    if let Some(name) = path.rsplit('/').next() {
+                        name.clone_into(&mut item.title);
+                    }
+                }
+            }
+        }
+        catalog.moves_through = Some((self.instance.clone(), self.revision));
+        true
+    }
+
     fn stamp(&self, item: &Item) -> String {
         let stamp = format!("{}:{}", self.instance, self.revision);
         match item.kind.as_str() {
@@ -159,23 +287,37 @@ impl Downloads {
         let Ok(_guard) = self.sync_lock.try_lock() else {
             return Ok(());
         };
-        let generation = {
+        let (mut generation, since) = {
             let s = self.lock();
             self.validate(&s, account)?;
             if s.catalog.settings.offline_mode
                 || s.catalog.paused
                 || (s.catalog.settings.wifi_only && !wifi_available())
-                || !s.catalog.entries.iter().any(|e| {
-                    e.interrupted() || (e.item.kind != "track" && e.state != Status::Paused)
-                })
+                || s.catalog.entries.is_empty()
             {
                 return Ok(());
             }
-            s.generation
+            (
+                s.generation,
+                s.catalog.moves_through.as_ref().map_or(0, |(_, n)| *n),
+            )
         };
-        let changes: Changes = decode(self.get("library/changes")?)?;
+        let changes: Changes = decode(self.get(&format!("library/changes?since={since}"))?)?;
         if changes.scanning {
             return Ok(());
+        }
+        if !changes.files.is_empty() || !changes.moves.is_empty() {
+            let mut s = self.lock();
+            if s.generation != generation || s.catalog.settings.offline_mode {
+                return Ok(());
+            }
+            let mut next = s.catalog.clone();
+            if changes.relocate(&mut next) {
+                self.commit(&mut s, next, false)?;
+                generation = s.generation;
+                drop(s);
+                (self.notify)(&self.account, None);
+            }
         }
         let pending: Vec<_> = {
             let s = self.lock();
@@ -280,5 +422,33 @@ impl Downloads {
         }
         self.wake();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn confirmed_moves_rekey_nested_folders_and_keep_downloaded_cue_audio() {
+        let mut catalog = super::super::Catalog::default();
+        for key in ["folder:1:Album/CD1", "folder:1:Album2", "track:42"] {
+            let info=decode(json!({"key":key,"kind":key.split(':').next(),"title":"CD1","subtitle":"","artworkId":null,"seed":"a"})).unwrap();
+            let tracks=decode(json!([{"id":42,"fileName":"old.flac","fileSize":120,"startMs":3000,"folder":{"rootId":1,"rootName":"Music","path":"Album/CD1"}}])).unwrap();
+            catalog.add(info, tracks).unwrap();
+        }
+        catalog.stored.insert(42, 120);
+        let change:Changes=decode(json!({"instance":"mine","revision":6,"scanning":false,"favourites":0,"playlists":0,"mixes":0,"day":1,
+            "folderMoves":[{"revision":5,"fromRoot":1,"fromPath":"Album","toRoot":2,"toPath":"Moved"}],
+            "fileMoves":[{"revision":4,"trackId":42,"startMs":3000,"size":120,"fromRoot":1,"fromFile":"Album/CD1/old.flac","toRoot":2,"toName":"Other","toFile":"Moved/CD1/new.flac"}]})).unwrap();
+        assert!(change.relocate(&mut catalog));
+        assert_eq!(catalog.entries[0].item.key, "folder:2:Moved/CD1");
+        assert_eq!(catalog.entries[1].item.key, "folder:1:Album2");
+        assert_eq!(catalog.entries[2].tracks[0].file_name, "new.flac");
+        assert_eq!(
+            catalog.entries[2].tracks[0].metadata["folder"]["path"],
+            "Moved/CD1"
+        );
+        assert_eq!(catalog.stored.get(&42), Some(&120));
     }
 }

@@ -309,6 +309,8 @@ pub struct LibraryExclude {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<FolderSettings>,
     pub root_id: i64,
     pub path: String,
     pub name: String,
@@ -317,6 +319,20 @@ pub struct Folder {
     /// A cover from the music inside: the folder's own album, or the first
     /// one below it. Fetch it from `/artwork/{id}`.
     pub artwork_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderSettings {
+    pub root_id: i64,
+    pub path: String,
+    pub description: String,
+    pub artwork_id: Option<i64>,
+    pub play_order: String,
+    pub recursive: bool,
+    pub shuffle: bool,
+    #[serde(rename = "excludedFromDiscovery")]
+    pub excluded: bool,
 }
 
 /// A folder named in breadcrumbs.
@@ -442,6 +458,9 @@ pub struct ScanJob {
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StartScan {
+    /// Limit a rescan to this root and optional relative subtree.
+    pub root: Option<i64>,
+    pub path: Option<String>,
     /// Re-read every file instead of only new and changed ones.
     #[serde(default)]
     pub full: bool,

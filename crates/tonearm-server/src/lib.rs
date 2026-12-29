@@ -4,6 +4,7 @@ mod analysis;
 pub mod api;
 pub mod artwork_store;
 pub mod auth;
+pub mod backup;
 pub mod config;
 pub mod db;
 mod enrichment;
@@ -29,6 +30,7 @@ use crate::scanner::Scanner;
 #[allow(missing_debug_implementations)] // holds a pool and channels
 pub struct AppState {
     pub db: SqlitePool,
+    pub(crate) backups: Arc<backup::Backups>,
     pub(crate) analysis: tokio::sync::mpsc::Sender<i64>,
     pub settings: Arc<Settings>,
     pub scanner: Arc<Scanner>,
@@ -80,6 +82,7 @@ impl AppState {
             .await
             .map_err(|e| StartError::Setup(e.to_string()))?;
         let state = Self {
+            backups: backup::Backups::start(&db, &settings.paths, &scanner),
             lighting: Arc::new(tonearm_lights::Hub::new(&settings.paths.config_dir)),
             enrichment: enrichment::Enrichment::start(
                 db.clone(),

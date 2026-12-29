@@ -368,3 +368,48 @@ fn an_open_stream_switches_to_the_completed_download_at_the_same_sample() {
         "audio skipped or repeated at the download switch"
     );
 }
+
+#[test]
+fn a_confirmed_external_rename_keeps_the_download_and_the_offline_folder() {
+    let mut lib = Library::new();
+    let track = lib.scan("Before/CD 1/first.flac", 4);
+    let id = track["id"].as_i64().unwrap();
+    lib.save("folder:1:Before", json!([track]));
+    lib.save(&format!("track:{id}"), json!([track]));
+    wait(|| lib.downloads().file(id).is_some());
+    let saved = lib.downloads().file(id).unwrap();
+    let modified = fs::metadata(&saved).unwrap().modified().unwrap();
+    let music = lib.root.path().join("music");
+    fs::rename(music.join("Before"), music.join("After")).unwrap();
+    fs::rename(
+        music.join("After/CD 1/first.flac"),
+        music.join("After/CD 1/new name.flac"),
+    )
+    .unwrap();
+    lib.rt
+        .block_on(lib.state.scanner.start(false, None))
+        .unwrap();
+    wait(|| lib.server.get("library/changes").unwrap()["scanning"] == false);
+    let pending = lib.server.get("library/moves").unwrap();
+    lib.server
+        .client()
+        .unwrap()
+        .send_json(
+            "POST",
+            "library/moves",
+            Some(&json!({"action":"relink","ids":[pending["moves"][0]["id"]]})),
+        )
+        .unwrap();
+    wait(|| lib.server.get("library/changes").unwrap()["scanning"] == false);
+    lib.downloads().sync(&lib.account, false).unwrap();
+    assert_eq!(lib.downloads().file(id), Some(saved.clone()));
+    assert_eq!(fs::metadata(&saved).unwrap().modified().unwrap(), modified);
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    for key in ["folder:1:After".to_owned(), format!("track:{id}")] {
+        let tracks = lib.downloads().tracks(&lib.account, &key).unwrap();
+        assert_eq!(tracks[0].id, id);
+        assert_eq!(tracks[0].metadata["folder"]["path"], "After/CD 1");
+        assert_eq!(tracks[0].file_name, "new name.flac");
+    }
+}

@@ -98,8 +98,32 @@ pub async fn start(
     body: Option<Json<StartScan>>,
 ) -> ApiResult<(StatusCode, Json<ScanJob>)> {
     p.require(Scope::Scan)?;
-    let full = body.is_some_and(|b| b.full);
-    let id = state.scanner.start(full, Some(p.user_id)).await?;
+    let full = body.as_ref().is_some_and(|b| b.full);
+    let scope = match body.map(|b| b.0) {
+        Some(StartScan {
+            root: Some(id),
+            path,
+            ..
+        }) => {
+            if sqlx::query_scalar::<_, i64>("SELECT 1 FROM library_roots WHERE id=?")
+                .bind(id)
+                .fetch_optional(&state.db)
+                .await?
+                .is_none()
+            {
+                return Err(ApiError::NotFound("library root"));
+            }
+            Some((
+                id,
+                super::folders::clean_relative(path.as_deref().unwrap_or_default())?,
+            ))
+        }
+        Some(StartScan { path: Some(_), .. }) => {
+            return Err(ApiError::BadRequest("Choose a root for the folder.".into()));
+        }
+        _ => None,
+    };
+    let id = state.scanner.start_in(full, Some(p.user_id), scope).await?;
     let row: JobRow = sqlx::query_as(job_select!("WHERE id = ?"))
         .bind(id)
         .fetch_one(&state.db)

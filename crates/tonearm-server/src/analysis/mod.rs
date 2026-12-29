@@ -1,5 +1,6 @@
 //! One bounded background worker per server. Scans only enqueue jobs in SQLite.
 //! Opening a track may bump it ahead of the backlog, never waits for decoding.
+mod bandwidth;
 mod measure;
 
 use std::time::Duration;
@@ -64,7 +65,13 @@ async fn run_one(
     .bind(priority)
     .fetch_optional(db)
     .await?;
-    let Some(job) = job else { return Ok(false) };
+    let Some(job) = job else {
+        return if priority.is_none() {
+            bandwidth::backfill(db, cancel).await
+        } else {
+            Ok(false)
+        };
+    };
     let id = job.track_id;
     let generation = job.generation;
     let stop = cancel.clone();

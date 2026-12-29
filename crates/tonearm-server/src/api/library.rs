@@ -478,7 +478,7 @@ pub async fn random_tracks(
     p.require(Scope::Read)?;
     let limit = q.limit.unwrap_or(200).clamp(1, 500);
     let rows: Vec<TrackRow> =
-        sqlx::query_as("SELECT * FROM track_details ORDER BY random() LIMIT ?")
+        sqlx::query_as("SELECT * FROM track_details WHERE id NOT IN (SELECT id FROM discovery_exclusions) ORDER BY random() LIMIT ?")
             .bind(limit)
             .fetch_all(&state.db)
             .await?;
@@ -901,6 +901,37 @@ pub(super) async fn track_analysis(
     Ok(serde_json::json!({"status":"pending"}))
 }
 
+#[derive(Debug, serde::Serialize, utoipa::ToSchema, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct FolderMove {
+    revision: i64,
+    from_root: i64,
+    from_path: String,
+    to_root: i64,
+    to_path: String,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct FileMove {
+    revision: i64,
+    track_id: i64,
+    start_ms: i64,
+    size: i64,
+    from_root: i64,
+    from_file: String,
+    to_root: i64,
+    to_name: String,
+    to_file: String,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in=Query)]
+pub struct MoveQuery {
+    /// Return relative download relocations newer than this catalog revision.
+    pub since: Option<i64>,
+}
+
 /// Lightweight change tokens for offline collections. A client reading multiple
 /// pages must check the token again before replacing its saved membership.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema, sqlx::FromRow)]
@@ -912,17 +943,40 @@ pub struct Changes {
     mixes: i64,
     day: i64,
     scanning: bool,
+    #[sqlx(skip)]
+    #[serde(rename = "folderMoves", skip_serializing_if = "Vec::is_empty")]
+    folder_moves: Vec<FolderMove>,
+    #[sqlx(skip)]
+    #[serde(rename = "fileMoves", skip_serializing_if = "Vec::is_empty")]
+    file_moves: Vec<FileMove>,
 }
 
-#[utoipa::path(get, path = "/library/changes", tag = "library",
+#[utoipa::path(get, path = "/library/changes", tag = "library",params(MoveQuery),
     responses((status = 200, body = Changes)), security(("bearer" = ["read"]), ("cookie" = [])))]
-pub async fn changes(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Changes>> {
+pub async fn changes(
+    State(s): State<AppState>,
+    p: Principal,
+    Query(q): Query<MoveQuery>,
+) -> ApiResult<Json<Changes>> {
     p.require(Scope::Read)?;
-    let row = sqlx::query_as(
+    let mut row:Changes = sqlx::query_as(
         "SELECT instance, revision, coalesce(playlists,0) AS playlists,
                 coalesce(favourites,0) AS favourites, coalesce(mixes,0) AS mixes,
                 unixepoch()/86400 AS day, EXISTS(SELECT 1 FROM scan_jobs WHERE status='running') AS scanning
          FROM download_revision LEFT JOIN download_account_revision ON user_id=? WHERE id=1",
     ).bind(p.user_id).fetch_one(&s.db).await?;
+    if let Some(since) = q.since.filter(|r| !row.scanning && *r < row.revision) {
+        row.folder_moves = sqlx::query_as(
+            "SELECT * FROM folder_moves WHERE revision>? AND revision<=? ORDER BY revision",
+        )
+        .bind(since)
+        .bind(row.revision)
+        .fetch_all(&s.db)
+        .await?;
+        row.file_moves=sqlx::query_as("SELECT m.revision,t.id track_id,t.start_ms,f.size,m.from_root,m.from_file,m.to_root,m.to_name,m.to_file
+            FROM file_moves m JOIN files f ON f.id=m.file_id JOIN file_facts x ON x.file_id=f.id AND x.digest=m.digest
+            JOIN tracks t ON t.file_id=f.id WHERE m.revision>? AND m.revision<=? ORDER BY m.revision")
+            .bind(since).bind(row.revision).fetch_all(&s.db).await?;
+    }
     Ok(Json(row))
 }
