@@ -160,7 +160,7 @@ fn control(app: &tauri::AppHandle, e: MediaControlEvent) {
     );
     if let Some(c) = cmd {
         let state = app.state::<AppState>();
-        if !state.cast_system.dispatch(&c) {
+        if !state.cast_system.dispatch(&state, &c) {
             state.playback().send(c);
         }
     }

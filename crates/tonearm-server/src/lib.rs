@@ -39,6 +39,7 @@ pub struct AppState {
     pub dummy_hash: String,
     /// What apps report they are playing.
     pub streams: Arc<api::playback::Streams>,
+    pub(crate) sendspin: Arc<api::sendspin::Service>,
     pub connect: Arc<api::connect::Hub>,
     pub(crate) rooms: Arc<api::Rooms>,
     pub casting: Arc<api::casting::Casting>,
@@ -75,6 +76,9 @@ impl AppState {
             .map_err(|e| StartError::Setup(e.to_string()))?
             .map_err(|e| StartError::Setup(e.to_string()))?;
         let providers = Arc::new(api::providers::Providers::new()?);
+        let sendspin = api::sendspin::Service::start(db.clone(), artwork.clone())
+            .await
+            .map_err(|e| StartError::Setup(e.to_string()))?;
         let state = Self {
             lighting: Arc::new(tonearm_lights::Hub::new(&settings.paths.config_dir)),
             enrichment: enrichment::Enrichment::start(
@@ -94,7 +98,8 @@ impl AppState {
             casting: Arc::default(),
             cast_segment_timeout: std::time::Duration::from_secs(12),
             providers,
-            connect: Arc::default(),
+            connect: Arc::new(api::connect::Hub::with_sendspin(sendspin.clone())),
+            sendspin,
             rooms: Arc::default(),
         };
         state.seed().await?;
@@ -169,6 +174,15 @@ pub fn router(state: AppState) -> Router {
             "/cast/media/{key}/video/{file}",
             axum::routing::get(api::cast_media::video).options(api::cast_media::preflight),
         )
+        .route("/sendspin", axum::routing::get(api::sendspin::incoming))
+        .route(
+            "/api/v1/sendspin/browser",
+            axum::routing::get(api::sendspin::browser),
+        )
+        .route(
+            "/kiosk-media/{ticket}/{track}/{kind}",
+            axum::routing::get(api::sendspin::media),
+        )
         .with_state(state)
 }
 
@@ -189,11 +203,14 @@ pub async fn run(settings: Settings) -> Result<(), StartError> {
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr, "tonearm-server listening");
-    let _mdns = mdns
+    let announcement = mdns
         .enabled
         .then(|| mdns::announce(&mdns.name, addr.port()))
         .flatten();
 
+    if let Some(daemon) = &announcement {
+        api::sendspin::discover(daemon, &state, addr.port());
+    }
     if scan_on_startup {
         let has_roots = sqlx::query_scalar!("SELECT COUNT(*) FROM library_roots")
             .fetch_one(&state.db)

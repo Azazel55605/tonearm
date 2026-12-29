@@ -9,6 +9,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+syncspin-core.workspace = true
+tokio-tungstenite.workspace = true
+anyhow.workspace = true
 tonearm-cast.workspace = true
 tonearm-lights.workspace = true
 url.workspace = true
@@ -50,6 +53,7 @@ futures-util.workspace = true
 tower.workspace = true
 
 [dev-dependencies]
+syncspin-client.workspace = true
 rcgen.workspace = true
 symphonia.workspace = true
 tonearm-cast = { workspace = true, features = ["testing"] }

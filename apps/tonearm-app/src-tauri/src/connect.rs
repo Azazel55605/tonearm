@@ -13,7 +13,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Notify, watch};
 use tonearm_cast::{
     Command, Control, Repeat, Snapshot, State,
-    connect::{Ack, Action, Poll, Queue, Report, Request, Schedule, incarnation, valid_tracks},
+    connect::{
+        Ack, Action, Poll, Queue, Report, Request, Schedule, incarnation, is_sendspin, valid_tracks,
+    },
 };
 use tonearm_client::Client;
 
@@ -379,7 +381,7 @@ pub async fn remote(
     id: String,
     request: Option<Request>,
 ) -> Result<Snapshot, String> {
-    if id.len() != 43
+    if !(id.len() == 43 || is_sendspin(&id))
         || !id
             .bytes()
             .all(|v| v.is_ascii_alphanumeric() || v == b'_' || v == b'-')
@@ -406,7 +408,7 @@ pub async fn connect_action(
     id: String,
     request: Request,
 ) -> Result<Snapshot, String> {
-    if !request.valid() {
+    if !request.valid_for(&id) {
         return Err("Only server tracks can play on another player.".into());
     }
     let client = app.state::<AppState>().server.client()?;
@@ -589,11 +591,9 @@ pub async fn serve(app: AppHandle) {
     let mut outputs = local::OutputCache::default();
     let mut ack = None;
     loop {
-        let client = s
-            .server
-            .client()
-            .ok()
-            .filter(|_| s.connect.lock().eligible() && !s.cast_system.active());
+        let client = s.server.client().ok().filter(|_| {
+            s.connect.lock().eligible() && !s.cast_system.active() && !s.sendspin.enabled()
+        });
         if last
             .as_ref()
             .is_some_and(|c| client.as_ref().and_then(Client::token) != c.token())

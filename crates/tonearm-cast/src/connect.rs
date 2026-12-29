@@ -6,6 +6,11 @@ use utoipa::ToSchema;
 
 pub const MAX_QUEUE: usize = 10_000;
 
+/// Group targets are disjoint from the 43-character native player IDs.
+pub fn is_sendspin(id: &str) -> bool {
+    id.len() == 48 && id.starts_with("spin-")
+}
+
 /// Random per-process incarnation, distinct from the server's stable player ID.
 /// # Errors
 /// Returns an error if OS randomness is unavailable.
@@ -117,6 +122,23 @@ impl Request {
     pub fn matches(&self, s: &Snapshot) -> bool {
         self.session_id.as_ref().is_none_or(|v| v == &s.session_id)
             && self.revision.is_none_or(|v| v == s.revision)
+    }
+    /// A Sendspin group has a server-side fader. Native Connect players
+    /// retain their own output volume policy.
+    pub fn valid_for(&self, id: &str) -> bool {
+        use crate::Command;
+        if let Action::Transport { control } = &self.action
+            && is_sendspin(id)
+            && matches!(
+                control.command,
+                Command::Volume { level: 0..=100 }
+                    | Command::AdjustVolume { .. }
+                    | Command::Mute { .. }
+            )
+        {
+            return true;
+        }
+        self.valid()
     }
     pub fn valid(&self) -> bool {
         use crate::Command;

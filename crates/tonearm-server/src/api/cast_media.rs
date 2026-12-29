@@ -679,6 +679,24 @@ async fn serve(
     serve_file(&file, req).await
 }
 
+/// Only a kiosk's current server-library item. Reuse receiver preparation
+/// so a CUE cut cannot expose the remainder of the source file.
+pub(super) async fn kiosk_file(s: &AppState, id: i64, req: Request) -> ApiResult<Response> {
+    if tonearm_core::is_provider_id(id) {
+        return Err(ApiError::Forbidden);
+    }
+    let ctx = remote::Context::from(s);
+    let Ready::File(file) = s
+        .casting
+        .cache
+        .prepare(&ctx, None, id, true, &Policy::default(), None)
+        .await?
+    else {
+        return Err(ApiError::NotFound("track"));
+    };
+    serve_file(&file, req).await
+}
+
 async fn serve_file(file: &dyn tonearm_cast::AudioFile, req: Request) -> ApiResult<Response> {
     let Ok(response) = ServeFile::new(file.path()).oneshot(req).await;
     let mut res = response.map(Body::new);

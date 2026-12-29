@@ -400,7 +400,7 @@ pub fn control(command: &str, ms: i64) {
         }
         _ => return,
     };
-    if !state.cast_system.dispatch(&command) {
+    if !state.cast_system.dispatch(state, &command) {
         state.playback().send(command);
     }
 }

@@ -5,7 +5,7 @@ use tonearm_cast::{
 };
 use tonearm_listening::now_ms;
 
-async fn login(s: &Server, setup: bool, name: &str) -> String {
+pub(super) async fn login(s: &Server, setup: bool, name: &str) -> String {
     let path = if setup {
         "/api/v1/setup"
     } else {

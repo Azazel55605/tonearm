@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
-use tonearm_cast::{Control, Host, Snapshot};
+use tonearm_cast::{Control, Host, Snapshot, connect::is_sendspin};
 use tonearm_client::Client;
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -130,6 +130,16 @@ impl Drop for Watch {
 #[derive(Default)]
 pub(super) struct System(Mutex<Option<Watch>>);
 impl System {
+    /// Controlling the receiver group from the receiving app itself is
+    /// allowed. Switching to a different target releases this output.
+    pub fn compatible_with(&self, group: Option<&str>) -> bool {
+        let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().is_none_or(|watch| {
+            matches!(&watch.focus, Focus::Connect { id, .. }
+                if is_sendspin(id) && group.is_none_or(|g| g == id))
+        })
+    }
+
     /// Pause the selected receiver on minute expiry. Dropping its watch cancels retries.
     pub fn pause_receiver(&self, app: tauri::AppHandle) -> bool {
         let Some((remote, watch)) = self
@@ -177,7 +187,7 @@ impl System {
             && s.session_id == session_id
             && s.volume.is_some()
             && s.state != tonearm_cast::State::Stopped
-            && !matches!(watch.remote, Remote::Connect(..))
+            && !matches!(&watch.remote, Remote::Connect(_,id) if !is_sendspin(id))
         {
             let _ = watch.volume.try_send(Control {
                 session_id: Some(session_id.to_owned()),
@@ -194,16 +204,19 @@ impl System {
     }
 
     #[cfg(any(target_os = "android", target_os = "linux"))]
-    pub fn dispatch(&self, engine: &tonearm_engine::Command) -> bool {
+    pub fn dispatch(&self, app: &AppState, engine: &tonearm_engine::Command) -> bool {
         use tonearm_cast::Command;
         use tonearm_engine::Command as Local;
-        let Some(remote) = self
+        let selected = self
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|w| w.remote.clone())
-        else {
+            .map(|w| w.remote.clone());
+        let Some(remote) = selected.or_else(|| {
+            let group = app.sendspin.group()?;
+            Some(Remote::Connect(app.server.client().ok()?, group))
+        }) else {
             return false;
         };
         let command = match engine {
@@ -222,7 +235,7 @@ impl System {
     }
 }
 
-fn publish_state(state: Option<&'static str>, position: u64, mode: Option<&str>) {
+pub(super) fn publish_state(state: Option<&'static str>, position: u64, mode: Option<&str>) {
     #[cfg(target_os = "linux")]
     {
         if let Some(state) = state {
@@ -484,7 +497,14 @@ pub(super) async fn cast_focus(
         return Ok(());
     };
     let (remote, mode) = match &focus {
-        Focus::Connect { id, .. } => (Remote::Connect(s.server.client()?, id.clone()), "connect"),
+        Focus::Connect { id, .. } => (
+            Remote::Connect(s.server.client()?, id.clone()),
+            if is_sendspin(id) {
+                "sendspin"
+            } else {
+                "connect"
+            },
+        ),
         Focus::Shared { id, .. } => (Remote::Shared(s.server.client()?, *id), "shared"),
         Focus::Direct { device } => (Remote::Direct(s.direct.host(&device.id).await?), "direct"),
     };

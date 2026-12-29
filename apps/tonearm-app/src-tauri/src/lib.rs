@@ -33,6 +33,7 @@ mod lighting;
 mod mpris;
 mod playback;
 mod radio;
+mod sendspin;
 mod server;
 mod sleep;
 mod sound;
@@ -168,6 +169,7 @@ struct AppData {
     direct: casting::Direct,
     cast_system: casting_system::System,
     connect: connect::Connect,
+    sendspin: sendspin::Receiver,
     visualizer: visualizer::State,
     favourites: favourites::Favourites,
     history: history::History,
@@ -258,6 +260,7 @@ async fn server_connect(
         let info = s
             .server
             .connect(&url, &username, &password, check_certificate)?;
+        s.sendspin.disable()?;
         #[cfg(target_os = "android")]
         {
             s.tv.clear();
@@ -288,6 +291,7 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
             }
         }
         s.playback().send(tonearm_engine::Command::Stop);
+        s.sendspin.disable()?;
         s.server.disconnect();
         #[cfg(target_os = "android")]
         {
@@ -469,6 +473,9 @@ fn player_load(
     position_ms: Option<u64>,
 ) -> Result<(), String> {
     let items = openers(&state, queue)?;
+    if play.unwrap_or(true) {
+        state.sendspin.disable()?;
+    }
     #[cfg(target_os = "android")]
     {
         android::cancel_car();
@@ -544,6 +551,9 @@ fn player_queue(
 #[tauri::command]
 fn player_command(state: tauri::State<'_, AppState>, command: String) -> Result<(), String> {
     use tonearm_engine::Command;
+    if command == "play" {
+        state.sendspin.disable()?;
+    }
     let c = match command.as_str() {
         "play" => Command::Play,
         "pause" => Command::Pause,
@@ -602,6 +612,11 @@ fn start_playback(
         #[cfg(not(target_os = "android"))]
         let state = managed.as_deref();
         if let Some(s) = state {
+            if matches!(e, playback::PlayerEvent::State { state: "playing" })
+                && s.sendspin.enabled()
+            {
+                let _ = s.sendspin.disable();
+            }
             connect::engine_event(handle.as_ref(), s, &e);
             if matches!(
                 e,
@@ -944,6 +959,7 @@ fn build_state(
         tv: tv::Browser::default(),
         #[cfg(target_os = "android")]
         tv_art: tv::art::Thumbnails::default(),
+        sendspin: sendspin::Receiver::load(&config_dir),
         connect: connect::Connect::new(&config_dir, &server)?,
         history,
         sleep: Arc::default(),
@@ -989,6 +1005,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     tune_webview(&main_window(app.handle())?.build()?);
 
+    tauri::async_runtime::spawn(sendspin::serve(app.handle().clone()));
     tauri::async_runtime::spawn(connect::serve(app.handle().clone()));
     tauri::async_runtime::spawn(connect::save_resume(app.handle().clone()));
     tauri::async_runtime::spawn(history::record_direct(app.handle().clone()));
@@ -1157,6 +1174,8 @@ pub fn run() {
             radio::radio_start,
             radio::radio_continue,
             radio::radio_stop,
+            sendspin::sendspin_get,
+            sendspin::sendspin_configure,
             connect::connect_settings,
             connect::connect_configure,
             connect::connect_action,

@@ -120,7 +120,7 @@ const WASAPI_EXCLUSIVE: &str = "wasapi:exclusive:";
 #[cfg(windows)]
 const WASAPI_SHARED_DEFAULT: &str = "wasapi:shared";
 
-fn open_output(id: &str) -> Box<dyn AudioOutput> {
+pub(crate) fn open_output(id: &str) -> Box<dyn AudioOutput> {
     #[cfg(target_os = "android")]
     if id != SILENT {
         return Box::new(crate::android::AndroidOutput(id.to_owned()));

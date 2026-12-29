@@ -28,6 +28,8 @@ mod listening;
 mod playlists;
 #[path = "rooms/requests.rs"]
 mod rooms;
+#[path = "connect/sendspin.rs"]
+mod sendspin;
 
 struct Server {
     app: Router,

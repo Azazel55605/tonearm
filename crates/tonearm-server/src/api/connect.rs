@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Notify, oneshot};
 use tonearm_cast::{
     Snapshot,
-    connect::{Choice, Job, Poll, Queue, Report, Request},
+    connect::{Choice, Job, Poll, Queue, Report, Request, is_sendspin},
 };
 use tonearm_listening::now_ms;
 use utoipa::ToSchema;
@@ -84,10 +84,17 @@ fn unavailable() -> ApiError {
 }
 #[derive(Debug, Default)]
 pub struct Hub {
+    sendspin: Option<Arc<super::sendspin::Service>>,
     players: Mutex<HashMap<String, Player>>,
     counter: AtomicU64,
 }
 impl Hub {
+    pub(crate) fn with_sendspin(service: Arc<super::sendspin::Service>) -> Self {
+        Self {
+            sendspin: Some(service),
+            ..Self::default()
+        }
+    }
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Player>> {
         let mut players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
         players.retain(|_, p| {
@@ -155,6 +162,11 @@ impl Hub {
     /// Position reports arrive about a second apart. Project a playing
     /// snapshot to the instant the room samples it, without changing its revision.
     pub(super) fn observe(&self, user: i64, id: &str) -> ApiResult<(String, Snapshot)> {
+        if is_sendspin(id)
+            && let Some(s) = &self.sendspin
+        {
+            return s.observe(user, id);
+        }
         let players = self.lock();
         let player = players
             .get(id)
@@ -185,6 +197,11 @@ impl Hub {
         request: Request,
         mirror: bool,
     ) -> ApiResult<Snapshot> {
+        if is_sendspin(id)
+            && let Some(s) = &self.sendspin
+        {
+            return s.control(user, id, request);
+        }
         if !request.valid() {
             return Err(ApiError::BadRequest(
                 "Choose tracks from the server library.".into(),
@@ -359,6 +376,21 @@ pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Con
             })
         })
         .collect();
+    players.extend(
+        s.sendspin
+            .list(p.user_id)
+            .into_iter()
+            .map(|view| ConnectPlayer {
+                id: view.id,
+                name: view.name,
+                mine: true,
+                here: false,
+                state: view.state,
+                current: view.current,
+                output: "Sendspin".into(),
+                outputs: vec![],
+            }),
+    );
     players.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let resume: Option<(i64, sqlx::types::Json<Queue>)> =
         sqlx::query_as("SELECT saved_at,queue FROM connect_resume WHERE user_id=?")
@@ -384,6 +416,9 @@ pub async fn player(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Snapshot>> {
     access(&p)?;
+    if is_sendspin(&id) {
+        return Ok(Json(s.sendspin.observe(p.user_id, &id)?.1));
+    }
     let players = s.connect.lock();
     let v = players
         .get(&id)

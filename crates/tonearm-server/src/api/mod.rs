@@ -24,6 +24,7 @@ pub mod recap;
 mod rooms;
 pub(crate) use rooms::Rooms;
 pub mod scans;
+pub mod sendspin;
 pub mod users;
 
 use axum::Json;
@@ -53,6 +54,7 @@ use crate::AppState;
         (name = "playlists", description = "Personal and collaborative playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
         (name = "lighting", description = "Govee LAN lights assigned to server receivers"),
+        (name = "sendspin",description = "Paired players, kiosks and synchronized groups"),
         (name = "connect",description = "Native players, resume and playback schedules"),
         (name = "rooms", description = "Shared listening, requests, voting and synchronized outputs"),
         (name = "media", description = "Streaming and artwork"),
@@ -112,6 +114,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(users::list, users::create))
         .routes(routes!(users::update, users::delete))
         .routes(routes!(users::sign_out))
+        .routes(routes!(sendspin::directory, sendspin::action))
+        .routes(routes!(sendspin::pair))
         .routes(routes!(connect::list))
         .routes(routes!(connect::report, connect::withdraw))
         .routes(routes!(connect::player, connect::control))
