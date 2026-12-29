@@ -1,7 +1,7 @@
 # Maintainer: The Tonearm contributors
 # Release build of the Tonearm desktop app. Run pnpm version:sync and updpkgsums.
 pkgname=tonearm
-_version=0.1.0
+_version=0.1.5
 pkgver=${_version//-/.}
 pkgrel=1
 pkgdesc='Bit-perfect music player for a Tonearm server'

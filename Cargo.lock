@@ -6015,7 +6015,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tonearm-ac3"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "oxideav-core",
  "rustfft",
@@ -6025,7 +6025,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-app"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -6068,7 +6068,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-cast"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -6095,7 +6095,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-client"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "axum",
  "rustls",
@@ -6111,7 +6111,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-core"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "realfft",
  "serde",
@@ -6122,7 +6122,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-decode"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "ebur128",
  "serde",
@@ -6133,7 +6133,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-engine"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "alsa",
  "audioadapter-buffers",
@@ -6152,7 +6152,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-layer-shell"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "gtk",
  "libloading 0.9.1",
@@ -6160,7 +6160,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-library"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "image",
  "lofty",
@@ -6172,7 +6172,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-lights"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "if-addrs",
  "serde",
@@ -6186,7 +6186,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-listening"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "futures-util",
  "serde",
@@ -6200,7 +6200,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-playlists"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -6211,7 +6211,7 @@ dependencies = [
 
 [[package]]
 name = "tonearm-server"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "argon2",

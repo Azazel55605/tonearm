@@ -1,7 +1,7 @@
 # Maintainer: The Tonearm contributors
 # The Tonearm desktop app built from the latest commit on main.
 pkgname=tonearm-git
-pkgver=0.1.0.r0.g0000000
+pkgver=0.1.5.r0.g0000000
 pkgrel=1
 pkgdesc='Bit-perfect music player for a Tonearm server (development version)'
 arch=('x86_64' 'aarch64')
