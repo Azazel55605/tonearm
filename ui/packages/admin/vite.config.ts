@@ -11,6 +11,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: server, ws: true },
       "/healthz": server,
+      "/kiosk-media": server,
     },
   },
   test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },

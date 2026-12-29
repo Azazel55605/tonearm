@@ -13,7 +13,18 @@ if (!root) throw new Error("missing #root element");
 // A shared listening room's guest page. It's decided, and the invitation read from the link
 // and removed from the address bar, before anything else runs: the admin app and its session
 // check never start here.
-if (isListenPath(location.pathname)) {
+if (location.pathname === "/kiosk" || location.pathname === "/kiosk/") {
+  initializeMaterials();
+  document.title = "Browser player · Tonearm";
+  const page = createRoot(root);
+  void import("./kiosk/Kiosk").then(({ Kiosk }) =>
+    page.render(
+      <StrictMode>
+        <Kiosk />
+      </StrictMode>,
+    ),
+  );
+} else if (isListenPath(location.pathname)) {
   const invitation = captureInvitation();
   initializeMaterials();
   document.title = "Join the room · Tonearm";
