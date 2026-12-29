@@ -1,18 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { tvTextField } from "../tvRemote";
 import {
+  CROSSFADE_SECONDS,
   DEFAULT_NORMALIZATION,
   LightingSettings,
   TARGET_LUFS,
+  fadeLength,
   lufs,
   outputSound,
   sleepRemaining,
+  smartFadeHint,
   updateMaterials,
   useMaterials,
+  type Crossfade,
   type GlowLevel,
   type Normalization,
   type SleepTimerState,
+  type SoundStore,
 } from "@tonearm/design";
 import {
   appInfo,
@@ -81,8 +86,63 @@ function Choice({
   );
 }
 
+// One save at a time for every sound section, each on the latest store so the others stay.
+let soundSaves: Promise<unknown> = Promise.resolve();
+function saveSound(change: (store: SoundStore, view: SoundView) => SoundStore) {
+  const save = soundSaves.then(async () => {
+    const view = await sound.get();
+    await sound.set(change(view.store, view), true);
+  });
+  soundSaves = save.catch(() => undefined);
+  return save;
+}
+
+/** A value the remote's Left and Right step through. */
+function Steps({
+  id,
+  labelledBy,
+  range: { min, max },
+  value,
+  text,
+  ends: [low, high],
+  onChange,
+}: {
+  id: string;
+  labelledBy: string;
+  range: { min: number; max: number };
+  value: number;
+  text: string;
+  ends: [string, string];
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="tv-seek">
+      <span className="tv-seek__time">{low}</span>
+      <span className="ta-seek__control tv-seek__control">
+        <input
+          type="range"
+          id={id}
+          aria-labelledby={labelledBy}
+          aria-valuetext={text}
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+        <span className="tv-seek__rail" aria-hidden="true">
+          <span style={{ inlineSize: `${(100 * (value - min)) / (max - min)}%` }} />
+        </span>
+      </span>
+      <span className="tv-seek__time">{high}</span>
+    </div>
+  );
+}
+
 function Output() {
   const { say } = useTv();
+  // Shared by the crossfade choices and the sound summary.
+  const [crossfade, setCrossfade] = useState<Crossfade>();
   const [list, setList] = useState<Awaited<ReturnType<typeof outputs.list>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -94,6 +154,20 @@ function Output() {
       );
     void refresh();
     const stop = outputs.onAndroidChange(() => void refresh());
+    return () => {
+      live = false;
+      void stop.then((unlisten) => unlisten());
+    };
+  }, []);
+  useEffect(() => {
+    let live = true;
+    // Another app controlling this TV can change its sound settings.
+    const stop = sound.onChange(() => {
+      void sound.get().then(
+        ({ store }) => live && setCrossfade(store.crossfade),
+        () => undefined,
+      );
+    });
     return () => {
       live = false;
       void stop.then((unlisten) => unlisten());
@@ -127,14 +201,16 @@ function Output() {
           key={list.soundKeys?.[0] ?? list.selected}
           output={list.soundKeys?.[0] ?? list.selected}
           fallback={list.soundKeys?.[1]}
+          crossfade={crossfade}
         />
       )}
+      <Fades changed={crossfade} setChanged={setCrossfade} />
       <Loudness />
     </>
   );
 }
 
-function soundSummary(view: SoundView, output: string) {
+function soundSummary(view: SoundView, output: string, fade: Crossfade) {
   const own = view.store.outputs[output];
   const preset = own?.preset
     ? [...view.store.presets, ...view.builtins].find((p) => p.id === own.preset)?.name
@@ -142,14 +218,25 @@ function soundSummary(view: SoundView, output: string) {
   const lines = [
     own?.bypass ? "Equalizer bypassed" : preset ? `Equalizer: ${preset}` : "Equalizer off",
     own && own.crossfeed !== "off" ? `Crossfeed: ${own.crossfeed}` : "Crossfeed off",
-    view.store.crossfade.enabled
-      ? `Crossfade: ${view.store.crossfade.seconds} seconds`
-      : "Crossfade off",
+    !fade.enabled
+      ? "Crossfade off"
+      : fade.smart
+        ? `Smart fades: up to ${fadeLength(fade.seconds)}`
+        : `Crossfade: ${fadeLength(fade.seconds)}`,
   ];
   return lines;
 }
 
-function Sound({ output, fallback }: { output: string; fallback: string | undefined }) {
+function Sound({
+  output,
+  fallback,
+  crossfade,
+}: {
+  output: string;
+  fallback: string | undefined;
+  /** Set once it changes on this screen. */
+  crossfade: Crossfade | undefined;
+}) {
   const { say } = useTv();
   const { data, error } = useTvLoad(() => sound.get(), output);
   const [changed, setChanged] = useState<SpeakerLayout>();
@@ -162,10 +249,10 @@ function Sound({ output, fallback }: { output: string; fallback: string | undefi
     if (busy || channels === selected) return;
     setBusy(true);
     try {
-      const current = await sound.get();
-      const { store } = current;
-      const choice = { ...outputSound(store, key(current)), channels };
-      await sound.set({ ...store, outputs: { ...store.outputs, [output]: choice } }, true);
+      await saveSound((store, current) => {
+        const choice = { ...outputSound(store, key(current)), channels };
+        return { ...store, outputs: { ...store.outputs, [output]: choice } };
+      });
       setChanged(channels);
     } catch (e) {
       say(errorText(e));
@@ -191,13 +278,88 @@ function Sound({ output, fallback }: { output: string; fallback: string | undefi
       </Section>
       <Section id="tv-sound" title="Sound">
         <ul className="tv-facts">
-          {soundSummary(data, key(data)).map((line) => (
+          {soundSummary(data, key(data), crossfade ?? data.store.crossfade).map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>
         {data.notice && <p className="tv-hint">{data.notice}</p>}
       </Section>
     </>
+  );
+}
+
+const fadeChoices = [
+  { id: "off", label: "Off", detail: "Tracks play one after the other" },
+  { id: "fixed", label: "Fixed", detail: "Always overlap by the selected length" },
+  { id: "smart", label: "Smart", detail: smartFadeHint },
+] as const;
+
+/** Crossfade for this TV, saved once for every output. */
+function Fades({
+  changed,
+  setChanged,
+}: {
+  changed: Crossfade | undefined;
+  setChanged: (value: Crossfade) => void;
+}) {
+  const { say } = useTv();
+  const { data, error } = useTvLoad(() => sound.get(), "crossfade");
+  if (error) return <p className="tv-error">{error}</p>;
+  if (!data) return null;
+  const value = changed ?? data.store.crossfade;
+  const change = (patch: Partial<Crossfade>) => {
+    const next = { ...value, ...patch };
+    setChanged(next);
+    saveSound((store) => ({ ...store, crossfade: next })).catch((e: unknown) => {
+      say(errorText(e));
+      // Go back to what is saved.
+      void sound.get().then(
+        ({ store }) => setChanged(store.crossfade),
+        () => undefined,
+      );
+    });
+  };
+  const mode = !value.enabled ? "off" : value.smart ? "smart" : "fixed";
+  return (
+    <Section id="tv-crossfade" title="Crossfade between tracks">
+      <div role="radiogroup" aria-labelledby="tv-crossfade-title" className="tv-choices">
+        {fadeChoices.map((c) => (
+          <Choice
+            key={c.id}
+            id={`tv-crossfade-${c.id}`}
+            selected={mode === c.id}
+            label={c.label}
+            detail={c.detail}
+            // Off keeps the length for next time.
+            onSelect={() =>
+              change(
+                c.id === "off" ? { enabled: false } : { enabled: true, smart: c.id === "smart" },
+              )
+            }
+          />
+        ))}
+      </div>
+      {value.enabled && (
+        <>
+          <h3 id="tv-crossfade-length" className="tv-settings__subtitle">
+            {value.smart ? "Maximum overlap" : "Crossfade length"}: {fadeLength(value.seconds)}
+          </h3>
+          <Steps
+            id="tv-crossfade-seconds"
+            labelledBy="tv-crossfade-length"
+            range={CROSSFADE_SECONDS}
+            value={value.seconds}
+            text={fadeLength(value.seconds)}
+            ends={["Shorter", "Longer"]}
+            onChange={(seconds) => change({ seconds })}
+          />
+        </>
+      )}
+      <p className="tv-hint">
+        Never within an album, or between tracks in different formats. Covers this TV and casting
+        from it.
+      </p>
+    </Section>
   );
 }
 
@@ -221,23 +383,17 @@ function Loudness() {
   const { say } = useTv();
   const { data, error } = useTvLoad(() => sound.get(), "loudness");
   const [changed, setChanged] = useState<Normalization>();
-  const saves = useRef(Promise.resolve());
   if (error) return <p className="tv-error">{error}</p>;
   if (!data) return null;
   const value = changed ?? data.store.normalization ?? DEFAULT_NORMALIZATION;
   const change = (patch: Partial<Normalization>) => {
     const next = { ...value, ...patch };
     setChanged(next);
-    // One save at a time, each on the latest store so other sound settings stay.
-    saves.current = saves.current
-      .then(async () => {
-        const { store } = await sound.get();
-        await sound.set({ ...store, normalization: next }, true);
-      })
-      .catch((e: unknown) => say(errorText(e)));
+    saveSound((store) => ({ ...store, normalization: next })).catch((e: unknown) =>
+      say(errorText(e)),
+    );
   };
   const on = value.mode !== "off";
-  const span = TARGET_LUFS.max - TARGET_LUFS.min;
   return (
     <Section id="tv-loudness" title="Loudness normalization">
       <div role="radiogroup" aria-labelledby="tv-loudness-title" className="tv-choices">
@@ -276,28 +432,15 @@ function Loudness() {
           <h3 id="tv-loudness-target" className="tv-settings__subtitle">
             Target loudness: {lufs(value.targetLufs)}
           </h3>
-          <div className="tv-seek">
-            <span className="tv-seek__time">Quieter</span>
-            <span className="ta-seek__control tv-seek__control">
-              <input
-                type="range"
-                id="tv-loudness-level"
-                aria-labelledby="tv-loudness-target"
-                aria-valuetext={lufs(value.targetLufs)}
-                min={TARGET_LUFS.min}
-                max={TARGET_LUFS.max}
-                step={1}
-                value={value.targetLufs}
-                onChange={(e) => change({ targetLufs: Number(e.target.value) })}
-              />
-              <span className="tv-seek__rail" aria-hidden="true">
-                <span
-                  style={{ inlineSize: `${(100 * (value.targetLufs - TARGET_LUFS.min)) / span}%` }}
-                />
-              </span>
-            </span>
-            <span className="tv-seek__time">Louder</span>
-          </div>
+          <Steps
+            id="tv-loudness-level"
+            labelledBy="tv-loudness-target"
+            range={TARGET_LUFS}
+            value={value.targetLufs}
+            text={lufs(value.targetLufs)}
+            ends={["Quieter", "Louder"]}
+            onChange={(targetLufs) => change({ targetLufs })}
+          />
           <div className="tv-choices">
             <Choice
               kind="switch"

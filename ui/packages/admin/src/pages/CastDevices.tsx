@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Glass,
@@ -11,8 +11,10 @@ import {
   castAudioLabel,
   ReceiverControls,
   Checkbox,
+  CrossfadeSetting,
   NormalizationSetting,
   TextField,
+  type Crossfade,
   type Normalization,
   type UpnpOptions,
   protocolName,
@@ -118,7 +120,7 @@ export function CastDevices() {
                 Remove
               </Button>
             </div>
-            <AudioSettings id={s.id} name={s.device.name} />
+            <AudioSettings receiver={s} />
             {s.device.protocol === "upnp" && s.display && (
               <UpnpSettings receiver={s} settings={s.display} saved={saved} busy={busy} run={run} />
             )}
@@ -343,43 +345,93 @@ function DisplaySettings({
   );
 }
 
+/** Why this receiver changes tracks without a fade for now. The preference stays saved. */
+function fadeNote({ device, display, info }: SavedReceiver) {
+  if (info?.sonos && info.sonos.coordinator !== info.sonos.id)
+    return "This speaker follows a group. The group uses the crossfade of its coordinator.";
+  if (!device.audioOnly && display && display.mode !== "audioOnly")
+    return "Available with audio-only playback. Listening Room and visualizer video change tracks one at a time.";
+  const format = device.protocol === "upnp" ? display?.upnp?.audio.format : undefined;
+  if (format && format !== "auto" && format !== "wav")
+    return "Available with the Auto or PCM WAV audio format. The selected format changes tracks one at a time.";
+  return null;
+}
+
+/** A server may leave out `smart` when it's false. */
+const wholeFade = ({ enabled, seconds, smart = false }: Crossfade): Crossfade => ({
+  enabled,
+  seconds,
+  smart,
+});
+
+const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+
 /**
- * Loudness normalization for one saved receiver, loaded when opened. Edits stay here,
- * apart from the receiver list that refreshes in the background, until they're saved.
+ * Crossfade and loudness normalization for one saved receiver, loaded when opened. Edits stay
+ * here, apart from the receiver list that refreshes in the background, until they're saved.
  */
-function AudioSettings({ id, name }: { id: number; name: string }) {
+function AudioSettings({ receiver }: { receiver: SavedReceiver }) {
+  const {
+    id,
+    device: { name },
+  } = receiver;
   const [open, setOpen] = useState(false);
-  const [saved, setSaved] = useState<Normalization | null>(null);
-  const [draft, setDraft] = useState<Normalization | null>(null);
+  // Each loads and saves on its own, so a problem with one leaves the other usable.
+  const [levels, setLevels] = useState<Edit<Normalization> | null>(null);
+  const [fades, setFades] = useState<Edit<Crossfade> | null>(null);
+  const loadVersion = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editor = `cast-audio-${id}`;
   const failed = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const toggle = () => {
+    // Closing or reopening the editor invalidates both outstanding reads.
+    const version = ++loadVersion.current;
     const next = !open;
     setOpen(next);
     setError(null);
     if (!next) return;
-    setDraft(null);
-    api.castNormalization(id).then((value) => {
-      setSaved(value);
-      setDraft(value);
-    }, failed);
+    setLevels(null);
+    setFades(null);
+    const loadFailed = (e: unknown) => {
+      if (version === loadVersion.current) failed(e);
+    };
+    api.castNormalization(id).then((v) => {
+      if (version === loadVersion.current) setLevels({ saved: v, draft: v });
+    }, loadFailed);
+    api.castCrossfade(id).then((v) => {
+      if (version !== loadVersion.current) return;
+      const saved = wholeFade(v);
+      setFades({ saved, draft: saved });
+    }, loadFailed);
   };
-  const save = async (value: Normalization) => {
+  const levelsChanged = levels !== null && differs(levels.draft, levels.saved);
+  const fadesChanged = fades !== null && differs(fades.draft, fades.saved);
+  const changed = levelsChanged || fadesChanged;
+  const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      const stored = await api.setCastNormalization(id, value);
-      setSaved(stored);
-      setDraft(stored);
+      if (fadesChanged) {
+        const stored = wholeFade(await api.setCastCrossfade(id, fades.draft));
+        setFades({ saved: stored, draft: stored });
+      }
+      if (levelsChanged) {
+        const stored = await api.setCastNormalization(id, levels.draft);
+        setLevels({ saved: stored, draft: stored });
+      }
     } catch (e) {
       failed(e);
     } finally {
       setBusy(false);
     }
   };
-  const changed = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
+  const undo = () => {
+    setLevels(levels && { ...levels, draft: levels.saved });
+    setFades(fades && { ...fades, draft: fades.saved });
+    setError(null);
+  };
+  const note = fadeNote(receiver);
   return (
     <div className="admin-cast-audio">
       <Button
@@ -387,34 +439,44 @@ function AudioSettings({ id, name }: { id: number; name: string }) {
         aria-expanded={open}
         aria-controls={editor}
         aria-label={`Audio settings for ${name}`}
+        disabled={busy}
         onClick={toggle}
       >
         {open ? "Hide audio settings" : "Audio settings"}
       </Button>
       {open && (
         <div id={editor} role="group" aria-label={`Audio for ${name}`}>
-          {draft ? (
+          {fades && (
+            <CrossfadeSetting
+              value={fades.draft}
+              onChange={(draft) => setFades({ ...fades, draft })}
+              disabled={busy}
+              hint="For everyone controlling this receiver. Music that is already playing keeps its timing, so start a new queue to hear a change. For a Sonos group, set it on the group’s coordinator."
+            >
+              {note && <p className="ta-crossfade__note">{note}</p>}
+            </CrossfadeSetting>
+          )}
+          {levels && (
             <NormalizationSetting
-              value={draft}
-              onChange={setDraft}
+              value={levels.draft}
+              onChange={(draft) => setLevels({ ...levels, draft })}
               disabled={busy}
               hint="Applies the next time this receiver loads a track, for everyone controlling it. For a Sonos group, set it on the group’s coordinator. Receiver volume stays as it is."
             />
-          ) : (
-            !error && <p className="ta-secondary">Loading…</p>
           )}
+          {!levels && !fades && !error && <p className="ta-secondary">Loading…</p>}
           {error && (
             <p className="admin-error" role="alert">
               {error}
             </p>
           )}
-          {draft && (
+          {(levels || fades) && (
             <div className="admin-cast-audio__actions">
-              <Button disabled={busy || !changed} onClick={() => void save(draft)}>
+              <Button disabled={busy || !changed} onClick={() => void save()}>
                 Save audio settings
               </Button>
-              {changed && saved && (
-                <Button variant="ghost" disabled={busy} onClick={() => setDraft(saved)}>
+              {changed && (
+                <Button variant="ghost" disabled={busy} onClick={undo}>
                   Undo changes
                 </Button>
               )}
@@ -424,6 +486,12 @@ function AudioSettings({ id, name }: { id: number; name: string }) {
       )}
     </div>
   );
+}
+
+/** A setting as the server has it, and as edited here. */
+interface Edit<T> {
+  saved: T;
+  draft: T;
 }
 
 type Run = (job: () => Promise<void>) => Promise<void>;

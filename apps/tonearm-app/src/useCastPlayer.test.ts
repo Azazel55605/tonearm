@@ -211,6 +211,32 @@ describe("casting from the regular player", () => {
     expect(normalizationSource(result.current.p.signalPath)).toBeNull();
   });
 
+  it("reports a planned smart fade, its active overlap and the end of the run", async () => {
+    const transition = { id: 3, durationMs: 48000, overlapMs: 2750, smart: true };
+    vi.mocked(cast.join).mockResolvedValue({ ...snap, transition });
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(target));
+    expect(result.current.route.transition).toEqual(transition);
+    expect(result.current.p.signalPath.stages[1]).toMatchObject({
+      summary: "Smart fade · 2750 ms",
+      notes: ["The tracks are overlapping at their original speed."],
+    });
+    vi.mocked(cast.snapshot).mockResolvedValue({
+      ...snap,
+      revision: 8,
+      transition: { ...transition, id: 4, smart: false },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.p.signalPath.stages[1]).toMatchObject({
+      summary: "Crossfade · 2750 ms",
+      notes: ["Planned for the next track. Playback speed stays unchanged."],
+    });
+    vi.mocked(cast.snapshot).mockResolvedValue({ ...snap, revision: 9 });
+    await act(() => vi.advanceTimersByTimeAsync(1001));
+    expect(result.current.route.transition).toBeUndefined();
+    expect(result.current.p.signalPath.stages[1]?.kind).toBe("output");
+  });
+
   it("reports lossy video audio only while the receiver is playing video", async () => {
     vi.mocked(cast.join).mockResolvedValue({
       ...snap,

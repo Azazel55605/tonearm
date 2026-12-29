@@ -144,6 +144,22 @@ describe("sound settings in the app", () => {
     );
   });
 
+  it("saves smart fades with the length and mentions battery only on a phone", async () => {
+    store = { ...store, crossfade: { enabled: true, seconds: 4 } };
+    const { rerender } = render(<CrossfadeSection />, { wrapper: SoundProvider });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Smart fades/ }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.[1]).toEqual({
+        save: true,
+        s: { ...store, crossfade: { enabled: true, seconds: 4, smart: true } },
+      }),
+    );
+    expect(screen.getByRole("slider", { name: "Maximum overlap" })).toBeTruthy();
+    expect(screen.queryByText(/extra battery/)).toBeNull();
+    rerender(<CrossfadeSection phone />);
+    expect(screen.getByText(/extra battery/)).toBeTruthy();
+  });
+
   it("turns loudness normalization on for older settings and keeps the rest", async () => {
     store = { ...store, crossfade: { enabled: true, seconds: 4 } };
     render(<CrossfadeSection />, { wrapper: SoundProvider });

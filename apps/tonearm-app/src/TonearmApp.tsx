@@ -1608,7 +1608,7 @@ function Connected({
             summary: "Crossfade, the end of the queue and Tonearm Connect",
             icon: <Disc3 size={18} />,
             keywords:
-              "gapless fade queue connect player remote lights lighting Govee LAN ambient reactive",
+              "gapless smart fade queue connect player remote lights lighting Govee LAN ambient reactive",
             content: (
               <>
                 <CrossfadeSection phone={android}>

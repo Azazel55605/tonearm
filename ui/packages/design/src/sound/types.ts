@@ -31,6 +31,8 @@ export interface OutputSound {
 }
 
 export interface Crossfade {
+  /** Adapt the length to the two tracks. Omitted means fixed length. */
+  smart?: boolean;
   enabled: boolean;
   seconds: number;
 }

@@ -180,7 +180,7 @@ export function CrossfadeSection({
   phone = false,
   children,
 }: {
-  /** Explains that measuring device music uses battery. */
+  /** Explains that measuring and analyzing device music uses battery. */
   phone?: boolean;
   children?: ReactNode;
 }) {
@@ -201,7 +201,14 @@ export function CrossfadeSection({
       <CrossfadeSetting
         value={store.crossfade}
         onChange={(crossfade) => settings.update((s) => ({ ...s, crossfade }), true)}
-      />
+        hint="Covers this device and casting from this app. Shared receivers, synchronized players and other Tonearm Connect players have their own setting."
+      >
+        {phone && store.crossfade.smart && (
+          <p className="ta-secondary app-fade-note">
+            Analyzing device files and downloads uses extra battery the first time they play.
+          </p>
+        )}
+      </CrossfadeSetting>
       <NormalizationSetting
         value={store.normalization ?? DEFAULT_NORMALIZATION}
         onChange={(next) => change(next, true)}

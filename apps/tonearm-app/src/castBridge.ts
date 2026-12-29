@@ -7,6 +7,7 @@ import type {
   Protocol,
   SavedReceiver,
   CastVideoOutput,
+  CastTransition,
   CastAudioOutput,
   UpnpInfo,
   RoomAction,
@@ -18,6 +19,8 @@ export type Target =
   | { kind: "shared"; id: number; device: Receiver }
   | { kind: "direct"; device: Receiver };
 export interface Snapshot {
+  transition?: CastTransition;
+  loadId?: number;
   radio?: RadioStatus;
   connect?: ConnectDetails;
   videoMode?: "listeningRoom" | "visualizer";

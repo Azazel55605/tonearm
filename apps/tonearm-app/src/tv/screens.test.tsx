@@ -345,6 +345,47 @@ describe("TV output settings", () => {
     );
     expect(screen.getByRole("heading", { name: "Target loudness: −17 LUFS" })).toBeTruthy();
   });
+
+  it("chooses off, fixed or smart fades without losing a loudness change made at once", async () => {
+    let store: Record<string, unknown> = {
+      presets: [],
+      outputs: {},
+      crossfade: { enabled: false, seconds: 5 },
+    };
+    let refuse = false;
+    invoke.mockImplementation(async (cmd: string, args: { store?: typeof store }) => {
+      if (cmd === "output_devices")
+        return { selected: "hdmi", devices: [{ id: "hdmi", name: "HDMI" }] };
+      if (cmd === "sound_get") return { store, builtins: [], notice: null };
+      if (cmd === "sound_set" && args.store) {
+        if (refuse) throw new Error("Disk full");
+        store = args.store;
+      }
+      if (cmd === "sleep_get") return { mode: "off", endsAt: null };
+    });
+    render(withTv(<TvSettings session={null} onSignOut={vi.fn()} />));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Smart/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /^Album/ }));
+    await vi.waitFor(() =>
+      expect(store).toMatchObject({
+        crossfade: { enabled: true, seconds: 5, smart: true },
+        normalization: { mode: "album" },
+      }),
+    );
+    expect(await screen.findByText("Smart fades: up to 5 seconds")).toBeTruthy();
+    fireEvent.change(screen.getByRole("slider", { name: "Maximum overlap: 5 seconds" }), {
+      target: { value: "6" },
+    });
+    await vi.waitFor(() => expect(store).toMatchObject({ crossfade: { seconds: 6 } }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Fixed/ }));
+    expect(screen.getByText("Crossfade: 6 seconds")).toBeTruthy();
+    await vi.waitFor(() => expect(store).toMatchObject({ crossfade: { smart: false } }));
+    // A failed save goes back to what is stored.
+    refuse = true;
+    fireEvent.click(document.getElementById("tv-crossfade-off") as HTMLElement);
+    expect(screen.getByText("Crossfade off")).toBeTruthy();
+    expect(await screen.findByText("Crossfade: 6 seconds")).toBeTruthy();
+  });
 });
 
 describe("TV soundscapes", () => {

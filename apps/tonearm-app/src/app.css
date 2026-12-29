@@ -393,6 +393,9 @@ html[data-tv] .app-connect .app-form {
   margin-block-start: var(--ta-space-6);
 }
 
+.app-fade-note {
+  margin: 0;
+}
 .app-measure {
   max-inline-size: 60ch;
   margin-block-end: var(--ta-space-5);

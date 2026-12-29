@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "./App";
+import { api } from "./api";
 
 type Route = (init: RequestInit | undefined) => [number, unknown];
 
@@ -42,6 +43,7 @@ beforeEach(() => screenSize(false));
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -249,6 +251,7 @@ describe("App", () => {
         ],
       ],
       "GET /api/v1/cast/devices/7/normalization": () => [200, stored],
+      "GET /api/v1/cast/devices/7/crossfade": () => [200, { enabled: false, seconds: 6 }],
       "PUT /api/v1/cast/devices/7/normalization": (init) => {
         stored = JSON.parse(String(init?.body)) as typeof stored;
         sent.push(stored);
@@ -274,6 +277,95 @@ describe("App", () => {
       ]),
     );
     await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("edits a receiver's crossfade beside its loudness and explains video playback", async () => {
+    let stored: unknown = { enabled: true, seconds: 6 };
+    let refuse = true;
+    const sent: unknown[] = [];
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [
+        200,
+        [
+          {
+            device: {
+              name: "Den",
+              protocol: "chromecast",
+              id: "cast:1",
+              address: "192.0.2.6:8009",
+              audioOnly: false,
+            },
+            display: { mode: "listeningRoom", quality: "720p30", encoder: "auto" },
+            id: 8,
+            status: "available",
+            checkedAt: 1,
+            lastSeen: 1,
+            active: false,
+          },
+        ],
+      ],
+      // Loudness can't be read here; crossfade stays usable.
+      "GET /api/v1/cast/devices/8/crossfade": () => [200, stored],
+      "PUT /api/v1/cast/devices/8/crossfade": (init) => {
+        const next: unknown = JSON.parse(String(init?.body));
+        sent.push(next);
+        if (refuse) return [500, { error: { code: "internal", message: "Try again" } }];
+        stored = next;
+        return [200, stored];
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Audio settings for Den" }));
+    const group = within(await screen.findByRole("group", { name: "Audio for Den" }));
+    const smart = await group.findByRole("checkbox", { name: /Smart fades/ });
+    expect(group.getByText(/^Available with audio-only playback/)).toBeTruthy();
+    const save = group.getByRole("button", { name: "Save audio settings" }) as HTMLButtonElement;
+    // Back to where it was: nothing to save.
+    fireEvent.click(smart);
+    expect(save.disabled).toBe(false);
+    fireEvent.click(smart);
+    expect(save.disabled).toBe(true);
+    fireEvent.click(smart);
+    fireEvent.click(save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // A failed save keeps the edit to try again.
+    await waitFor(() => expect(save.disabled).toBe(false));
+    expect(group.getByRole("slider", { name: "Maximum overlap" })).toBeTruthy();
+    refuse = false;
+    fireEvent.click(save);
+    await waitFor(() => expect(save.disabled).toBe(true));
+    expect(sent.at(-1)).toEqual({ enabled: true, seconds: 6, smart: true });
+  });
+
+  it("keeps a receiver edit when an earlier audio settings request finishes late", async () => {
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [
+        200,
+        [{ id: 8, device: { name: "Den", protocol: "chromecast", audioOnly: true } }],
+      ],
+      "GET /api/v1/cast/devices/8/crossfade": () => [200, { enabled: true, seconds: 6 }],
+    });
+    let finish!: () => void;
+    vi.spyOn(api, "castCrossfade").mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ enabled: true, seconds: 3 });
+      }),
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    const toggle = await screen.findByRole("button", { name: "Audio settings for Den" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Smart fades/ }));
+    await act(async () => finish());
+    const slider = screen.getByRole("slider", { name: "Maximum overlap" }) as HTMLInputElement;
+    expect(slider.value).toBe("6");
   });
 
   it("shows a previously added Chromecast in the server scan under its advertised name", async () => {

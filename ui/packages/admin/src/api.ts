@@ -7,6 +7,8 @@ import type {
   Receiver,
   SavedReceiver,
   CastDisplay,
+  CastTransition,
+  Crossfade,
   Normalization,
   RoomAction,
   LightingStatus,
@@ -162,6 +164,7 @@ export interface ProviderPage {
 }
 
 interface CastSession {
+  transition?: CastTransition;
   loadId?: number;
   repeat: "off" | "all" | "one";
   sessionId: string;
@@ -517,6 +520,9 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<SavedReceiver>("POST", "/cast/devices", { protocol, address, name }),
     setCastDisplay: (id: number, display: CastDisplay) =>
       request<SavedReceiver>("PUT", `/cast/devices/${id}/display`, display),
+    castCrossfade: (id: number) => request<Crossfade>("GET", `/cast/devices/${id}/crossfade`),
+    setCastCrossfade: (id: number, settings: Crossfade) =>
+      request<Crossfade>("PUT", `/cast/devices/${id}/crossfade`, settings),
     castNormalization: (id: number) =>
       request<Normalization>("GET", `/cast/devices/${id}/normalization`),
     setCastNormalization: (id: number, settings: Normalization) =>

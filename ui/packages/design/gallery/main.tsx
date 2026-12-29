@@ -340,7 +340,7 @@ function SoundDemo() {
     bypass: false,
     crossfeed: "medium",
   });
-  const [crossfade, setCrossfade] = useState<Crossfade>({ enabled: true, seconds: 6 });
+  const [crossfade, setCrossfade] = useState<Crossfade>({ enabled: true, seconds: 6, smart: true });
   const [normalization, setNormalization] = useState<Normalization>({
     ...DEFAULT_NORMALIZATION,
     mode: "auto",

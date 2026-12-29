@@ -316,6 +316,7 @@ export function useCastPlayer(local: Player, desktop = false) {
     choose,
     leave,
     busy,
+    transition: snapshot?.transition,
     muted: snapshot?.muted,
     volumeIsGroup: snapshot?.volumeIsGroup ?? false,
     volume: snapshot?.volume ?? null,
@@ -355,6 +356,8 @@ export function useCastPlayer(local: Player, desktop = false) {
       send({ type: "load", ids: ready.map((t) => t.id), index }, true);
     });
   const gain = s?.audioOutput?.normalization;
+  const join = s?.transition;
+  const overlapping = s && join && s.queue[s.index] === join.id && s.positionMs < join.overlapMs;
   const p: Player = {
     ...local,
     radio: s?.radio ?? null,
@@ -428,6 +431,23 @@ export function useCastPlayer(local: Player, desktop = false) {
                         },
                       ],
                       notes: [],
+                    },
+                  ]
+                : []),
+              ...(join
+                ? [
+                    {
+                      kind: "processing" as const,
+                      status: "modified" as const,
+                      summary: `${join.smart ? "Smart fade" : "Crossfade"} · ${join.overlapMs} ms`,
+                      input: null,
+                      output: null,
+                      properties: [],
+                      notes: [
+                        overlapping
+                          ? "The tracks are overlapping at their original speed."
+                          : "Planned for the next track. Playback speed stays unchanged.",
+                      ],
                     },
                   ]
                 : []),

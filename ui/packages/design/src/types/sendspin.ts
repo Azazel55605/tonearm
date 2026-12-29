@@ -1,3 +1,5 @@
+import type { Crossfade } from "../sound/types";
+
 /** A saved speaker or browser. Use groupId as the Connect transport target. */
 export interface SendspinPlayer {
   id: string;
@@ -5,6 +7,8 @@ export interface SendspinPlayer {
   kind: "browser" | "sendspin";
   groupId: string;
   groupName: string;
+  /** Shared by all members of groupId. */
+  crossfade?: Crossfade;
   online: boolean;
   fallback: boolean;
   volume: number;
@@ -24,6 +28,7 @@ export type SendspinAction =
   | ({ type: "level" } & Pick<SendspinPlayer, "id" | "volume" | "muted" | "delayMs">)
   | { type: "join"; id: string; groupId: string }
   | { type: "separate"; id: string }
+  | { type: "crossfade"; groupId: string; crossfade: Crossfade }
   | { type: "renameGroup"; groupId: string; name: string }
   | { type: "forget"; id: string };
 

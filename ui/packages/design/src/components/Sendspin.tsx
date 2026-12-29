@@ -18,7 +18,9 @@ import type {
   SendspinDirectory,
   SendspinPlayer,
 } from "../types/sendspin";
+import type { Crossfade } from "../sound/types";
 import { Button } from "./Button";
+import { CrossfadeSetting } from "./CrossfadeSetting";
 import { Dialog } from "./Dialog";
 import { SelectField, TextField } from "./Form";
 import { ReceiverStatusBadge } from "./ReceiverStatus";
@@ -504,7 +506,53 @@ export function SendspinGroupPanel({
         ))}
       </ul>
       {!named && children}
+      {only?.crossfade && (
+        <GroupCrossfade
+          key={`crossfade-${group.id}`}
+          group={group}
+          crossfade={only.crossfade}
+          change={change}
+        />
+      )}
     </section>
+  );
+}
+
+/** One fade setting for the whole group. Saved once the length settles, since saving can restart audio. */
+function GroupCrossfade({
+  group,
+  crossfade,
+  change,
+}: {
+  group: SendspinGroup;
+  crossfade: Crossfade;
+  change: Change;
+}) {
+  const fade = useSettledDraft(
+    crossfade,
+    (next) => change({ type: "crossfade", groupId: group.id, crossfade: next }),
+    600,
+  );
+  return (
+    <div role="group" aria-label={`Crossfade in ${group.name}`} className="ta-sendspin__crossfade">
+      <CrossfadeSetting
+        value={fade.value}
+        onChange={fade.change}
+        hint="Applies to every player in this group. A change can briefly interrupt what is playing."
+      >
+        {group.players.some((p) => p.online && p.fallback) && (
+          <p className="ta-secondary ta-crossfade__note">
+            A browser in this group uses basic playback, so the whole group changes tracks without a
+            fade.
+          </p>
+        )}
+      </CrossfadeSetting>
+      {fade.error && (
+        <p className="ta-sendspin__problem" role="alert">
+          {fade.error}
+        </p>
+      )}
+    </div>
   );
 }
 

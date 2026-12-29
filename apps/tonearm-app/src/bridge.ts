@@ -14,6 +14,7 @@ import {
   type SignalPath,
   type SleepTimerState,
   type SoundStore,
+  type TrackAnalysis,
   type VisualizerFrame,
   type VisualizerSource,
 } from "@tonearm/design";
@@ -356,6 +357,12 @@ export const library: LibraryApi = makeLibrary(server.get);
  * never collide with server IDs in the queue, caches, marks or artwork.
  */
 export const deviceLibrary: LibraryApi = makeLibrary((path) => invoke("local_get", { path }));
+
+/** Reading the device cache never starts a scan or sends IDs to a server. */
+export function trackAnalysis(id: number) {
+  const path = `tracks/${id}/analysis`;
+  return id < 0 ? invoke<TrackAnalysis>("local_get", { path }) : server.get<TrackAnalysis>(path);
+}
 
 /** Requests to data kept on this device, e.g. device playlists; the same paths as the server. */
 export const deviceSend = <T>(method: SendMethod, path: string, body?: unknown) =>

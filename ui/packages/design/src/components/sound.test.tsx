@@ -267,6 +267,34 @@ describe("Sound card and crossfade", () => {
     expect(slider.getAttribute("min")).toBe("1");
     expect(slider.getAttribute("max")).toBe("15");
   });
+
+  it("smart fades turn the length into a maximum and survive switching crossfade off", () => {
+    const onChange = vi.fn();
+    const fixed = { enabled: true, seconds: 1 };
+    const { rerender } = render(
+      <CrossfadeSetting value={fixed} onChange={onChange}>
+        Only while on
+      </CrossfadeSetting>,
+    );
+    const smart = screen.getByRole("checkbox", { name: /Smart fades/ }) as HTMLInputElement;
+    expect(smart.checked).toBe(false);
+    fireEvent.click(smart);
+    expect(onChange).toHaveBeenLastCalledWith({ ...fixed, smart: true });
+
+    rerender(<CrossfadeSetting value={{ ...fixed, smart: true }} onChange={onChange} />);
+    const slider = screen.getByRole("slider", { name: "Maximum overlap" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("1 second");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Crossfade between tracks/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ enabled: false, seconds: 1, smart: true });
+
+    rerender(
+      <CrossfadeSetting value={{ ...fixed, enabled: false }} onChange={onChange} hint="Everywhere">
+        Only while on
+      </CrossfadeSetting>,
+    );
+    expect(screen.getByText("Everywhere")).toBeTruthy();
+    expect(screen.queryByText("Only while on")).toBeNull();
+  });
 });
 
 describe("Loudness normalization", () => {

@@ -3755,13 +3755,25 @@ button.ta-crumbs__item:hover {
 
 .ta-crossfade {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-3);
+  min-inline-size: 0;
 }
 .ta-crossfade__length {
   display: grid;
-  grid-template-columns: 1fr 5ch;
+  grid-template-columns: minmax(0, 1fr) 5ch;
   align-items: center;
-  gap: var(--ta-space-3);
+  gap: var(--ta-space-1) var(--ta-space-3);
+}
+.ta-crossfade__length > .ta-secondary {
+  grid-column: 1 / -1;
+}
+.ta-crossfade__length > .ta-data {
+  text-align: end;
+}
+.ta-crossfade__note {
+  margin: 0;
+  font-size: var(--ta-font-size-small);
 }
 
 /* Radio ----------------------------------------------------------------------- */
@@ -3834,6 +3846,12 @@ button.ta-crumbs__item:hover {
   margin: 0;
   font-size: var(--ta-font-size-body);
   font-weight: var(--ta-font-weight-semibold);
+}
+.ta-sendspin__crossfade {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding-block-start: var(--ta-space-3);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
 }
 .ta-sendspin__count,
 .ta-sendspin__hint,

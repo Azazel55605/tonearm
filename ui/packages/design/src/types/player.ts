@@ -45,12 +45,43 @@ export interface Credit {
   names: string[];
 }
 
-/** Measured from the source file on the server, before output processing. */
+/** Times are relative to the track, including a CUE cut. Confidence is 0–1. */
+export interface FadeEdge {
+  startMs: number;
+  endMs: number;
+  boundaryMs: number;
+  bpm: number | null;
+  key: string | null;
+  keyConfidence: number;
+  beatConfidence: number;
+  downbeatConfidence: number;
+  beatsMs: number[];
+  downbeatsMs: number[];
+  /** RMS every 100 ms from startMs, 0–255 represents −60 to 0 dBFS. */
+  energy: number[];
+}
+
+export interface SmartFadeAnalysis {
+  durationMs: number;
+  intro: FadeEdge;
+  outro: FadeEdge;
+}
+
+/** Receiver's incoming track and the overlap with its predecessor. */
+export interface CastTransition {
+  id: number;
+  durationMs: number;
+  overlapMs: number;
+  smart: boolean;
+}
+
+/** Measured from the source file before output processing. */
 export type TrackAnalysis =
   | { status: "pending" | "unavailable" }
   | {
       status: "ready";
       waveform: number[];
+      smartFade?: SmartFadeAnalysis | null;
       bpm: number | null;
       key: string | null;
       loudnessLufs: number | null;

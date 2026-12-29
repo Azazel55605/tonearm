@@ -104,6 +104,68 @@ describe("Synchronized players", () => {
     expect(screen.getByRole("button", { name: "Mute Office" })).toBeTruthy();
   });
 
+  it("saves one crossfade for the whole group once it settles", async () => {
+    const change = vi.fn(() => Promise.resolve());
+    const crossfade = { enabled: true, seconds: 6, smart: true };
+    render(
+      <SendspinPlayers
+        directory={directory([
+          player({}), // an older server reports no crossfade
+          { ...desk, crossfade },
+          { ...shelf, crossfade, fallback: true },
+        ])}
+        change={change}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: "Crossfade in Office" })).toBeNull();
+    const fades = within(screen.getByRole("group", { name: "Crossfade in Down" }));
+    // The player on basic playback is offline, so it doesn't hold the group back.
+    expect(fades.queryByText(/uses basic playback/)).toBeNull();
+    const slider = fades.getByRole("slider", { name: "Maximum overlap" });
+    fireEvent.change(slider, { target: { value: "7" } });
+    fireEvent.change(slider, { target: { value: "9" } });
+    await settle(400);
+    expect(change).not.toHaveBeenCalled();
+    await settle(300);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(change).toHaveBeenCalledWith({
+      type: "crossfade",
+      groupId: "g2",
+      crossfade: { enabled: true, seconds: 9, smart: true },
+    });
+  });
+
+  it("keeps the crossfade apart from playback controls keyed by group", () => {
+    const problem = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(
+      <SendspinPlayers
+        directory={directory([player({ crossfade: { enabled: false, seconds: 6 } })])}
+        change={vi.fn(() => Promise.resolve())}
+        groupControls={(g) => <button key={g.id}>Play</button>}
+      />,
+    );
+    expect(problem).not.toHaveBeenCalled();
+    problem.mockRestore();
+  });
+
+  it("explains basic playback in a lone player's crossfade and rolls back a failed change", async () => {
+    const change = vi.fn(() => Promise.reject(new Error("Group is gone")));
+    const crossfade = { enabled: true, seconds: 6 };
+    render(
+      <SendspinPlayers
+        directory={directory([player({ fallback: true, crossfade })])}
+        change={change}
+      />,
+    );
+    const fades = within(screen.getByRole("group", { name: "Crossfade in Office" }));
+    expect(fades.getByText(/uses basic playback/)).toBeTruthy();
+    fireEvent.click(fades.getByRole("checkbox", { name: /Crossfade between tracks/ }));
+    expect(fades.queryByRole("slider")).toBeNull();
+    await settle(700);
+    expect(fades.getByRole("alert").textContent).toBe("Group is gone");
+    expect(fades.getByRole("slider", { name: "Crossfade length" })).toBeTruthy();
+  });
+
   it("writes one value at a time, ending with the newest", async () => {
     const waiting: (() => void)[] = [];
     const save = vi.fn(
