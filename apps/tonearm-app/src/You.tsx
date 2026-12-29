@@ -311,7 +311,7 @@ export function MixesScreen({
   onOpen: (m: MixSummary) => void;
   onNewSmart: () => void;
   /** Saved stations: whether the player takes commands, and how to start one. */
-  radio?: { ready: boolean; play: (station: Station) => void };
+  radio?: { ready: boolean; blocked?: boolean; play: (station: Station) => void };
 }) {
   const mixes = useMixes(api);
   return (
@@ -338,7 +338,12 @@ export function MixesScreen({
         </AlbumGrid>
       )}
       {radio && (
-        <StationsSection api={api?.radio ?? null} ready={radio.ready} onPlay={radio.play} />
+        <StationsSection
+          api={api?.radio ?? null}
+          ready={radio.ready}
+          blocked={radio.blocked}
+          onPlay={radio.play}
+        />
       )}
     </>
   );

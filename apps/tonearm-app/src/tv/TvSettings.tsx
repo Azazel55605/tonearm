@@ -26,6 +26,7 @@ import {
 } from "../bridge";
 import { speakerHint, speakerOptions, type SpeakerLayout } from "../speakers";
 import { connect, type ConnectSettings } from "../connectBridge";
+import { receiverText, useReceiverName, useSyncReceiver } from "../Sendspin";
 import { useTv } from "./context";
 import { useTvLoad } from "./parts";
 
@@ -454,6 +455,35 @@ function ConnectSharing() {
   );
 }
 
+/** This TV as one of several players in time with each other. */
+function SyncAudio() {
+  const { status, error, busy, configure } = useSyncReceiver();
+  const name = useReceiverName(status) || "TV";
+  if (!status) return null;
+  const problem = error ?? status.error;
+  return (
+    <Section id="tv-sync" title="Synchronized audio">
+      <div className="tv-choices">
+        <Choice
+          kind="switch"
+          id="tv-sync-receive"
+          selected={status.enabled}
+          label="Receive synchronized audio"
+          detail="Plays in time with speakers, browsers and other devices on your account. Playing music here turns it off."
+          disabled={busy}
+          onSelect={() => configure(!status.enabled, name)}
+        />
+      </div>
+      {status.enabled && (
+        <p className="tv-hint" role="status">
+          {receiverText(status)}
+        </p>
+      )}
+      {problem && <p className="tv-error">{problem}</p>}
+    </Section>
+  );
+}
+
 export function TvSettings({
   session,
   onSignOut,
@@ -477,6 +507,7 @@ export function TvSettings({
       </section>
       <Sleep />
       {session && !session.offlineMode && <ConnectSharing />}
+      {session && !session.offlineMode && <SyncAudio />}
       <Section id="tv-account" title={session ? "Server" : "Library"}>
         {session ? (
           <ul className="tv-facts">

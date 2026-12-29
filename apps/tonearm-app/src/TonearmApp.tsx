@@ -192,6 +192,8 @@ import {
   type Station,
   type StationSource,
 } from "./radio";
+import { SyncReceiver } from "./Sendspin";
+import { isSendspinGroup } from "./sendspinBridge";
 import { StationDialog, type StationEditing } from "./Stations";
 import {
   ConnectPlayerScreen,
@@ -422,6 +424,7 @@ const QueueList = memo(function QueueList({
   onSave,
   radio,
   ready,
+  finite = false,
 }: {
   queue: Track[];
   index: number;
@@ -431,6 +434,8 @@ const QueueList = memo(function QueueList({
   radio: RadioStatus | null;
   /** The player takes commands. */
   ready: boolean;
+  /** Synchronized groups play a fixed queue, so radio can't continue it. */
+  finite?: boolean;
 }) {
   const value = useMemo(() => {
     const item = (t: Track, i: number): QueueItem => ({
@@ -472,6 +477,7 @@ const QueueList = memo(function QueueList({
       {...handlers}
       onSaveAsPlaylist={onSave ? () => onSave(queue) : undefined}
       footer={
+        !finite &&
         (radio || continuable) && (
           <RadioControls
             radio={radio}
@@ -698,6 +704,7 @@ function Connected({
   const [signalOpen, setSignalOpen] = useState(false);
   const [outputName, setOutputName] = useState("…");
   const [lightOutputs, setLightOutputs] = useState<OutputDevice[]>([]);
+  const inGroup = route.target?.kind === "connect" && isSendspinGroup(route.target.id);
   const volume = useVolume(route, os === "linux" || os === "windows", outputName);
   useEffect(() => {
     let live = true;
@@ -1287,7 +1294,10 @@ function Connected({
   const openMixOf = useStable((m: { id: string }) => openMix(m.id));
   const newSmart = useStable(() => setSmartEditing(null));
   const playStation = useStable((station: Station) => actions.startRadio(station));
-  const mixRadio = useMemo(() => ({ ready: p.ready, play: playStation }), [p.ready, playStation]);
+  const mixRadio = useMemo(
+    () => ({ ready: p.ready, blocked: inGroup, play: playStation }),
+    [p.ready, inGroup, playStation],
+  );
   const editSmart = useStable(
     (id: string) =>
       void listening
@@ -1372,15 +1382,18 @@ function Connected({
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <DevicesScreen
-        android={android}
-        dsd={dsd}
-        format={soundFormat}
-        compact={narrow}
-        castRoute={route}
-        onConnect={openConnect}
-        onReceivers={openReceivers}
-      />
+      <>
+        <DevicesScreen
+          android={android}
+          dsd={dsd}
+          format={soundFormat}
+          compact={narrow}
+          castRoute={route}
+          onConnect={openConnect}
+          onReceivers={openReceivers}
+        />
+        {info && <SyncReceiver key={info.url + info.username} />}
+      </>
     ) : screen.kind === "outputs" ? (
       <OutputHub
         onConnect={info ? () => push({ kind: "connect" }) : undefined}
@@ -1402,6 +1415,7 @@ function Connected({
         route={route}
         narrow={narrow}
         onOpen={(id) => push({ kind: "connect-player", id })}
+        serverUrl={status !== "offline" ? info?.url : undefined}
         rooms={
           info && status !== "offline" ? (
             <SharedListening narrow={narrow} onOpen={(r) => push({ kind: "room", id: r.id })} />
@@ -1415,7 +1429,7 @@ function Connected({
         <Problem message="Shared listening needs the server. Connect to it to open the room." />
       )
     ) : screen.kind === "connect-player" ? (
-      <ConnectPlayerScreen key={screen.id} id={screen.id} route={route} />
+      <ConnectPlayerScreen key={screen.id} id={screen.id} route={route} volume={volume} />
     ) : screen.kind === "you" ? (
       <YouScreen
         title={
@@ -1753,6 +1767,7 @@ function Connected({
     playTracks: actions.playTracks,
     radio: {
       ready: p.ready,
+      blocked: inGroup,
       start: startStation,
       save: (source, name) =>
         void defaultDiscovery().then((discovery) =>
@@ -1872,6 +1887,7 @@ function Connected({
                     onSave={saveQueue}
                     radio={p.radio}
                     ready={p.ready}
+                    finite={inGroup}
                   />
                 }
                 onSeek={p.seek}
@@ -2128,6 +2144,7 @@ function Connected({
                     onSave={saveQueue}
                     radio={p.radio}
                     ready={p.ready}
+                    finite={inGroup}
                   />
                 }
                 onSeek={p.seek}

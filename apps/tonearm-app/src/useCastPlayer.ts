@@ -1,3 +1,4 @@
+import { isSendspinGroup } from "./sendspinBridge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { castVideoLabel, castAudioLabel } from "@tonearm/design";
 import { errorText, history, library, player as native, type Track } from "./bridge";
@@ -290,7 +291,7 @@ export function useCastPlayer(local: Player, desktop = false) {
   const receiverVolume = (command: Command) => {
     if (
       !target ||
-      target.kind === "connect" ||
+      (target.kind === "connect" && !isSendspinGroup(target.id)) ||
       target !== selected.current ||
       switching.current ||
       !snapshot ||

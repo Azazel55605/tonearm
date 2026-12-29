@@ -3020,3 +3020,17 @@ html[data-tv] .app-connect .app-form {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+
+/* Synchronized players. */
+.app-sync-players {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-6);
+}
+.app-sync-receiver {
+  margin-block-start: var(--ta-space-5);
+  max-inline-size: 60ch;
+}
+.app-sync-receiver p {
+  margin: 0;
+}

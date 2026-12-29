@@ -1,9 +1,10 @@
 /**
  * One volume model for whatever is playing: the desktop engine's software level
  * while playing here, or the receiver's own level while casting. Android keeps
- * its hardware volume for local playback, and a Tonearm Connect player sets its
- * own level, so neither gets a control. See docs/volume-and-tidal-ui.md.
+ * its hardware volume for local playback. Native Connect players set their
+ * own level. Sendspin groups expose a server fader. See docs/sendspin.md.
  */
+import { isSendspinGroup } from "./sendspinBridge";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, VolumeButton, VolumePanel } from "@tonearm/design";
 import { inTauri, volume as desktopVolume, type DesktopVolume } from "./bridge";
@@ -13,7 +14,7 @@ export interface VolumeModel {
   kind: "local" | "receiver";
   /** What the level applies to, e.g. a receiver's name. */
   name: string;
-  /** "Volume", or "Group volume" for a Sonos group. */
+  /** "Volume", or "Group volume" for Sonos and Sendspin groups. */
   label: string;
   /** 0–100, including a drag that hasn't been confirmed yet. */
   level: number;
@@ -198,9 +199,9 @@ export function useVolume(
       onStep: undefined,
     };
   }
-  // A Connect player sets its own level; a receiver without a reading never
-  // falls back to the local player.
-  if (target.kind === "connect" || route.volume === null) return null;
+  // Only server-rendered Connect groups expose a shared volume.
+  if ((target.kind === "connect" && !isSendspinGroup(target.id)) || route.volume === null)
+    return null;
   return {
     kind: "receiver",
     name: target.device.name,

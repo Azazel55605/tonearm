@@ -3807,6 +3807,135 @@ button.ta-crumbs__item:hover {
   font-size: var(--ta-font-size-small);
 }
 
+/* Synchronized players ------------------------------------------------------- */
+.ta-sendspin,
+.ta-sendspin__group,
+.ta-sendspin__member,
+.ta-sendspin__panel,
+.ta-sendspin__confirm,
+.ta-sendspin__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.ta-sendspin {
+  gap: var(--ta-space-6);
+}
+.ta-sendspin p,
+.ta-sendspin__group p,
+.ta-sendspin__pair p {
+  margin: 0;
+}
+.ta-sendspin__title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: var(--ta-font-size-body);
+  font-weight: var(--ta-font-weight-semibold);
+}
+.ta-sendspin__count,
+.ta-sendspin__hint,
+.ta-sendspin__name > .ta-secondary {
+  font-size: var(--ta-font-size-small);
+}
+.ta-sendspin__members {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ta-sendspin__member {
+  padding-block: var(--ta-space-3);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.ta-sendspin__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+}
+.ta-sendspin__head > svg {
+  flex: none;
+  color: var(--ta-color-text-secondary);
+}
+.ta-sendspin__name {
+  display: grid;
+  flex: 1 1 calc(var(--ta-space-16) * 2);
+  min-inline-size: 0;
+}
+.ta-sendspin__name > .ta-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-1) var(--ta-space-2);
+}
+.ta-sendspin__badge {
+  padding-inline: var(--ta-space-2);
+  border: 1px solid var(--ta-color-line-strong);
+  border-radius: var(--ta-radius-pill);
+}
+.ta-sendspin__level .ta-data {
+  min-inline-size: 7ch;
+  text-align: end;
+}
+.ta-sendspin__level > .ta-button {
+  min-inline-size: 9ch;
+  justify-content: center;
+}
+.ta-sendspin__panel {
+  gap: var(--ta-space-4);
+  padding-block: var(--ta-space-3);
+}
+[aria-expanded="true"] > .ta-button__icon > .ta-sendspin__chevron {
+  rotate: 180deg;
+}
+.ta-sendspin__rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-3);
+}
+.ta-sendspin__rename > .ta-field {
+  flex: 1 1 calc(var(--ta-space-16) * 2);
+  min-inline-size: 0;
+}
+.ta-sendspin__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.ta-sendspin__problem {
+  font-weight: var(--ta-font-weight-semibold);
+}
+.ta-sendspin__steps {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding-inline-start: var(--ta-space-5);
+}
+.ta-sendspin__url {
+  display: block;
+  user-select: all;
+}
+.ta-sendspin__code {
+  display: grid;
+  justify-items: center;
+  gap: var(--ta-space-2);
+  padding: var(--ta-space-4);
+  border: 1px solid var(--ta-color-line-strong);
+  border-radius: var(--ta-radius-md);
+}
+.ta-sendspin__code > .ta-data {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ta-space-1) var(--ta-space-4);
+  font-size: var(--ta-font-size-headline);
+  letter-spacing: 0.08em;
+}
+
 /* Loudness normalization ---------------------------------------------------- */
 .ta-normalization {
   display: grid;

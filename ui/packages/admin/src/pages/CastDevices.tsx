@@ -20,6 +20,7 @@ import {
   type SavedReceiver,
 } from "@tonearm/design";
 import { api } from "../api";
+import { SendspinSection } from "./Sendspin";
 
 export function CastDevices() {
   const [saved, setSaved] = useState<SavedReceiver[] | null>(null);
@@ -137,6 +138,7 @@ export function CastDevices() {
           </div>
         ))}
       </Glass>
+      <SendspinSection />
       <Glass as="section" className="admin-panel">
         <h2 className="ta-title">Discover receivers</h2>
         <Button

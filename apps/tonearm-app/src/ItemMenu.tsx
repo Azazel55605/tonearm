@@ -102,6 +102,8 @@ export interface MenuHandlers {
   radio?: {
     /** The player takes commands. */
     ready: boolean;
+    /** The connected synchronized group can't play radio. */
+    blocked?: boolean;
     start: (source: StationSource) => void;
     save: (source: StationSource, name: string) => void;
     /** Server stations can't be saved while it can't be reached. */
@@ -569,7 +571,11 @@ export function menuActions(
           {
             label: "Start radio",
             icon: <RadioIcon size={16} />,
-            ...(radio.ready ? {} : { disabled: true, hint: "The player is starting" }),
+            ...(radio.blocked
+              ? { disabled: true, hint: "Not available in a synchronized group" }
+              : radio.ready
+                ? {}
+                : { disabled: true, hint: "The player is starting" }),
             onSelect: () => radio.start(station),
           },
           {

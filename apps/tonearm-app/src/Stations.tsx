@@ -126,12 +126,15 @@ export function StationDialog({
 export function StationsSection({
   api,
   ready,
+  blocked = false,
   onPlay,
 }: {
   /** Null while the server can't be reached. */
   api: RadioApi | null;
   /** The player can take commands. */
   ready: boolean;
+  /** The connected synchronized group can't play radio. */
+  blocked?: boolean | undefined;
   onPlay: (station: Station) => void;
 }) {
   const [stations, setStations] = useState<SavedStation[] | null>(null);
@@ -190,6 +193,11 @@ export function StationsSection({
       <h2 id="stations-title" className="ta-title">
         Your stations
       </h2>
+      {blocked && api && (
+        <p className="ta-secondary">
+          Synchronized groups can’t play stations. Disconnect from the group to play one here.
+        </p>
+      )}
       {!api ? (
         <p className="ta-secondary">Connect to the server to play and change your stations.</p>
       ) : error ? (
@@ -208,7 +216,7 @@ export function StationsSection({
               <IconButton
                 label={`Play ${s.name}`}
                 icon={<Play size={18} />}
-                disabled={!ready || busy || !s.available}
+                disabled={!ready || blocked || busy || !s.available}
                 onClick={() => void play(s)}
               />
               <span className="app-stations__text">

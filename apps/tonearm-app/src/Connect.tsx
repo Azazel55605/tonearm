@@ -15,6 +15,7 @@ import {
   Dialog,
   DiscoverySlider,
   Glass,
+  PlayerLevel,
   ReceiverStatusBadge,
   SelectField,
   SoundCard,
@@ -36,7 +37,10 @@ import {
 import { ago } from "./listening";
 import { useNoticeStore } from "./notices";
 import { Head, Problem } from "./screens";
+import { GroupMembers, ManagePlayers } from "./Sendspin";
+import { isSendspinGroup } from "./sendspinBridge";
 import type { CastRoute } from "./useCastPlayer";
+import type { VolumeModel } from "./useVolume";
 
 const options = (items: Choice[]) => items.map(({ id, name }) => ({ value: id, label: name }));
 const clock = (ms: number) => {
@@ -257,7 +261,9 @@ const statusOf = (p: Peer): ReceiverStatus => (p.state === "playing" ? "playing"
 function peerText(p: Peer) {
   return [
     p.state === "paused" ? "Paused" : null,
-    p.outputs.find((o) => o.id === p.output)?.name ?? "No output",
+    isSendspinGroup(p.id)
+      ? "Sendspin"
+      : (p.outputs.find((o) => o.id === p.output)?.name ?? "No output"),
     p.mine ? null : "Shared",
   ]
     .filter(Boolean)
@@ -272,6 +278,14 @@ function canMove(route: CastRoute) {
     route.connect.tracks.length > 0 &&
     route.connect.tracks.every((t) => t.id > 0)
   );
+}
+
+/** A synchronized group plays library files only: no streams or generated sound. */
+function canMoveTo(route: CastRoute, peer: Peer) {
+  if (!canMove(route)) return false;
+  return isSendspinGroup(peer.id)
+    ? route.connect.tracks.every((t) => !t.provider && !t.ambient)
+    : peer.outputs.length > 0;
 }
 
 // Playing elsewhere -----------------------------------------------------------------
@@ -347,11 +361,14 @@ export function ConnectScreen({
   route,
   narrow,
   onOpen,
+  serverUrl,
   rooms,
 }: {
   route: CastRoute;
   narrow: boolean;
   onOpen: (id: string) => void;
+  /** The server's address while it can be reached. */
+  serverUrl?: string | undefined;
   /** Shared listening, when signed in and online. */
   rooms?: ReactNode;
 }) {
@@ -400,6 +417,7 @@ export function ConnectScreen({
           Music on this device can’t move to another player. Only server queues can.
         </p>
       )}
+      {serverUrl && <ManagePlayers serverUrl={serverUrl} narrow={narrow} onOpen={onOpen} />}
       {rooms}
       {resume && !route.target && (
         <section className="app-connect-group" aria-labelledby="saved-queue-title">
@@ -693,7 +711,16 @@ function AlarmForm({
 // Player screen -------------------------------------------------------------------------
 
 /** Tonearm Connect → a player: control it, move music to it, and its output and sound. */
-export function ConnectPlayerScreen({ id, route }: { id: string; route: CastRoute }) {
+export function ConnectPlayerScreen({
+  id,
+  route,
+  volume,
+}: {
+  id: string;
+  route: CastRoute;
+  /** The volume of whatever is playing; a connected group shows it here too. */
+  volume?: VolumeModel | null;
+}) {
   const { data, failure, refresh } = useDirectory();
   const { run, error, disabled } = useRunner(route, refresh);
   const peer = data?.players.find((p) => p.id === id);
@@ -707,7 +734,8 @@ export function ConnectPlayerScreen({ id, route }: { id: string; route: CastRout
       </>
     );
   const target = targetOf(peer);
-  const movable = canMove(route) && peer.outputs.length > 0;
+  const movable = canMoveTo(route, peer);
+  const group = isSendspinGroup(peer.id);
   return (
     <>
       <Head label="Tonearm Connect" title={peer.name}>
@@ -760,7 +788,20 @@ export function ConnectPlayerScreen({ id, route }: { id: string; route: CastRout
           </>
         )}
       </div>
-      {active && <RemoteSound route={route} run={run} disabled={disabled} />}
+      {active && group && volume && (
+        <PlayerLevel
+          caption="Group volume"
+          label="Group volume"
+          name={`group ${peer.name}`}
+          level={volume.level}
+          muted={volume.muted}
+          disabled={volume.disabled}
+          onLevel={volume.onLevel}
+          onMuted={volume.onMuted}
+        />
+      )}
+      {group && <GroupMembers groupId={peer.id} />}
+      {active && !group && <RemoteSound route={route} run={run} disabled={disabled} />}
     </>
   );
 }

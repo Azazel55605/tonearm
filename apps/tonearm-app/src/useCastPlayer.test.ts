@@ -6,6 +6,7 @@ import { initialPlayer, type Player } from "./usePlayer";
 import { normalizationSource } from "./sound";
 import { useCastPlayer } from "./useCastPlayer";
 import { connect, type ConnectTarget } from "./connectBridge";
+import { sendspin } from "./sendspinBridge";
 
 vi.mock("./castBridge", () => ({
   cast: {
@@ -260,6 +261,23 @@ describe("casting from the regular player", () => {
     await act(() => result.current.route.leave());
     expect(cast.leave).not.toHaveBeenCalled();
     expect(cast.command).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes Sendspin volume through the selected Connect session", async () => {
+    const group = sendspin.target("spin-" + "a".repeat(43), "Kitchen");
+    const state = { ...snap, volume: 90, volumeIsGroup: true, muted: false };
+    vi.mocked(cast.join).mockResolvedValue(state);
+    vi.mocked(cast.command).mockResolvedValue({ ...state, volume: 47 });
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(group));
+    await act(async () => result.current.route.setVolume(47));
+    expect(cast.command).toHaveBeenCalledWith(
+      group,
+      { type: "volume", level: 47 },
+      null,
+      "session",
+    );
+    expect(result.current.route.volume).toBe(47);
   });
 
   it("controls the selected group without changing the queue or local player", async () => {

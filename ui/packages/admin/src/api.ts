@@ -1,4 +1,7 @@
 import type {
+  SendspinDirectory,
+  SendspinAction,
+  KioskCode,
   StreamSession,
   Protocol,
   Receiver,
@@ -483,6 +486,27 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       });
     },
     castDevices: () => request<SavedReceiver[]>("GET", "/cast/devices"),
+    sendspin: {
+      list: () => request<SendspinDirectory>("GET", "/sendspin"),
+      code: () => request<KioskCode>("POST", "/sendspin", { type: "code" }),
+      change: (action: SendspinAction) =>
+        request<Record<string, never>>("POST", "/sendspin", action),
+      group: (id: string) =>
+        request<{ volume: number; muted: boolean; revision: number; sessionId: string }>(
+          "GET",
+          "/connect/players/" + encodeURIComponent(id),
+        ),
+      control: (
+        id: string,
+        sessionId: string,
+        command: { type: "volume"; level: number } | { type: "mute"; muted: boolean },
+      ) =>
+        request<{ volume: number; muted: boolean }>(
+          "POST",
+          "/connect/players/" + encodeURIComponent(id),
+          { sessionId, action: { type: "transport", control: { command } } },
+        ),
+    },
     lighting: {
       get: () => request<LightingStatus>("GET", "/lighting"),
       save: (lights: GoveeLight[]) => request<LightingStatus>("PUT", "/lighting", lights),

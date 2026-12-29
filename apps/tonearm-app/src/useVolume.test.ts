@@ -77,6 +77,21 @@ describe("useVolume", () => {
     expect(result.current).toBeNull();
   });
 
+  it("exposes the Sendspin group level while leaving native Connect levels alone", () => {
+    const group = (id: string) =>
+      receiver({
+        target: { kind: "connect", id, device: { id, name: "Study" } },
+        volumeIsGroup: true,
+      });
+    const { result, rerender } = renderHook((id) => useVolume(group(id), false, "Phone"), {
+      initialProps: "spin-" + "a".repeat(38),
+    });
+    expect(result.current).toBeNull();
+    rerender("spin-" + "a".repeat(43));
+    expect(result.current?.label).toBe("Group volume");
+    expect(result.current?.level).toBe(30);
+  });
+
   it("drops a dragged level when the output changes", () => {
     let route = receiver();
     const { result, rerender } = renderHook(() => useVolume(route, false, "Speakers"));
