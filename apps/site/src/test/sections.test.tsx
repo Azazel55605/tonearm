@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { useDemoPlayer } from "@tonearm/design/demo";
 import { Opening } from "../sections/Opening";
@@ -10,6 +10,8 @@ import { HowItFits } from "../sections/HowItFits";
 import { GetIt } from "../sections/GetIt";
 import { Footer } from "../sections/Footer";
 import type { DemoPlayer } from "../pages/Home";
+
+afterEach(cleanup);
 
 function WithPlayer({
   section: Section,
