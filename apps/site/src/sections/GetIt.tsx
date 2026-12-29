@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useState } from "react";
 import { Check, Copy, Download } from "lucide-react";
 import { Button, Glass, Segmented } from "@tonearm/design";
 import { releasePath, repo, repoFile } from "../links";
@@ -172,21 +172,33 @@ function Installers({ tag, files }: Release) {
   );
 }
 
+export const ReleaseSnapshot = createContext<Release | null>(null);
+
 function Downloads() {
-  const [release, setRelease] = useState<Release | null>(null);
+  const snapshot = useContext(ReleaseSnapshot);
+  const [release, setRelease] = useState(snapshot);
   useEffect(() => {
     const controller = new AbortController();
     void fetch(releasePath, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) return;
         const result: Release | null = await response.json();
-        if (result && Array.isArray(result.files) && !controller.signal.aborted) setRelease(result);
+        if (!result || !Array.isArray(result.files) || controller.signal.aborted) return;
+        // The edge cache can predate the build, or catch a tag mid-upload.
+        // Both sources use stable vMAJOR.MINOR.PATCH tags.
+        if (
+          snapshot?.files.length &&
+          (!result.files.length ||
+            result.tag.localeCompare(snapshot.tag, "en", { numeric: true }) < 0)
+        )
+          return;
+        setRelease(result);
       })
       .catch(() => {
         // Keep the pre-rendered links available if the release check fails.
       });
     return () => controller.abort();
-  }, []);
+  }, [snapshot]);
 
   return (
     <Glass level="regular" className="site-get__card">

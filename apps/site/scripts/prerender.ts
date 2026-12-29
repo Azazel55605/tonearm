@@ -3,6 +3,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { latestRelease, type Release } from "../src/releases.ts";
 
 interface PageMeta {
   path: string;
@@ -15,19 +16,31 @@ const root = join(import.meta.dirname, "..");
 const dist = join(root, "dist");
 const server = join(root, "dist-ssr", "entry-server.js");
 const { render, pages } = (await import(pathToFileURL(server).href)) as {
-  render: (url: string) => string;
+  render: (url: string, release: Release | null) => string;
   pages: PageMeta[];
 };
 
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 
-const template = readFileSync(join(dist, "index.html"), "utf8");
+// Use the same validated snapshot for static HTML and hydration. A build
+// without access to GitHub still produces the source and GitHub links.
+const release: Release | null = await (await latestRelease()).json();
+if (release?.files.length) {
+  console.log(`Including ${release.tag} with ${release.files.length} installers`);
+} else {
+  console.warn("No installers available at build time. The site will check again at runtime.");
+}
+const template = readFileSync(join(dist, "index.html"), "utf8").replace(
+  '<div id="root">',
+  () => `<div id="root" data-release="${escape(JSON.stringify(release))}">`,
+);
 const title = /<title>[^<]*<\/title>/;
 const description = /(<meta\s+name="description"\s+content=")[^"]*(")/;
 const ogTitle = /(<meta\s+property="og:title"\s+content=")[^"]*(")/;
 const ogDescription = /(<meta\s+property="og:description"\s+content=")[^"]*(")/;
 for (const [marker, found] of [
+  ["release snapshot", template.includes('id="root" data-release="')],
   ["<!--app-->", template.includes("<!--app-->")],
   ['meta property="og:title"', ogTitle.test(template)],
   ['meta property="og:description"', ogDescription.test(template)],
@@ -46,7 +59,7 @@ for (const page of pages) {
       ogDescription,
       (_, start: string, end: string) => start + escape(page.description) + end,
     )
-    .replace("<!--app-->", () => render(page.path));
+    .replace("<!--app-->", () => render(page.path, release));
   writeFileSync(join(dist, page.file), html);
   console.log(`Pre-rendered dist/${page.file}`);
 }

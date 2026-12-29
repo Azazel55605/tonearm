@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { GetIt } from "../sections/GetIt";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { GetIt, ReleaseSnapshot } from "../sections/GetIt";
 import { repo } from "../links";
+import { render as renderPage } from "../entry-server";
 
 afterEach(() => {
   cleanup();
@@ -9,6 +10,45 @@ afterEach(() => {
 });
 
 const link = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+
+const snapshot = {
+  tag: "v0.1.5",
+  files: [
+    "Tonearm-0.1.5-1.x86_64.rpm",
+    "tonearm-0.1.5-x86_64-linux.tar.xz",
+    "Tonearm_0.1.5_amd64.deb",
+    "Tonearm_0.1.5_x64-setup.exe",
+    "Tonearm_0.1.5_x64_en-US.msi",
+  ],
+};
+const withSnapshot = (
+  <ReleaseSnapshot value={snapshot}>
+    <GetIt />
+  </ReleaseSnapshot>
+);
+
+it("includes the published installers in the static page before the Worker responds", () => {
+  const page = new DOMParser().parseFromString(renderPage("/", snapshot), "text/html");
+  const links = Array.from(page.querySelectorAll<HTMLAnchorElement>("#get-it a"), (a) => a.href);
+  expect(links).toContain(`${repo}/releases/tag/v0.1.5`);
+  for (const name of snapshot.files) {
+    expect(links).toContain(`${repo}/releases/download/v0.1.5/${name}`);
+  }
+});
+
+it.each([
+  ["the Worker is unavailable", new Response(null, { status: 503 })],
+  ["GitHub has no release yet", Response.json(null)],
+  ["a tag is waiting for its installers", Response.json({ tag: "v0.1.6", files: [] })],
+  ["the edge cache is older", Response.json({ tag: "v0.1.0", files: ["Tonearm_0.1.0_amd64.deb"] })],
+] as const)("keeps all five installers when %s", async (_, response) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+  await act(async () => {
+    render(withSnapshot);
+  });
+  expect(link("Release v0.1.5")).toBe(`${repo}/releases/tag/v0.1.5`);
+  expect(screen.getAllByRole("link", { name: /^Download / })).toHaveLength(5);
+});
 
 it("links to the available packages and both Arch recipes for a new release", async () => {
   const packages = {
@@ -22,7 +62,7 @@ it("links to the available packages and both Arch recipes for a new release", as
     .fn()
     .mockResolvedValue(Response.json({ tag: "v1.2.3", files: Object.values(packages) }));
   vi.stubGlobal("fetch", request);
-  render(<GetIt />);
+  render(withSnapshot);
   await screen.findByText("Release v1.2.3");
   expect(request).toHaveBeenCalledWith("/api/releases/latest", expect.anything());
   expect(link("Release v1.2.3")).toBe(`${repo}/releases/tag/v1.2.3`);

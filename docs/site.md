@@ -18,15 +18,18 @@ route in `src/App.tsx` and an entry in `src/pages.ts`.
 
 ## Downloads
 
-The home page requests `/api/releases/latest` from the same origin. The Worker
-checks the public GitHub release for this repository and caches the version
-and installer names for ten minutes. Before the first release or when the
-release has no installers yet, it checks again after one minute. No GitHub token is required.
-Downloads link directly to the release assets. The release PKGBUILD follows
-the release tag and the Git PKGBUILD follows main.
+The build checks the latest public GitHub release and includes its uploaded
+installers in the static home page. The build log reports the tag and file
+count. The browser starts with the same list and checks `/api/releases/latest`
+on this site for updates. A failed request, older cached tag or release
+without installers leaves the built links in place.
 
-Vite serves the same endpoint during development and preview. If GitHub is
-unavailable, the page still links to GitHub Releases and source builds.
+The Worker caches the release for ten minutes, or one minute before the
+first release and while installers are missing. Vite serves the same endpoint
+during development and preview. Both checks use the same release and filename
+validation and need no GitHub token. If neither check finds a release, the
+page still links to GitHub Releases and source builds. The release PKGBUILD
+follows the displayed tag and the Git PKGBUILD follows main.
 
 ## Deploy on Cloudflare Workers
 
