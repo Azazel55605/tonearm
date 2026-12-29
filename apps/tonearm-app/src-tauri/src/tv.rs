@@ -78,7 +78,13 @@ impl Collection {
         rows.tracks = match self {
             Self::Album { .. } | Self::Mix { .. } => array(take(&mut body, "tracks"))?,
             Self::Artist { .. } => array(body)?,
-            Self::Folder { .. } => {
+            Self::Folder { root_id, path } => {
+                if let Some(root) = root_id.filter(|id| *id > 0)
+                    && let Some(settings) =
+                        body.pointer("/folder/settings").filter(|s| s.is_object())
+                {
+                    rows.folder = Some((root, path.clone().unwrap_or_default(), settings.clone()));
+                }
                 rows.folders = array(take(&mut body, "folders"))?;
                 array(take(&mut body, "tracks"))?
             }
@@ -122,10 +128,55 @@ fn array(value: Value) -> Result<Vec<Value>, String> {
 pub(crate) struct Rows {
     pub(crate) folders: Vec<Value>,
     pub(crate) tracks: Vec<Value>,
+    // Keep the requested folder identity separate from the server's display metadata.
+    folder: Option<(i64, String, Value)>,
     unavailable: usize,
 }
 
 impl Rows {
+    /// Resolve whole-folder actions natively. Tapping a visible row still uses
+    /// its index in the open listing, which may have a different order.
+    fn folder_tracks(
+        &self,
+        mut get: impl FnMut(&str) -> Result<Value, String>,
+    ) -> Result<Vec<Value>, String> {
+        use std::hash::{BuildHasher, RandomState};
+        let (root, path, settings) = self.folder.as_ref().ok_or(STALE)?;
+        let mut tracks = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut offset = 0;
+        loop {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("root", &root.to_string())
+                .append_pair("path", path)
+                .append_pair("playback", "true")
+                .append_pair("offset", &offset.to_string())
+                .finish();
+            let page = array(get(&format!("library/folders/tracks?{query}"))?)?;
+            let count = page.len();
+            let before = tracks.len();
+            for track in page {
+                let id = track["id"].as_i64().ok_or(STALE)?;
+                if seen.insert(id) {
+                    tracks.push(track);
+                }
+            }
+            if count < 5000 {
+                break;
+            }
+            if before == tracks.len() {
+                return Err("The server repeated a page of folder tracks.".into());
+            }
+            offset += count;
+        }
+        if settings["shuffle"] == true {
+            // A fresh seed per queue, with each track appearing exactly once.
+            let random = RandomState::new();
+            tracks.sort_by_cached_key(|track| random.hash_one(track["id"].as_i64()));
+        }
+        Ok(tracks)
+    }
+
     /// Folders precede playable tracks. Playback indices are always relative
     /// to the first playable track, independent of which page is in view.
     fn page(&self, handle: u64, offset: usize, limit: usize) -> Value {
@@ -140,6 +191,7 @@ impl Rows {
         let tracks = &tracks[..(limit - folders.len()).min(tracks.len())];
         json!({"handle":handle,"offset":offset,"limit":limit,"folderCount":folder_count,
             "trackCount":self.tracks.len(),"unavailable":self.unavailable,
+            "folderSettings":self.folder.as_ref().map(|(_,_,s)|s),
             "folders":folders,"tracks":tracks})
     }
 }
@@ -215,6 +267,41 @@ mod tests {
         assert_eq!(end["tracks"][0]["id"], 4999);
         assert_eq!(end["tracks"].as_array().unwrap().len(), 1);
         assert_eq!(rows.page(10, usize::MAX, 0)["tracks"], json!([]));
+    }
+
+    #[test]
+    fn server_folder_defaults_follow_the_open_handle_and_page_in_rust() {
+        let rows = Collection::Folder {
+            root_id: Some(7),
+            path: Some("A&B".into()),
+        }
+        .decode(
+            json!({"folder":{"settings":{"description":"By name","shuffle":false}},
+                "folders":[],"tracks":[{"id":2}]}),
+        )
+        .unwrap();
+        assert_eq!(
+            rows.page(1, 0, 3)["folderSettings"]["description"],
+            "By name"
+        );
+        let mut paths = Vec::new();
+        let tracks = rows
+            .folder_tracks(|path| {
+                paths.push(path.to_owned());
+                Ok(if paths.len() == 1 {
+                    Value::Array((1..=5000).map(|id| json!({"id":id})).collect())
+                } else {
+                    json!([{"id":5000},{"id":5001}])
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            paths[1],
+            "library/folders/tracks?root=7&path=A%26B&playback=true&offset=5000"
+        );
+        assert_eq!(tracks.len(), 5001);
+        assert_eq!(tracks[0]["id"], 1);
+        assert_eq!(rows.page(1, 0, 3)["tracks"], json!([{"id":2}]));
     }
 
     #[test]

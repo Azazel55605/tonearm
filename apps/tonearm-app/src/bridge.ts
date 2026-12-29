@@ -226,7 +226,21 @@ export interface FolderRef {
   name: string;
 }
 
+/** What an admin chose for a server folder. */
+export interface FolderSettings {
+  rootId: number;
+  path: string;
+  description: string;
+  artworkId: number | null;
+  playOrder: "album" | "filename";
+  recursive: boolean;
+  shuffle: boolean;
+  excludedFromDiscovery: boolean;
+}
+
 export interface Folder extends FolderRef {
+  /** Only server folders an admin configured have these. */
+  settings?: FolderSettings;
   trackCount: number;
   /** A cover from the music inside. */
   artworkId: number | null;
@@ -299,8 +313,9 @@ type Get = <T>(path: string) => Promise<T>;
 
 /** The library API over one transport: the server, or the device index. */
 export function makeLibrary(get: Get) {
-  async function folderTracks(at: FolderRef): Promise<Track[]> {
+  async function folderTracks(at: FolderRef, playback = false): Promise<Track[]> {
     const params = new URLSearchParams({ root: String(at.rootId), path: at.path });
+    if (playback) params.set("playback", "true");
     const result = new Map<number, Track>();
     for (let offset = 0; ; offset += 5000) {
       if (offset > 0) params.set("offset", String(offset));
@@ -323,7 +338,10 @@ export function makeLibrary(get: Get) {
     artist: (id: number) => get<ArtistDetail>(`artists/${id}`),
     /** All of an artist's tracks, album by album. */
     artistTracks: (id: number) => get<Track[]>(`artists/${id}/tracks`),
-    /** Every track in a folder and its subfolders. */
+    /**
+     * Every track in a folder and its subfolders. With `playback`, only what the folder's
+     * settings play, in their order. Downloads and playlists need all of it.
+     */
     folderTracks,
     /** The library folder a track is in. */
     trackFolder: (id: number) => get<FolderRef>(`tracks/${id}/folder`),

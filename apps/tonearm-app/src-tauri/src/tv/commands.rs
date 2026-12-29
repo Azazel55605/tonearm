@@ -83,16 +83,27 @@ pub(crate) async fn tv_play(
     handle: u64,
     action: Action,
     index: usize,
+    folder: Option<bool>,
 ) -> Result<(), String> {
     blocking(app, move |s| {
         if s.cast_system.active() {
             return Err("Select this TV as the output first.".into());
         }
         let rows = s.tv.get(handle)?;
-        if index >= rows.tracks.len() {
+        let folder_tracks;
+        let tracks = if folder == Some(true) {
+            folder_tracks = rows.folder_tracks(|path| {
+                s.tv.get(handle)?;
+                s.server.get(path)
+            })?;
+            &folder_tracks
+        } else {
+            &rows.tracks
+        };
+        if index >= tracks.len() {
             return Err("Choose a playable track.".into());
         }
-        let (queue, history) = crate::connect::queue_rows(&rows.tracks)?;
+        let (queue, history) = crate::connect::queue_rows(tracks)?;
         let items = crate::openers(s, queue)?;
         s.tv.get(handle)?;
         let (current, total) = android::queue_position();

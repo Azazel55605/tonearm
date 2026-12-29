@@ -4,9 +4,11 @@
  * Open http://localhost:1420/tv.html (add ?signin to start at the sign-in page).
  * Arrows and Enter drive the remote adapter; Escape or Backspace is Back.
  */
+import type { EditionAlbum } from "@tonearm/design";
 import { generatedCover } from "@tonearm/design";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Album, Artist, Folder, Track } from "../bridge";
+import { shuffled } from "../ItemMenu";
 import type { TvCollection, TvPage } from "./library";
 import type { TvMessage, TvPlayer } from "./player";
 
@@ -251,7 +253,8 @@ setInterval(() => {
 // ---------- Collections ----------
 
 let openHandle = 0;
-let open: { folders: Folder[]; tracks: Track[] } | null = null;
+let open: { folders: Folder[]; tracks: Track[]; folderSettings?: TvPage["folderSettings"] } | null =
+  null;
 function tvPage(offset: number, limit: number): TvPage {
   if (!open) throw new Error("This list was closed. Open it again.");
   const rows = [...open.folders, ...open.tracks].slice(offset, offset + limit);
@@ -261,6 +264,7 @@ function tvPage(offset: number, limit: number): TvPage {
     offset,
     limit,
     folderCount: open.folders.length,
+    folderSettings: open.folderSettings,
     trackCount: open.tracks.length,
     unavailable: 0,
     folders,
@@ -336,6 +340,45 @@ function providerPage(provider: string, kind: string, id: string | null) {
   return { items: [...items, ...categories], next: null };
 }
 
+/** An edition whose tracks pair up by number, so every album can be compared with any other. */
+function demoEdition(id: number): EditionAlbum {
+  const album = albums.find((x) => x.id === id);
+  const count = album?.trackCount ?? 0;
+  return {
+    id,
+    title: album?.title ?? "",
+    artist: album?.artist.name ?? "",
+    year: album?.year ?? null,
+    manual: false,
+    artworkId: album?.artwork?.id ?? null,
+    loudnessLufs: -11.2,
+    truePeakDb: -0.4,
+    tracks: Array.from({ length: count }, (_, i) => ({
+      id: id * 100 + i,
+      disc: 1,
+      number: i + 1,
+      title: `${words[i % words.length]} ${["I", "II", "III"][i % 3]}`,
+      durationMs: 200_000 + i * 7_000,
+      codec: "flac",
+      lossless: true,
+      sampleRate: 44_100,
+      bitDepth: 16,
+      channels: 2,
+      bitrateKbps: null,
+      loudnessLufs: i === 2 ? null : -11 - i * 0.3,
+      truePeakDb: i === 2 ? null : -0.4,
+      dynamicRangeDb: i === 2 ? null : 10.6,
+      loudnessRangeLu: i === 2 ? null : 6.1,
+      matches: albums
+        .filter((x) => x.id !== id && x.trackCount > i)
+        .map((x) => ({
+          trackId: x.id * 100 + i,
+          kind: i % 2 ? ("candidateRecording" as const) : ("possibleAlternateMaster" as const),
+        })),
+    })),
+  };
+}
+
 function get(path: string): unknown {
   const url = new URL(path, "http://demo/");
   const q = url.searchParams;
@@ -351,6 +394,15 @@ function get(path: string): unknown {
           ? [...albums].sort((a, b) => a.title.localeCompare(b.title))
           : albums;
       return page(list, n("offset", 0), n("limit", 12));
+    }
+    case "/library/editions": {
+      const at = albums.findIndex((x) => x.id === n("album", 0));
+      const ids = [0, 1, 2].flatMap((i) => albums[at + i]?.id ?? []);
+      if (at < 0 || ids.length < 3) return { groups: [], suggestions: [] };
+      return {
+        groups: [{ id: 1, name: "Editions", preferredAlbumId: ids[1], albumIds: ids.slice(0, 2) }],
+        suggestions: [{ albumIds: [ids[0], ids[2]], reason: "artistTitle" }],
+      };
     }
     case "/artists":
       return page(artists, n("offset", 0), n("limit", 12));
@@ -479,6 +531,9 @@ export function installTvDemo() {
         case "local_get":
           return get(args.path as string);
         case "api_send":
+          if (args.path === "library/editions/compare")
+            return { albums: (args.body as { albumIds: number[] }).albumIds.map(demoEdition) };
+          return get(args.path as string);
         case "local_send":
           return get(args.path as string);
         case "app_info":
@@ -508,10 +563,28 @@ export function installTvDemo() {
             revision: state.revision,
           };
         }
-        case "tv_open":
-          open = resolve(args.collection as TvCollection);
+        case "tv_open": {
+          const collection = args.collection as TvCollection;
+          open = resolve(collection);
+          if (
+            args.scope === "server" &&
+            collection.kind === "folder" &&
+            collection.rootId != null
+          ) {
+            open.folderSettings = {
+              rootId: collection.rootId,
+              path: collection.path ?? "",
+              description: "Transfers from the first pressings.\nSides follow each other.",
+              artworkId: null,
+              playOrder: "filename",
+              recursive: true,
+              shuffle: true,
+              excludedFromDiscovery: false,
+            };
+          }
           openHandle++;
           return tvPage(args.offset as number, args.limit as number);
+        }
         case "tv_page":
           if (args.handle !== openHandle) throw new Error("This list was closed. Open it again.");
           return tvPage(args.offset as number, args.limit as number);
@@ -521,7 +594,9 @@ export function installTvDemo() {
         case "tv_play": {
           if (!open || args.handle !== openHandle)
             throw new Error("This list was closed. Open it again.");
-          const list = open.tracks;
+          const list = args.folder
+            ? shuffled(open.tracks.length ? open.tracks : tracks.slice(0, 6))
+            : open.tracks;
           if (args.action === "play") {
             state.queue = list.slice();
             changeQueue();

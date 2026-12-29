@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Folder as FolderIcon, ListEnd, ListStart, Play, Radio as RadioIcon } from "lucide-react";
+import {
+  Folder as FolderIcon,
+  ListEnd,
+  ListStart,
+  Play,
+  Radio as RadioIcon,
+  Shuffle,
+} from "lucide-react";
 import { Artwork } from "@tonearm/design";
 import { errorText, type Folder, type Track } from "../bridge";
 import { useTrackMenu, useTv } from "./context";
 import { tvArt, tvCollection, tvLibrary, type TvCollection, type TvPage } from "./library";
 import { tvId, type TvHeader } from "./nav";
 import { startTvRadio, tvStation } from "./TvRadio";
+import { TvEditions } from "./TvEditions";
 import {
   TRACK_ROW_HEIGHT,
   TvError,
@@ -161,6 +169,14 @@ export function TvCollectionPage({
     }
   }, [handle, total, visible.first, visible.last, visible.top, remember]);
 
+  const settings = scope === "server" && !embedded ? first?.folderSettings : null;
+  const start = async (action: "play" | "next" | "end") => {
+    if (handle === null) return;
+    if (settings) return tvCollection.folder(handle, action);
+    return action === "play" ? tvCollection.play(handle) : tvCollection.enqueue(handle, action);
+  };
+  const ready = handle !== null;
+
   const station = tvStation(collection, scope);
   const run = (action: Promise<unknown>, done: string) =>
     action.then(
@@ -172,7 +188,9 @@ export function TvCollectionPage({
   // on Play; the actions wait for the handle. A folder may hold only folders, so its actions
   // wait for the page, and without tracks the cursor starts on the first row instead.
   const playable =
-    collection.kind === "folder" ? !!first && first.trackCount > 0 : !first || first.trackCount > 0;
+    collection.kind === "folder"
+      ? !!first && (first.trackCount > 0 || (!!settings?.recursive && first.folderCount > 0))
+      : !first || first.trackCount > 0;
   const rows = [];
   for (let row = visible.first; row < visible.last; row++) {
     const item = rowAt(pages, row);
@@ -275,6 +293,9 @@ export function TvCollectionPage({
         <h1 className="tv-collection__title">{title}</h1>
         {header?.subtitle && <p className="tv-collection__subtitle">{header.subtitle}</p>}
         <p className="tv-collection__meta">{describe(first)}</p>
+        {settings?.description && (
+          <p className="tv-collection__description">{settings.description}</p>
+        )}
         {playable && (
           <div className="tv-collection__actions">
             <button
@@ -282,17 +303,19 @@ export function TvCollectionPage({
               id="tv-collection-play"
               className="tv-pill tv-pill--primary"
               data-tv-default
-              onClick={() => handle !== null && run(tvCollection.play(handle), "Playing")}
+              onClick={() => ready && void run(start("play"), "Playing")}
             >
-              <Play aria-hidden="true" size={20} />
-              Play
+              {settings?.shuffle ? (
+                <Shuffle aria-hidden="true" size={20} />
+              ) : (
+                <Play aria-hidden="true" size={20} />
+              )}
+              {settings?.shuffle ? "Shuffle" : "Play"}
             </button>
             <button
               type="button"
               className="tv-pill"
-              onClick={() =>
-                handle !== null && run(tvCollection.enqueue(handle, "next"), "Playing next")
-              }
+              onClick={() => ready && void run(start("next"), "Playing next")}
             >
               <ListStart aria-hidden="true" size={20} />
               Play next
@@ -300,9 +323,7 @@ export function TvCollectionPage({
             <button
               type="button"
               className="tv-pill"
-              onClick={() =>
-                handle !== null && run(tvCollection.enqueue(handle, "end"), "Added to the queue")
-              }
+              onClick={() => ready && void run(start("end"), "Added to the queue")}
             >
               <ListEnd aria-hidden="true" size={20} />
               Add to queue
@@ -316,6 +337,9 @@ export function TvCollectionPage({
                 <RadioIcon aria-hidden="true" size={20} />
                 Start radio
               </button>
+            )}
+            {scope === "server" && collection.kind === "album" && (
+              <TvEditions key={collection.id} albumId={collection.id} />
             )}
           </div>
         )}

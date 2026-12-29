@@ -206,6 +206,7 @@ describe("Library albums and search", () => {
           currentId={null}
           onPlay={() => {}}
           onBack={() => {}}
+          onOpenAlbum={() => {}}
         />
       </BrowseCache.Provider>
     );
@@ -225,7 +226,8 @@ describe("Library albums and search", () => {
     expect(screen.getByText("Second song")).toBeTruthy();
     await act(async () => rerender(view(1)));
     expect(screen.getByText("First song")).toBeTruthy();
-    expect(invoke).toHaveBeenCalledTimes(2);
+    const reads = invoke.mock.calls.filter(([, args]) => args.path.startsWith("albums/"));
+    expect(reads).toHaveLength(2);
   });
 
   it("shares pending reads within a connection and retries failed or expired results", async () => {

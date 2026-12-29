@@ -128,6 +128,54 @@ describe("TV collection page", () => {
 });
 
 describe("TV folder page", () => {
+  it("plays a server folder by its settings and shows its description", async () => {
+    const page: TvPage = {
+      handle: 4,
+      offset: 0,
+      limit: 32,
+      folderCount: 0,
+      trackCount: 1,
+      unavailable: 0,
+      folders: [],
+      tracks: [track(1, "First")],
+      folderSettings: {
+        rootId: 1,
+        path: "A&B",
+        description: "Sides in order",
+        shuffle: false,
+        playOrder: "filename",
+        artworkId: null,
+        recursive: true,
+        excludedFromDiscovery: false,
+      },
+    };
+    invoke.mockImplementation(async (cmd: string) => (cmd === "tv_open" ? page : undefined));
+    render(
+      withTv(
+        <TvCollectionPage
+          collection={{ kind: "folder", rootId: 1, path: "A&B" }}
+          header={{ title: "A&B" }}
+        />,
+      ),
+    );
+    await screen.findByText("Sides in order");
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(invoke).toHaveBeenCalledWith("tv_play", {
+      handle: 4,
+      action: "play",
+      index: 0,
+      folder: true,
+    });
+    expect(invoke.mock.calls.some(([, a]) => a?.path?.startsWith("library/folders"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Play next" }));
+    expect(invoke).toHaveBeenCalledWith("tv_play", {
+      handle: 4,
+      action: "next",
+      index: 0,
+      folder: true,
+    });
+  });
+
   it("has no play actions for a folder of folders and starts on its first row", async () => {
     const page: TvPage = {
       handle: 3,

@@ -1393,6 +1393,7 @@ function Connected({
         onPlay={actions.playTracks}
         onQueue={actions.enqueue}
         onBack={back}
+        onOpenAlbum={openAlbum}
       />
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />

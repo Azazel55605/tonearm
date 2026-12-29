@@ -297,6 +297,16 @@ export function shuffled<T>(items: T[], random = Math.random): T[] {
   return out;
 }
 
+/** What playing or queueing a folder starts, with the server's defaults for it. */
+export async function folderQueue(
+  folder: Folder,
+  library: LibrarySource,
+  shuffle = library.kind === "server" && folder.settings?.shuffle,
+): Promise<Track[]> {
+  const tracks = await library.folderTracks(folder, library.kind === "server");
+  return shuffle ? shuffled(tracks) : tracks;
+}
+
 /** The menu's actions for an item, in groups: playing, going somewhere, and the rest. */
 export function menuActions(
   item: MenuItem,
@@ -317,6 +327,16 @@ export function menuActions(
       if (!tracks.length) throw new Error("There's nothing to play here.");
       await use(tracks);
     });
+  /** For playing and queueing: a folder brings its own order, recursion and shuffle. */
+  const withQueue = (failed: string, use: (tracks: Track[]) => void, shuffle?: boolean) =>
+    item.kind === "folder"
+      ? () =>
+          run(failed, async () => {
+            const tracks = await folderQueue(item.folder, library, shuffle);
+            if (!tracks.length) throw new Error("There's nothing to play here.");
+            use(tracks);
+          })
+      : withTracks(failed, (tracks) => use(shuffle ? shuffled(tracks) : tracks));
   const play: MenuAction[] = [
     {
       label: "Play",
@@ -325,7 +345,7 @@ export function menuActions(
         item.kind === "track"
           ? () =>
               item.list ? h.playTracks(item.list, item.index ?? 0) : h.playTracks([item.track], 0)
-          : withTracks(`Couldn't play ${title}`, (t) => h.playTracks(t, 0)),
+          : withQueue(`Couldn't play ${title}`, (t) => h.playTracks(t, 0)),
     },
     ...(item.kind === "track"
       ? []
@@ -333,18 +353,18 @@ export function menuActions(
           {
             label: "Shuffle",
             icon: <Shuffle size={16} />,
-            onSelect: withTracks(`Couldn't shuffle ${title}`, (t) => h.playTracks(shuffled(t), 0)),
+            onSelect: withQueue(`Couldn't shuffle ${title}`, (t) => h.playTracks(t, 0), true),
           },
         ]),
     {
       label: "Play next",
       icon: <ListStart size={16} />,
-      onSelect: withTracks(`Couldn't queue ${title}`, (t) => h.enqueue(t, "next")),
+      onSelect: withQueue(`Couldn't queue ${title}`, (t) => h.enqueue(t, "next")),
     },
     {
       label: "Add to queue",
       icon: <ListPlus size={16} />,
-      onSelect: withTracks(`Couldn't queue ${title}`, (t) => h.enqueue(t, "end")),
+      onSelect: withQueue(`Couldn't queue ${title}`, (t) => h.enqueue(t, "end")),
     },
   ];
 

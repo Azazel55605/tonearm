@@ -286,10 +286,32 @@ describe("item menu actions", () => {
 
   it("plays everything in a folder, subfolders included", async () => {
     const tracks = [track(1), track(2)];
-    serve({ "library/folders/tracks?root=3&path=Kito+%26+Rhee": tracks });
+    serve({ "library/folders/tracks?root=3&path=Kito+%26+Rhee&playback=true": tracks });
     const { h, select } = setup({ kind: "folder", folder });
     await select("Play");
     expect(h.playTracks).toHaveBeenCalledWith(tracks, 0);
+  });
+
+  it("shuffles a folder's whole queue once when an admin made that the default", async () => {
+    const tracks = [track(1), track(2), track(3)];
+    serve({ "library/folders/tracks?root=3&path=Kito+%26+Rhee&playback=true": tracks });
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const settings = {
+      rootId: 3,
+      path: folder.path,
+      description: "",
+      artworkId: null,
+      playOrder: "filename" as const,
+      recursive: true,
+      shuffle: true,
+      excludedFromDiscovery: false,
+    };
+    const { h, select } = setup({ kind: "folder", folder: { ...folder, settings } });
+    await select("Add to queue");
+    expect(h.enqueue).toHaveBeenCalledWith([tracks[1], tracks[2], tracks[0]], "end");
+    await select("Shuffle");
+    expect(h.playTracks).toHaveBeenCalledWith([tracks[1], tracks[2], tracks[0]], 0);
+    vi.mocked(Math.random).mockRestore();
   });
 
   it("queues an artist's tracks next", async () => {

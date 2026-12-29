@@ -28,6 +28,7 @@ export interface TvPage {
   folderCount: number;
   trackCount: number;
   unavailable: number;
+  folderSettings?: Folder["settings"] | null;
   folders: Folder[];
   tracks: Track[];
 }
@@ -70,6 +71,8 @@ export const tvCollection = {
   close: (handle: number) => invoke<undefined>("tv_close", { handle }),
   play: (handle: number, index = 0) =>
     invoke<undefined>("tv_play", { handle, index, action: "play" }),
+  folder: (handle: number, action: "play" | "next" | "end") =>
+    invoke<undefined>("tv_play", { handle, index: 0, action, folder: true }),
   enqueue: (handle: number, action: "next" | "end") =>
     invoke<undefined>("tv_play", { handle, index: 0, action }),
   /** Translate a zero-based index in page.tracks to the collection's playable index. */

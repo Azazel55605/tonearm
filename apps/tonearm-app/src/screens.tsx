@@ -3,7 +3,8 @@ import { SoundSection } from "./SoundSettings";
 import { tvTextField } from "./tvRemote";
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
-import { useItemMenu, type MenuApi } from "./ItemMenu";
+import { OtherEditions } from "./OtherEditions";
+import { folderQueue, useItemMenu, type MenuApi } from "./ItemMenu";
 import {
   downloadKey,
   folderSaved,
@@ -1369,6 +1370,17 @@ const FolderContents = memo(function FolderContents({
   ) : null;
   const tracks = data ? orderTracks(data.tracks, place.order) : [];
   const trackTiles = mobile && place.layout === "tiles";
+  const settings = library.kind === "server" ? data?.folder?.settings : undefined;
+  const canPlayFolder = tracks.length > 0 || (!!settings?.recursive && !!data?.folder?.trackCount);
+  const [playError, setPlayError] = useState<string | null>(null);
+  const playFolder = (folder: FolderEntry, shuffle?: boolean) => {
+    setPlayError(null);
+    folderQueue(folder, library, shuffle).then(
+      (queue) =>
+        queue.length ? onPlay(queue, 0) : setPlayError("There's nothing to play in this folder."),
+      (e: unknown) => setPlayError(errorText(e)),
+    );
+  };
   const open = (f: FolderEntry) =>
     onPlace({ ...place, at: { rootId: f.rootId, path: f.path, name: f.name } });
 
@@ -1410,7 +1422,7 @@ const FolderContents = memo(function FolderContents({
               </ul>
             ))}
 
-          {tracks.length > 0 && (
+          {(tracks.length > 0 || settings) && (
             <section className="app-section" aria-label="Tracks in this folder">
               {data.folder && (
                 <header className="app-album app-album--folder">
@@ -1427,16 +1439,33 @@ const FolderContents = memo(function FolderContents({
                     <span className="ta-label">Folder</span>
                     <h2 className="ta-headline">{data.folder.name}</h2>
                     <p className="ta-secondary">
-                      {tracksLabel(tracks.length)} · {lengthLabel(tracks)}
+                      {tracks.length > 0
+                        ? `${tracksLabel(tracks.length)} · ${lengthLabel(tracks)}`
+                        : tracksLabel(data.folder.trackCount)}
                     </p>
+                    {settings?.description && (
+                      <p className="app-folder-description">{settings.description}</p>
+                    )}
+                    {playError && <p role="alert">{playError}</p>}
                     <div>
                       <Button
                         variant="primary"
-                        icon={<Play size={16} />}
-                        onClick={() => onPlay(tracks, 0)}
+                        disabled={!canPlayFolder}
+                        icon={settings?.shuffle ? <Shuffle size={16} /> : <Play size={16} />}
+                        onClick={() =>
+                          settings && data.folder ? playFolder(data.folder) : onPlay(tracks, 0)
+                        }
                       >
-                        Play folder
+                        {settings?.shuffle ? "Shuffle folder" : "Play folder"}
                       </Button>
+                      {canPlayFolder && settings?.shuffle && data.folder && (
+                        <Button
+                          variant="ghost"
+                          onClick={() => data.folder && playFolder(data.folder, false)}
+                        >
+                          Play in order
+                        </Button>
+                      )}
                       {menu && (
                         <MenuButton
                           label={`More for ${data.folder.name}`}
@@ -1449,22 +1478,24 @@ const FolderContents = memo(function FolderContents({
                   </div>
                 </header>
               )}
-              <TrackList
-                label="Tracks in this folder"
-                className={trackTiles ? "app-track-tiles" : undefined}
-              >
-                {trackRows(
-                  tracks,
-                  currentId,
-                  (i) => onPlay(tracks, i),
-                  (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
-                  onQueue,
-                  trackTiles,
-                  menu,
-                  marks,
-                  favourites,
-                )}
-              </TrackList>
+              {tracks.length > 0 && (
+                <TrackList
+                  label="Tracks in this folder"
+                  className={trackTiles ? "app-track-tiles" : undefined}
+                >
+                  {trackRows(
+                    tracks,
+                    currentId,
+                    (i) => onPlay(tracks, i),
+                    (t, i) => (place.order === "number" ? (t.trackNumber ?? i + 1) : i + 1),
+                    onQueue,
+                    trackTiles,
+                    menu,
+                    marks,
+                    favourites,
+                  )}
+                </TrackList>
+              )}
             </section>
           )}
         </>
@@ -1480,7 +1511,13 @@ export const AlbumScreen = memo(function AlbumScreen({
   onPlay,
   onQueue,
   onBack,
-}: PlayProps & { album: Album; mobile: boolean; onBack: () => void }) {
+  onOpenAlbum,
+}: PlayProps & {
+  album: Album;
+  mobile: boolean;
+  onBack: () => void;
+  onOpenAlbum: (album: Album) => void;
+}) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
   const favourites = useFavourites();
@@ -1558,6 +1595,9 @@ export const AlbumScreen = memo(function AlbumScreen({
           favourites,
         )}
       </TrackList>
+      {library.kind === "server" && (
+        <OtherEditions key={album.id} albumId={album.id} mobile={mobile} onOpen={onOpenAlbum} />
+      )}
     </>
   );
 });

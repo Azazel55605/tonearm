@@ -393,6 +393,44 @@ html[data-tv] .app-connect .app-form {
   margin-block-start: var(--ta-space-6);
 }
 
+/* The admin's line breaks matter in a folder's description. */
+.app-folder-description {
+  margin: 0;
+  max-inline-size: 70ch;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.app-editions {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-editions li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-editions .app-folder {
+  flex: 1;
+  min-inline-size: 0;
+}
+.app-edition-select .ta-select__list {
+  min-inline-size: 0;
+}
+.app-edition-select [role="option"] {
+  white-space: normal;
+}
+.app-editions__text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-editions .ta-secondary {
+  font-size: var(--ta-font-size-small);
+}
+
 .app-saved-queues {
   display: grid;
   gap: var(--ta-space-4);

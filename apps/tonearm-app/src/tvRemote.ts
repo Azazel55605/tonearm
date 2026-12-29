@@ -45,7 +45,9 @@ export function tvTextField(
   };
 }
 
-const controls = "button, input, textarea, select, a[href], [role=button], [contenteditable=true]";
+// `data-tv-stop` marks rows that only need focus so the remote can scroll to them.
+const controls =
+  "button, input, textarea, select, a[href], [role=button], [contenteditable=true], [data-tv-stop]";
 const unavailable =
   "[hidden], [inert], [aria-hidden=true], [aria-disabled=true], :disabled, .ta-skip-link";
 const editor =
