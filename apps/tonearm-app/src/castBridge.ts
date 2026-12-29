@@ -22,6 +22,8 @@ export interface Snapshot {
   transition?: CastTransition;
   loadId?: number;
   radio?: RadioStatus;
+  radioHandoff?: boolean;
+  continuation?: { station: Station; continuing: boolean };
   connect?: ConnectDetails;
   videoMode?: "listeningRoom" | "visualizer";
   videoOutput?: CastVideoOutput;

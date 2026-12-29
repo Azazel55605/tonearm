@@ -393,6 +393,45 @@ html[data-tv] .app-connect .app-form {
   margin-block-start: var(--ta-space-6);
 }
 
+.app-saved-queues {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.app-saved-queues :is(p, ul) {
+  margin: 0;
+  padding: 0;
+}
+.app-saved-queues li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+  padding-block: var(--ta-space-3);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.app-saved-queues__text {
+  display: grid;
+  flex: 1 1 calc(var(--ta-space-16) * 3);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-saved-queues__text > .ta-secondary {
+  font-size: var(--ta-font-size-small);
+}
+.app-saved-queues__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ta-space-2);
+  margin-inline-start: auto;
+}
+.app-saved-queues__opened {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
 .app-fade-note {
   margin: 0;
 }

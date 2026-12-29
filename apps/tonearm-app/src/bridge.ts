@@ -746,6 +746,7 @@ export const volume = {
 };
 
 export const player = {
+  recover: () => invoke<boolean>("sessions_recover"),
   androidSnapshot: () => invoke<AndroidSnapshot | null>("android_player_snapshot"),
   load: (
     tracks: Track[],

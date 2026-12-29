@@ -275,6 +275,10 @@ export interface QueueViewProps {
   onPlay?: (id: string) => void;
   onClear: () => void;
   onSaveAsPlaylist?: (() => void) | undefined;
+  /** Before the other queue actions, e.g. undo and saved queues. */
+  tools?: ReactNode;
+  /** Shown when there is no current track. Keep tools mounted as a saved queue opens. */
+  emptyState?: ReactNode;
   /** After the upcoming tracks, e.g. radio controls. */
   footer?: ReactNode;
 }
@@ -288,6 +292,8 @@ export function QueueView({
   onPlay,
   onClear,
   onSaveAsPlaylist,
+  tools,
+  emptyState,
   footer,
 }: QueueViewProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -298,12 +304,15 @@ export function QueueView({
   );
   return (
     <div className="ta-queue">
-      <div className="ta-queue__summary">
-        <span className="ta-data ta-secondary">
-          {total} tracks · {formatDuration(remaining)}
-        </span>
-        <span className="ta-queue__actions">
-          {onSaveAsPlaylist && (
+      <div className="ta-queue__summary" data-empty={!!emptyState || undefined}>
+        {emptyState || (
+          <span className="ta-data ta-secondary">
+            {total} {total === 1 ? "track" : "tracks"} · {formatDuration(remaining)}
+          </span>
+        )}
+        <div className="ta-queue__actions">
+          {tools}
+          {!emptyState && onSaveAsPlaylist && (
             <Button
               size="sm"
               variant="ghost"
@@ -313,16 +322,18 @@ export function QueueView({
               Save as playlist
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<Trash2 size={16} />}
-            onClick={onClear}
-            disabled={total === 0}
-          >
-            Clear
-          </Button>
-        </span>
+          {!emptyState && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Trash2 size={16} />}
+              onClick={onClear}
+              disabled={total === 0}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
       </div>
 
       {queue.history.length > 0 && (
@@ -388,7 +399,7 @@ export function QueueView({
         </section>
       )}
 
-      {total === 0 && (
+      {!emptyState && total === 0 && (
         <p className="ta-secondary ta-queue__empty">
           Nothing queued. Choose Play next or Add to queue on any track or album.
         </p>

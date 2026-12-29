@@ -30,6 +30,7 @@ import {
   type SoundView,
 } from "../bridge";
 import { speakerHint, speakerOptions, type SpeakerLayout } from "../speakers";
+import { RESUME_HINT, useHeadphoneResume } from "../AndroidAudio";
 import { connect, type ConnectSettings } from "../connectBridge";
 import { receiverText, useReceiverName, useSyncReceiver } from "../Sendspin";
 import { useTv } from "./context";
@@ -195,6 +196,7 @@ function Output() {
             />
           ))}
         </div>
+        {list && <Resume id={list.selected} />}
       </Section>
       {list && (
         <Sound
@@ -207,6 +209,25 @@ function Output() {
       <Fades changed={crossfade} setChanged={setCrossfade} />
       <Loudness />
     </>
+  );
+}
+
+/** Offered for Bluetooth and USB outputs Android can tell apart. */
+function Resume({ id }: { id: string }) {
+  const { say } = useTv();
+  const resume = useHeadphoneResume(id, say);
+  if (!resume) return null;
+  return (
+    <div className="tv-choices">
+      <Choice
+        kind="switch"
+        id="tv-output-resume"
+        selected={resume.enabled}
+        label="Resume when reconnected"
+        detail={RESUME_HINT}
+        onSelect={() => resume.set(!resume.enabled)}
+      />
+    </div>
   );
 }
 

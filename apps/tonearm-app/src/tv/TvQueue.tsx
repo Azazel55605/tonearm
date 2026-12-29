@@ -5,6 +5,7 @@ import { useTv } from "./context";
 import { tvId } from "./nav";
 import { TRACK_ROW_HEIGHT, TvError, TvTrackRow, useTvWindow } from "./parts";
 import { tvPlayer, type TvQueuePage } from "./player";
+import { TvQueueSessions } from "./TvQueueSessions";
 import { TvRadioControls } from "./TvRadio";
 
 const PAGE = 32;
@@ -82,14 +83,6 @@ export function TvQueue() {
   };
 
   if (!playback) return null;
-  if (!total) {
-    return (
-      <div className="tv-page">
-        <h1 className="tv-page__title">Queue</h1>
-        <p className="tv-empty">The queue is empty. Choose an album or playlist to play.</p>
-      </div>
-    );
-  }
 
   const rows = [];
   for (let at = visible.first; at < visible.last; at++) {
@@ -119,19 +112,27 @@ export function TvQueue() {
     <div className="tv-page tv-queue">
       <header className="tv-page__header">
         <h1 className="tv-page__title">Queue</h1>
-        <p className="tv-hint">
-          {index + 1} of {total}
-        </p>
-        <button
-          type="button"
-          className="tv-pill"
-          disabled={index + 1 >= total}
-          onClick={() => edit(tvPlayer.edit("clearUpcoming"), "Cleared upcoming tracks")}
-        >
-          Clear upcoming
-        </button>
-        <TvRadioControls />
+        {total > 0 && (
+          <>
+            <p className="tv-hint">
+              {index + 1} of {total}
+            </p>
+            <button
+              type="button"
+              className="tv-pill"
+              disabled={index + 1 >= total}
+              onClick={() => edit(tvPlayer.edit("clearUpcoming"), "Cleared upcoming tracks")}
+            >
+              Clear upcoming
+            </button>
+          </>
+        )}
+        <TvQueueSessions />
+        {total > 0 && <TvRadioControls />}
       </header>
+      {!total && (
+        <p className="tv-empty">The queue is empty. Choose an album or playlist to play.</p>
+      )}
       {error && <TvError message={error} />}
       <div className="tv-scroll tv-queue__rows" ref={scroller}>
         <div

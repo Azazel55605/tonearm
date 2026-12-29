@@ -11,6 +11,7 @@ import {
 } from "@tonearm/design";
 import type { PlayerState } from "./usePlayer";
 import { AndroidAudioDiagnostics } from "./AndroidAudio";
+import { TimelineCard } from "./Timeline";
 import { appInfo, engineSelfTest, inTauri, type AppInfo } from "./bridge";
 
 /** Webview features the design relies on. Missing ones degrade gracefully. */
@@ -100,6 +101,8 @@ export function Diagnostics({
           What this device and webview support, and a check that the Rust side is reachable.
         </p>
       </header>
+
+      {inTauri() && <TimelineCard />}
 
       <div className="app-stacks">
         <div className="app-stack">

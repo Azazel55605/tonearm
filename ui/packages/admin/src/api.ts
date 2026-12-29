@@ -10,6 +10,7 @@ import type {
   CastTransition,
   Crossfade,
   Normalization,
+  PlaybackSample,
   RoomAction,
   LightingStatus,
   FoundLight,
@@ -590,6 +591,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
     artist: (id: number) => request<ArtistDetail>("GET", `/artists/${id}`),
     album: (id: number) => request<AlbumDetail>("GET", `/albums/${id}`),
     streams: () => request<StreamSessionDto[]>("GET", "/streams"),
+    /** The newest measurements of every session; filter by `sample.session`. */
+    diagnostics: () => request<PlaybackSample[]>("GET", "/diagnostics"),
+    markDiagnostics: (session: string) =>
+      request<PlaybackSample>("POST", "/diagnostics/mark", { session }),
     streamCommand: (id: string, command: "pause" | "stop") =>
       request<undefined>("POST", `/streams/${encodeURIComponent(id)}/command`, { command }),
 

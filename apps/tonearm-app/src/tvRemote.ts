@@ -24,7 +24,8 @@ declare global {
 // On TV the native dialog owns the entire edit. The original form still
 // validates and submits these values. Older WebViews use normal text fields.
 export function tvTextField(
-  field: "address" | "username" | "password" | "search" | "lightAddress" | "lightName",
+  field:
+    "address" | "username" | "password" | "search" | "lightAddress" | "lightName" | "queueName",
   value: string,
   commit: (text: string) => void,
 ) {

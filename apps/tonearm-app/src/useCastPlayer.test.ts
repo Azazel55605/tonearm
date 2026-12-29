@@ -48,6 +48,7 @@ function local(playing = false): Player {
     playing,
     positionMs: 4000,
     ready: true,
+    nativeResume: false,
     current: track,
     startRadio: vi.fn(),
     continueRadio: vi.fn(),

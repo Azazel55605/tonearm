@@ -164,6 +164,8 @@ import {
   type Track,
 } from "./bridge";
 import { Diagnostics } from "./Diagnostics";
+import { QueueSessions } from "./QueueSessions";
+import { MarkGlitch } from "./Timeline";
 import {
   FavouriteProvider,
   FavouriteStore,
@@ -425,6 +427,8 @@ const QueueList = memo(function QueueList({
   radio,
   ready,
   finite = false,
+  local = false,
+  narrow = false,
 }: {
   queue: Track[];
   index: number;
@@ -436,6 +440,9 @@ const QueueList = memo(function QueueList({
   ready: boolean;
   /** Synchronized groups play a fixed queue, so radio can't continue it. */
   finite?: boolean;
+  /** This device plays the queue, so its edits can be undone and the queue saved. */
+  local?: boolean;
+  narrow?: boolean;
 }) {
   const value = useMemo(() => {
     const item = (t: Track, i: number): QueueItem => ({
@@ -465,9 +472,6 @@ const QueueList = memo(function QueueList({
       onClear: actions.clearUpcoming,
     };
   }, [actions, index]);
-  if (queue.length === 0) {
-    return <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />;
-  }
   // Radio continues from library music only: not streams or generated sound.
   const last = queue.at(-1);
   const continuable = !!last && !last.provider && !last.ambient;
@@ -475,6 +479,12 @@ const QueueList = memo(function QueueList({
     <QueueView
       queue={value}
       {...handlers}
+      emptyState={
+        queue.length === 0 && (
+          <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />
+        )
+      }
+      tools={local && <QueueSessions tracks={queue.length} narrow={narrow} />}
       onSaveAsPlaylist={onSave ? () => onSave(queue) : undefined}
       footer={
         !finite &&
@@ -997,8 +1007,13 @@ function Connected({
       notices?.show({ id: "visualizer", tone: "problem", message: errorText(error) }),
     );
   };
-  const views = roomAvailable && (
-    <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
+  const views = (
+    <>
+      {!route.target && p.current && <MarkGlitch narrow={narrow} />}
+      {roomAvailable && (
+        <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
+      )}
+    </>
   );
   // Ambient sound moves in the Listening Room, unless the system asks for less motion.
   const ambientMix = p.current?.ambient ?? p.current?.provider?.ambient;
@@ -1691,7 +1706,7 @@ function Connected({
                   label: "Diagnostics",
                   summary: "What this device supports and a check that the app works",
                   icon: <Activity size={18} />,
-                  keywords: "test buffers support",
+                  keywords: "test buffers support timeline glitch report dropout",
                   content: (
                     <Glass as="section" className="app-settings-more" aria-label="Diagnostics">
                       <h2 className="ta-title">Diagnostics</h2>
@@ -1723,7 +1738,11 @@ function Connected({
             Back
           </Button>
         )}
-        <Diagnostics playback={route.target ? undefined : local} outputName={outputName} />
+        <Diagnostics
+          key={account}
+          playback={route.target ? undefined : local}
+          outputName={outputName}
+        />
       </>
     ) : null;
 
@@ -1888,6 +1907,8 @@ function Connected({
                     radio={p.radio}
                     ready={p.ready}
                     finite={inGroup}
+                    local={!route.target}
+                    narrow={narrow}
                   />
                 }
                 onSeek={p.seek}
@@ -2145,6 +2166,8 @@ function Connected({
                     radio={p.radio}
                     ready={p.ready}
                     finite={inGroup}
+                    local={!route.target}
+                    narrow={narrow}
                   />
                 }
                 onSeek={p.seek}

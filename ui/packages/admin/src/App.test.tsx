@@ -279,6 +279,99 @@ describe("App", () => {
     await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(true));
   });
 
+  it("plots the reported playhead for the app's trace, excluding other sessions", async () => {
+    const traceId = "0123456789abcdef";
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/streams": () => [
+        200,
+        [
+          {
+            id: "stream-1",
+            traceId,
+            user: "Alex",
+            client: { device: "Laptop", app: "Tonearm" },
+            network: "local",
+            track: { title: "Test", album: "Record", artist: "Artist", durationSec: 160 },
+            state: "playing",
+            positionSec: 30,
+            delivery: { kind: "original", format: "FLAC", bitrateKbps: 1050 },
+            transport: "bitPerfect",
+          },
+        ],
+      ],
+      "GET /api/v1/diagnostics": () => [
+        200,
+        [
+          { seq: 1, atMs: 1000, session: traceId, metric: "playing", value: 0 },
+          { seq: 2, atMs: 1000, session: traceId, metric: "positionMs", value: 30000 },
+          { seq: 3, atMs: 1001, session: "rx-8", metric: "positionMs", value: 15000 },
+        ],
+      ],
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Now streaming"));
+    fireEvent.click(await screen.findByRole("button", { name: "Timeline" }));
+    expect(await screen.findByText("Position")).toBeTruthy();
+    expect(screen.getByText("0:30", { selector: "dd" })).toBeTruthy();
+    expect(screen.queryByText("0:15")).toBeNull();
+  });
+
+  it("shows one receiver's timeline and keeps a previewed report still", async () => {
+    const sample = (seq: number, session: string, metric: string) => ({
+      seq,
+      atMs: seq * 1000,
+      session,
+      metric,
+      value: 0,
+    });
+    const journal = [sample(1, "rx-8", "playing"), sample(2, "0123456789abcdef", "error")];
+    let gone = false;
+    const marks: unknown[] = [];
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/cast/devices": () => [
+        200,
+        [
+          {
+            device: { name: "Den", protocol: "sonos", id: "d", address: "x", audioOnly: true },
+            id: 8,
+            status: "available",
+            checkedAt: 1,
+            lastSeen: 1,
+            active: true,
+          },
+        ],
+      ],
+      "GET /api/v1/diagnostics": () => [200, journal],
+      "POST /api/v1/diagnostics/mark": (init) => {
+        marks.push(JSON.parse(String(init?.body)));
+        if (gone) return [404, { error: { code: "not_found", message: "session" } }];
+        const mark = sample(3, "rx-8", "mark");
+        journal.push(mark);
+        return [200, mark];
+      },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Timeline of Den" }));
+    expect(await screen.findByRole("button", { name: /Playing/, hidden: true })).toBeTruthy();
+    expect(screen.queryByText("Playback error")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Preview report", hidden: true }));
+    const report = screen.getByLabelText("Report");
+    const text = JSON.stringify([sample(1, "rx-8", "playing")], null, 2);
+    expect(report.textContent).toBe(text);
+    fireEvent.click(screen.getByRole("button", { name: "Mark glitch", hidden: true }));
+    expect(await screen.findByRole("button", { name: /Glitch marked/, hidden: true })).toBeTruthy();
+    expect(marks).toEqual([{ session: "rx-8" }]);
+    expect(report.textContent).toBe(text);
+    gone = true;
+    fireEvent.click(screen.getByRole("button", { name: "Mark glitch", hidden: true }));
+    expect(await screen.findByText(/no longer has measurements/)).toBeTruthy();
+  });
+
   it("edits a receiver's crossfade beside its loudness and explains video playback", async () => {
     let stored: unknown = { enabled: true, seconds: 6 };
     let refuse = true;

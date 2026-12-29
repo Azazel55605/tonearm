@@ -657,3 +657,7 @@ body {
 .admin-lookup > .admin-lookup {
   padding-inline-start: var(--ta-space-3);
 }
+
+.admin-trace .ta-timeline {
+  margin-block-start: var(--ta-space-4);
+}

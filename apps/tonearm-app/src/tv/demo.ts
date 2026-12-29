@@ -278,6 +278,20 @@ const session = {
   checkCertificate: true,
 };
 let soundStore: unknown = { presets: [], outputs: {}, crossfade: { enabled: false, seconds: 6 } };
+const savedQueue = (id: string, name: string) => ({
+  id,
+  name,
+  updatedAt: Date.now() - 3_600_000,
+  trackCount: 24,
+  trackId: 1,
+  index: 6,
+  positionMs: 83_000,
+  shuffle: false,
+  repeat: "off",
+  state: "paused",
+  radio: false,
+});
+let savedQueues = [savedQueue("last", "Last session"), savedQueue("1", "Sunday morning")];
 let sleepState = { mode: "off", endsAt: null as number | null };
 let connectSettings = { name: "Living room TV", enabled: false, shared: false, endAction: "stop" };
 
@@ -616,6 +630,20 @@ export function installTvDemo() {
             builtins: [],
             notice: null,
           };
+        case "sessions_get":
+          return {
+            guard: { sessionId: "demo", revision: state.revision },
+            canSave: state.queue.length > 0,
+            canUndo: true,
+            canRedo: false,
+            sessions: savedQueues,
+          };
+        case "sessions_save":
+          savedQueues = [...savedQueues, savedQueue(String(Date.now()), args.name as string)];
+          return savedQueues.at(-1)?.id;
+        case "sessions_delete":
+          savedQueues = savedQueues.filter((s) => s.id !== args.id);
+          return null;
         case "sleep_get":
           return sleepState;
         case "sleep_set":

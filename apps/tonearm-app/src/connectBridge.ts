@@ -25,6 +25,7 @@ export interface Peer extends Choice {
 }
 export type SavedQueue = Pick<Snapshot, "index" | "positionMs" | "shuffle" | "repeat"> & {
   ids: number[];
+  continuation?: Snapshot["continuation"];
 };
 export interface Schedule {
   name: string;

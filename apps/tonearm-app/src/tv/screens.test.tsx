@@ -285,6 +285,49 @@ describe("TV shell", () => {
   });
 });
 
+describe("TV saved queues", () => {
+  it("steps through opening a saved queue paused, then plays it", async () => {
+    const guard = { sessionId: "tv", revision: 3 };
+    const session = {
+      id: "a",
+      name: "Sunday",
+      updatedAt: Date.now(),
+      trackCount: 3,
+      trackId: 1,
+      index: 0,
+      positionMs: 0,
+      shuffle: false,
+      repeat: "off",
+      state: "paused",
+      radio: false,
+    };
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "sessions_get")
+        return { guard, canSave: true, canUndo: false, canRedo: false, sessions: [session] };
+      if (cmd === "tv_queue") return { items: [], offset: 0, total: 0, index: 0, revision: 3 };
+    });
+    const view = render(withTv(<TvQueue />, { playback: playback({ current: null, total: 0 }) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Queue options" }));
+    const press = async (name: string | RegExp) =>
+      fireEvent.click(await screen.findByRole("button", { name, hidden: true }));
+    await press("Saved queues");
+    await press(/^Sunday/);
+    await press("Open paused");
+    expect(invoke).toHaveBeenCalledWith("sessions_open", { guard, id: "a" });
+    view.rerender(
+      withTv(<TvQueue />, { playback: playback({ total: 3, index: 0, state: "paused" }) }),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("player_command", expect.anything());
+    await press("Play");
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "player_command",
+        expect.objectContaining({ command: "play" }),
+      ),
+    );
+  });
+});
+
 describe("TV output settings", () => {
   it("writes a channel limit for this physical output without overwriting model defaults", async () => {
     const model = { preset: "mine", crossfeed: "off", bypass: true };

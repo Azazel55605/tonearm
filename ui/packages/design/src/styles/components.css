@@ -1231,6 +1231,8 @@ button.ta-player-bar__output:hover {
 
 .ta-dialog__inner {
   display: grid;
+  /* Wide content scrolls in its own box, not the whole dialog. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-6);
   padding: var(--ta-space-6);
 }
@@ -1893,8 +1895,14 @@ button.ta-crumbs__item:hover {
   flex-wrap: wrap;
 }
 
+.ta-queue__summary[data-empty] {
+  flex-direction: column;
+}
+
 .ta-queue__actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--ta-space-1);
 }
 
@@ -3984,6 +3992,137 @@ button.ta-crumbs__item:hover {
 }
 .ta-normalization__note {
   margin: 0;
+  font-size: var(--ta-font-size-small);
+}
+
+/* Playback timeline -------------------------------------------------------- */
+.ta-timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.ta-timeline p {
+  margin: 0;
+}
+.ta-timeline__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.ta-timeline__chart {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ta-space-3);
+}
+.ta-timeline__labels,
+.ta-timeline__labels dd {
+  margin: 0;
+}
+.ta-timeline__labels > div {
+  display: grid;
+  align-content: center;
+  font-size: var(--ta-font-size-small);
+}
+.ta-timeline__labels dt {
+  color: var(--ta-color-text-secondary);
+}
+.ta-timeline__labels dd {
+  /* Values change under the pointer; the chart beside them must not move. */
+  min-inline-size: 9ch;
+}
+.ta-timeline__scroll {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
+}
+.ta-timeline__plot {
+  position: relative;
+  min-inline-size: 100%;
+}
+.ta-timeline__lane {
+  display: block;
+  fill: none;
+  stroke: var(--ta-color-text-secondary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.ta-timeline__lane + .ta-timeline__lane {
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+  box-sizing: border-box;
+}
+.ta-timeline__lane circle {
+  fill: var(--ta-color-text-secondary);
+  stroke: none;
+}
+.ta-timeline__zero {
+  stroke: var(--ta-color-line-hairline);
+  stroke-width: 1;
+}
+.ta-timeline__event,
+.ta-timeline__cursor {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 1px;
+  background: var(--ta-color-line-strong);
+  pointer-events: none;
+}
+.ta-timeline__event[data-mark] {
+  inline-size: 2px;
+  background: var(--ta-color-text-primary);
+}
+.ta-timeline__event[data-selected] {
+  inline-size: 2px;
+  background: var(--ta-color-accent-default);
+}
+.ta-timeline__cursor {
+  background: var(--ta-color-text-tertiary);
+}
+.ta-timeline__events {
+  display: grid;
+  gap: var(--ta-space-2);
+  justify-items: start;
+}
+.ta-timeline__events h3 {
+  margin: 0;
+}
+.ta-timeline__events ol {
+  justify-self: stretch;
+  max-block-size: calc(var(--ta-space-20) * 3);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.ta-timeline__events li > button {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  padding: var(--ta-space-2);
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.ta-timeline__events li > button:hover {
+  background: var(--ta-color-base-well);
+}
+.ta-timeline__events li > button[aria-pressed="true"] {
+  box-shadow: inset 2px 0 var(--ta-color-accent-default);
+  background: var(--ta-color-base-well);
+}
+.ta-report__text {
+  max-block-size: 50dvh;
+  margin: var(--ta-space-4) 0;
+  padding: var(--ta-space-3);
+  overflow: auto;
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
   font-size: var(--ta-font-size-small);
 }
 

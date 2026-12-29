@@ -36,6 +36,7 @@ import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 
 import { CastDevices } from "./pages/CastDevices";
+import { TraceDialog, type Trace } from "./pages/TraceDialog";
 import { useMediaQuery } from "./useMediaQuery";
 
 type Page =
@@ -72,6 +73,7 @@ const TABS: { id: Page; label: string }[] = [
 function LiveStreams() {
   const [sessions, setSessions] = useState<StreamSession[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [trace, setTrace] = useState<Trace | null>(null);
   const send = (id: string, command: "pause" | "stop") => {
     api.streamCommand(id, command).then(
       () =>
@@ -116,6 +118,11 @@ function LiveStreams() {
             sessions={sessions}
             onPause={(id) => send(id, "pause")}
             onStop={(id) => send(id, "stop")}
+            onShowTimeline={(id) => {
+              const s = sessions.find((x) => x.id === id);
+              if (s?.traceId)
+                setTrace({ session: s.traceId, name: `${s.user} on ${s.client.device}` });
+            }}
           />
           {sessions.length > 0 && (
             <p className="admin-note">
@@ -124,6 +131,7 @@ function LiveStreams() {
           )}
         </>
       )}
+      <TraceDialog trace={trace} onClose={() => setTrace(null)} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
-import { Button, Glass, SelectField } from "@tonearm/design";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Button, Checkbox, Glass, SelectField } from "@tonearm/design";
+import { headphoneResume } from "./continuity";
 import {
   outputs,
   errorText,
@@ -87,6 +88,69 @@ function BluetoothSettings({ id }: { id: string }) {
   );
 }
 
+/**
+ * Whether playback resumes when this output comes back. Null where it isn't offered: Android
+ * has to identify the device, which can need permission first.
+ */
+export function useHeadphoneResume(id: string, onError: (message: string) => void) {
+  const [state, setState] = useState<{ id: string; enabled: boolean } | null>(null);
+  const version = useRef(0);
+  const named = /^(bluetooth|usb|usb-host):/.test(id);
+  useEffect(() => {
+    if (!named) return;
+    const refresh = () => {
+      const v = ++version.current;
+      headphoneResume.get(id).then(
+        (r) => {
+          if (v === version.current) setState(r.available ? { id, enabled: r.enabled } : null);
+        },
+        () => undefined,
+      );
+    };
+    const off = outputs.onAndroidChange(refresh).catch(() => undefined);
+    refresh();
+    return () => {
+      void off.then((f) => f?.());
+    };
+  }, [id, named]);
+  if (!named || state?.id !== id) return null;
+  return {
+    enabled: state.enabled,
+    set: (enabled: boolean) => {
+      // A refresh that is still on its way has the old value.
+      const v = ++version.current;
+      setState({ id, enabled });
+      headphoneResume.set(id, enabled).catch((e: unknown) => {
+        if (v === version.current) setState({ id, enabled: !enabled });
+        onError(errorText(e));
+      });
+    },
+  };
+}
+
+export const RESUME_HINT =
+  "If this device disconnects while music plays, playback continues when it’s back within 60 seconds.";
+
+function ResumeSetting({ id }: { id: string }) {
+  const [error, setError] = useState("");
+  const resume = useHeadphoneResume(id, setError);
+  if (!resume) return null;
+  return (
+    <>
+      <Checkbox
+        label="Resume when reconnected"
+        hint={RESUME_HINT}
+        checked={resume.enabled}
+        onChange={(e) => {
+          setError("");
+          resume.set(e.currentTarget.checked);
+        }}
+      />
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
 export function AndroidOutputSettings({
   selectedId = "android",
 }: {
@@ -164,6 +228,7 @@ function DeviceSettings({ selectedId }: { selectedId: string }) {
       {(selectedId === "android" || selectedId.startsWith("bluetooth:")) && (
         <BluetoothSettings key={selectedId} id={selectedId} />
       )}
+      <ResumeSetting id={selectedId} />
       {error && <p role="alert">{error}</p>}
     </section>
   );

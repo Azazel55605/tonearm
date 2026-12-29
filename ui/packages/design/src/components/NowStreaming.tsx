@@ -22,6 +22,8 @@ export interface StreamSessionCardProps {
   /** Pauses a playing stream. */
   onPause?: ((id: string) => void) | undefined;
   onShowSignalPath?: ((id: string) => void) | undefined;
+  /** Opens the playback timeline of an app that shares one. */
+  onShowTimeline?: ((id: string) => void) | undefined;
 }
 
 /** One active stream: who, where, what is playing, and exactly what the server sends. */
@@ -30,7 +32,9 @@ export function StreamSessionCard({
   onStop,
   onPause,
   onShowSignalPath,
+  onShowTimeline,
 }: StreamSessionCardProps) {
+  const timeline = s.traceId ? onShowTimeline : undefined;
   const pct = s.track.durationSec ? (s.positionSec / s.track.durationSec) * 100 : 0;
   return (
     <Glass as="article" className="ta-session" aria-label={`${s.user} on ${s.client.device}`}>
@@ -102,11 +106,16 @@ export function StreamSessionCard({
           </dd>
         </div>
       </dl>
-      {(onStop ?? onPause ?? onShowSignalPath) && (
+      {(onStop ?? onPause ?? onShowSignalPath ?? timeline) && (
         <footer className="ta-session__actions">
           {onShowSignalPath && (
             <Button size="sm" variant="ghost" onClick={() => onShowSignalPath(s.id)}>
               Signal path
+            </Button>
+          )}
+          {timeline && (
+            <Button size="sm" variant="ghost" onClick={() => timeline(s.id)}>
+              Timeline
             </Button>
           )}
           {onPause && s.state === "playing" && (
@@ -140,10 +149,17 @@ export interface NowStreamingProps {
   onStop?: (id: string) => void;
   onPause?: (id: string) => void;
   onShowSignalPath?: (id: string) => void;
+  onShowTimeline?: (id: string) => void;
 }
 
 /** Server: every active stream, with a summary of total bandwidth. */
-export function NowStreaming({ sessions, onStop, onPause, onShowSignalPath }: NowStreamingProps) {
+export function NowStreaming({
+  sessions,
+  onStop,
+  onPause,
+  onShowSignalPath,
+  onShowTimeline,
+}: NowStreamingProps) {
   const total = sessions.reduce(
     (sum, s) => sum + (s.state === "playing" ? s.delivery.bitrateKbps : 0),
     0,
@@ -173,6 +189,7 @@ export function NowStreaming({ sessions, onStop, onPause, onShowSignalPath }: No
             onStop={onStop}
             onPause={onPause}
             onShowSignalPath={onShowSignalPath}
+            onShowTimeline={onShowTimeline}
           />
         ))}
       </div>

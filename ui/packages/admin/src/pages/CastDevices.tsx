@@ -23,8 +23,10 @@ import {
 } from "@tonearm/design";
 import { api } from "../api";
 import { SendspinSection } from "./Sendspin";
+import { TraceDialog, type Trace } from "./TraceDialog";
 
 export function CastDevices() {
+  const [trace, setTrace] = useState<Trace | null>(null);
   const [saved, setSaved] = useState<SavedReceiver[] | null>(null);
   const [found, setFound] = useState<Receiver[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,6 +86,7 @@ export function CastDevices() {
           {error}
         </p>
       )}
+      <TraceDialog trace={trace} onClose={() => setTrace(null)} />
       <Glass as="section" className="admin-panel">
         <h2 className="ta-title">Saved receivers</h2>
         <p className="ta-secondary">
@@ -108,17 +111,26 @@ export function CastDevices() {
                 )}
                 {s.playbackNote && <p className="ta-secondary">{s.playbackNote}</p>}
               </div>
-              <Button
-                aria-label={`Remove ${s.device.name}`}
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await api.removeCastDevice(s.id);
-                  })
-                }
-              >
-                Remove
-              </Button>
+              <div className="admin-cast-audio__actions">
+                <Button
+                  variant="ghost"
+                  aria-label={`Timeline of ${s.device.name}`}
+                  onClick={() => setTrace({ session: `rx-${s.id}`, name: s.device.name })}
+                >
+                  Timeline
+                </Button>
+                <Button
+                  aria-label={`Remove ${s.device.name}`}
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await api.removeCastDevice(s.id);
+                    })
+                  }
+                >
+                  Remove
+                </Button>
+              </div>
             </div>
             <AudioSettings receiver={s} />
             {s.device.protocol === "upnp" && s.display && (

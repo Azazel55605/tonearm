@@ -18,7 +18,8 @@ export interface DialogProps {
 
 /**
  * Built on the native <dialog> element, which provides focus trapping,
- * Escape to close and an inert background without extra code.
+ * Escape to close and an inert background without extra code. React also hands a dialog the
+ * events of dialogs inside it, so each one answers only its own.
  */
 export function Dialog({
   open,
@@ -76,6 +77,7 @@ export function Dialog({
                 e.touches.length === 1 &&
                 t &&
                 e.currentTarget.scrollTop <= 0 &&
+                (e.target as Element).closest("dialog") === e.currentTarget &&
                 !(e.target as Element).closest("input, textarea, select, [data-no-swipe]")
               ) {
                 start.current = {
@@ -115,12 +117,14 @@ export function Dialog({
       }
       onTouchCancel={release}
       aria-labelledby={titleId}
-      onClose={() => {
+      onClose={(e) => {
+        if (e.target !== e.currentTarget) return;
         release();
         ref.current?.removeAttribute("data-dismissed");
         if (open) onClose();
       }}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}

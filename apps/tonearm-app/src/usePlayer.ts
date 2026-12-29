@@ -1,5 +1,5 @@
 /** Player state, driven by events from the Rust engine. */
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { overallStatus, parseSignalPath, type SignalPath } from "@tonearm/design";
 import {
   errorText,
@@ -196,7 +196,7 @@ export function usePlayer(android: boolean) {
     const timeout = setTimeout(() => dispatch({ type: "clearNotice" }), 8000);
     return () => clearTimeout(timeout);
   }, [s.skippedOffline]);
-  const [ready, markReady] = useReducer(() => true, !android);
+  const [startup, setStartup] = useState<"loading" | "native" | "legacy">("loading");
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -208,8 +208,6 @@ export function usePlayer(android: boolean) {
         if (live && snapshot) dispatch({ type: "snapshot", snapshot });
       } catch (e) {
         if (live) dispatch({ type: "error", message: errorText(e) });
-      } finally {
-        if (live) markReady();
       }
     };
     void player
@@ -217,11 +215,19 @@ export function usePlayer(android: boolean) {
         if (android && event.type === "skippedOffline") void sync();
         else dispatch({ type: "event", event });
       })
-      .then((unlisten) => {
-        if (live) {
-          stop = unlisten;
-          void sync();
-        } else unlisten();
+      .then(async (unlisten) => {
+        if (!live) return unlisten();
+        stop = unlisten;
+        const recovered = await player.recover();
+        if (live) await sync();
+        if (live) setStartup(recovered ? "native" : "legacy");
+      })
+      .catch(async (e: unknown) => {
+        // Preserve the newer native checkpoint when its media is unavailable.
+        if (live) await sync();
+        if (!live) return;
+        dispatch({ type: "error", message: errorText(e) });
+        setStartup("native");
       });
     document.addEventListener("visibilitychange", sync);
     return () => {
@@ -255,7 +261,8 @@ export function usePlayer(android: boolean) {
 
   return {
     ...s,
-    ready,
+    ready: startup !== "loading",
+    nativeResume: startup === "native",
     current: s.queue[s.index] ?? null,
     playing: s.state === "playing",
     playTracks,
@@ -378,6 +385,7 @@ export function useResume(p: Player, key = RESUME_KEY, previousKey?: string) {
   useEffect(() => {
     if (restored.current || !p.ready) return;
     restored.current = true;
+    if (p.nativeResume) return;
     let saved = loadSaved(key);
     if (!saved && previousKey) {
       saved = loadSaved(previousKey);

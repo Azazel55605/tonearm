@@ -163,6 +163,8 @@ export type Delivery =
 
 export interface StreamSession {
   id: string;
+  /** The app's playback trace. Older apps don't share one. */
+  traceId?: string | null | undefined;
   user: string;
   client: { app: string; device: string };
   network: "local" | "remote";
