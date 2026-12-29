@@ -103,6 +103,9 @@ pub enum PlaybackState {
 /// Something for the player to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Mark edits received from a second controller as a history boundary.
+    External(Box<Command>),
+    AdoptRadio(radio::Continuation),
     /// Start a generated queue. Ordinary loads supersede it.
     Radio {
         station: radio::Station,
@@ -139,6 +142,9 @@ pub enum Command {
     /// Restore the exact play order. Unlike Load, never skip a broken entry
     /// or shuffle a queue a second time during a handoff.
     Restore {
+        continuation: Option<radio::Continuation>,
+        edit: QueueEdit,
+        expected: Option<u64>,
         queue: Vec<TrackSpec>,
         index: usize,
         position_ms: u64,
@@ -239,9 +245,25 @@ pub enum StopReason {
     /// A sleep fade finished.
     SleepFade,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueEdit {
+    Local,
+    External,
+    Undo,
+    Redo,
+    Recover,
+    Refill,
+}
+
 /// What the player reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    Edited {
+        kind: QueueEdit,
+        revision: u64,
+    },
+    Continuation(Option<radio::Continuation>),
+    Diagnostic(tonearm_core::diagnostics::Metric, u64),
     Radio(Option<radio::Status>),
     Fence(u64),
     /// A decoder reached a natural boundary, including crossfade transitions.
@@ -383,9 +405,8 @@ struct Current {
     start_frame: u64,
     buffer: Option<crate::BufferMonitor>,
     last_buffered_ms: Option<u64>,
-    /// Set once the track was reopened after a read error, so a second
-    /// failure skips it instead of looping.
-    reopened: bool,
+    /// Require progress between retries so a damaged block cannot cause a loop.
+    retry_after: u64,
 }
 
 /// The next decoder opens in the background. A crossfade may inspect it before the gapless join.
@@ -602,6 +623,8 @@ fn processing_stage(k: &Sink, fading: Option<FadeMode>) -> Option<Stage> {
 struct Engine {
     radio: radio::Runner<TrackSpec>,
     radio_report: Option<radio::Status>,
+    edit_revision: u64,
+    radio_version: u64,
     auto_radio: Option<u8>,
     sound: SoundSettings,
     normalization: Normalization,
@@ -655,6 +678,8 @@ impl Engine {
             volume: 100,
             radio: radio::Runner::default(),
             radio_report: None,
+            edit_revision: 0,
+            radio_version: 0,
             auto_radio: None,
             crossfade: None,
             smart: None,
@@ -776,6 +801,8 @@ impl Engine {
         repeat: Repeat,
         mirror: bool,
         deadline: std::time::Instant,
+        edit: QueueEdit,
+        continuation: Option<radio::Continuation>,
     ) -> tonearm_core::Result<()> {
         use tonearm_core::Error;
         let spec = queue
@@ -827,8 +854,12 @@ impl Engine {
                 self.ensure_session(format)?;
             }
         }
+        self.edited(edit);
         self.flush();
         self.radio.clear();
+        if !mirror && let Some(c) = continuation {
+            self.radio.start(c.station, None, c.continuing);
+        }
         self.queue = queue;
         self.prepared = None;
         self.unshuffled = None;
@@ -909,7 +940,38 @@ impl Engine {
         }
     }
 
+    fn edited(&mut self, kind: QueueEdit) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
+        self.emit(Event::Edited {
+            kind,
+            revision: self.edit_revision,
+        });
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn handle(&mut self, command: Command) {
+        let (command, kind) = match command {
+            Command::External(c) => (*c, QueueEdit::External),
+            other => (other, QueueEdit::Local),
+        };
+        let changes = match &command {
+            Command::Load { .. } | Command::Radio { .. } => true,
+            Command::Remove(i) => *i < self.queue.len(),
+            Command::Insert { tracks, .. } => !tracks.is_empty(),
+            Command::Move { from, to } => {
+                from != to && *from < self.queue.len() && *to < self.queue.len()
+            }
+            Command::ClearUpcoming => self.index + 1 < self.queue.len(),
+            Command::SetShuffle(on) => self.shuffle != *on && !self.queue.is_empty(),
+            Command::SetRepeat(mode) => self.repeat != *mode && !self.queue.is_empty(),
+            Command::ContinueRadio(_) | Command::StopRadio | Command::AdoptRadio(_) => {
+                kind == QueueEdit::External
+            }
+            _ => false,
+        };
+        if changes {
+            self.edited(kind);
+        }
         if command.cancels_sleep_fade() {
             self.cancel_sleep_fade();
         }
@@ -919,8 +981,17 @@ impl Engine {
             | Command::AutoRadio(_)
             | Command::StopRadio) => self.handle_radio(c),
             Command::Fence(id) => self.emit(Event::Fence(id)),
+            Command::External(_) => (),
+            Command::AdoptRadio(c) => {
+                if !self.mirror && !self.queue.is_empty() && c.station.valid() {
+                    self.radio.start(c.station, None, c.continuing);
+                }
+            }
             Command::LeaveMirror => self.mirror = false,
             Command::Restore {
+                expected,
+                edit,
+                continuation,
                 queue,
                 index,
                 position_ms,
@@ -930,6 +1001,18 @@ impl Engine {
                 mirror,
                 deadline,
             } => {
+                if expected.is_some_and(|expected| self.edit_revision != expected) {
+                    self.emit(Event::Error {
+                        index: None,
+                        message: "The queue changed. Try again.".into(),
+                    });
+                    return;
+                }
+                if queue.is_empty() && matches!(edit, QueueEdit::Undo | QueueEdit::Redo) {
+                    self.edited(edit);
+                    self.load(queue, 0, false);
+                    return;
+                }
                 if let Err(e) = self.restore(
                     queue,
                     index,
@@ -939,6 +1022,8 @@ impl Engine {
                     repeat,
                     mirror,
                     deadline,
+                    edit,
+                    continuation,
                 ) {
                     self.emit(Event::Error {
                         index: Some(index),
@@ -1074,6 +1159,7 @@ impl Engine {
                 self.queue[i].id.parse().unwrap_or_default()
             })
         {
+            self.edited(QueueEdit::Refill);
             // Retain a bounded Back history without disturbing pending user edits.
             if self.index > radio::HISTORY * 2 {
                 self.queue.drain(..self.index - radio::HISTORY);
@@ -1086,8 +1172,12 @@ impl Engine {
             }
             self.emit_queue();
         }
-        if self.radio.status() != self.radio_report.as_ref() {
+        if self.radio.version() != self.radio_version
+            || self.radio.status() != self.radio_report.as_ref()
+        {
+            self.radio_version = self.radio.version();
             self.radio_report = self.radio.status().cloned();
+            self.emit(Event::Continuation(self.radio.continuation()));
             self.emit(Event::Radio(self.radio_report.clone()));
         }
     }
@@ -1965,6 +2055,10 @@ impl Engine {
             message: e.to_string(),
         });
         if matches!(e, tonearm_core::Error::Device(_)) {
+            self.emit(Event::Diagnostic(
+                tonearm_core::diagnostics::Metric::Disconnected,
+                0,
+            ));
             // A disconnected device can fail before the platform reports its removal.
             // Keep the decoder and queue ready for Play on the replacement output.
             let _ = self.close_sink(false);
@@ -2002,11 +2096,24 @@ impl Engine {
             self.output_failed(&e);
             return;
         }
-        let Some(cur) = self.current.as_mut() else {
+        if self.current.is_none() {
             self.set_state(PlaybackState::Stopped);
             return;
-        };
-        match cur.decoder.next_block() {
+        }
+        if matches!(&self.queue[self.index].source,TrackSource::Stream(s) if s.prefer_local()) {
+            self.reopen();
+        }
+        let cur = self.current.as_mut().expect("active decoder");
+        let started = std::time::Instant::now();
+        let block = cur.decoder.next_block();
+        let elapsed = started.elapsed();
+        if elapsed.as_millis() >= 250 {
+            let _ = self.events.send(Event::Diagnostic(
+                tonearm_core::diagnostics::Metric::ReadStallMs,
+                u64::try_from(elapsed.as_millis()).unwrap_or_default(),
+            ));
+        }
+        match block {
             Ok(Some(block)) => {
                 let format = cur.decoder.info().format;
                 let result = self
@@ -2059,7 +2166,15 @@ impl Engine {
                 self.advance();
             }
             Err(e) => {
+                self.emit(Event::Diagnostic(
+                    tonearm_core::diagnostics::Metric::Retry,
+                    1,
+                ));
                 if self.reopen() {
+                    self.emit(Event::Diagnostic(
+                        tonearm_core::diagnostics::Metric::Reopened,
+                        1,
+                    ));
                     tracing::warn!(error = %e, "read error, reopened the track where it was");
                     return;
                 }
@@ -2080,28 +2195,41 @@ impl Engine {
     }
 
     /// After a read error, opens the current track again and continues from
-    /// the same frame. Once per track.
+    /// the same time within the logical track, even for a different download rate.
     fn reopen(&mut self) -> bool {
         let Some(cur) = self.current.as_ref() else {
             return false;
         };
-        if cur.reopened {
+        let spec = self.queue[self.index].clone();
+        let elapsed = cur.decoder.position().saturating_sub(cur.start_frame);
+        if elapsed < cur.retry_after
+            && !matches!(&spec.source,TrackSource::Stream(s) if s.prefer_local())
+        {
             return false;
         }
-        let at = cur.decoder.position();
-        let end = cur.decoder.end();
-        let start_frame = cur.start_frame;
-        let spec = self.queue[self.index].clone();
+        let old_rate = cur.decoder.info().format.sample_rate;
         let Ok(mut fresh) = open_track(&spec) else {
             return false;
         };
-        if !self.current_live() && fresh.decoder.seek(at).is_err() {
+        let rate = fresh.decoder.info().format.sample_rate;
+        let new_elapsed = if self.current_live() {
+            0
+        } else {
+            elapsed.saturating_mul(u64::from(rate)) / u64::from(old_rate.max(1))
+        };
+        if new_elapsed > 0
+            && fresh
+                .decoder
+                .seek(fresh.start_frame.saturating_add(new_elapsed))
+                .is_err()
+        {
             return false;
         }
-        fresh.decoder.set_end(end);
-        fresh.start_frame = start_frame;
-        fresh.reopened = true;
+        fresh.retry_after = new_elapsed.saturating_add(u64::from(rate) * 3);
         self.current = Some(fresh);
+        self.fade = None;
+        self.apply_normalization(true);
+        self.report();
         true
     }
 
@@ -2178,7 +2306,7 @@ fn open_track(spec: &TrackSpec) -> tonearm_core::Result<Current> {
         start_frame,
         buffer,
         last_buffered_ms: None,
-        reopened: false,
+        retry_after: 0,
     })
 }
 
@@ -2536,6 +2664,85 @@ mod stop_tests {
     }
 
     #[test]
+    fn paused_recovery_transfers_history_and_manual_additions_and_rejects_stale_undo() {
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut player, events) = engine(&out);
+        let queue = (1..=4)
+            .map(|i| track(dir.path(), &i.to_string(), "album", 123, 96000))
+            .collect::<Vec<_>>();
+        let suggestion = track(dir.path(), "5", "other", 321, 48000);
+        let (tx, rx) = mpsc::channel();
+        player.radio.source = Some(Arc::new(move |_, next| {
+            tx.send(next).unwrap();
+            Ok(vec![suggestion.clone()])
+        }));
+        let station = radio::Station::from_track(1, 73).unwrap();
+        let continuation = radio::Continuation {
+            station: station.clone(),
+            continuing: false,
+        };
+        let restore = |edit| Command::Restore {
+            queue: queue.clone(),
+            index: 2,
+            position_ms: 750,
+            play: false,
+            shuffle: true,
+            repeat: Repeat::Off,
+            mirror: false,
+            deadline: Instant::now() + Duration::from_secs(3),
+            expected: Some(0),
+            edit,
+            continuation: Some(continuation.clone()),
+        };
+        player.handle(restore(QueueEdit::Recover));
+        player.refill();
+        assert_eq!(player.state, PlaybackState::Paused);
+        assert!(player.shuffle);
+        assert_eq!(player.position_ms(), 750);
+        assert_eq!(out.log().int, Vec::<i32>::new());
+        assert_eq!(player.radio.continuation(), Some(continuation.clone()));
+        assert!(!player.radio.status().unwrap().pending);
+        player.handle(Command::Play);
+        player.refill();
+        let next = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(next.recent, [1, 2]);
+        assert_eq!(next.exclude, [3, 4]);
+        assert_eq!(next.station, station);
+        player.handle(Command::External(Box::new(Command::Remove(0))));
+        player.handle(restore(QueueEdit::Undo));
+        assert_eq!(player.queue.len(), 3);
+        assert_eq!(player.queue[0].id, "2");
+        assert!(
+            events
+                .try_iter()
+                .any(|e| matches!(e,Event::Error{message,..} if message.contains("queue changed")))
+        );
+    }
+
+    #[test]
+    fn reopening_a_different_rate_preserves_cue_relative_time_and_limits_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = MemoryOutput::new();
+        let (mut player, _) = engine(&out);
+        let mut spec = track(dir.path(), "1", "x", 500, 144_000);
+        spec.start_ms = 500;
+        spec.end_ms = Some(2500);
+        player.load(vec![spec], 0, false);
+        player.handle(Command::Seek(1000));
+        let path = dir.path().join("download.wav");
+        write_wav(&path, 96_000, 16, 1, &vec![300; 288_000]);
+        player.queue[0].source = TrackSource::File(path);
+        assert!(player.reopen());
+        assert_eq!(player.position_ms(), 1000);
+        let current = player.current.as_ref().unwrap();
+        assert_eq!(current.start_frame, 48000);
+        assert_eq!(current.decoder.end(), Some(240_000));
+        assert!(!player.reopen());
+    }
+
+    #[test]
     fn radio_refills_behind_manual_additions_and_obeys_sleep_and_stop() {
         let dir = tempfile::tempdir().unwrap();
         let out = MemoryOutput::new();
@@ -2847,6 +3054,8 @@ mod stop_tests {
                 Repeat::Off,
                 false,
                 std::time::Instant::now() + std::time::Duration::from_secs(5),
+                QueueEdit::Recover,
+                None,
             )
             .unwrap();
         let mut stereo = [0; BLOCK * 2];
@@ -3017,6 +3226,9 @@ mod stop_tests {
             track(dir.path(), "y", "b", 222, 144_000),
         ];
         let restore = || Command::Restore {
+            continuation: None,
+            expected: None,
+            edit: QueueEdit::External,
             queue: queue.clone(),
             index: 0,
             position_ms: 0,
@@ -3075,6 +3287,9 @@ mod stop_tests {
             track(dir.path(), "y", "b", 333, 4800),
         ];
         engine.handle(Command::Restore {
+            continuation: None,
+            expected: None,
+            edit: QueueEdit::External,
             queue,
             index: 1,
             position_ms: 50,
@@ -3121,6 +3336,9 @@ mod stop_tests {
             play: true,
         });
         engine.handle(Command::Restore {
+            continuation: None,
+            expected: None,
+            edit: QueueEdit::External,
             queue: vec![TrackSpec::file("bad", dir.path().join("gone.wav")), valid],
             index: 0,
             position_ms: 0,

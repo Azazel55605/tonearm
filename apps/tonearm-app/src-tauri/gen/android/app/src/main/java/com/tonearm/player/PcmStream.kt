@@ -65,7 +65,31 @@ class PcmStream internal constructor(
 
     fun report() = snapshot(endpoint.stats(), true)
 
+    private var verifyRoute = false
+    internal fun requireHeadphones() { verifyRoute = true }
+
+    // Some mixers publish their route only after the start threshold is met.
+    // Prime with silence and fail closed before writing the first music sample.
+    private fun confirmHeadphones() {
+        val expected = checkNotNull(selected)
+        val until = SystemClock.elapsedRealtime() + 1500
+        val silence = ByteBuffer.allocateDirect((rate / 100).coerceAtLeast(1) * frameBytes)
+        while (true) {
+            val routes = endpoint.stats().routes
+            if (routes.singleOrNull()?.id == expected.id) break
+            check(routes.isEmpty() && SystemClock.elapsedRealtime() < until) {
+                "Android did not confirm the headphones as the only audio route."
+            }
+            silence.clear()
+            val n = endpoint.write(silence)
+            check(n > 0) { "Could not confirm the audio route." }
+            written += n / frameBytes
+        }
+        verifyRoute = false
+    }
+
     fun write(data: ByteBuffer, size: Int): Int {
+        if (verifyRoute) confirmHeadphones()
         val start = SystemClock.elapsedRealtime()
         if (lastWrite > 0) maxFeedGap = maxOf(maxFeedGap, start - lastWrite)
         try {

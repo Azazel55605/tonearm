@@ -28,9 +28,9 @@ pub fn ensure_state(dir: &std::path::Path) -> std::io::Result<&'static crate::Ap
 }
 
 pub use media::{
-    cast_state, cast_track, cast_volume, event, has_queue, initialize, output, queue_position,
-    refresh_heart, remember, reset, restore_local_media, sleep_timer, snapshot, tv_compact,
-    tv_queue, tv_reload, tv_seeking, tv_unwatch, tv_watch,
+    cast_state, cast_track, cast_volume, device_lost, event, has_queue, initialize, output,
+    queue_position, refresh_heart, remember, reset, restore_local_media, sleep_timer, snapshot,
+    tv_compact, tv_queue, tv_reload, tv_seeking, tv_unwatch, tv_watch,
 };
 
 use std::sync::OnceLock;
@@ -471,7 +471,12 @@ pub fn prepare() -> std::result::Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-pub struct AndroidOutput(pub String);
+pub struct AndroidOutput(pub String, pub Option<String>);
+pub fn resume_profile(id: &str) -> Option<String> {
+    read_for_output(jni_str!("resumeProfile"), id)
+        .ok()
+        .filter(|v| !v.is_empty())
+}
 
 impl AudioOutput for AndroidOutput {
     fn supports_surround(&self, channels: u16) -> bool {
@@ -488,7 +493,13 @@ impl AudioOutput for AndroidOutput {
         .unwrap_or(false)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn open(&mut self, request: OutputRequest) -> Result<Box<dyn OutputSession>> {
+        if let Some(key) = &self.1
+            && resume_profile(&self.0).as_ref() != Some(key)
+        {
+            return Err(Error::Device("The active headphones changed.".into()));
+        }
         let f = request.format;
         if !matches!(
             f.encoding,
@@ -501,7 +512,11 @@ impl AudioOutput for AndroidOutput {
             let stream = env
                 .call_method(
                     bridge,
-                    jni_str!("open"),
+                    if self.1.is_some() {
+                        jni_str!("openGuarded")
+                    } else {
+                        jni_str!("open")
+                    },
                     jni_sig!((JString, int, int, int, boolean) -> com.tonearm.player.PcmStream),
                     &[
                         (&id).into(),
@@ -554,6 +569,7 @@ impl AudioOutput for AndroidOutput {
                 "Android refused this PCM format".into(),
             ));
         };
+        self.1 = None;
         let container = u8::try_from(bits)
             .ok()
             .filter(|b| matches!(b, 16 | 24 | 32))

@@ -113,7 +113,9 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         if mode == VideoMode::Visualizer {
             scene.lines.clear();
         }
-        let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+        let journal = tonearm_core::diagnostics::Journal::default();
+        let recorder = journal.trace("rx-1".into());
+        let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT, Some(recorder))
             .await
             .unwrap();
         assert_eq!(stream.segments(), 10);
@@ -152,6 +154,9 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
             let last = probe(&stream.segment(9).await.unwrap());
             assert_eq!(last[0]["nb_read_packets"], "36");
             let previous = probe(&stream.segment(1).await.unwrap());
+            assert!(journal.snapshot(0).iter().any(|e| e.metric
+                == tonearm_core::diagnostics::Metric::EncoderPermille
+                && e.value > 0));
             assert_eq!(
                 previous[1]["start_pts"].as_i64().unwrap()
                     - streams[1]["start_pts"].as_i64().unwrap(),
@@ -173,6 +178,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
         &track,
         scene(),
         SEGMENT_TIMEOUT,
+        None,
     )
     .await
     .unwrap();
@@ -234,7 +240,7 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
             ..Options::default()
         });
         display.mode = mode;
-        let uhd = Stream::start(display, &track, scene(), SEGMENT_TIMEOUT)
+        let uhd = Stream::start(display, &track, scene(), SEGMENT_TIMEOUT, None)
             .await
             .unwrap();
         assert_eq!(uhd.output().hls_fmp4, delivery.is_none());
@@ -275,7 +281,7 @@ async fn uhd_profile_and_hardware_fallback_match_the_reported_stream() {
     let hw = vec![encoder::Backend::Vaapi(
         dir.path().join("missing-render-node"),
     )];
-    let fallback = Stream::start_with(display, &track, scene(), hw, SEGMENT_TIMEOUT)
+    let fallback = Stream::start_with(display, &track, scene(), hw, SEGMENT_TIMEOUT, None)
         .await
         .unwrap();
     let output = fallback.output();
@@ -303,7 +309,7 @@ async fn dash_seeks_keep_one_timeline_and_can_step_down_without_losing_the_scene
         chromecast_4k: Some(Cast4k::Dash),
         ..Display::default()
     };
-    let stream = Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT)
+    let stream = Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT, None)
         .await
         .unwrap();
     assert!(stream.output().dash);
@@ -345,7 +351,7 @@ async fn nvenc_encodes_4k60_on_the_host() {
             encoder: Encoder::Auto,
             ..Display::default()
         };
-        let stream = Stream::start(display, &track, scene(), SEGMENT_TIMEOUT)
+        let stream = Stream::start(display, &track, scene(), SEGMENT_TIMEOUT, None)
             .await
             .unwrap();
         assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
@@ -381,7 +387,7 @@ async fn hls_handles_parallel_requests_and_primes_the_next_batch_before_rollover
         encoder: Encoder::Software,
         ..Display::default()
     };
-    let stream = Stream::start(settings, &source(&dir), scene(), SEGMENT_TIMEOUT)
+    let stream = Stream::start(settings, &source(&dir), scene(), SEGMENT_TIMEOUT, None)
         .await
         .unwrap();
     // The second request overtakes the first while the worker is encoding.
@@ -438,7 +444,7 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
         ..Display::default()
     };
     let stream: Arc<dyn Video> = Arc::new(
-        Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT)
+        Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT, None)
             .await
             .unwrap(),
     );
@@ -528,7 +534,7 @@ async fn glow_follows_bass_without_changing_the_cover_or_aac() {
             encoder: Encoder::Software,
             ..Display::default()
         };
-        let stream = Stream::start(display, &track, scene, SEGMENT_TIMEOUT)
+        let stream = Stream::start(display, &track, scene, SEGMENT_TIMEOUT, None)
             .await
             .unwrap();
         assert_eq!(
@@ -632,7 +638,7 @@ async fn ambient_video_uses_real_pcm_for_glow_and_visualizer_without_a_file() {
         let mut scene = scene();
         scene.lines.clear();
         scene.waveform.clear();
-        let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+        let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT, None)
             .await
             .unwrap();
         for index in [0, 14] {
@@ -674,7 +680,7 @@ async fn nvenc_ambient_glow_keeps_1080p60_segments_small() {
             }),
             ..Display::default()
         };
-        let stream = Stream::start(settings, &track, art, SEGMENT_TIMEOUT)
+        let stream = Stream::start(settings, &track, art, SEGMENT_TIMEOUT, None)
             .await
             .unwrap();
         assert_eq!(stream.output().encoder, VideoEncoder::Nvenc);
@@ -721,7 +727,7 @@ async fn ambient_halo_moves_with_the_sound_and_has_a_cover() {
         encoder: Encoder::Software,
         ..Display::default()
     };
-    let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+    let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT, None)
         .await
         .unwrap();
     let file = dir.path().join("segment.ts");
@@ -799,7 +805,7 @@ async fn ambient_cover_moves_on_the_tv_once_its_loop_is_ready() {
         encoder: Encoder::Software,
         ..Display::default()
     };
-    let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT)
+    let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT, None)
         .await
         .unwrap();
     // How much the inside of the cover changes across one segment.

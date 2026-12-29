@@ -193,6 +193,29 @@ object AudioBridge {
         .put("maxVolume", manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
         .put("muted", manager.isStreamMute(AudioManager.STREAM_MUSIC)).toString()
 
+    // Check the physical route again after Android has settled. A generic
+    // system route, multiple active routes or a different device never qualify.
+    fun resumeProfile(id: String): String {
+        if (id != AndroidOutputs.selected) return ""
+        val profile = AndroidOutputs.profile(id).key
+        if (id.startsWith("usb-host:")) {
+            val dac = UsbAudio.outputs().singleOrNull { it.id == id && it.granted } ?: return ""
+            return if (dac.profile == profile) "exclusive:$profile" else ""
+        }
+        val port = routeFor(id) ?: return ""
+        if (!port.isBluetooth && !port.isUsb) return ""
+        if (Build.VERSION.SDK_INT >= 33 &&
+            manager.getAudioDevicesForAttributes(attributes).singleOrNull()?.id != port.id) return ""
+        return "shared:$profile"
+    }
+
+    fun openGuarded(id: String, rate: Int, bits: Int, channels: Int, floating: Boolean): PcmStream? {
+        check(resumeProfile(id).isNotEmpty()) { "The headphones are no longer the active output." }
+        val stream = open(id, rate, bits, channels, floating) ?: return null
+        if (!id.startsWith("usb-host:")) stream.requireHeadphones()
+        return stream
+    }
+
     fun open(id: String, rate: Int, bits: Int, channels: Int, floating: Boolean): PcmStream? {
         lastStream = null
         failedWireless = null

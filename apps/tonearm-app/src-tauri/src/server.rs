@@ -67,6 +67,7 @@ impl Connection {
 
 /// The current connection, if any.
 pub struct Server {
+    trace: RwLock<tonearm_core::diagnostics::Trace>,
     downloads_dir: PathBuf,
     notify: Notify,
     file: PathBuf,
@@ -148,10 +149,29 @@ impl Server {
             downloads_dir,
             notify,
             file,
+            trace: RwLock::new(Self::new_trace()),
             conn: RwLock::new(conn),
         }
     }
 
+    fn new_trace() -> tonearm_core::diagnostics::Trace {
+        tonearm_core::diagnostics::Journal::default()
+            .trace(tonearm_cast::connect::incarnation().unwrap_or_default())
+    }
+    pub fn trace(&self) -> tonearm_core::diagnostics::Trace {
+        self.trace
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+    pub fn reset_trace(&self) -> String {
+        let mut current = self
+            .trace
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current = Self::new_trace();
+        current.id().to_owned()
+    }
     fn read(&self) -> Option<Connection> {
         self.conn
             .read()
@@ -356,6 +376,7 @@ impl Server {
             return Ok(None);
         }
         if let Some(obj) = report.as_object_mut() {
+            obj.insert("traceId".into(), self.trace().id().into());
             obj.insert("app".into(), app_name().into());
             obj.insert("device".into(), device_name().into());
         }
@@ -394,8 +415,10 @@ impl Server {
         let conn = self.read().ok_or("Connect to a server first.")?;
         let client = conn.client;
         Ok(ServerTrack {
+            trace: self.trace(),
             offline: conn.offline,
             downloads: conn.downloads,
+            replacement: Arc::default(),
             local: AtomicBool::new(false),
             cached: AtomicBool::new(false),
             bitrate: std::sync::atomic::AtomicU32::new(0),
@@ -448,8 +471,10 @@ pub(super) fn device_name() -> String {
 /// A server track the engine can open.
 #[derive(Debug)]
 pub struct ServerTrack {
+    trace: tonearm_core::diagnostics::Trace,
     offline: Arc<AtomicBool>,
     downloads: Arc<Downloads>,
+    replacement: Arc<AtomicBool>,
     local: AtomicBool,
     cached: AtomicBool,
     bitrate: std::sync::atomic::AtomicU32,
@@ -594,12 +619,15 @@ impl StreamOpener for ServerTrack {
     }
 
     fn open(&self) -> tonearm_core::Result<Box<dyn StreamReader>> {
+        self.replacement.store(false, Ordering::Relaxed);
         self.cached.store(false, Ordering::Relaxed);
         self.bitrate.store(0, Ordering::Relaxed);
         if let Some((path, q)) = self.downloads.saved(self.id)
             && let Ok(f) = fs::File::open(path)
             && let Ok(meta) = f.metadata()
         {
+            self.trace
+                .record(tonearm_core::diagnostics::Metric::Download, 1);
             self.local.store(true, Ordering::Relaxed);
             self.bitrate
                 .store(u32::from(q.kbps().unwrap_or(0)), Ordering::Relaxed);
@@ -642,10 +670,38 @@ impl StreamOpener for ServerTrack {
             self.cached.store(true, Ordering::Relaxed);
             return Ok(Box::new(LocalFile::new(file)?));
         }
+        let downloads = self.downloads.clone();
+        let trace = self.trace.clone();
+        let replacement = self.replacement.clone();
+        let started = std::time::Instant::now();
+        let id = self.id;
         self.client
-            .stream_quality(self.id, quality, |version, len| {
-                cache.observe(self.id, quality, version, len)
-            })
+            .stream_recoverable(
+                self.id,
+                quality,
+                |version, len| {
+                    Some(crate::diagnostics::monitor(
+                        self.trace.clone(),
+                        started,
+                        len,
+                        cache.observe(self.id, quality, version, len),
+                    ))
+                },
+                Some(Arc::new(move |recovered| {
+                    use tonearm_core::diagnostics::Metric;
+                    trace.record(
+                        if recovered {
+                            Metric::Reconnected
+                        } else {
+                            Metric::Retry
+                        },
+                        0,
+                    );
+                    let available = !recovered && downloads.saved(id).is_some();
+                    replacement.store(available, Ordering::Release);
+                    available
+                })),
+            )
             .map(|r| Box::new(ServerStream(r)) as Box<dyn StreamReader>)
             .map_err(|e| match e {
                 tonearm_client::ClientError::Network(_) => {
@@ -654,6 +710,15 @@ impl StreamOpener for ServerTrack {
                 }
                 other => tonearm_core::Error::Decode(other.to_string()),
             })
+    }
+
+    fn prefer_local(&self) -> bool {
+        !self.local.load(Ordering::Relaxed)
+            && !self.cached.load(Ordering::Relaxed)
+            && (self.replacement.load(Ordering::Acquire)
+                || self.client.offline()
+                || self.offline.load(Ordering::Acquire))
+            && self.downloads.saved(self.id).is_some()
     }
 
     fn unavailable_offline(&self) -> bool {

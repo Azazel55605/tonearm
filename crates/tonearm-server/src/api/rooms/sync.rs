@@ -223,6 +223,7 @@ async fn load(
             // the timed cue. Resolve on the target using its own credentials.
             let offset = f.lock().offset;
             let queue = Queue {
+                continuation: None,
                 ids: std::iter::once(id).chain(view.next).collect(),
                 index: 0,
                 shuffle: false,
@@ -374,6 +375,22 @@ async fn follow(s: &AppState, r: &Room, f: &Follower) -> ApiResult<()> {
         1500
     };
     f.lock().drift = Some(drift);
+    let key = match f.output.target {
+        Target::Cast { device } => Some(format!("rx-{device}")),
+        Target::Connect { .. }
+            if snap.session_id.len() == 16
+                && snap.session_id.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Some(snap.session_id.clone())
+        }
+        Target::Connect { .. } => None,
+    };
+    if let Some(id) = key {
+        s.casting
+            .diagnostics
+            .trace(id)
+            .record(tonearm_core::diagnostics::Metric::DriftMs, drift);
+    }
     if reload || force || snap.state != view.state || (cooled && drift.abs_diff(0) > tolerance) {
         snap = align(s, r, f, &view, snap, offset).await?;
         f.lock().last_correction = Some(Instant::now());

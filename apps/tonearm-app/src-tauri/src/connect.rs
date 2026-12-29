@@ -2,7 +2,9 @@
 //! the local engine remains the only source of playback events and history.
 mod clock;
 mod local;
+pub(crate) mod sessions;
 use crate::{AppState, playback::PlayerEvent, server::Server};
+
 pub(crate) use local::{prepare_rows, queue_rows};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,9 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Notify, watch};
 use tonearm_cast::{
     Command, Control, Repeat, Snapshot, State,
-    connect::{
-        Ack, Action, Poll, Queue, Report, Request, Schedule, incarnation, is_sendspin, valid_tracks,
-    },
+    connect::{Ack, Action, Poll, Queue, Report, Request, Schedule, is_sendspin, valid_tracks},
 };
 use tonearm_client::Client;
 
@@ -112,6 +112,7 @@ impl Live {
             position_at: Instant::now(),
             output_depth_ms: 0,
             snapshot: Snapshot {
+                radio_handoff: true,
                 session_id,
                 track_ends: Some(0),
                 ..Snapshot::default()
@@ -218,6 +219,14 @@ impl Live {
                 self.natural = true;
                 return false;
             }
+            PlayerEvent::Continuation(c) => {
+                if s.continuation != *c {
+                    s.continuation.clone_from(c);
+                    s.revision += 1;
+                    self.resume_dirty = true;
+                }
+                return false;
+            }
             PlayerEvent::Radio { radio } => {
                 s.radio.clone_from(radio);
                 return false;
@@ -243,6 +252,7 @@ impl Live {
 
 pub struct Connect {
     file: PathBuf,
+    sessions: sessions::Sessions,
     live: Mutex<Live>,
     applied: watch::Sender<u64>,
     serial: tokio::sync::Mutex<()>,
@@ -251,18 +261,19 @@ pub struct Connect {
     next_fence: std::sync::atomic::AtomicU64,
 }
 impl Connect {
-    pub fn new(dir: &Path, server: &Server) -> std::io::Result<Self> {
+    pub fn new(dir: &Path, server: &Server) -> Self {
         let file = dir.join("connect.json");
-        let live = Live::new(&file, server, incarnation().map_err(std::io::Error::other)?);
-        Ok(Self {
+        let live = Live::new(&file, server, server.trace().id().to_owned());
+        Self {
             file,
             live: Mutex::new(live),
+            sessions: sessions::Sessions::new(dir),
             applied: watch::channel(0).0,
             serial: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
             progress: Notify::new(),
             next_fence: std::sync::atomic::AtomicU64::new(1),
-        })
+        }
     }
     fn lock(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
@@ -293,7 +304,9 @@ impl Connect {
         self.lock().mirror.active
     }
     pub fn reset(&self, server: &Server) {
-        *self.lock() = Live::new(&self.file, server, incarnation().unwrap_or_default());
+        let mut live = self.lock();
+        self.sessions.reset();
+        *live = Live::new(&self.file, server, server.reset_trace());
         self.wake.notify_one();
     }
 }
@@ -309,6 +322,7 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
         if matches!(e, PlayerEvent::Track { .. }) && live.natural {
             live.snapshot.track_ends = Some(live.snapshot.track_ends.unwrap_or(0) + 1);
         }
+        s.connect.sessions.observe(&live, e);
         let playing_radio = live.snapshot.radio.is_some();
         let was_mirror = live.mirror.active;
         let ended = live.event(e) && !playing_radio;
@@ -325,6 +339,17 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
             was_mirror && !live.mirror.active,
         )
     };
+    if matches!(
+        e,
+        PlayerEvent::Queue { .. }
+            | PlayerEvent::Modes { .. }
+            | PlayerEvent::State { .. }
+            | PlayerEvent::Track { .. }
+            | PlayerEvent::Continuation(_)
+    ) && let Some(app) = app
+    {
+        let _ = app.emit("sessions-changed", ());
+    }
     if left_mirror {
         // A local edit takes control of a follower queue. Do not clear the
         // guard if a new room transfer has already entered the player queue.
@@ -520,9 +545,15 @@ pub async fn connect_move(
         )
         .await?
     } else {
-        s.connect.lock().snapshot.clone()
+        let live = s.connect.lock();
+        let mut current = live.snapshot.clone();
+        current.position_ms = live.audible_position();
+        current
     };
-    let queue = Queue::from_snapshot(&from);
+    let mut queue = Queue::from_snapshot(&from);
+    // Transfer concrete tracks first. The destination cannot refill until the
+    // old player acknowledges the pause and the destination is still unchanged.
+    let continuation = queue.continuation.take();
     if !queue.valid() {
         return Err("Choose a queue of server tracks first.".into());
     }
@@ -531,6 +562,8 @@ pub async fn connect_move(
     } else {
         s.connect.lock().snapshot.clone()
     };
+    let continuation =
+        continuation.filter(|c| c.server_valid() && to.radio_handoff && from.radio_handoff);
     let play = from.state == State::Playing;
     let transfer = Request {
         session_id: Some(to.session_id),
@@ -542,11 +575,41 @@ pub async fn connect_move(
         },
     };
     let started = send_to(&app, &client, destination.clone(), transfer).await?;
-    if play && let Err(e) = send_to(&app, &client, source, pause(&from)).await {
-        let _ = send_to(&app, &client, destination, pause(&started)).await;
-        return Err(format!("Couldn't pause the original player. {e}"));
-    }
-    Ok(started)
+    let paused = if play {
+        match send_to(&app, &client, source.clone(), pause(&from)).await {
+            Ok(view) => view,
+            Err(e) => {
+                let _ = send_to(&app, &client, destination, pause(&started)).await;
+                return Err(format!("Couldn't pause the original player. {e}"));
+            }
+        }
+    } else {
+        from
+    };
+    let Some(continuation) = continuation else {
+        return Ok(started);
+    };
+    let release = Request::transport(Control {
+        session_id: Some(paused.session_id),
+        revision: Some(paused.revision),
+        command: Command::StopRadio,
+        pause_history: false,
+    });
+    send_to(&app, &client, source, release)
+        .await
+        .map_err(|e| format!("Moved the queue but the original station changed. {e}"))?;
+    send_to(
+        &app,
+        &client,
+        destination,
+        Request {
+            session_id: Some(started.session_id),
+            revision: Some(started.revision),
+            action: Action::AdoptRadio { continuation },
+        },
+    )
+    .await
+    .map_err(|e| format!("Moved the queue but couldn't continue the station. {e}"))
 }
 
 #[tauri::command]
@@ -702,6 +765,7 @@ pub async fn save_resume(app: AppHandle) {
                         && q.ids == last.ids
                         && q.index == last.index
                         && q.position_ms.abs_diff(last.position_ms) < 4000
+                        && q.continuation == last.continuation
                         && q.repeat == last.repeat
                         && q.shuffle == last.shuffle
                 })

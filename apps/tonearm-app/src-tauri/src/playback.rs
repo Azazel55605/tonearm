@@ -123,7 +123,7 @@ const WASAPI_SHARED_DEFAULT: &str = "wasapi:shared";
 pub(crate) fn open_output(id: &str) -> Box<dyn AudioOutput> {
     #[cfg(target_os = "android")]
     if id != SILENT {
-        return Box::new(crate::android::AndroidOutput(id.to_owned()));
+        return Box::new(crate::android::AndroidOutput(id.to_owned(), None));
     }
     #[cfg(target_os = "linux")]
     if let Some(node) = id.strip_prefix("pw:node:") {
@@ -187,6 +187,18 @@ pub type QueueItem = (QueueTrack, TrackSource);
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PlayerEvent {
+    #[serde(skip)]
+    Edited {
+        kind: tonearm_engine::QueueEdit,
+        revision: u64,
+    },
+    #[serde(skip)]
+    Continuation(Option<tonearm_core::radio::Continuation>),
+    #[serde(skip)]
+    Diagnostic {
+        metric: tonearm_core::diagnostics::Metric,
+        value: u64,
+    },
     Radio {
         radio: Option<tonearm_core::radio::Status>,
     },
@@ -243,6 +255,12 @@ pub enum PlayerEvent {
 impl From<Event> for PlayerEvent {
     fn from(e: Event) -> Self {
         match e {
+            Event::Edited { kind, revision } => Self::Edited { kind, revision },
+            Event::Continuation(c) => Self::Continuation(c),
+            Event::Diagnostic(m, v) => Self::Diagnostic {
+                metric: m,
+                value: v,
+            },
             Event::Fence(id) => Self::Fence(id),
             Event::TrackEnded => Self::TrackEnded,
             Event::State(s) => Self::State {
@@ -293,6 +311,10 @@ pub struct Playback {
     sound: tonearm_core::sound::SoundStore,
     #[cfg(target_os = "android")]
     sound_keys: Vec<String>,
+    #[cfg(target_os = "android")]
+    resume: std::sync::Mutex<crate::reconnect::Resume>,
+    #[cfg(target_os = "android")]
+    resume_profiles: std::collections::BTreeSet<String>,
 }
 
 impl Playback {
@@ -311,6 +333,10 @@ impl Playback {
             sound: tonearm_core::sound::SoundStore::default(),
             #[cfg(target_os = "android")]
             sound_keys: crate::android::sound_keys(output),
+            #[cfg(target_os = "android")]
+            resume: std::sync::Mutex::default(),
+            #[cfg(target_os = "android")]
+            resume_profiles: std::collections::BTreeSet::default(),
         }
     }
 
@@ -421,6 +447,8 @@ impl Playback {
     }
 
     pub fn send(&self, c: Command) {
+        #[cfg(target_os = "android")]
+        self.command_intent(&c);
         if matches!(
             c,
             Command::Load { .. }
@@ -464,6 +492,86 @@ impl Playback {
         if position_ms > 0 {
             self.player.send(Command::Seek(position_ms));
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl Playback {
+    fn resume(&self) -> std::sync::MutexGuard<'_, crate::reconnect::Resume> {
+        self.resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    pub fn load_resume(&mut self, dir: &std::path::Path) {
+        self.resume_profiles = std::fs::read(dir.join("headphone-resume.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+    }
+    pub fn resume_enabled(&self, key: &str) -> bool {
+        self.resume_profiles.contains(key)
+    }
+    pub fn set_resume(
+        &mut self,
+        dir: &std::path::Path,
+        key: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let mut keys = self.resume_profiles.clone();
+        if enabled {
+            keys.insert(key.into());
+        } else {
+            keys.remove(key);
+            self.cancel_resume();
+        }
+        crate::save_json(&dir.join("headphone-resume.json"), &keys)?;
+        self.resume_profiles = keys;
+        Ok(())
+    }
+    fn command_intent(&self, c: &Command) {
+        match c {
+            Command::External(c) => self.command_intent(c),
+            Command::Play | Command::Radio { .. } => self.resume().intent(true),
+            Command::Load { play, .. } | Command::Restore { play, .. } => {
+                self.resume().intent(*play);
+            }
+            Command::Stop | Command::Pause | Command::SleepFade => self.resume().intent(false),
+            Command::Jump(_)
+            | Command::Previous
+            | Command::Next
+            | Command::Seek(_)
+            | Command::Remove(_) => self.cancel_resume(),
+            _ => (),
+        }
+    }
+    pub fn cancel_resume(&self) {
+        let mut r = self.resume();
+        if r.ticket().is_some() {
+            r.intent(false);
+        }
+    }
+    pub fn disconnect_pause(&self, playing: bool) {
+        let key = crate::reconnect::identity(&self.sound_keys).filter(|k| self.resume_enabled(k));
+        self.resume()
+            .disconnected(key, playing, std::time::Instant::now());
+        self.radio_ticket();
+        self.player.send(Command::Pause);
+    }
+    pub fn resume_ticket(&self) -> Option<u64> {
+        self.resume().ticket()
+    }
+    pub fn may_resume(&self, ticket: u64, profile: &str) -> bool {
+        crate::reconnect::identity(&self.sound_keys) == Some(profile)
+            && self
+                .resume()
+                .matches(ticket, profile, std::time::Instant::now())
+    }
+    pub fn resume_headphones(&self, profile: String) {
+        // Recreate the sink even if a codec change reused the port number.
+        let out = crate::android::AndroidOutput(self.output.clone(), Some(profile));
+        self.player
+            .set_output_with_sound(Box::new(out), self.sound.resolve(self.sound_id()));
+        self.send(Command::Play);
     }
 }
 

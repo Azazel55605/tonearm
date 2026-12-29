@@ -31,6 +31,7 @@ use tonearm_cast::{
 
 #[derive(Debug, Default)]
 pub struct Casting {
+    pub(crate) diagnostics: tonearm_core::diagnostics::Journal,
     pub grants: Arc<Grants>,
     pub cache: Arc<MediaCache>,
     pub(super) mixes: super::mixes::Cache,
@@ -334,11 +335,12 @@ fn host(s: &AppState, id: i64, device: &Device) -> ApiResult<Host> {
             ))
             .map_err(|_| "No radio tracks available from this source.".to_owned())
     });
-    let host = Host::with_mixes(
+    let host = Host::monitored(
         device.clone(),
         media_source(s, id),
         Some(select),
         Some(mix_source(s, id)),
+        Some(s.casting.diagnostics.trace(format!("rx-{id}"))),
     )
     .map_err(ApiError::Internal)?;
     hosts.insert(id, (device.address.clone(), host.clone()));
@@ -442,6 +444,7 @@ fn mix_source(s: &AppState, target: i64) -> tonearm_cast::MixSource {
 }
 
 fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
+    let journal = s.casting.diagnostics.trace(format!("rx-{target}"));
     let db = s.db.clone();
     let grants = s.casting.grants.clone();
     let cache = s.casting.cache.clone();
@@ -488,6 +491,7 @@ fn media_source(s: &AppState, target: i64) -> tonearm_cast::MediaSource {
             && let super::cast_media::Ready::File(prepared) = &ready
         {
             runtime.block_on(cast_video::prepare(
+                journal.clone(),
                 &sources,
                 &analysis,
                 target,

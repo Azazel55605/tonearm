@@ -25,6 +25,7 @@ mod desktop;
 #[cfg(any(target_os = "linux", windows))]
 mod desktop_audio;
 mod device;
+mod diagnostics;
 mod downloads;
 mod favourites;
 mod history;
@@ -33,6 +34,8 @@ mod lighting;
 mod mpris;
 mod playback;
 mod radio;
+#[cfg(any(test, target_os = "android"))]
+mod reconnect;
 mod sendspin;
 mod server;
 mod sleep;
@@ -170,6 +173,7 @@ struct AppData {
     cast_system: casting_system::System,
     connect: connect::Connect,
     sendspin: sendspin::Receiver,
+    diagnostics: diagnostics::State,
     visualizer: visualizer::State,
     favourites: favourites::Favourites,
     history: history::History,
@@ -267,6 +271,7 @@ async fn server_connect(
             s.tv_art.clear();
         }
         s.connect.reset(&s.server);
+        s.diagnostics.reset();
         s.playback().send(tonearm_engine::Command::LeaveMirror);
         s.playback().send(tonearm_engine::Command::StopRadio);
         s.playback().send(s.connect.radio_default());
@@ -301,6 +306,7 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
             s.tv_art.clear();
         }
         s.connect.reset(&s.server);
+        s.diagnostics.reset();
         s.playback().send(tonearm_engine::Command::LeaveMirror);
         s.playback().send(tonearm_engine::Command::StopRadio);
         s.playback().send(s.connect.radio_default());
@@ -427,7 +433,10 @@ async fn output_select(app: tauri::AppHandle, id: String) -> Result<(), String> 
         desktop.configure(&id, None)?;
         let mut player = state.playback();
         #[cfg(target_os = "android")]
-        android::select_output(&id, true)?;
+        {
+            android::select_output(&id, true)?;
+            player.cancel_resume();
+        }
         if player.output() != id {
             #[cfg(any(target_os = "linux", windows))]
             desktop_audio::switch(&app, &mut player, &desktop, &id);
@@ -462,6 +471,10 @@ async fn desktop_output_limit(app: tauri::AppHandle, id: String, rate: u32) -> R
 fn switch_output(app: &tauri::AppHandle, player: &mut playback::Playback, id: &str) {
     #[cfg(target_os = "android")]
     android::output(id);
+    app.state::<AppState>()
+        .server
+        .trace()
+        .record(tonearm_core::diagnostics::Metric::Route, 0);
     let _ = app.emit("player", playback::PlayerEvent::Output { id: id.into() });
     player.set_output(id);
 }
@@ -619,10 +632,25 @@ fn start_playback(
             {
                 let _ = s.sendspin.disable();
             }
+            #[cfg(target_os = "android")]
+            if matches!(
+                e,
+                playback::PlayerEvent::Diagnostic {
+                    metric: tonearm_core::diagnostics::Metric::Disconnected,
+                    ..
+                }
+            ) {
+                android::device_lost(s);
+            }
+            s.diagnostics.observe(&s.server.trace(), &e);
             connect::engine_event(handle.as_ref(), s, &e);
             if matches!(
                 e,
-                playback::PlayerEvent::Fence(_) | playback::PlayerEvent::TrackEnded
+                playback::PlayerEvent::Fence(_)
+                    | playback::PlayerEvent::TrackEnded
+                    | playback::PlayerEvent::Diagnostic { .. }
+                    | playback::PlayerEvent::Continuation(_)
+                    | playback::PlayerEvent::Edited { .. }
             ) {
                 return;
             }
@@ -674,6 +702,35 @@ async fn media_metadata(
 #[tauri::command]
 fn android_player_snapshot() -> Option<serde_json::Value> {
     android::snapshot()
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn headphone_resume_get(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app,move|s|{
+        let keys=android::sound_keys(&id);
+        let key=reconnect::identity(&keys);
+        Ok(serde_json::json!({"available":key.is_some(),"enabled":key.is_some_and(|k|s.playback().resume_enabled(k))}))
+    }).await
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn headphone_resume_set(
+    app: tauri::AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    blocking(app, move |s| {
+        let keys = android::sound_keys(&id);
+        let key = reconnect::identity(&keys)
+            .ok_or("Connect a uniquely identified Bluetooth or USB device first.")?;
+        s.playback().set_resume(&s.config_dir, key, enabled)
+    })
+    .await
 }
 
 #[cfg(target_os = "android")]
@@ -869,7 +926,11 @@ fn main_window(
 #[cfg(target_os = "android")]
 fn android_lifecycle(app: &tauri::AppHandle, event: tauri::RunEvent) {
     match event {
-        tauri::RunEvent::Exit => app.state::<AppState>().lighting.hub.shutdown(),
+        tauri::RunEvent::Exit => {
+            let s = app.state::<AppState>();
+            connect::sessions::flush(&s);
+            s.lighting.hub.shutdown();
+        }
         // The last Activity is not the lifetime of the media service. Let
         // Android reclaim the process when it's no longer in use.
         tauri::RunEvent::ExitRequested {
@@ -918,6 +979,8 @@ fn build_state(
     };
     let (sound_store, sound_notice) = sound::load(&config_dir);
     let mut playback = start_playback(ui.clone(), output.trim());
+    #[cfg(target_os = "android")]
+    playback.load_resume(&config_dir);
     let measure_device = sound_store.normalization.enabled();
     playback.set_sound(sound_store);
     #[cfg(desktop)]
@@ -962,7 +1025,7 @@ fn build_state(
         #[cfg(target_os = "android")]
         tv_art: tv::art::Thumbnails::default(),
         sendspin: sendspin::Receiver::load(&config_dir),
-        connect: connect::Connect::new(&config_dir, &server)?,
+        connect: connect::Connect::new(&config_dir, &server),
         history,
         sleep: Arc::default(),
         favourites: favourites::Favourites::default(),
@@ -971,6 +1034,7 @@ fn build_state(
         desktop,
         direct: casting::Direct::default(),
         cast_system: casting_system::System::default(),
+        diagnostics: diagnostics::State::default(),
         visualizer: visualizer::State::default(),
         lighting: lighting::Lighting::new(&config_dir),
         server,
@@ -982,6 +1046,7 @@ fn build_state(
         config_dir,
     }));
     radio::install(&state, radio_ui);
+    tauri::async_runtime::spawn(connect::sessions::persist(state.clone()));
     lighting::start(&state);
     tauri::async_runtime::spawn(history::upload(state.clone()));
     Ok(state)
@@ -1178,6 +1243,12 @@ pub fn run() {
             radio::radio_stop,
             sendspin::sendspin_get,
             sendspin::sendspin_configure,
+            connect::sessions::sessions_get,
+            connect::sessions::sessions_save,
+            connect::sessions::sessions_delete,
+            connect::sessions::sessions_open,
+            connect::sessions::sessions_edit,
+            connect::sessions::sessions_recover,
             connect::connect_settings,
             connect::connect_configure,
             connect::connect_action,
@@ -1191,6 +1262,10 @@ pub fn run() {
             android_audio_settings,
             #[cfg(target_os = "android")]
             android_configure_audio,
+            #[cfg(target_os = "android")]
+            headphone_resume_get,
+            #[cfg(target_os = "android")]
+            headphone_resume_set,
             #[cfg(target_os = "android")]
             android_audio_diagnostics,
             #[cfg(target_os = "android")]
@@ -1238,6 +1313,10 @@ pub fn run() {
             desktop_output_limit,
             output_devices,
             output_select,
+            diagnostics::diagnostics_get,
+            diagnostics::diagnostics_mark,
+            diagnostics::diagnostics_preview,
+            diagnostics::diagnostics_export,
             player_load,
             player_insert,
             player_queue,
@@ -1253,6 +1332,7 @@ pub fn run() {
     #[cfg(not(target_os = "android"))]
     app.run(|app, event| {
         if matches!(event, tauri::RunEvent::Exit) {
+            connect::sessions::flush(&app.state::<AppState>());
             app.state::<AppState>().lighting.hub.shutdown();
         }
     });

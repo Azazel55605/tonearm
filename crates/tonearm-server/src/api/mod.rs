@@ -159,6 +159,8 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(media::rendition))
         .routes(routes!(media::artwork))
         .merge(providers::routes())
+        .routes(routes!(playback::diagnostics))
+        .routes(routes!(playback::mark))
         .routes(routes!(playback::report))
         .routes(routes!(playback::list))
         .routes(routes!(playback::command))

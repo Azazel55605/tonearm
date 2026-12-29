@@ -4,6 +4,7 @@
 //! the server, the apps and the engine alike.
 
 pub mod ambient;
+pub mod diagnostics;
 pub mod error;
 pub mod glow;
 pub mod loudness;

@@ -83,6 +83,10 @@ pub trait StreamOpener: Send + Sync {
     fn ambient(&self) -> bool {
         false
     }
+    /// True if the current stream lost connectivity and an offline copy is ready.
+    fn prefer_local(&self) -> bool {
+        false
+    }
     /// Can an outage skip this unopened entry? Device files and completed downloads remain playable.
     fn unavailable_offline(&self) -> bool {
         false

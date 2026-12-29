@@ -25,5 +25,6 @@ pub use output::{
     AudioOutput, MemoryLog, MemoryOutput, NullOutput, OutputRequest, OutputSession, Samples,
 };
 pub use player::{
-    Command, Event, PlaybackState, Player, Repeat, StopPoint, StopReason, TrackSource, TrackSpec,
+    Command, Event, PlaybackState, Player, QueueEdit, Repeat, StopPoint, StopReason, TrackSource,
+    TrackSpec,
 };

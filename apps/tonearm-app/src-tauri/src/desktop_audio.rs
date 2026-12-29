@@ -193,6 +193,10 @@ pub fn switch(
     desktop: &DesktopAudio,
     id: &str,
 ) {
+    tauri::Manager::state::<crate::AppState>(app)
+        .server
+        .trace()
+        .record(tonearm_core::diagnostics::Metric::Route, 0);
     player.set_desktop_output(id, desktop.limit(id));
     let _ = app.emit("player", playback::PlayerEvent::Output { id: id.into() });
 }

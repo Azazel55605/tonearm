@@ -273,3 +273,28 @@ async fn cast_clock_and_its_seek_target_use_the_same_resource() {
     assert!(loads.try_recv().is_err());
     send(&host, Command::Stop).await;
 }
+
+#[tokio::test]
+async fn poll_recovers_after_an_outage_only_while_the_same_uri_is_loaded() {
+    let renderer = Renderer::start().await;
+    let (host, _grants) = host(&renderer);
+    let initial = send(&host, load(&[99])).await;
+    renderer.state().time = "0:00:04".into();
+    wait(&host, |s| s.position_ms == 4000).await;
+    renderer.state().unreachable = true;
+    wait(&host, |s| s.error.is_some()).await;
+    renderer.set_state("STOPPED");
+    renderer.state().unreachable = false;
+    let recovered = wait(&host, |s| s.error.is_none() && s.state == State::Playing).await;
+    assert_eq!(renderer.loads(), 2);
+    assert_eq!(recovered.load_id, initial.load_id);
+    assert_eq!(recovered.position_ms, 4000);
+    renderer.state().time = "0:00:05".into();
+    wait(&host, |s| s.position_ms == 5000).await;
+    renderer.state().unreachable = true;
+    wait(&host, |s| s.error.is_some()).await;
+    renderer.state().uri = "http://127.0.0.1/other".into();
+    renderer.state().unreachable = false;
+    wait(&host, |s| s.state == State::Stopped).await;
+    assert_eq!(renderer.loads(), 2);
+}

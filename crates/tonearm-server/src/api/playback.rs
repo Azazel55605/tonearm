@@ -13,6 +13,7 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
+use tonearm_core::diagnostics::{Metric, Sample};
 use utoipa::ToSchema;
 
 use super::library::{track_dto, track_row};
@@ -37,6 +38,7 @@ pub enum PlayState {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackReport {
+    pub trace_id: Option<String>,
     pub track_id: i64,
     pub position_ms: u64,
     pub state: PlayState,
@@ -52,6 +54,7 @@ pub struct PlaybackReport {
 
 #[derive(Debug, Clone)]
 struct Entry {
+    trace_id: Option<String>,
     user_id: i64,
     user: String,
     app: String,
@@ -144,6 +147,7 @@ pub enum Delivery {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamSession {
+    pub trace_id: Option<String>,
     pub id: String,
     pub user: String,
     pub client: StreamClient,
@@ -200,6 +204,25 @@ pub async fn report(
     } else {
         track_row(&state, body.track_id).await?;
     }
+    let trace_id = body
+        .trace_id
+        .filter(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    if let Some(id) = &trace_id {
+        let trace = state.casting.diagnostics.trace(id.clone());
+        trace.record(
+            match body.state {
+                PlayState::Playing => Metric::Playing,
+                PlayState::Paused => Metric::Paused,
+                PlayState::Stopped => Metric::Stopped,
+            },
+            0,
+        );
+        // The timeline folds repeated state markers, but each progress report
+        // is a separate point on the playhead chart.
+        if body.state != PlayState::Stopped {
+            trace.record(Metric::PositionMs, body.position_ms);
+        }
+    }
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -218,6 +241,7 @@ pub async fn report(
         map.insert(
             key,
             Entry {
+                trace_id,
                 user_id: p.user_id,
                 user: p.username.clone(),
                 app: clip(body.app, 80)
@@ -310,6 +334,7 @@ pub async fn list(
             }
         });
         out.push(StreamSession {
+            trace_id: e.trace_id,
             id,
             user: e.user,
             client: StreamClient {
@@ -379,4 +404,29 @@ mod tests {
         assert_eq!(format_rate(96_000), "96");
         assert_eq!(format_rate(44_100), "44.1");
     }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct Mark {
+    session: String,
+}
+
+#[utoipa::path(get,path="/diagnostics",tag="playback",responses((status=200,body=Vec<Sample>)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub async fn diagnostics(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Vec<Sample>>> {
+    p.require(Scope::Admin)?;
+    Ok(Json(s.casting.diagnostics.snapshot(0)))
+}
+
+#[utoipa::path(post,path="/diagnostics/mark",request_body=Mark,tag="playback",responses((status=200,body=Sample),(status=404,body=ErrorBody)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub async fn mark(
+    State(s): State<AppState>,
+    p: Principal,
+    Json(body): Json<Mark>,
+) -> ApiResult<Json<Sample>> {
+    p.require(Scope::Admin)?;
+    s.casting
+        .diagnostics
+        .mark(&body.session)
+        .map(Json)
+        .ok_or(ApiError::NotFound("session"))
 }

@@ -120,7 +120,10 @@ async fn players_are_private_until_shared_and_resume_stays_private() {
     );
     assert_eq!(list(&s, &controller).await["resume"]["queue"], queue);
     let report = async {
-        let r = post(&s, &host, "report", state(true, 1)).await.json();
+        let mut station = state(true, 1);
+        station["snapshot"]["radioHandoff"] = json!(true);
+        station["snapshot"]["continuation"] = continuation();
+        let r = post(&s, &host, "report", station).await.json();
         let job = &r["job"];
         assert_eq!(
             job["request"]["action"]["control"]["command"]["type"],
@@ -142,6 +145,7 @@ async fn players_are_private_until_shared_and_resume_stays_private() {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        check_station_access(&s, &controller, &other, &path).await;
         let mut private = pause(1);
         private["action"]["control"]["command"] =
             json!({"type":"radio","station":{"seed":{"kind":"playlist","id":"private"}}});
@@ -222,4 +226,24 @@ async fn offline_alarm_is_missed_and_daily_alarm_advances_once() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("expected missed alarm");
+}
+
+fn continuation() -> Value {
+    json!({"station":{"library":"server","seed":{"kind":"track","id":8},"discovery":69},"continuing":true})
+}
+
+async fn check_station_access(s: &Server, owner: &str, guest: &str, path: &str) {
+    let url = format!("/api/v1/connect/{path}");
+    assert_eq!(
+        s.get(&url, owner).await.json()["continuation"],
+        continuation()
+    );
+    let public = s.get(&url, guest).await.json();
+    assert!(public.get("continuation").is_none());
+    assert!(public.get("radioHandoff").is_none());
+    let adopt = json!({"revision":1,"sessionId":"engine","action":{"type":"adoptRadio","continuation":continuation()}});
+    assert_eq!(
+        post(s, guest, path, adopt).await.status,
+        StatusCode::FORBIDDEN
+    );
 }

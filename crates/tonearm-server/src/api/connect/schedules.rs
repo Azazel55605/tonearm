@@ -156,6 +156,7 @@ async fn due(db: &SqlitePool, hub: &Arc<Hub>, now: i64) -> sqlx::Result<()> {
         let output: String = row.try_get("output")?;
         let tracks: sqlx::types::Json<Vec<i64>> = row.try_get("tracks")?;
         let queue = Queue {
+            continuation: None,
             ids: tracks.0,
             index: 0,
             position_ms: 0,

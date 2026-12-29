@@ -544,6 +544,7 @@ enum Observation {
     Paused(u64),
     Loading,
     Finished,
+    RetainedStop(u64),
     TransportStopped(u64),
     Stopped,
     Failed,

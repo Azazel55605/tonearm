@@ -496,6 +496,8 @@ pub(super) async fn cast_focus(
         }
         return Ok(());
     };
+    #[cfg(target_os = "android")]
+    s.playback().cancel_resume();
     let (remote, mode) = match &focus {
         Focus::Connect { id, .. } => (
             Remote::Connect(s.server.client()?, id.clone()),

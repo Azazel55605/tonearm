@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Notify, oneshot};
 use tonearm_cast::{
     Snapshot,
-    connect::{Choice, Job, Poll, Queue, Report, Request, is_sendspin},
+    connect::{Action, Choice, Job, Poll, Queue, Report, Request, is_sendspin},
 };
 use tonearm_listening::now_ms;
 use utoipa::ToSchema;
@@ -52,6 +52,15 @@ struct Player {
     pending: Option<Pending>,
 }
 impl Player {
+    fn view(&self, user: i64) -> Snapshot {
+        let mut s = self.snapshot.clone();
+        if self.owner != user {
+            s.continuation = None;
+            s.radio = None;
+            s.radio_handoff = false;
+        }
+        s
+    }
     fn visible(&self, user: i64) -> bool {
         (self.owner == user || self.shared) && self.seen.elapsed() < TTL
     }
@@ -153,7 +162,7 @@ impl Hub {
             } else if let Some(e) = ack.error {
                 Err(ApiError::Conflict(e))
             } else {
-                Ok(p.snapshot.clone())
+                Ok(p.view(j.user))
             };
             let _ = j.reply.send(result);
         }
@@ -172,7 +181,8 @@ impl Hub {
             .get(id)
             .filter(|p| p.visible(user))
             .ok_or_else(unavailable)?;
-        let mut snapshot = player.snapshot.clone();
+        let mut snapshot = player.view(user);
+        snapshot.continuation = None;
         if snapshot.state == tonearm_cast::State::Playing {
             snapshot.position_ms = snapshot.position_ms.saturating_add(
                 u64::try_from(player.seen.elapsed().as_millis()).unwrap_or_default(),
@@ -214,6 +224,12 @@ impl Hub {
                 .get_mut(id)
                 .filter(|p| p.visible(user))
                 .ok_or_else(unavailable)?;
+            if (p.owner != user || mirror)
+                && (matches!(request.action, Action::AdoptRadio { .. })
+                    || matches!(&request.action, Action::Transfer{queue,..} if queue.continuation.is_some()))
+            {
+                return Err(ApiError::Forbidden);
+            }
             // A station must never evaluate a guest's seed against the
             // player's private playlists or listening history.
             if p.owner != user
@@ -424,7 +440,7 @@ pub async fn player(
         .get(&id)
         .filter(|v| v.visible(p.user_id))
         .ok_or_else(unavailable)?;
-    Ok(Json(v.snapshot.clone()))
+    Ok(Json(v.view(p.user_id)))
 }
 
 #[utoipa::path(post,path="/connect/players/{id}",tag="connect",params(("id"=String,Path)),request_body=Request,responses((status=200,body=Snapshot),(status=409)),security(("bearer"=[])))]

@@ -50,6 +50,8 @@ pub struct Details {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Queue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<tonearm_core::radio::Continuation>,
     pub ids: Vec<i64>,
     pub index: usize,
     pub position_ms: u64,
@@ -59,6 +61,7 @@ pub struct Queue {
 impl Queue {
     pub fn from_snapshot(s: &Snapshot) -> Self {
         Self {
+            continuation: s.continuation.clone(),
             ids: s.queue.clone(),
             index: s.index,
             position_ms: s.position_ms,
@@ -67,7 +70,10 @@ impl Queue {
         }
     }
     pub fn valid(&self) -> bool {
-        valid_tracks(&self.ids)
+        self.continuation
+            .as_ref()
+            .is_none_or(tonearm_core::radio::Continuation::server_valid)
+            && valid_tracks(&self.ids)
             && self.index < self.ids.len()
             && u32::try_from(self.position_ms).is_ok()
     }
@@ -82,6 +88,10 @@ pub fn valid_tracks(ids: &[i64]) -> bool {
 pub enum Action {
     /// A handoff asks for a fresh playhead before starting the destination.
     Observe,
+    /// Attach only after the old output acknowledged its pause.
+    AdoptRadio {
+        continuation: tonearm_core::radio::Continuation,
+    },
     /// At this server time the current track should be playing at positionMs.
     #[serde(rename_all = "camelCase")]
     Align {
@@ -143,6 +153,9 @@ impl Request {
     pub fn valid(&self) -> bool {
         use crate::Command;
         match &self.action {
+            Action::AdoptRadio { continuation } => {
+                self.session_id.is_some() && self.revision.is_some() && continuation.server_valid()
+            }
             Action::Align { at_ms, position_ms } => {
                 *at_ms > 0
                     && u32::try_from(*position_ms).is_ok()

@@ -4,7 +4,10 @@ use crate::timeline::{Prepared, Timeline};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock, mpsc};
 use std::time::{Duration, Instant};
-use tonearm_core::radio;
+use tonearm_core::{
+    diagnostics::{Metric, Trace},
+    radio,
+};
 use utoipa::ToSchema;
 
 use super::{
@@ -36,6 +39,10 @@ pub enum Repeat {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<radio::Continuation>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub radio_handoff: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio: Option<radio::Status>,
     pub session_id: String,
@@ -190,6 +197,19 @@ impl Host {
         selection: Option<radio::Source<i64>>,
         mixer: Option<MixSource>,
     ) -> Result<Self> {
+        Self::monitored(device, source, selection, mixer, None)
+    }
+
+    /// Attach local diagnostics without sending device information to the log.
+    /// # Errors
+    /// Returns an error when the playback worker cannot start.
+    pub fn monitored(
+        device: Device,
+        source: MediaSource,
+        selection: Option<radio::Source<i64>>,
+        mixer: Option<MixSource>,
+        trace: Option<Trace>,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<(Control, Option<i64>, Reply)>(32);
         let initial = Snapshot {
             session_id: format!("{:016x}", getrandom::u64().map_err(|e| e.to_string())?),
@@ -208,6 +228,7 @@ impl Host {
                 let mut radio = radio::Runner::default();
                 radio.source = selection;
                 let mut session = Session {
+                    recovery: Recovery::default(),
                     radio,
                     device,
                     source,
@@ -236,7 +257,7 @@ impl Host {
                     .then_some(s.last_playing);
                     view.playback = s.playback();
                 };
-                let mut offline_since: Option<Instant> = None;
+                let mut previous = State::Stopped;
                 let mut poll_at = Instant::now() + POLL;
                 loop {
                     let wait = if session.media.is_some() {
@@ -247,6 +268,7 @@ impl Host {
                     match rx.recv_timeout(wait) {
                         Ok((c, user, reply)) => {
                             let result = session.apply(c, user);
+                            session.record_state(trace.as_ref(), &mut previous);
                             session.refill();
                             publish(&session);
                             let _ = reply.send(result.map(|()| session.state.clone()));
@@ -255,21 +277,10 @@ impl Host {
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
                     if session.media.is_some() && Instant::now() >= poll_at {
-                        if let Err(e) = session.poll() {
-                            session.transport = None;
-                            if offline_since.get_or_insert_with(Instant::now).elapsed()
-                                >= Duration::from_secs(120)
-                            {
-                                session.stop();
-                                session.state.revision = session.state.revision.wrapping_add(1);
-                            }
-                            session.state.error = Some(e);
-                        } else {
-                            offline_since = None;
-                        }
+                        session.poll_connection(trace.as_ref(), &mut previous);
                         session.refill();
                         publish(&session);
-                        poll_at = Instant::now() + session.poll_interval();
+                        poll_at = Instant::now() + session.recovery.delay(session.poll_interval());
                     }
                 }
             })
@@ -324,7 +335,43 @@ impl Host {
     }
 }
 
+/// Only resume the stream that was confirmed playing before losing contact.
+/// A different URI, paused transport or an explicit edit wins over recovery.
+#[derive(Default)]
+struct Recovery {
+    since: Option<Instant>,
+    retries: u32,
+    resume: bool,
+}
+impl Recovery {
+    fn failed(&mut self, state: State, confirmed: bool) {
+        if self.since.is_none() {
+            self.since = Some(Instant::now());
+            self.resume = confirmed && state == State::Playing;
+        }
+        self.retries = self.retries.saturating_add(1);
+    }
+    fn delay(&self, normal: Duration) -> Duration {
+        if self.retries == 0 {
+            normal
+        } else {
+            Duration::from_secs(1 << self.retries.saturating_sub(1).min(3))
+        }
+    }
+    fn expired(&self) -> bool {
+        self.since
+            .is_some_and(|t| t.elapsed() >= Duration::from_secs(120))
+    }
+    fn may_restore(&self, obs: &Observation, ms: u64, duration: u64) -> bool {
+        self.resume
+            && !self.expired()
+            && matches!(obs, Observation::RetainedStop(_) | Observation::Failed)
+            && (duration == 0 || ms.saturating_add(2500) < duration)
+    }
+}
+
 struct Session {
+    recovery: Recovery,
     radio: radio::Runner<i64>,
     device: Device,
     source: MediaSource,
@@ -665,6 +712,7 @@ impl Session {
     }
 
     fn stop(&mut self) {
+        self.recovery = Recovery::default();
         self.radio.clear();
         self.queued = None;
         self.preparing = None;
@@ -768,6 +816,7 @@ impl Session {
         ) {
             return self.command(control.command);
         }
+        self.recovery.resume = false;
         let replaces = matches!(
             control.command,
             Command::Load { .. } | Command::Radio { .. }
@@ -840,6 +889,7 @@ impl Session {
             }
         }
         if replaces {
+            self.recovery = Recovery::default();
             self.user = user.filter(|_| !control.pause_history);
         }
         self.state.revision = self.state.revision.wrapping_add(1);
@@ -1000,6 +1050,53 @@ impl Session {
         Ok(())
     }
 
+    fn record_state(&self, trace: Option<&Trace>, previous: &mut State) {
+        if let Some(t) = trace
+            && *previous != self.state.state
+        {
+            *previous = self.state.state;
+            t.record(
+                match *previous {
+                    State::Playing => Metric::Playing,
+                    State::Stopped => Metric::Stopped,
+                    State::Paused => Metric::Paused,
+                },
+                0,
+            );
+        }
+    }
+
+    fn poll_connection(&mut self, trace: Option<&Trace>, previous: &mut State) {
+        if let Err(e) = self.poll() {
+            self.transport = None;
+            if self.recovery.since.is_none()
+                && let Some(t) = trace
+            {
+                t.record(Metric::Disconnected, 0);
+            }
+            self.recovery
+                .failed(self.state.state, !self.waiting_for_play);
+            if self.recovery.expired() {
+                self.stop();
+                self.state.revision = self.state.revision.wrapping_add(1);
+            }
+            self.state.error = Some(e);
+        } else {
+            if self.recovery.since.is_some()
+                && let Some(t) = trace
+            {
+                t.record(Metric::Reconnected, 0);
+            }
+            self.recovery = Recovery::default();
+        }
+        self.record_state(trace, previous);
+        if self.state.state == State::Playing
+            && let Some(t) = trace
+        {
+            t.record(Metric::PositionMs, self.state.position_ms);
+        }
+    }
+
     fn poll(&mut self) -> Result<()> {
         self.read_status()?;
         if self.media.is_some() {
@@ -1019,12 +1116,29 @@ impl Session {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     fn read_status(&mut self) -> Result<()> {
         let Some(media) = self.media.as_ref() else {
             return Ok(());
         };
         let duration = media.duration_ms;
+        let live = media.live;
         let obs = self.observe()?;
+        if self.state.state == State::Playing
+            && self
+                .recovery
+                .may_restore(&obs, self.stream_position(), duration)
+        {
+            self.recovery.resume = false;
+            self.reopen_at(if live { 0 } else { self.state.position_ms }, false)?;
+            self.state.error = None;
+            return Ok(());
+        }
+        let obs = if let Observation::RetainedStop(ms) = obs {
+            Observation::TransportStopped(ms)
+        } else {
+            obs
+        };
         // Some receivers report PLAYING with the clock stuck at zero.
         // Never retry a paused track or one that already made progress.
         let sonos = self.is_sonos() && !self.media.as_ref().is_some_and(|media| media.live);
@@ -1092,7 +1206,7 @@ impl Session {
                 }
             }
             Observation::Loading => {}
-            Observation::TransportStopped(ms) => {
+            Observation::RetainedStop(ms) | Observation::TransportStopped(ms) => {
                 let elapsed =
                     u64::try_from(self.last_playing.elapsed().as_millis()).unwrap_or_default();
                 if self.state.state == State::Playing
@@ -1180,6 +1294,30 @@ fn restore_order(upcoming: &mut [i64], original: &[i64]) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn reconnect_never_takes_over_a_new_session_or_restarts_a_finished_track() {
+        let mut loss = Recovery::default();
+        for _ in 0..10 {
+            loss.failed(State::Playing, true);
+        }
+        assert_eq!(loss.delay(POLL), Duration::from_secs(8));
+        assert!(loss.may_restore(&Observation::RetainedStop(0), 5600, 15000));
+        assert!(loss.may_restore(&Observation::Failed, 5600, 15000));
+        assert!(!loss.may_restore(&Observation::Stopped, 5600, 15000));
+        assert!(!loss.may_restore(&Observation::Paused(5000), 5600, 15000));
+        assert!(!loss.may_restore(&Observation::TransportStopped(0), 5600, 15000));
+        assert!(!loss.may_restore(&Observation::RetainedStop(0), 14000, 15000));
+        loss.resume = false;
+        loss.failed(State::Playing, true);
+        assert!(!loss.may_restore(&Observation::Failed, 5600, 15000));
+        loss.since = Some(
+            Instant::now()
+                .checked_sub(Duration::from_secs(121))
+                .unwrap(),
+        );
+        assert!(loss.expired());
+    }
     #[test]
     fn unshuffle_preserves_added_and_removed_duplicates() {
         let mut upcoming = [5, 2, 4, 2, 7];

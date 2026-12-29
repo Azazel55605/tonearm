@@ -273,14 +273,19 @@ pub(super) fn check(
     Ok(live.snapshot.clone())
 }
 
-fn restore(
+pub(super) fn restore(
     items: Vec<playback::QueueItem>,
     queue: Queue,
     play: bool,
     mirror: bool,
     deadline: Instant,
+    edit: tonearm_engine::QueueEdit,
+    expected: Option<u64>,
 ) -> Command {
     Command::Restore {
+        continuation: queue.continuation,
+        edit,
+        expected,
         queue: playback::to_specs(items),
         index: queue.index,
         position_ms: queue.position_ms,
@@ -361,6 +366,8 @@ async fn media(
             play,
             mirror,
             limit.unwrap_or_else(|| Instant::now() + Duration::from_secs(12)),
+            tonearm_engine::QueueEdit::External,
+            None,
         )),
         Action::Transport { control } => match control.command {
             Transport::Load { index, .. } => Ok(Command::Load {
@@ -398,6 +405,12 @@ pub(super) async fn execute(
     let before = s.connect.lock().failures;
     let command = match &r.action {
         Action::Observe => None,
+        Action::AdoptRadio { continuation } => {
+            if mirror || s.connect.mirroring() {
+                return Err("A room follower cannot start a station.".into());
+            }
+            Some(Command::AdoptRadio(continuation.clone()))
+        }
         Action::Align { at_ms, position_ms } => {
             Some(super::clock::align(&s, client, &r, limit.is_some(), *at_ms, *position_ms).await?)
         }
@@ -455,7 +468,12 @@ pub(super) async fn execute(
             };
             live.mirror.pending = expected.map(|ids| (id, ids));
         }
-        player.send(c);
+        if limit.is_some() {
+            player.radio_ticket();
+            player.send(Command::External(Box::new(c)));
+        } else {
+            player.send(c);
+        }
         player.send(Command::Fence(id));
     } else {
         s.playback().send(Command::Fence(id));

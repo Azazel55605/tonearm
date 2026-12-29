@@ -22,6 +22,7 @@ internal enum class LoginField(val title: Int, val variation: Int) {
     Password(R.string.tv_password, InputType.TYPE_TEXT_VARIATION_PASSWORD),
     LightAddress(R.string.tv_light_address, InputType.TYPE_TEXT_VARIATION_URI),
     LightName(R.string.tv_light_name, InputType.TYPE_TEXT_VARIATION_NORMAL),
+    QueueName(R.string.tv_queue_name, InputType.TYPE_TEXT_VARIATION_NORMAL),
     Search(R.string.tv_search, InputType.TYPE_TEXT_VARIATION_NORMAL);
 
     companion object {
@@ -31,6 +32,7 @@ internal enum class LoginField(val title: Int, val variation: Int) {
             "password" -> Password
             "lightAddress" -> LightAddress
             "lightName" -> LightName
+            "queueName" -> QueueName
             "search" -> Search
             else -> null
         }

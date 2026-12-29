@@ -449,7 +449,7 @@ impl Batch {
             ])
             .arg(format!("{start}ms"));
         Self::output(&mut cmd, dir.path(), first, dash);
-        let mut child = cmd.spawn()?;
+        let mut child = spawn_monitored(cmd, stream)?;
         if let Some(source) = source {
             let input = child
                 .stdin
@@ -566,4 +566,33 @@ async fn feed(
         source = next;
         input.write_all(&data).await?;
     }
+}
+
+fn spawn_monitored(mut cmd: Command, stream: &Stream) -> io::Result<tokio::process::Child> {
+    if stream.trace.is_some() {
+        cmd.args(["-progress", "pipe:1", "-nostats"])
+            .stdout(Stdio::piped());
+    }
+    let mut child = cmd.spawn()?;
+    if let (Some(trace), Some(pipe)) = (stream.trace.clone(), child.stdout.take()) {
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(pipe).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(speed) = line
+                    .strip_prefix("speed=")
+                    .and_then(|v| v.trim().strip_suffix('x'))
+                    .and_then(|v| v.parse::<f64>().ok())
+                    && speed.is_finite()
+                {
+                    #[allow(clippy::cast_possible_truncation)]
+                    trace.record(
+                        tonearm_core::diagnostics::Metric::EncoderPermille,
+                        (speed * 1000.).round() as i64,
+                    );
+                }
+            }
+        });
+    }
+    Ok(child)
 }

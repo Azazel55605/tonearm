@@ -1391,6 +1391,7 @@ async fn apps_report_playback_and_admins_see_streams() {
         json!({
             "trackId": track_id,
             "positionMs": position,
+            "traceId":"1234567890abcdef",
             "state": state,
             "app": "Tonearm for Linux",
             "device": "desk",
@@ -1412,6 +1413,7 @@ async fn apps_report_playback_and_admins_see_streams() {
     let streams = s.get("/api/v1/streams", &admin).await.json();
     let st = &streams[0];
     assert_eq!(st["user"], "admin");
+    assert_eq!(st["traceId"], "1234567890abcdef");
     assert_eq!(st["client"]["device"], "desk");
     assert_eq!(st["track"]["title"], "Copper Wire");
     assert_eq!(st["delivery"]["kind"], "original");
@@ -1457,6 +1459,7 @@ async fn apps_report_playback_and_admins_see_streams() {
         StatusCode::FORBIDDEN
     );
 
+    check_timeline(&s, &admin, &listener).await;
     // An admin pauses it: the app hears about it with its next report.
     let id = st["id"].as_str().unwrap().to_owned();
     let paused = s
@@ -1662,5 +1665,43 @@ async fn admins_see_and_edit_profiles() {
     assert_eq!(
         s.get("/api/v1/auth/me", &lena).await.status,
         StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn check_timeline(s: &Server, admin: &str, listener: &str) {
+    let path = "/api/v1/diagnostics";
+    assert_eq!(s.get(path, listener).await.status, StatusCode::FORBIDDEN);
+    let logged = s.get(path, admin).await.json();
+    assert_eq!(logged[0]["metric"], "playing");
+    assert_eq!(logged[0]["session"], "1234567890abcdef");
+    assert_eq!(logged[1]["metric"], "positionMs");
+    assert_eq!(logged[1]["value"], 30_000);
+    assert_eq!(logged[1]["session"], logged[0]["session"]);
+    assert!(!logged.to_string().contains("desk"));
+    let mark = "/api/v1/diagnostics/mark";
+    let body = json!({"session":"1234567890abcdef"});
+    assert_eq!(
+        s.call("POST", mark, Some(listener), Some(body.clone()), &[])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.call("POST", mark, Some(admin), Some(body), &[])
+            .await
+            .json()["metric"],
+        "mark"
+    );
+    assert_eq!(
+        s.call(
+            "POST",
+            mark,
+            Some(admin),
+            Some(json!({"session":"arbitrary text"})),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
     );
 }

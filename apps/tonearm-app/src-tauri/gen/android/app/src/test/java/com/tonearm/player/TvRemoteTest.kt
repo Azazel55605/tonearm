@@ -22,6 +22,7 @@ class TvRemoteTest {
         assertEquals(InputType.TYPE_TEXT_VARIATION_NORMAL, LoginField.from("search")?.variation)
         assertEquals(InputType.TYPE_TEXT_VARIATION_URI, LoginField.from("lightAddress")?.variation)
         assertEquals(InputType.TYPE_TEXT_VARIATION_NORMAL, LoginField.from("lightName")?.variation)
+        assertEquals(InputType.TYPE_TEXT_VARIATION_NORMAL, LoginField.from("queueName")?.variation)
         assertNull(LoginField.from("other"))
     }
 

@@ -345,6 +345,14 @@ pub fn control(command: &str, ms: i64) {
     let Some(state) = super::state() else {
         return;
     };
+    if command == "disconnect" {
+        if !state.cast_system.active() {
+            let p = state.playback();
+            p.disconnect_pause(session().state == "playing");
+            super::refresh_outputs();
+        }
+        return;
+    }
     if let Some((action, session_id)) = command.split_once(':') {
         use tonearm_cast::Command as Remote;
         let request = match action {
@@ -465,6 +473,15 @@ fn publish(event: &Value) {
     });
 }
 
+pub fn device_lost(s: &AppState) {
+    let p = s.playback();
+    // An exclusive USB device can vanish before the inventory callback.
+    if !s.cast_system.active() && super::resume_profile(p.output()).is_none() {
+        p.disconnect_pause(session().state == "playing");
+        super::refresh_outputs();
+    }
+}
+
 pub fn outputs_changed() {
     if let Some(app) = APP.get()
         && let Some(state) = app.try_state::<AppState>()
@@ -477,14 +494,60 @@ pub fn outputs_changed() {
             && super::select_output(&id, false).is_ok()
         {
             if id == super::SYSTEM || player.output().starts_with("usb-host:") {
-                player.send(Command::Pause);
+                player.disconnect_pause(session().state == "playing");
             }
             crate::switch_output(app, &mut player, &id);
         } else {
             player.refresh_sound_keys();
         }
+        if let Some(ticket) = player.resume_ticket()
+            && player.output() != super::SYSTEM
+        {
+            let id = player.output().to_owned();
+            let key = crate::reconnect::identity(player.sound_keys());
+            if key.is_some_and(|k| player.may_resume(ticket, k)) {
+                tauri::async_runtime::spawn(resume_after_route(state.inner().clone(), ticket, id));
+            } else {
+                player.cancel_resume();
+            }
+        }
         drop(player);
         let _ = app.emit("android-outputs", ());
+    }
+}
+
+async fn resume_after_route(state: AppState, ticket: u64, id: String) {
+    for _ in 0..5 {
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        if state.cast_system.active()
+            || state.sendspin.enabled()
+            || state.playback().resume_ticket() != Some(ticket)
+        {
+            return;
+        }
+        if session().state != "paused" {
+            continue;
+        }
+        let Some(profile) = super::resume_profile(&id) else {
+            continue;
+        };
+        if !state.playback().may_resume(ticket, &profile) || super::prepare().is_err() {
+            return;
+        }
+        let p = state.playback();
+        if p.output() == id
+            && p.may_resume(ticket, &profile)
+            && session().state == "paused"
+            && !state.cast_system.active()
+            && !state.sendspin.enabled()
+        {
+            p.resume_headphones(profile);
+            state
+                .server
+                .trace()
+                .record(tonearm_core::diagnostics::Metric::Reconnected, 0);
+        }
+        return;
     }
 }
 
@@ -503,7 +566,34 @@ pub fn event(event: &PlayerEvent) -> bool {
         return s.tv.compact;
     }
     let previous = s.position;
-    let notification = match event {
+    let notification = update_session(&mut s, event);
+    s.update_tv(event);
+    let compact = s.tv.compact;
+    drop(s);
+    super::auto::checkpoint(event, previous);
+    if let Some(n) = notification
+        && !super::state().is_some_and(|s| s.cast_system.active())
+    {
+        publish(&n);
+        if matches!(event, PlayerEvent::Track { .. }) {
+            refresh_heart();
+        }
+    }
+    if matches!(
+        event,
+        PlayerEvent::Track { .. }
+            | PlayerEvent::State { .. }
+            | PlayerEvent::SignalPath { .. }
+            | PlayerEvent::QueueEnded
+    ) && let Some(tx) = REPORT.get()
+    {
+        let _ = tx.try_send(());
+    }
+    compact
+}
+
+fn update_session(s: &mut Session, event: &PlayerEvent) -> Option<Value> {
+    match event {
         PlayerEvent::Track { index, id } => {
             s.last_track_id = id.parse().ok();
             s.index = *index;
@@ -572,7 +662,10 @@ pub fn event(event: &PlayerEvent) -> bool {
             s.skipped_offline += count;
             None
         }
-        PlayerEvent::Fence(_)
+        PlayerEvent::Edited { .. }
+        | PlayerEvent::Continuation(_)
+        | PlayerEvent::Diagnostic { .. }
+        | PlayerEvent::Fence(_)
         | PlayerEvent::TrackEnded
         | PlayerEvent::Stopped { .. }
         | PlayerEvent::OutputBuffer { .. }
@@ -582,28 +675,5 @@ pub fn event(event: &PlayerEvent) -> bool {
             s.repeat = repeat;
             Some(json!({"type": "modes", "shuffle": shuffle, "repeat": repeat}))
         }
-    };
-    s.update_tv(event);
-    let compact = s.tv.compact;
-    drop(s);
-    super::auto::checkpoint(event, previous);
-    if let Some(n) = notification
-        && !super::state().is_some_and(|s| s.cast_system.active())
-    {
-        publish(&n);
-        if matches!(event, PlayerEvent::Track { .. }) {
-            refresh_heart();
-        }
     }
-    if matches!(
-        event,
-        PlayerEvent::Track { .. }
-            | PlayerEvent::State { .. }
-            | PlayerEvent::SignalPath { .. }
-            | PlayerEvent::QueueEnded
-    ) && let Some(tx) = REPORT.get()
-    {
-        let _ = tx.try_send(());
-    }
-    compact
 }

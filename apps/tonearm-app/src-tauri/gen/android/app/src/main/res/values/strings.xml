@@ -7,4 +7,5 @@
     <string name="tv_search">Search</string>
     <string name="tv_light_address">Light IP address</string>
     <string name="tv_light_name">Light name</string>
+    <string name="tv_queue_name">Queue name</string>
 </resources>

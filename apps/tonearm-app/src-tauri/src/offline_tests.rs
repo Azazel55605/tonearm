@@ -324,3 +324,47 @@ fn car_browses_the_server_and_only_finished_downloads_when_offline() {
     assert!(car().select(saved).is_err());
     assert!(car().select(key).is_err());
 }
+
+#[test]
+fn an_open_stream_switches_to_the_completed_download_at_the_same_sample() {
+    let lib = Library::new();
+    let track = lib.scan("switch.flac", 24);
+    let id = track["id"].as_i64().unwrap();
+    let source = Arc::new(lib.server.track(id, "switch.flac").unwrap());
+    let out = MemoryOutput::new();
+    let (player, events) = Player::spawn(Box::new(out.clone()));
+    let mut spec = TrackSpec::file(id.to_string(), std::path::Path::new("switch.flac"));
+    spec.source = TrackSource::Stream(source.clone());
+    player.send(Command::Load {
+        queue: vec![spec],
+        start: 0,
+        play: false,
+    });
+    player.send(Command::Seek(500));
+    player.send(Command::Fence(1));
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Event::Fence(1) => break,
+            Event::Error { message, .. } => panic!("{message}"),
+            _ => {}
+        }
+    }
+    assert!(!source.local_original());
+    lib.save(&format!("track:{id}"), json!([track]));
+    wait(|| lib.downloads().file(id).is_some());
+    lib.act(json!({"kind":"setOffline","value":true}));
+    player.send(Command::Play);
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Event::QueueEnded => break,
+            Event::Error { message, .. } => panic!("{message}"),
+            _ => {}
+        }
+    }
+    assert!(source.local_original());
+    let expected = tonearm_engine::testing::signal(155_000, 2, 24, 24);
+    assert!(
+        out.log().int == expected[48_000 * 2..],
+        "audio skipped or repeated at the download switch"
+    );
+}

@@ -573,8 +573,23 @@ impl Client {
         quality: Quality,
         observe: impl FnOnce(&str, u64) -> Option<Observe>,
     ) -> Result<RangeReader> {
+        self.stream_recoverable(id, quality, observe, None)
+    }
+
+    /// The range worker reports retries and recovery. Returning true on a retry
+    /// releases the decoder to reopen a completed local copy immediately.
+    /// # Errors
+    /// Fails for an unavailable track or invalid range.
+    pub fn stream_recoverable(
+        &self,
+        id: i64,
+        quality: Quality,
+        observe: impl FnOnce(&str, u64) -> Option<Observe>,
+        recovery: Option<Recovery>,
+    ) -> Result<RangeReader> {
         RangeReader::open_with(
             Fetcher {
+                recovery,
                 agent: self.agent.clone(),
                 url: self.url(&quality.path(id)),
                 auth: self.auth(),
@@ -682,8 +697,12 @@ fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
     (start <= end && end < total).then_some((start, end, total))
 }
 
+/// The argument is true when the range succeeded after a failure.
+pub type Recovery = Arc<dyn Fn(bool) -> bool + Send + Sync>;
+
 #[derive(Clone)]
 struct Fetcher {
+    recovery: Option<Recovery>,
     offline: Arc<AtomicBool>,
     version: Option<String>,
     observe: Option<Observe>,
@@ -822,7 +841,14 @@ fn fetch_with_retries(
             return Some(Err(e));
         }
         match fetcher.fill(shared, chunk, len) {
-            Ok(()) => return Some(Ok(())),
+            Ok(()) => {
+                if last.is_some()
+                    && let Some(recovery) = &fetcher.recovery
+                {
+                    recovery(true);
+                }
+                return Some(Ok(()));
+            }
             // A missing track or lost permission won't fix itself.
             Err(
                 e @ (ClientError::Unauthorized
@@ -833,7 +859,12 @@ fn fetch_with_retries(
             ) => {
                 return Some(Err(e));
             }
-            Err(e) => last = Some(e),
+            Err(e) => {
+                if fetcher.recovery.as_ref().is_some_and(|check| check(false)) {
+                    return Some(Err(e));
+                }
+                last = Some(e);
+            }
         }
     }
     Some(Err(
@@ -877,6 +908,7 @@ impl RangeReader {
     fn open(agent: Agent, url: String, auth: Option<String>) -> Result<Self> {
         Self::open_with(
             Fetcher {
+                recovery: None,
                 agent,
                 url,
                 auth,

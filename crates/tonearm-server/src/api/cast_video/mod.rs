@@ -136,7 +136,9 @@ pub enum Encoder {
     Software,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare(
+    journal: tonearm_core::diagnostics::Trace,
     sources: &remote::Context,
     analysis: &mpsc::Sender<i64>,
     receiver: i64,
@@ -223,7 +225,7 @@ pub(super) async fn prepare(
         waveform,
         lines: lyrics.map(|l| l.lines).unwrap_or_default(),
     };
-    match Stream::start(settings, track, scene, segment_timeout).await {
+    match Stream::start(settings, track, scene, segment_timeout, Some(journal)).await {
         Ok(stream) => {
             let output = stream.output();
             tracing::info!(
@@ -249,6 +251,7 @@ enum Input {
 
 #[derive(Debug)]
 struct Stream {
+    trace: Option<tonearm_core::diagnostics::Trace>,
     settings: Display,
     segment_timeout: Duration,
     duration_ms: u64,
@@ -277,12 +280,13 @@ impl Stream {
         track: &cast_media::Prepared,
         scene: scene::Scene,
         segment_timeout: Duration,
+        journal: Option<tonearm_core::diagnostics::Trace>,
     ) -> Result<Self> {
         let hardware = match settings.encoder {
             Encoder::Auto => encoder::Backend::hardware(),
             Encoder::Software => Vec::new(),
         };
-        Self::start_with(settings, track, scene, hardware, segment_timeout).await
+        Self::start_with(settings, track, scene, hardware, segment_timeout, journal).await
     }
 
     async fn start_with(
@@ -291,6 +295,7 @@ impl Stream {
         scene: scene::Scene,
         hardware: Vec<encoder::Backend>,
         segment_timeout: Duration,
+        journal: Option<tonearm_core::diagnostics::Trace>,
     ) -> Result<Self> {
         let duration_ms = track.description.duration_ms;
         let auto_uhd = settings.quality == Quality::UltraHd60 && settings.encoder == Encoder::Auto;
@@ -306,6 +311,7 @@ impl Stream {
             moving_cover::prepare(mix, size, radius)
         });
         let mut stream = Self {
+            trace: journal,
             settings,
             segment_timeout,
             duration_ms,
@@ -485,6 +491,7 @@ impl Video for Stream {
         }
         tracing::warn!("Chromecast could not start 4K60, retrying in 1080p60 HLS");
         Some(Arc::new(Self {
+            trace: self.trace.clone(),
             segment_timeout: self.segment_timeout,
             settings: Display {
                 quality: Quality::FullHd60,

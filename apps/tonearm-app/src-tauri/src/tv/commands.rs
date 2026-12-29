@@ -22,11 +22,13 @@ pub(crate) enum Action {
 }
 
 #[tauri::command]
-pub(crate) fn tv_watch(channel: Channel<Value>) -> Result<u64, String> {
+pub(crate) fn tv_watch(app: AppHandle, channel: Channel<Value>) -> Result<u64, String> {
     if !android::television() {
         return Err("TV playback is only available on a television.".into());
     }
-    Ok(android::tv_watch(channel))
+    let id = android::tv_watch(channel);
+    tauri::async_runtime::spawn(crate::connect::sessions::sessions_recover(app));
+    Ok(id)
 }
 
 #[tauri::command]

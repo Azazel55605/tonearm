@@ -503,7 +503,7 @@ impl Instance {
         let (listener, base) = relay_listener(ip).await?;
         let grants = Arc::new(Grants::default());
         let selector = crate::radio::direct(
-            state,
+            state.clone(),
             device_library.clone(),
             client.clone(),
             downloads.clone(),
@@ -529,7 +529,7 @@ impl Instance {
             sound.clone(),
         );
         let router = relay.router();
-        let host = Host::with_mixes(
+        let host = Host::monitored(
             device.clone(),
             Arc::new(move |id, receiver, retry, context| {
                 let (settings, _) = *next_levels
@@ -585,6 +585,7 @@ impl Instance {
             }),
             Some(selector),
             Some(mixer),
+            state.upgrade().map(|s| s.server.trace()),
         )?;
         let relay = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;

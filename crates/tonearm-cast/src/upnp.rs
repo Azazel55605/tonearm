@@ -410,11 +410,16 @@ impl Renderer {
             return Ok(Observation::Stopped);
         }
         if failed {
-            return Ok(Observation::Failed);
+            return Ok(if value(&pos, "TrackURI") == Some(url) {
+                Observation::Failed
+            } else {
+                Observation::Stopped
+            });
         }
         match state {
             "PLAYING" => Ok(Observation::Playing(ms)),
             "PAUSED_PLAYBACK" => Ok(Observation::Paused(ms)),
+            "STOPPED" if value(&pos, "TrackURI") == Some(url) => Ok(Observation::RetainedStop(ms)),
             "STOPPED" => Ok(Observation::TransportStopped(ms)),
             _ => Ok(Observation::Stopped),
         }

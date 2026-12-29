@@ -2,6 +2,21 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, mpsc};
 
+/// Private station state. Upcoming and recent IDs travel in the ordered queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Continuation {
+    pub station: Station,
+    pub continuing: bool,
+}
+impl Continuation {
+    #[must_use]
+    pub fn server_valid(&self) -> bool {
+        self.station.library == Library::Server && self.station.valid()
+    }
+}
+
 pub const BATCH: usize = 10;
 pub const HISTORY: usize = 60;
 pub const LOW: usize = 3;
@@ -131,6 +146,7 @@ pub type Source<T> = Arc<dyn Fn(Option<i64>, Next) -> Result<Vec<T>, String> + S
 /// Dropping the receiver invalidates in-flight results even on a reload of
 /// exactly the same queue. Only the playback worker mutates this state.
 pub struct Runner<T> {
+    version: u64,
     pub source: Option<Source<T>>,
     active: Option<Active>,
     request: Option<mpsc::Receiver<Result<Vec<T>, String>>>,
@@ -153,6 +169,7 @@ impl<T> Default for Runner<T> {
         Self {
             source: None,
             active: None,
+            version: 0,
             request: None,
             attempted: false,
         }
@@ -160,8 +177,14 @@ impl<T> Default for Runner<T> {
 }
 
 impl<T: Send + 'static> Runner<T> {
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     pub fn start(&mut self, selector: Station, owner: Option<i64>, continuing: bool) {
         self.invalidate();
+        self.version = self.version.wrapping_add(1);
         self.active = Some(Active {
             owner,
             status: Status {
@@ -173,6 +196,14 @@ impl<T: Send + 'static> Runner<T> {
             },
             selector,
         });
+    }
+
+    #[must_use]
+    pub fn continuation(&self) -> Option<Continuation> {
+        self.active.as_ref().map(|a| Continuation {
+            station: a.selector.clone(),
+            continuing: a.status.continuing,
+        })
     }
 
     pub fn clear(&mut self) {

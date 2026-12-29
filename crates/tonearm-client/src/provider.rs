@@ -71,6 +71,7 @@ impl Client {
             changed: Condvar::new(),
         });
         let fetcher = Fetcher {
+            recovery: None,
             offline: self.offline.clone(),
             version: None,
             observe: None,

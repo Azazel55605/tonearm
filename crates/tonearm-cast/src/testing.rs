@@ -32,6 +32,7 @@ struct Playback {
     muted: bool,
     group_muted: bool,
     reject: Option<Reject>,
+    unreachable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +189,9 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
     let mut s = r.inner.lock().unwrap_or_else(PoisonError::into_inner);
     if matches!(action, "GetProtocolInfo" | "GetZoneGroupState") != value("InstanceID").is_empty() {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if s.unreachable {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let response = match action {
         "GetProtocolInfo" => format!("<Sink>{}</Sink>", s.sinks),

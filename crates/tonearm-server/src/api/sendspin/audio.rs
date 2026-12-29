@@ -192,6 +192,7 @@ impl Group {
         let mut at = None;
         let restart = match request.action {
             Action::Observe => return Ok(()),
+            Action::AdoptRadio { .. } => return Err(invalid()),
             Action::Align { at_ms, position_ms } => {
                 let delay = at_ms.saturating_sub(now_ms());
                 if !(-5000..=30000).contains(&delay) || self.state.queue.is_empty() {
