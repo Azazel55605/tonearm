@@ -447,7 +447,10 @@ impl Scanner {
 
         let mut outcome = DirOutcome::default();
         let now = now();
-        let mut tx = self.db.begin().await?;
+        // This transaction always indexes a changed folder. Reserve the writer
+        // after inspection so a concurrent commit can't invalidate its WAL
+        // snapshot before the first write (SQLITE_BUSY_SNAPSHOT).
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
 
         outcome.removed_audio = remove_files(&mut tx, work).await?;
 
