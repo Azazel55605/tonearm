@@ -783,7 +783,9 @@ describe("soundscapes", () => {
     const play = vi.fn();
     render(<AmbientMixer initial={cabin} narrow onPlay={play} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Play over music/ }));
-    slide("Background level", 29);
+    fireEvent.change(await screen.findByRole("slider", { name: "Background level" }), {
+      target: { value: "29" },
+    });
     expect(calls("ambient_overlay_set")).toHaveLength(0);
     await act(async () => fireEvent.click(button("Apply mix")));
     expect(calls("ambient_overlay_set").at(-1)).toMatchObject({ mix: { rain: 30 }, level: 29 });

@@ -159,13 +159,11 @@ function NowEditor({
   useEffect(() => {
     latest.current = { draft, send: preview.send };
   });
-  const first = useRef(true);
+  // What already plays: opening the sheet or reverting changes nothing.
+  const heard = useRef(key);
   useEffect(() => {
-    // Opening the sheet changes nothing.
-    if (first.current) {
-      first.current = false;
-      return;
-    }
+    if (key === heard.current) return;
+    heard.current = key;
     if (!key) return;
     const { draft: mix, send } = latest.current;
     send(mix);
@@ -179,10 +177,14 @@ function NowEditor({
   const revert = () => {
     preview.send(null);
     setApplied(track.id, null);
-    setLevels(levelsOf(queued, defaults, defs));
-    setSettings(complete(defaults, queued.settings, defs));
+    const queuedLevels = levelsOf(queued, defaults, defs);
+    const queuedSettings = complete(defaults, queued.settings, defs);
+    setLevels(queuedLevels);
+    setSettings(queuedSettings);
     setRemembered({});
-    first.current = true;
+    heard.current = canonical(
+      mixOf(queuedLevels, queued.minutes ?? DEFAULT_MINUTES, queuedSettings, defaults, defs),
+    );
     setStatus("Back to the sound as it was queued.");
   };
   const playChanges = () => {
