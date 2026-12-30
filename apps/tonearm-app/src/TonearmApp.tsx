@@ -1795,7 +1795,7 @@ function Connected({
         onBack={back}
       />
     ) : screen.kind === "downloads" ? (
-      <DownloadsPage onPlay={actions.playTracks} />
+      <DownloadsPage android={android} onPlay={actions.playTracks} />
     ) : screen.kind === "ambient" ? (
       <AmbientScreen
         key={JSON.stringify(screen.preset ?? null)}

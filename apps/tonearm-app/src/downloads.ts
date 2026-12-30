@@ -14,10 +14,15 @@ export interface DownloadTrack {
   title: string;
   artist: string;
   bytes: number;
+  /** An older quality is still playable until this transfer completes. */
+  replacing?: boolean;
 }
 
 export interface DownloadEntry {
   key: string;
+  quality?: AudioQuality;
+  /** Missing for every manually saved item. Previous files retire after replacements arrive. */
+  dynamicSource?: DynamicSource | "previous";
   kind: DownloadKind;
   title: string;
   subtitle: string;
@@ -31,6 +36,58 @@ export interface DownloadEntry {
 }
 
 export type AudioQuality = "original" | "320" | "192" | "128";
+/** The choices for streams, downloads and rotating sources. */
+export const qualityChoices: { value: AudioQuality; label: string }[] = [
+  { value: "original", label: "Original" },
+  ...(["320", "192", "128"] as const).map((rate) => ({ value: rate, label: `MP3 · ${rate} kbps` })),
+];
+export type DynamicSource = "recent" | "favourites" | "frequent" | "discovery";
+
+export interface DynamicPolicy {
+  budgetBytes: number;
+  /** Omit disabled sources. At least one source is required. */
+  sources: Partial<Record<DynamicSource, AudioQuality>>;
+  network: "any" | "wifi" | "unmetered";
+  chargingOnly: boolean;
+  discoveryMode?: "forYou" | "unheard" | "rediscover";
+}
+
+export interface DynamicState {
+  policy: DynamicPolicy | null;
+  updatedAt: number | null;
+  blockedBy: "offline" | "paused" | "background" | "wifi" | "unmetered" | "charging" | null;
+  refreshing: boolean;
+  error: string | null;
+  /** May be smaller than the requested budget when manual downloads need space. */
+  budgetBytes: number;
+  plannedBytes: number;
+  storedBytes: number;
+  spaceLimited: boolean;
+  freeBytes: number | null;
+  reserveBytes: number;
+}
+
+export interface DynamicChange extends DownloadTrack {
+  source: DynamicSource | "previous";
+  quality: AudioQuality;
+}
+
+export interface DynamicPreview {
+  add: DynamicChange[];
+  remove: DynamicChange[];
+  kept: number;
+  sources: Partial<Record<DynamicSource, { tracks: number; bytes: number }>>;
+  plannedBytes: number;
+  downloadBytes: number;
+  reclaimBytes: number;
+  pinnedBytes: number;
+  budgetBytes: number;
+  freeBytes: number;
+  reserveBytes: number;
+  spaceLimited: boolean;
+  blockedBy: "lowSpace" | null;
+}
+
 export interface DownloadSettings {
   offlineMode?: boolean;
   streamQuality?: AudioQuality;
@@ -44,6 +101,7 @@ export interface DownloadSettings {
 }
 
 export interface DownloadSnapshot {
+  dynamic?: DynamicState;
   /** Optional album extras, keyed by server album ID. Missing means off. */
   materials?: Record<
     number,
@@ -82,7 +140,7 @@ export const entryTotal = (e: DownloadEntry) => e.tracks.reduce((sum, t) => sum 
 export function entryDone(e: DownloadEntry, s: DownloadSnapshot) {
   let done = 0;
   for (const t of e.tracks) {
-    if (s.stored[t.id] !== undefined) done += t.bytes;
+    if (s.stored[t.id] !== undefined && !t.replacing) done += t.bytes;
     else if (s.partial?.id === t.id) done += s.partial.bytes;
   }
   return done;
@@ -258,6 +316,18 @@ export class DownloadStore {
   }
   add(info: EntryInfo, tracks: Track[]) {
     return this.command({ kind: "add", info, tracks });
+  }
+  /** Null previews turning automatic downloads off. Does not change saved files. */
+  previewDynamic(policy: DynamicPolicy | null) {
+    return invoke<DynamicPreview>("downloads_preview_dynamic", { account: this.account, policy });
+  }
+  /** Null removes only automatic copies. Native sync fills the selection when permitted. */
+  setDynamic(policy: DynamicPolicy | null) {
+    return this.command(policy ? { kind: "setDynamic", policy } : { kind: "clearDynamic" });
+  }
+  /** Turn a rotating track into an ordinary track download, including while offline. */
+  pinDynamic(id: number) {
+    return this.command({ kind: "pinDynamic", id });
   }
   /** Set true again to refresh a manifest or retry missing pages. */
   setAlbumMaterials(albumId: number, value: boolean) {

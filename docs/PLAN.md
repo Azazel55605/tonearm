@@ -578,12 +578,16 @@ and later the map and music universe. Keep existing [radio](radio.md) controls.
 
 ### Phase 23 — Dynamic downloads
 
-- [ ] Add an optional storage budget for rotating recent additions, favourites,
-      frequently played music and discovery mixes. Protect manually pinned
-      items and reuse the [existing synchronization rules](../README.md#offline-playback).
-- [ ] Choose charging-only, Wi-Fi-only or unmetered operation and collection
-      quality. Estimate storage and preview replacements. Check partial downloads,
-      low space, background restrictions and offline startup.
+- [x] **Dynamic download backend.** Rotate recent additions, favourites,
+      frequently played music and discovery picks within one byte budget.
+      Protect manual downloads and reuse the [existing transfer worker](../README.md#offline-playback).
+- [x] **Download policy and preview.** Support charging, Wi-Fi and unmetered
+      restrictions, quality per source, storage estimates and a preview of
+      additions and replacements. Promote a track to a permanent download.
+- [x] **App screens.** Configure [dynamic downloads](dynamic-downloads.md),
+      preview replacements and keep individual tracks offline on desktop and phone.
+- [ ] **Device checks.** Test [power, network, low storage, interrupted transfers
+      and offline startup](testing/manual-checklist.md#dynamic-downloads) on real devices.
 
 ### Phase 24 — Home Assistant and music cards
 

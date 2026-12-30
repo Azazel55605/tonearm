@@ -750,6 +750,29 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
       cache stays within budget, prefetch stops on mobile data and clearing
       the cache leaves saved tracks playable.
 
+### Dynamic downloads
+
+- [ ] Preview all four sources with a small shared budget. Put the same
+      track in multiple sources and a pinned album. Check it is saved once.
+      Preview again without saving and verify the download list is unchanged.
+- [ ] Save different qualities per source. Check Signal Path offline, including
+      a CUE track. Change one quality and interrupt the transfer. Verify that
+      the prior copy plays until the new file is complete.
+- [ ] Add a track on the server and change favourites on another device.
+      Check automatic rotation and **Sync downloads now**, including a
+      previously empty source. Pin a rotating track while offline, restart,
+      turn off rotation and confirm it and all manual downloads survive.
+- [ ] Lower the overall limit, then queue a large manual folder. Check automatic
+      items give way first. Test a nearly full volume and a failed replacement.
+      Free space and retry. A partial file must never be shown as playable.
+- [ ] On Android, switch between Wi-Fi, metered Wi-Fi, mobile data and wired
+      Ethernet where available. Verify the global Wi-Fi switch and the extra
+      automatic policy. With charging required, unplug mid-transfer, lock the
+      screen and reconnect. Verify foreground restrictions and resume after
+      reopening the app. Repeat on a laptop with battery and AC power.
+- [ ] Disable automatic downloads or switch accounts while the server is slow.
+      A late response must never recreate a removed item or affect the new account.
+
 ## Offline mode and music on this device
 
 - [X] With a saved server that is switched off, the app opens straight into

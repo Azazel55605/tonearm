@@ -1,6 +1,17 @@
 /** Downloads: the Library button, the activity panel, the Manage page and its settings. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CircleAlert, Download, Pause, Play, RotateCw, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  CircleAlert,
+  Download,
+  Pause,
+  Pin,
+  Play,
+  Power,
+  RotateCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   Artwork,
   Button,
@@ -20,6 +31,7 @@ import {
   entryTotal,
   formatSize,
   isActive,
+  qualityChoices,
   useDownloadStore,
   useDownloads,
   usedBytes,
@@ -31,6 +43,15 @@ import {
 import { Head } from "./screens";
 import { useConnection } from "./connection";
 import { KeepMaterials } from "./KeepMaterials";
+import {
+  DynamicActions,
+  DynamicSettings,
+  DynamicSummary,
+  blockedText,
+  dynamicEntries,
+  qualityName,
+  sourceNames,
+} from "./DynamicDownloads";
 
 /** Holds the activity panel; `onManage` opens the Manage page. */
 export function DownloadsProvider({
@@ -75,9 +96,16 @@ const kindLabel = {
   mix: "Mix",
 };
 
+/** Keep paused and power- or network-blocked rows out of the activity ring. */
+const isRunning = (e: DownloadEntry, s: DownloadSnapshot) =>
+  !s.paused &&
+  (e.state === "downloading" ||
+    (e.state === "waiting" &&
+      !(e.dynamicSource ? s.dynamic?.blockedBy : s.waitingWifi || s.settings.offlineMode)));
+
 /** Progress of everything still to download, 0–1, or null when nothing is. */
 export function overallProgress(s: DownloadSnapshot): number | null {
-  const running = s.entries.filter((e) => e.state !== "done" && e.state !== "failed");
+  const running = s.entries.filter((e) => isRunning(e, s));
   if (!running.length) return null;
   const total = running.reduce((sum, e) => sum + entryTotal(e), 0);
   const done = running.reduce((sum, e) => sum + entryDone(e, s), 0);
@@ -88,6 +116,7 @@ export function statusText(e: DownloadEntry, s: DownloadSnapshot): string {
   const sizes = `${formatSize(entryDone(e, s))} of ${formatSize(entryTotal(e))}`;
   switch (e.state) {
     case "waiting":
+      if (e.dynamicSource) return blockedText(s) ?? "Waiting";
       return s.settings.offlineMode
         ? "Waiting to go online"
         : s.waitingWifi
@@ -98,7 +127,8 @@ export function statusText(e: DownloadEntry, s: DownloadSnapshot): string {
     case "paused":
       return `Paused · ${sizes}`;
     case "failed": {
-      const n = e.failure?.tracks ?? 0;
+      // The native missing count excludes tracks whose old quality still plays.
+      const n = (e.failure?.tracks ?? 0) + e.tracks.filter((t) => t.replacing).length;
       return `Couldn't download ${n} ${n === 1 ? "track" : "tracks"}`;
     }
     case "done": {
@@ -109,7 +139,17 @@ export function statusText(e: DownloadEntry, s: DownloadSnapshot): string {
 }
 
 function EntryActions({ e, store }: { e: DownloadEntry; store: DownloadStore }) {
-  const cancel = (
+  // These files leave by themselves once their replacements are saved.
+  if (e.dynamicSource === "previous") return null;
+  const turnOff = e.dynamicSource && (
+    <IconButton
+      size="sm"
+      label={`Turn off this source: ${sourceNames[e.dynamicSource]}`}
+      icon={<Power size={16} />}
+      onClick={() => store.remove(e.key)}
+    />
+  );
+  const cancel = turnOff || (
     <IconButton
       size="sm"
       label={`Cancel downloading ${e.title}`}
@@ -117,7 +157,7 @@ function EntryActions({ e, store }: { e: DownloadEntry; store: DownloadStore }) 
       onClick={() => store.remove(e.key)}
     />
   );
-  const remove = (
+  const remove = turnOff || (
     <IconButton
       size="sm"
       label={`Remove the download of ${e.title}`}
@@ -200,21 +240,22 @@ function EntryRow({
   };
   const running = e.state === "downloading" || e.state === "paused" || e.state === "waiting";
   const total = entryTotal(e);
+  const source = e.dynamicSource;
+  const title = source ? sourceNames[source] : e.title;
+  const detail = !source
+    ? `${kindLabel[e.kind]}${e.subtitle ? ` · ${e.subtitle}` : ""}`
+    : source === "previous"
+      ? "Playable until the replacements are saved"
+      : e.quality && qualityName(e.quality);
   const albumId = e.kind === "album" ? Number(e.key.split(":")[1]) : 0;
   return (
     <li className="app-dl-entry" data-state={e.state}>
       <Artwork src={artUrl(e.artworkId, 192)} seed={e.seed} alt="" className="app-dl-entry__art" />
       <div className="app-dl-entry__text">
-        <span className="app-dl-entry__title">{e.title}</span>
-        <span className="ta-tertiary">
-          {kindLabel[e.kind]}
-          {e.subtitle ? ` · ${e.subtitle}` : ""}
-        </span>
+        <span className="app-dl-entry__title">{title}</span>
+        {detail && <span className="ta-tertiary">{detail}</span>}
         {running && (
-          <Progress
-            label={`${e.title} downloaded`}
-            value={e.state === "waiting" ? 0 : total ? entryDone(e, s) / total : 0}
-          />
+          <Progress label={`${title} downloaded`} value={total ? entryDone(e, s) / total : 0} />
         )}
         <span className="ta-secondary">{statusText(e, s)}</span>
         {e.failure && (
@@ -228,7 +269,7 @@ function EntryRow({
         {onPlay && e.tracks.some((t) => s.stored[t.id] !== undefined) && (
           <IconButton
             size="sm"
-            label={`Play downloaded ${e.title}`}
+            label={`Play downloaded ${title}`}
             icon={<Play size={16} />}
             onClick={() => play()}
           />
@@ -248,9 +289,14 @@ function EntryRow({
             {open ? "Hide tracks" : "Show tracks"}
           </Button>
           {open && (
-            <ul className="app-dl-tracks" aria-label={`Tracks in ${e.title}`}>
+            <ul className="app-dl-tracks" aria-label={`Tracks in ${title}`}>
               {e.tracks.map((t) => {
                 const stored = s.stored[t.id] !== undefined;
+                const size = t.replacing
+                  ? "Changing quality"
+                  : stored
+                    ? formatSize(t.bytes)
+                    : "Not downloaded";
                 return (
                   <li key={t.id}>
                     <span className="app-dl-tracks__play">
@@ -265,11 +311,25 @@ function EntryRow({
                     </span>
                     <span className="app-dl-tracks__text">
                       <span>{t.title}</span>
-                      <span className="ta-tertiary">{t.artist}</span>
+                      <span className="ta-tertiary">
+                        {[t.artist, source && size].filter(Boolean).join(" · ")}
+                      </span>
                     </span>
-                    <span className="ta-data ta-tertiary">
-                      {stored ? formatSize(t.bytes) : "Not downloaded"}
-                    </span>
+                    {source ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={<Pin size={14} />}
+                        aria-label={`Keep ${t.title} offline`}
+                        onClick={() =>
+                          void store.pinDynamic(t.id).catch((err: unknown) => store.problem(err))
+                        }
+                      >
+                        Keep offline
+                      </Button>
+                    ) : (
+                      <span className="ta-data ta-tertiary">{size}</span>
+                    )}
                   </li>
                 );
               })}
@@ -285,20 +345,36 @@ function EntryRow({
 function Activity({ onManage }: { onManage: () => void }) {
   const store = useDownloadStore();
   const s = useDownloads();
-  const active = s.entries.filter(isActive);
+  const active = s.entries.filter((e) => isActive(e) && !e.dynamicSource);
+  const rotating = dynamicEntries(s).filter(isActive);
   return (
     <div className="app-dl-activity">
-      {active.length === 0 ? (
-        <p className="ta-secondary">Nothing is downloading.</p>
-      ) : (
+      {active.length + rotating.length === 0 && (
+        <p className="ta-secondary">
+          {s.paused ? "Downloads are paused." : "Nothing is downloading."}
+        </p>
+      )}
+      {active.length > 0 && (
         <ul className="app-dl-list" aria-label="Downloads in progress">
           {active.map((e) => (
             <EntryRow key={e.key} e={e} s={s} store={store} />
           ))}
         </ul>
       )}
+      {rotating.length > 0 && (
+        <section aria-labelledby="dynamic-activity">
+          <h3 id="dynamic-activity" className="ta-label">
+            Dynamic downloads
+          </h3>
+          <ul className="app-dl-list" aria-label="Dynamic downloads in progress">
+            {rotating.map((e) => (
+              <EntryRow key={e.key} e={e} s={s} store={store} />
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="app-dl-activity__actions">
-        {active.length > 0 && (
+        {(s.paused || active.length + rotating.length > 0) && (
           <Button
             variant="ghost"
             icon={s.paused ? <Play size={16} /> : <Pause size={16} />}
@@ -319,7 +395,7 @@ export function DownloadsButton() {
   const s = useDownloads();
   const progress = s.paused ? null : overallProgress(s);
   const failed = s.entries.some((e) => e.state === "failed");
-  const running = s.entries.filter((e) => e.state !== "done" && e.state !== "failed").length;
+  const running = s.entries.filter((e) => isRunning(e, s)).length;
   const label = [
     "Downloads",
     running ? `${running} downloading` : null,
@@ -376,13 +452,17 @@ function sortEntries(entries: DownloadEntry[], sort: Sort) {
 /** Manage downloads: storage, every entry, and removing them. */
 export function DownloadsScreen({
   onPlay,
-}: { onPlay?: (tracks: Track[], start: number) => void } = {}) {
+  android = false,
+}: { onPlay?: (tracks: Track[], start: number) => void; android?: boolean } = {}) {
   const store = useDownloadStore();
   const s = useDownloads();
   const [sort, setSort] = useState<Sort>("recent");
   const [confirm, setConfirm] = useState(false);
   const used = usedBytes(s);
   const limit = s.settings.limitBytes;
+  const manual = s.entries.filter((e) => !e.dynamicSource);
+  const rotating = dynamicEntries(s);
+  const rotation = !!s.dynamic?.policy || rotating.length > 0;
   return (
     <div className="app-downloads">
       <Head label="Library" title="Downloads" />
@@ -406,18 +486,37 @@ export function DownloadsScreen({
         </p>
         {limit !== null && <Progress label="Storage limit used" value={used / limit} />}
       </section>
-      {s.entries.length === 0 ? (
-        <EmptyState
-          icon={<Download size={22} />}
-          title="Nothing downloaded yet"
-          body="Choose Download in the menu of any album, artist, folder or track: right-click it, long-press it, or use its ⋯ button."
-        />
+      {rotation && (
+        <section className="app-dyn-group" aria-labelledby="dynamic-group">
+          <h2 id="dynamic-group" className="ta-title">
+            Dynamic downloads
+          </h2>
+          <DynamicSummary s={s} />
+          {s.dynamic && <DynamicActions android={android} />}
+          {rotating.length > 0 && (
+            <ul className="app-dl-list" aria-label="Dynamic downloads">
+              {rotating.map((e) => (
+                <EntryRow key={e.key} e={e} s={s} store={store} expandable onPlay={onPlay} />
+              ))}
+            </ul>
+          )}
+          {manual.length > 0 && <h2 className="ta-title">Manual downloads</h2>}
+        </section>
+      )}
+      {manual.length === 0 ? (
+        !rotation && (
+          <EmptyState
+            icon={<Download size={22} />}
+            title="Nothing downloaded yet"
+            body="Choose Download in the menu of any album, artist, folder or track: right-click it, long-press it, or use its ⋯ button."
+          />
+        )
       ) : (
         <>
           <div className="app-toolbar">
             <p className="ta-secondary">
-              <span className="ta-data">{s.entries.length.toLocaleString()}</span>{" "}
-              {s.entries.length === 1 ? "download" : "downloads"}
+              <span className="ta-data">{manual.length.toLocaleString()}</span>{" "}
+              {manual.length === 1 ? "download" : "downloads"}
             </p>
             <SelectField
               label="Sort by"
@@ -428,14 +527,16 @@ export function DownloadsScreen({
             />
           </div>
           <ul className="app-dl-list" aria-label="Downloads">
-            {sortEntries(s.entries, sort).map((e) => (
+            {sortEntries(manual, sort).map((e) => (
               <EntryRow key={e.key} e={e} s={s} store={store} expandable onPlay={onPlay} />
             ))}
           </ul>
-          <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => setConfirm(true)}>
-            Remove all downloads
-          </Button>
         </>
+      )}
+      {s.entries.length > 0 && (
+        <Button variant="ghost" icon={<Trash2 size={16} />} onClick={() => setConfirm(true)}>
+          Remove all downloads
+        </Button>
       )}
       <Dialog
         open={confirm}
@@ -457,9 +558,13 @@ export function DownloadsScreen({
         }
       >
         <p>
-          This removes {s.entries.length.toLocaleString()}{" "}
-          {s.entries.length === 1 ? "download" : "downloads"} ({formatSize(used)}) from this device.
-          Your library on the server isn&apos;t affected.
+          This removes{" "}
+          {manual.length > 0 &&
+            `${manual.length.toLocaleString()} ${manual.length === 1 ? "download" : "downloads"}`}
+          {manual.length > 0 && rotation && " and "}
+          {rotation && "all dynamic downloads"} ({formatSize(used)}) from this device.
+          {rotation && " Dynamic downloads are turned off."} Your library on the server isn&apos;t
+          affected.
         </p>
       </Dialog>
     </div>
@@ -488,11 +593,6 @@ async function libraryTracks(cancelled: () => boolean): Promise<Track[] | null> 
 
 type LibraryStep =
   { kind: "idle" } | { kind: "reading" } | { kind: "confirm"; tracks: Track[] } | { kind: "stop" };
-
-const qualityChoices = [
-  { value: "original", label: "Original" },
-  ...["320", "192", "128"].map((rate) => ({ value: rate, label: `MP3 · ${rate} kbps` })),
-];
 
 function StreamingSettings({ android }: { android: boolean }) {
   const store = useDownloadStore();
@@ -681,7 +781,7 @@ export function DownloadSettingsSection({
           Downloaded folders include new tracks and subfolders automatically. Albums, artists,
           playlists, favourite tracks and mixes also stay up to date.
         </p>
-        {entries.some((e) => e.kind !== "track") && (
+        {(s.dynamic?.policy || entries.some((e) => e.kind !== "track")) && (
           <Button
             size="sm"
             icon={<RotateCw size={16} />}
@@ -696,6 +796,7 @@ export function DownloadSettingsSection({
             {s.syncError}
           </p>
         )}
+        <DynamicSettings android={android} />
         <div className="app-dl-library">
           <h3 className="ta-label">Entire library</h3>
           {whole && whole.state !== "done" ? (

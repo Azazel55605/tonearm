@@ -11,6 +11,7 @@ import {
   ListMusic,
   ListPlus,
   Pencil,
+  Pin,
   Gauge,
   SlidersHorizontal,
   UserPlus,
@@ -133,6 +134,8 @@ export interface MenuHandlers {
   /** Starts downloading; returns why it can't, if it can't. */
   download?: (item: MenuItem, tracks: Track[]) => Promise<void> | void;
   removeDownload?: (key: string) => void;
+  /** Turns a rotating track into an ordinary download. */
+  keepOffline?: (id: number) => Promise<void>;
   /** Opens the downloads activity panel. */
   showDownloads?: () => void;
   /** Opens the playlist picker for these tracks. */
@@ -157,6 +160,8 @@ export interface DownloadInfo {
   progress: number;
   /** A track stored as part of another download. */
   storedElsewhere: boolean;
+  /** A track dynamic downloads chose, saved or not. It can leave again unless it's kept. */
+  rotating?: boolean;
 }
 
 const notDownloaded: DownloadInfo = { entry: undefined, progress: 0, storedElsewhere: false };
@@ -565,7 +570,7 @@ export function menuActions(
   const downloads =
     library.kind === "device" || (item.kind === "playlist" && item.scope === "device")
       ? []
-      : [downloadAction(item, h, dl, withTracks, offline)];
+      : [downloadAction(item, h, dl, withTracks, run, offline)];
   const addTo: MenuAction[] =
     h.addToPlaylist && item.kind !== "playlist"
       ? [
@@ -683,6 +688,7 @@ function downloadAction(
   h: MenuHandlers,
   dl: DownloadInfo,
   withTracks: (failed: string, use: (tracks: Track[]) => void | Promise<void>) => () => void,
+  run: (failed: string, f: () => Promise<void>) => void,
   offline = false,
 ): MenuAction {
   const e = dl.entry;
@@ -703,6 +709,13 @@ function downloadAction(
             : "Download failed";
     return { label, icon: <Download size={16} />, onSelect: () => h.showDownloads?.() };
   }
+  const keep = h.keepOffline;
+  if (dl.rotating && keep && item.kind === "track")
+    return {
+      label: "Keep offline",
+      icon: <Pin size={16} />,
+      onSelect: () => run(`Couldn't keep ${item.track.title} offline`, () => keep(item.track.id)),
+    };
   if (dl.storedElsewhere)
     return {
       label: "Downloaded",
@@ -883,6 +896,7 @@ export function ItemMenuHost({
       );
     },
     removeDownload: (key) => store.remove(key),
+    keepOffline: (id) => store.pinDynamic(id),
     showDownloads: () => showDownloads?.(),
   };
   const downloadInfo = (item: MenuItem): DownloadInfo => {
@@ -893,6 +907,11 @@ export function ItemMenuHost({
       progress: entry && total ? entryDone(entry, downloads) / total : 0,
       storedElsewhere:
         !entry && item.kind === "track" && downloads.stored[item.track.id] !== undefined,
+      rotating:
+        item.kind === "track" &&
+        downloads.entries.some(
+          (e) => e.dynamicSource && e.tracks.some((t) => t.id === item.track.id),
+        ),
     };
   };
   const activeLibrary = useLibrarySource();

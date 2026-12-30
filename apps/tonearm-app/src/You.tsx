@@ -252,8 +252,11 @@ function KeepOffline({ id, title, tracks }: { id?: string; title: string; tracks
   );
 }
 
+/** Rotating downloads keep their whole key as the ID: they're only on this device. */
+const isRotating = (id: string) => id.startsWith("dynamic:");
+
 function savedSummary(entry: DownloadEntry, count: number): MixSummary {
-  const id = entry.key.slice(4);
+  const id = isRotating(entry.key) ? entry.key : entry.key.slice(4);
   return {
     id,
     name: entry.title,
@@ -783,14 +786,14 @@ export function MixScreen({
   const downloads = useDownloadStore();
   const marks = useDownloadMarks();
   const mix = useLoad<Mix>(async () => {
-    if (api) return api.mix(id);
-    const entry = downloads.entry(`mix:${id}`);
+    if (api && !isRotating(id)) return api.mix(id);
+    const entry = downloads.entry(isRotating(id) ? id : `mix:${id}`);
     if (!entry) throw new Error("This mix isn't downloaded.");
     const tracks = await downloads.playable(entry.key);
     const summary = savedSummary(entry, tracks.length);
     summary.durationMs = tracks.reduce((ms, t) => ms + t.durationMs, 0);
     return { mix: summary, tracks };
-  }, [api, id, downloads, api ? null : marks]);
+  }, [api, id, downloads, api && !isRotating(id) ? null : marks]);
   const store = useFavourites();
   const menu = useItemMenu();
   if (mix.error) return <Problem message={mix.error} />;
@@ -820,7 +823,7 @@ export function MixScreen({
         >
           Shuffle
         </Button>
-        <KeepOffline id={m.id} title={m.name} tracks={tracks} />
+        {!isRotating(m.id) && <KeepOffline id={m.id} title={m.name} tracks={tracks} />}
         {api && (
           <Button disabled={!tracks.length} onClick={() => void onSave(m.name, tracks)}>
             Save as playlist

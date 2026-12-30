@@ -457,6 +457,12 @@ and downloads, even after a restart. Choose **Go online** to reconnect.
   (included in the full image). Signal Path shows the conversion. Saved
   collections keep their quality setting when they sync. Playback prefers an
   existing download, including one shared with another collection.
+- [Dynamic downloads](docs/dynamic-downloads.md) can rotate recent additions,
+  favourites, frequent plays and daily discovery picks within a separate
+  allowance under the overall download limit. In **Settings → Downloads**,
+  choose **Set up dynamic downloads…** and **Preview changes** to see what
+  will fit. Manual downloads take priority. Choose **Keep offline** on any
+  rotating track to keep it even if you turn dynamic downloads off.
 - Streaming uses a separate 1 GB cache by default. Change its size, clear
   it or turn it off without affecting downloads. **Prefetch the following
   track** can cache one more track beyond the next song, on Wi-Fi only on

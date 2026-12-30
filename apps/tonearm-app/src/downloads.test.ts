@@ -17,6 +17,38 @@ const entry: DownloadEntry = {
   tracks: [{ id: 1, artist: "", title: "Track", bytes: 1000 }],
 };
 describe("native download state", () => {
+  it("previews, saves and disables dynamic downloads for this account", async () => {
+    const store = new DownloadStore("account");
+    const policy = {
+      budgetBytes: 2_000_000_000,
+      sources: { favourites: "original", recent: "192" },
+      network: "unmetered",
+      chargingOnly: true,
+    } as const;
+    vi.mocked(invoke).mockResolvedValueOnce({ kept: 5 });
+    expect(await store.previewDynamic(policy)).toEqual({ kept: 5 });
+    expect(invoke).toHaveBeenLastCalledWith("downloads_preview_dynamic", {
+      account: "account",
+      policy,
+    });
+    vi.mocked(invoke).mockResolvedValue(store.getSnapshot());
+    await store.setDynamic(policy);
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account: "account",
+      action: { kind: "setDynamic", policy },
+    });
+    await store.pinDynamic(5);
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account: "account",
+      action: { kind: "pinDynamic", id: 5 },
+    });
+    await store.setDynamic(null);
+    expect(invoke).toHaveBeenCalledWith("downloads_action", {
+      account: "account",
+      action: { kind: "clearDynamic" },
+    });
+    vi.mocked(invoke).mockReset();
+  });
   it("only refreshes once after background transfers and merges rapid changes", async () => {
     vi.useFakeTimers();
     const visibility = vi.spyOn(document, "visibilityState", "get");
