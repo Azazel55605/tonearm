@@ -3555,3 +3555,187 @@ html[data-tv] .app-connect .app-form {
 .app-device-analysis p {
   margin: 0;
 }
+
+/* Album artwork and booklets ------------------------------------------------ */
+.app-reader[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  block-size: 100dvh;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: max(env(safe-area-inset-top), var(--ta-space-4))
+    max(env(safe-area-inset-right), var(--ta-space-5))
+    max(env(safe-area-inset-bottom), var(--ta-space-4))
+    max(env(safe-area-inset-left), var(--ta-space-5));
+  border: none;
+  overflow: hidden;
+  outline: none;
+  background: var(--ta-color-base-plinth-deep);
+  color: var(--ta-color-text-primary);
+  animation: app-reader-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+@keyframes app-reader-in {
+  from {
+    opacity: 0;
+  }
+}
+.app-reader__bar,
+.app-reader__turn,
+.app-reader__about {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.app-reader__title {
+  min-inline-size: 0;
+  margin-inline-end: auto;
+}
+.app-reader__title > * {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-reader__frame {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+.app-reader__frame[data-zoomed] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  cursor: grab;
+}
+.app-reader__frame[data-zoomed]:active {
+  cursor: grabbing;
+}
+.app-reader__frame[data-kind="notes"] {
+  overflow: hidden auto;
+  touch-action: pan-y;
+}
+.app-reader__sheet {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.app-reader__frame:not([data-kind="notes"]) > .app-reader__sheet {
+  block-size: 100%;
+}
+.app-reader__sheet > img,
+.app-reader__pdf,
+.app-reader__pdf > canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  object-fit: contain;
+  user-select: none;
+}
+.app-reader__notes {
+  justify-self: center;
+  max-inline-size: 72ch;
+  margin: 0;
+  padding: var(--ta-space-4) var(--ta-space-2);
+  font: inherit;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-reader__wait,
+.app-reader__problem {
+  place-self: center;
+  max-inline-size: 48ch;
+  margin: 0;
+  text-align: center;
+}
+.app-reader__problem > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-4);
+}
+.app-reader__foot {
+  display: grid;
+  justify-items: center;
+  gap: var(--ta-space-1);
+}
+.app-reader__foot p {
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 0;
+  text-align: center;
+}
+.app-reader__turn {
+  inline-size: min(26rem, 100%);
+  justify-content: space-between;
+}
+.app-reader__pick {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+@media (max-width: 760px), (max-height: 580px) {
+  .app-reader[open] {
+    gap: var(--ta-space-2);
+    padding-inline: max(env(safe-area-inset-left), var(--ta-space-3))
+      max(env(safe-area-inset-right), var(--ta-space-3));
+  }
+}
+
+/* Credits and people --------------------------------------------------------- */
+.app-credits .ta-credits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  column-gap: var(--ta-space-8);
+  margin: 0;
+}
+.app-person {
+  display: grid;
+  align-items: start;
+  gap: var(--ta-space-6);
+}
+.app-person__recordings {
+  display: grid;
+  gap: var(--ta-space-5);
+  min-inline-size: 0;
+}
+.app-person__recordings > .ta-button {
+  justify-self: start;
+}
+.app-person__profile {
+  padding: var(--ta-space-5);
+  border-radius: var(--ta-radius-lg);
+}
+.app-person__profile dl,
+.app-person__profile p {
+  margin: 0;
+}
+.app-person__related {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-dl-materials {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin-block: var(--ta-space-2);
+}
+.ta-track-list + .app-dl-materials {
+  margin-block-start: var(--ta-space-5);
+}
+.app-dl-materials__problem {
+  margin: 0;
+}
+@media (min-width: 1200px) {
+  .app-person[data-profile] {
+    grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
+  }
+}

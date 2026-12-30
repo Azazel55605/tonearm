@@ -44,6 +44,11 @@ export interface DownloadSettings {
 }
 
 export interface DownloadSnapshot {
+  /** Optional album extras, keyed by server album ID. Missing means off. */
+  materials?: Record<
+    number,
+    { count: number; bytes: number; waiting: boolean; error: string | null }
+  >;
   generation?: number;
   cacheUsed?: number;
   syncError?: string | null;
@@ -84,7 +89,8 @@ export function entryDone(e: DownloadEntry, s: DownloadSnapshot) {
 }
 
 export const usedBytes = (s: DownloadSnapshot) =>
-  Object.values(s.stored).reduce((sum, b) => sum + b, 0);
+  Object.values(s.stored).reduce((sum, b) => sum + b, 0) +
+  Object.values(s.materials ?? {}).reduce((sum, m) => sum + m.bytes, 0);
 
 export function formatSize(bytes: number): string {
   if (bytes <= 0) return "0 B";
@@ -252,6 +258,10 @@ export class DownloadStore {
   }
   add(info: EntryInfo, tracks: Track[]) {
     return this.command({ kind: "add", info, tracks });
+  }
+  /** Set true again to refresh a manifest or retry missing pages. */
+  setAlbumMaterials(albumId: number, value: boolean) {
+    return this.command({ kind: "setAlbumMaterials", albumId, value });
   }
   pause(key: string) {
     this.apply({ kind: "pause", key });

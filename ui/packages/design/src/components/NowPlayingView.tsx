@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { ArtPalette } from "../art/palette";
 import { artStyle } from "../art/palette";
+import type { TrackCredit } from "../types/credits";
 import type { Lyrics, TrackDetailsData } from "../types/player";
 import type { SignalPath } from "../types/signalPath";
 import { cx } from "../util";
@@ -71,6 +72,8 @@ interface Shared {
    */
   soundSettings?: ReactNode;
   details: TrackDetailsData;
+  /** Opens a credited person from the details. */
+  onPerson?: ((credit: TrackCredit) => void) | undefined;
   /** The queue view, rendered by the caller (it owns the queue state). */
   queue: ReactNode;
   onSeek: (sec: number) => void;
@@ -208,7 +211,9 @@ export function NowPlayingView(props: NowPlayingViewProps) {
             {
               id: "details",
               label: "Details",
-              content: <TrackDetails details={details} signalPath={signalPath} />,
+              content: (
+                <TrackDetails details={details} signalPath={signalPath} onPerson={props.onPerson} />
+              ),
             },
             {
               id: "signal",
@@ -654,7 +659,19 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         variant="sheet"
         swipeToClose
       >
-        {sheet === "details" && <TrackDetails details={details} signalPath={signalPath} />}
+        {sheet === "details" && (
+          <TrackDetails
+            details={details}
+            signalPath={signalPath}
+            onPerson={
+              props.onPerson &&
+              ((credit) => {
+                setSheet(null);
+                props.onPerson?.(credit);
+              })
+            }
+          />
+        )}
       </Dialog>
       <Dialog
         open={sheet === "signal"}

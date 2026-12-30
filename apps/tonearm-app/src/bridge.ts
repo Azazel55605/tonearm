@@ -12,6 +12,7 @@ import {
   type EqPreset,
   type LightingApi,
   type RecordingTags,
+  type TrackCredit,
   type SignalPath,
   type SleepTimerState,
   type SoundStore,
@@ -114,6 +115,7 @@ export interface Album {
 }
 
 export interface Track {
+  credits?: TrackCredit[];
   id: number;
   title: string;
   artist: { id: number; name: string };

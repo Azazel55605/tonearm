@@ -1495,3 +1495,33 @@ Use a low listening level on the test output. Record the OS, model, route and
 - [ ] On Android TV, use the remote to open a scheduled station in Discover.
       Confirm **Join live** gets focus. Pause, rejoin and leave. Change accounts
       and check the former account's station no longer appears in Now Playing.
+
+## Albums and credits
+
+Use the [Phase 22 setup and sample filenames](../album-materials.md#what-gets-indexed).
+Keep online sources off for the first two checks.
+
+- [ ] Upgrade an existing server and device library. Rescan normally, then
+      scan again unchanged. Confirm existing track IDs and playlists survive
+      and tagged credits appear without an external request.
+- [ ] Open a two-disc album with a back image, embedded disc art, numbered
+      scans (2 and 10), UTF-8 liner notes and a PDF on desktop and Android.
+      Check page order, repeated embedded art, removed files, unsupported
+      documents and folders excluded from the library.
+- [ ] Enable online cover art. Try an album with no local scans, a partial
+      archive, a different edition in the same release group and an outage.
+      Verify provenance, local-first display, cached pages, usable empty states
+      and no borrowing of pages between editions.
+- [ ] Open the same reader from a playing album and Listening Room. Turn pages
+      with touch, keyboard and TV remote. Change albums while loading, rotate
+      the phone, press Back and confirm playback and focus are preserved.
+- [ ] Follow a performer with multiple instruments and a producer with two
+      roles to their other albums. Check a tagged MusicBrainz ID and two
+      namesakes. Review, select, ignore and reset as admin. Confirm that an
+      ordinary listener sees the shared profile and cannot see candidates or
+      change decisions. Verify the original audio files remain unchanged.
+- [ ] Sync old downloads. Check that offline credits work with the extras
+      switch off. Opt into one album, test Wi-Fi only, pause, a low budget and
+      retry. Restart in offline mode and open the saved scans and PDF. Remove
+      the extras while keeping the music, then remove the last saved song.
+      Switch accounts and confirm cached material stays with its owner.

@@ -2171,6 +2171,35 @@ button.ta-crumbs__item:hover {
   font-size: var(--ta-font-size-small);
 }
 
+.ta-credits ul {
+  display: grid;
+  gap: var(--ta-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ta-credits__person {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ta-color-text-primary);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--ta-color-line-strong);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.ta-credits__person:hover {
+  text-decoration-color: currentcolor;
+}
+@media (pointer: coarse) {
+  .ta-credits__person {
+    min-block-size: var(--ta-space-10);
+  }
+}
+
 /* ---------- Now Playing, desktop ---------- */
 
 .ta-np-view {

@@ -71,3 +71,26 @@ describe("formatting", () => {
     expect(formatHours(120 * 3_600_000)).toBe("120 h");
   });
 });
+
+it("reads local candidates and sends the selected artist ID to Tonearm", async () => {
+  const send = server(200, {});
+  const api = createApi(send);
+  await api.people({ q: "A & B", review: true });
+  await api.personMatch("person");
+  await api.setPersonMatch("person", { action: "select", artistId: "artist" });
+  expect(send).toHaveBeenCalledWith(
+    "/api/v1/library/people?q=A+%26+B&review=true&offset=0&limit=100",
+    expect.objectContaining({ method: "GET" }),
+  );
+  expect(send).toHaveBeenCalledWith(
+    "/api/v1/people/person/match",
+    expect.objectContaining({ method: "GET" }),
+  );
+  expect(send).toHaveBeenCalledWith(
+    "/api/v1/people/person/match",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ action: "select", artistId: "artist" }),
+    }),
+  );
+});

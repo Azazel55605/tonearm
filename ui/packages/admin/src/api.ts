@@ -1,4 +1,7 @@
 import type {
+  ArtistReference,
+  CreditedPerson,
+  PersonDetails,
   SendspinDirectory,
   SendspinAction,
   KioskCode,
@@ -22,6 +25,19 @@ import { managementApi, type FolderSettings } from "./management";
 
 export type Role = "admin" | "user";
 export type Scope = "read" | "stream" | "scan" | "admin";
+
+export interface PersonMatch extends PersonDetails {
+  enabled: boolean;
+  candidates: ArtistReference[];
+}
+export type PersonDecision =
+  { action: "lookup" | "reset" | "ignore" } | { action: "select"; artistId: string };
+export interface PeoplePage {
+  items: (CreditedPerson & { trackCount: number })[];
+  total: number;
+  offset: number;
+  limit: number;
+}
 
 export interface OnlineSources {
   musicBrainz: boolean;
@@ -567,6 +583,24 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
       request<RecordingMatch>("PUT", `/tracks/${id}/acoustid`, decision),
     setEnrichment: (settings: OnlineSources) =>
       request<EnrichmentSummary>("PUT", "/library/enrichment", settings),
+    people: ({
+      q = "",
+      review = false,
+      offset = 0,
+      limit = 100,
+    }: { q?: string; review?: boolean; offset?: number; limit?: number } = {}) => {
+      const query = new URLSearchParams({
+        q,
+        review: String(review),
+        offset: String(offset),
+        limit: String(limit),
+      });
+      return request<PeoplePage>("GET", `/library/people?${query}`);
+    },
+    personMatch: (id: string) =>
+      request<PersonMatch>("GET", `/people/${encodeURIComponent(id)}/match`),
+    setPersonMatch: (id: string, decision: PersonDecision) =>
+      request<PersonMatch>("PUT", `/people/${encodeURIComponent(id)}/match`, decision),
     albumMatch: (id: number) => request<AlbumMatch>("GET", `/albums/${id}/enrichment`),
     setAlbumMatch: (id: number, decision: MatchAction) =>
       request<AlbumMatch>("PUT", `/albums/${id}/enrichment`, decision),

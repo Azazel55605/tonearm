@@ -2,6 +2,7 @@
  * UI-level models for playback views. The server API types (Phase 1) will be
  * generated from OpenAPI and mapped onto these.
  */
+import type { TrackCredit } from "./credits";
 import type { ArtPalette } from "../art/palette";
 import type { StageStatus } from "./signalPath";
 
@@ -141,7 +142,10 @@ export interface TrackDetailsData {
   trackCount?: number | undefined;
   discNumber?: number | undefined;
   genre?: string | undefined;
+  /** Plain names from older libraries, shown when there are no `people`. */
   credits: Credit[];
+  /** Credits with an identity, which can open a person. */
+  people?: TrackCredit[] | undefined;
   file: {
     path: string;
     codec: string;

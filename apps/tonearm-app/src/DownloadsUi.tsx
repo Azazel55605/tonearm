@@ -30,6 +30,7 @@ import {
 } from "./downloads";
 import { Head } from "./screens";
 import { useConnection } from "./connection";
+import { KeepMaterials } from "./KeepMaterials";
 
 /** Holds the activity panel; `onManage` opens the Manage page. */
 export function DownloadsProvider({
@@ -199,6 +200,7 @@ function EntryRow({
   };
   const running = e.state === "downloading" || e.state === "paused" || e.state === "waiting";
   const total = entryTotal(e);
+  const albumId = e.kind === "album" ? Number(e.key.split(":")[1]) : 0;
   return (
     <li className="app-dl-entry" data-state={e.state}>
       <Artwork src={artUrl(e.artworkId, 192)} seed={e.seed} alt="" className="app-dl-entry__art" />
@@ -235,6 +237,7 @@ function EntryRow({
       </div>
       {expandable && (
         <div className="app-dl-entry__more">
+          {albumId > 0 && <KeepMaterials albumId={albumId} title={e.title} />}
           <Button
             size="sm"
             variant="ghost"

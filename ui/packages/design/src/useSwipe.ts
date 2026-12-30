@@ -135,14 +135,12 @@ export function useSwipe(actions: SwipeActions) {
         return;
       }
       consumed.current = false;
-      if (
-        e.pointerType === "mouse" ||
-        e.button !== 0 ||
-        (e.target as Element).closest(
-          "input, select, textarea, dialog, [role=combobox], [role=listbox], [data-no-swipe]",
-        )
-      )
-        return;
+      const other = (e.target as Element).closest(
+        "input, select, textarea, dialog, [role=combobox], [role=listbox], [data-no-swipe]",
+      );
+      // Dialogs inside the area keep their gestures; an area inside a dialog has its own.
+      const own = other?.matches("dialog") && other.contains(e.currentTarget);
+      if (e.pointerType === "mouse" || e.button !== 0 || (other && !own)) return;
       start.current = {
         id: e.pointerId,
         x: e.clientX,

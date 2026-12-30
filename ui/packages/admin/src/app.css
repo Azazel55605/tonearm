@@ -999,3 +999,40 @@ body {
   font-size: var(--ta-font-size-small);
   user-select: all;
 }
+
+/* People ------------------------------------------------------------------- */
+.admin-people__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-3) var(--ta-space-5);
+}
+.admin-people__filters > .ta-field {
+  flex: 1 1 16rem;
+  max-inline-size: 28rem;
+}
+.admin-people {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+  padding: var(--ta-space-3);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-md);
+  overflow-wrap: anywhere;
+}
+.admin-person > div {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+.admin-person p {
+  margin: 0;
+}

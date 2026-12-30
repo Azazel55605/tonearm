@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
   Folder as FolderIcon,
   ListEnd,
   ListStart,
@@ -14,6 +15,7 @@ import { tvArt, tvCollection, tvLibrary, type TvCollection, type TvPage } from "
 import { tvId, type TvHeader } from "./nav";
 import { startTvRadio, tvStation } from "./TvRadio";
 import { TvEditions } from "./TvEditions";
+import { TvReader } from "./TvReader";
 import {
   TRACK_ROW_HEIGHT,
   TvError,
@@ -110,6 +112,7 @@ export function TvCollectionPage({
   const list = useRef<HTMLDivElement>(null);
   const [menu, openMenu] = useTrackMenu();
   const startRow = useRef(tv.offset);
+  const [reading, setReading] = useState(false);
 
   // Open on selection (this page mounting), close when leaving it.
   useEffect(() => {
@@ -338,6 +341,17 @@ export function TvCollectionPage({
                 Start radio
               </button>
             )}
+            {collection.kind === "album" && (
+              <button
+                type="button"
+                id="tv-collection-reader"
+                className="tv-pill"
+                onClick={() => setReading(true)}
+              >
+                <BookOpen aria-hidden="true" size={20} />
+                Artwork &amp; booklet
+              </button>
+            )}
             {scope === "server" && collection.kind === "album" && (
               <TvEditions key={collection.id} albumId={collection.id} />
             )}
@@ -352,6 +366,18 @@ export function TvCollectionPage({
         {body}
       </div>
       {menu}
+      {reading && collection.kind === "album" && (
+        <TvReader
+          key={collection.id}
+          album={{
+            id: collection.id,
+            title,
+            artist: header?.subtitle ?? "",
+            artworkId: header?.artworkId ?? null,
+          }}
+          onClose={() => setReading(false)}
+        />
+      )}
     </div>
   );
 }

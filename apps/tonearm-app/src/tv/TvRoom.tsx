@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, Disc3, Minimize } from "lucide-react";
+import { AudioLines, BookOpen, Disc3, Minimize } from "lucide-react";
 import {
   Artwork,
   LiveBar,
@@ -12,9 +12,11 @@ import {
 } from "@tonearm/design";
 import { engineVisualizer, errorText, type Track } from "../bridge";
 import { useFollow } from "../tunerStore";
+import { readerAlbumOf } from "../reader";
 import { useTv } from "./context";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
+import { TvReader } from "./TvReader";
 import { tvPlayer, useTvProgress } from "./player";
 
 /** Quiet time before the controls fade and only the music's picture is left. */
@@ -50,6 +52,10 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
   const [presses, setPresses] = useState(0);
   const shownRef = useRef(shown);
   const track = playback?.current;
+  // Belongs to the album it was opened for, and closes when another one plays.
+  const [reading, setReading] = useState<number | null>(null);
+  const album = readerAlbumOf(track);
+  if (reading !== null && reading !== album?.id) setReading(null);
   const follow = useFollow(track?.id, playback?.state === "stopped", say);
   const palette = useArtPalette(tvTrackArt(track, "list"));
   useReactiveGlow(root, view === "cover" ? engineVisualizer : undefined, 30);
@@ -165,6 +171,17 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
             onPrevious={() => void act(tvPlayer.transport("previous"))}
             onNext={() => void act(tvPlayer.transport("next"))}
           />
+          {album && (
+            <button
+              type="button"
+              id="tv-room-reader"
+              className="tv-icon-button"
+              aria-label="Artwork and booklet"
+              onClick={() => setReading(album.id)}
+            >
+              <BookOpen aria-hidden="true" size={22} />
+            </button>
+          )}
           <button
             type="button"
             id="tv-room-exit"
@@ -176,6 +193,9 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
           </button>
         </div>
       </div>
+      {album && reading === album.id && (
+        <TvReader key={album.id} album={album} onClose={() => setReading(null)} />
+      )}
     </div>
   );
 }

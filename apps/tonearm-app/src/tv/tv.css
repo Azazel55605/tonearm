@@ -1312,3 +1312,89 @@ html[data-tv] .tv-search__field[data-tv-focus] {
   outline: 3px solid var(--ta-color-accent-default);
   outline-offset: -3px;
 }
+
+/* ---------- Artwork and booklets ---------- */
+
+.tv-reader[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: var(--ta-space-6) var(--ta-space-10);
+  border: 0;
+  overflow: hidden;
+  background: var(--ta-color-base-plinth-deep);
+  color: var(--ta-color-text-primary);
+}
+.tv-reader__frame {
+  display: block;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.tv-reader__frame[data-zoomed],
+.tv-reader__frame[data-kind="notes"] {
+  overflow: auto;
+}
+/* The whole screen is the page, so it needs no ring of its own. */
+html[data-tv] .tv-reader__frame[data-tv-focus] {
+  outline: none;
+}
+.app-reader__sheet {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.tv-reader__frame:not([data-kind="notes"]) > .app-reader__sheet {
+  block-size: 100%;
+}
+.app-reader__sheet > img,
+.app-reader__pdf,
+.app-reader__pdf > canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  object-fit: contain;
+}
+.app-reader__notes {
+  justify-self: center;
+  max-inline-size: 72ch;
+  margin: 0;
+  font: inherit;
+  font-size: var(--ta-font-size-title);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-reader__wait,
+.app-reader__problem {
+  place-self: center;
+  max-inline-size: 48ch;
+  text-align: center;
+}
+.tv-reader__foot {
+  display: grid;
+  gap: var(--ta-space-1);
+  text-align: center;
+}
+.tv-reader__foot > p {
+  margin: 0;
+}
+/* A page that can't be shown says what the keys do. */
+.tv-reader:has([data-broken]) .tv-reader__keys {
+  visibility: hidden;
+}
+.tv-reader__label {
+  font-size: var(--ta-font-size-title);
+}

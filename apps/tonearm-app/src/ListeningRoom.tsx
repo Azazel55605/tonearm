@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AudioLines, Expand, Minimize, PanelsTopLeft, Disc3 } from "lucide-react";
+import { AudioLines, BookOpen, Expand, Minimize, PanelsTopLeft, Disc3 } from "lucide-react";
 import {
   Artwork,
   Glass,
@@ -97,6 +97,7 @@ export function ListeningRoom({
   volume,
   movingCover,
   follow,
+  onReader,
   close,
 }: {
   p: Player;
@@ -112,6 +113,8 @@ export function ListeningRoom({
   /** A moving cover for ambient sound; only the room shows one. */
   /** An ambient cover's layers, moving over its still version. */
   movingCover?: CoverLayer[] | undefined;
+  /** Opens the album's artwork and booklet over the room. */
+  onReader?: (() => void) | undefined;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -146,6 +149,14 @@ export function ListeningRoom({
             label={show ? "Show cover" : "Show visualizer"}
             icon={show ? <Disc3 size={20} /> : <AudioLines size={20} />}
             onClick={() => setShow(!show)}
+          />
+        )}
+        {onReader && (
+          <IconButton
+            variant="glass"
+            label="Artwork and booklet"
+            icon={<BookOpen size={20} />}
+            onClick={onReader}
           />
         )}
         <IconButton

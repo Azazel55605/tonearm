@@ -72,6 +72,10 @@ import {
   type SourceChoice,
 } from "./SourcesUi";
 import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
+import { personOf, type PersonRef } from "./AlbumCredits";
+import { AlbumReader, OpenReader } from "./AlbumReader";
+import { PersonScreen } from "./People";
+import { readerAlbumOf, type ReaderAlbum } from "./reader";
 import { DesktopSettingsSection } from "./DesktopSettings";
 import { startDesktopPrefs } from "./desktop";
 import { useMiniHost, windows, type MiniAction, type MiniState } from "./miniBridge";
@@ -118,6 +122,7 @@ import {
   NavItem,
   NavSection,
   NowPlayingView,
+  type TrackCredit,
   PlayerBar,
   QueueView,
   RadioControls,
@@ -257,6 +262,7 @@ type Screen =
   | { kind: "library" }
   | { kind: "album"; album: Album }
   | { kind: "artist"; artist: Artist }
+  | { kind: "person"; person: PersonRef }
   | { kind: "devices" }
   | { kind: "outputs" }
   | { kind: "downloads" }
@@ -1076,6 +1082,16 @@ function Connected({
       push({ kind: "album", album });
     }
   });
+  const openTrackAlbum = (t: Track) =>
+    void trackSource(t.id)
+      .album(t.album.id)
+      .then(goAlbum, (e: unknown) =>
+        notices?.show({
+          id: "album",
+          tone: "problem",
+          message: `Couldn’t open ${t.album.name}: ${errorText(e)}`,
+        }),
+      );
   const goArtist = useStable((artist: Artist) => {
     if (trackSource(artist.id) === source) openArtist(artist);
     else {
@@ -1083,6 +1099,36 @@ function Connected({
       push({ kind: "artist", artist });
     }
   });
+
+  const openPerson = useCallback((person: PersonRef) => push({ kind: "person", person }), [push]);
+  const playingTrack = p.current;
+  const creditPerson = playingTrack
+    ? (credit: TrackCredit) => openPerson(personOf(playingTrack, credit))
+    : undefined;
+  // Artwork and booklets, over the page or the Listening Room.
+  const [reader, setReader] = useState<{
+    album: ReaderAlbum;
+    account: string;
+    inRoom: boolean;
+  } | null>(null);
+  const openReader = useCallback(
+    (album: ReaderAlbum) => setReader({ album, account, inRoom: false }),
+    [account],
+  );
+  const roomAlbum = readerAlbumOf(p.current);
+  // A booklet read in the room belongs to the album playing there.
+  if (
+    reader &&
+    (reader.account !== account || (reader.inRoom && (!room || reader.album.id !== roomAlbum?.id)))
+  )
+    setReader(null);
+  const readerView = reader && (
+    <AlbumReader
+      key={`${reader.account}/${reader.album.id}`}
+      album={reader.album}
+      onClose={() => setReader(null)}
+    />
+  );
 
   const positionSec = (p.seekTargetMs ?? p.positionMs) / 1000;
   const detach = () => {
@@ -1118,6 +1164,9 @@ function Connected({
       source={visualizer}
       volume={volume}
       follow={followed}
+      onReader={
+        roomAlbum ? () => setReader({ album: roomAlbum, account, inRoom: true }) : undefined
+      }
       close={() => setRoom(false)}
     />
   );
@@ -1151,7 +1200,10 @@ function Connected({
   );
   const goBack = () => {
     if (dismissTvPopup()) return;
-    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    // The one on top: a reader can be open over the Listening Room.
+    const dialog =
+      document.activeElement?.closest<HTMLDialogElement>("dialog[open]") ??
+      [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
     if (dialog) dialog.close();
     else if (nowOpen) toggleNow(false);
     else if (stack.length > 1) back();
@@ -1170,6 +1222,7 @@ function Connected({
     android &&
     (tvPopup ||
       room ||
+      !!reader ||
       nowOpen ||
       outputOpen ||
       signalOpen ||
@@ -1516,6 +1569,17 @@ function Connected({
         onQueue={actions.enqueue}
         onBack={back}
         onOpenAlbum={openAlbum}
+        onPerson={openPerson}
+      />
+    ) : screen.kind === "person" ? (
+      <PersonScreen
+        key={`${screen.person.source}/${screen.person.id}`}
+        person={screen.person}
+        currentId={currentId}
+        onPlay={actions.playTracks}
+        onQueue={actions.enqueue}
+        onOpenAlbum={openTrackAlbum}
+        onBack={back}
       />
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
@@ -2018,6 +2082,7 @@ function Connected({
       }),
     openAlbum: goAlbum,
     openArtist: goArtist,
+    openPerson,
     openProvider: openPlace,
     openAmbient: (t: Track) => push({ kind: "ambient", preset: presetOf(t) }),
     favourite: (kind, id) => favouriteOf(favouriteStore, kind, id),
@@ -2099,353 +2164,365 @@ function Connected({
     const next = p.queue[p.index + 1];
     return (
       <SourceProvider value={source}>
-        {roomView}
-        <DownloadsProvider onManage={openDownloads}>
-          <ItemMenuHost narrow handlers={menuHandlers} trackSource={trackSource}>
-            <AmbientBackdrop src={track.artUrl} />
-            <div className="app-mobile-player">
-              <MobileNowPlaying
-                viewActions={views}
-                follow={followed}
-                volume={volume?.kind === "receiver" && <VolumeSheetButton model={volume} />}
-                sleepTimer={sleepButton}
-                visualizer={room ? undefined : visualizer}
-                open={nowOpen}
-                shuffle={p.shuffle}
-                onShuffle={p.toggleShuffle}
-                repeat={p.repeat}
-                onRepeat={p.cycleRepeat}
-                queueIndex={p.index}
-                previousTrack={previous ? nowPlaying(previous) : null}
-                nextTrack={next ? nowPlaying(next) : null}
-                seeking={p.seekTargetMs !== null}
-                buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-                track={track}
-                favourite={p.current && !p.current.ambient ? currentHeart : undefined}
-                palette={palette}
-                playing={p.playing}
-                position={positionSec}
-                signalPath={p.signalPath}
-                lyrics={currentLyrics}
-                soundSettings={ambientNow || undefined}
-                details={{ ...trackDetails(p.current), ...analysisDetails(analysis) }}
-                queue={queuePanel}
-                onSeek={p.seek}
-                onPlayPause={p.playPause}
-                onStop={p.stop}
-                onPrevious={p.previous}
-                onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
-                onNext={p.next}
-                onClose={() => toggleNow(false)}
-                artTransitionName="now-art"
-              />
-            </div>
-            <div
-              className="app-mobile"
-              inert={nowOpen}
-              aria-hidden={nowOpen}
-              data-direction={direction}
-            >
-              <main
-                className="app-mobile__content app-mobile__content--panes"
-                {...(screen.kind !== "library" ? detailSwipe : {})}
-              >
-                <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
-              </main>
-              <div className="app-mobile__dock" ref={dock}>
-                {toasts}
-                <MiniPlayer
+        <OpenReader.Provider value={openReader}>
+          {roomView}
+          {readerView}
+          <DownloadsProvider onManage={openDownloads}>
+            <ItemMenuHost narrow handlers={menuHandlers} trackSource={trackSource}>
+              <AmbientBackdrop src={track.artUrl} />
+              <div className="app-mobile-player">
+                <MobileNowPlaying
+                  viewActions={views}
+                  follow={followed}
+                  volume={volume?.kind === "receiver" && <VolumeSheetButton model={volume} />}
+                  sleepTimer={sleepButton}
+                  visualizer={room ? undefined : visualizer}
+                  open={nowOpen}
+                  shuffle={p.shuffle}
+                  onShuffle={p.toggleShuffle}
+                  repeat={p.repeat}
+                  onRepeat={p.cycleRepeat}
+                  queueIndex={p.index}
+                  previousTrack={previous ? nowPlaying(previous) : null}
+                  nextTrack={next ? nowPlaying(next) : null}
+                  seeking={p.seekTargetMs !== null}
+                  buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                   track={track}
+                  favourite={p.current && !p.current.ambient ? currentHeart : undefined}
+                  palette={palette}
                   playing={p.playing}
                   position={positionSec}
+                  signalPath={p.signalPath}
+                  lyrics={currentLyrics}
+                  soundSettings={ambientNow || undefined}
+                  details={{ ...trackDetails(p.current), ...analysisDetails(analysis) }}
+                  onPerson={creditPerson}
+                  queue={queuePanel}
+                  onSeek={p.seek}
                   onPlayPause={p.playPause}
                   onStop={p.stop}
-                  onExpand={() => toggleNow(true)}
-                  signalPath={p.signalPath}
-                  follow={followed}
+                  onPrevious={p.previous}
+                  onSwipePrevious={() => p.jump(Math.max(0, p.index - 1))}
+                  onNext={p.next}
+                  onClose={() => toggleNow(false)}
                   artTransitionName="now-art"
-                  volume={
-                    volume?.kind === "receiver" && <VolumeSheetButton model={volume} compact />
-                  }
                 />
-                <TabBar label="Main">
-                  <TabItem
-                    icon={<Library size={20} />}
-                    label="Library"
-                    active={onLibrary}
-                    onSelect={() => root({ kind: "library" })}
-                  />
-                  <TabItem
-                    icon={<UserRound size={20} />}
-                    label="You"
-                    active={stack[0]?.kind === "you" || stack[0]?.kind === "playlists"}
-                    onSelect={() => root({ kind: "you" })}
-                  />
-                  <TabItem
-                    icon={<Speaker size={20} />}
-                    label="Output"
-                    active={playbackScreen}
-                    onSelect={() => root({ kind: "outputs" })}
-                  />
-                  <TabItem
-                    icon={<SettingsIcon size={20} />}
-                    label="Settings"
-                    active={stack[0]?.kind === "settings"}
-                    onSelect={() => root({ kind: "settings" })}
-                  />
-                </TabBar>
               </div>
-            </div>
-          </ItemMenuHost>
-        </DownloadsProvider>
+              <div
+                className="app-mobile"
+                inert={nowOpen}
+                aria-hidden={nowOpen}
+                data-direction={direction}
+              >
+                <main
+                  className="app-mobile__content app-mobile__content--panes"
+                  {...(screen.kind !== "library" ? detailSwipe : {})}
+                >
+                  <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+                </main>
+                <div className="app-mobile__dock" ref={dock}>
+                  {toasts}
+                  <MiniPlayer
+                    track={track}
+                    playing={p.playing}
+                    position={positionSec}
+                    onPlayPause={p.playPause}
+                    onStop={p.stop}
+                    onExpand={() => toggleNow(true)}
+                    signalPath={p.signalPath}
+                    follow={followed}
+                    artTransitionName="now-art"
+                    volume={
+                      volume?.kind === "receiver" && <VolumeSheetButton model={volume} compact />
+                    }
+                  />
+                  <TabBar label="Main">
+                    <TabItem
+                      icon={<Library size={20} />}
+                      label="Library"
+                      active={onLibrary}
+                      onSelect={() => root({ kind: "library" })}
+                    />
+                    <TabItem
+                      icon={<UserRound size={20} />}
+                      label="You"
+                      active={stack[0]?.kind === "you" || stack[0]?.kind === "playlists"}
+                      onSelect={() => root({ kind: "you" })}
+                    />
+                    <TabItem
+                      icon={<Speaker size={20} />}
+                      label="Output"
+                      active={playbackScreen}
+                      onSelect={() => root({ kind: "outputs" })}
+                    />
+                    <TabItem
+                      icon={<SettingsIcon size={20} />}
+                      label="Settings"
+                      active={stack[0]?.kind === "settings"}
+                      onSelect={() => root({ kind: "settings" })}
+                    />
+                  </TabBar>
+                </div>
+              </div>
+            </ItemMenuHost>
+          </DownloadsProvider>
+        </OpenReader.Provider>
       </SourceProvider>
     );
   }
 
   return (
     <SourceProvider value={source}>
-      {roomView}
-      <DownloadsProvider onManage={openDownloads}>
-        <ItemMenuHost narrow={false} handlers={menuHandlers} trackSource={trackSource}>
-          <AmbientBackdrop src={track.artUrl} />
-          <AppShell
-            flush={!nowOpen}
-            sidebar={
-              <Sidebar
-                label="Main"
-                header={<span className="app-wordmark">Tonearm</span>}
-                footer={
-                  <AccountFooter info={info} onDisconnect={onDisconnect} onConnect={onConnect} />
-                }
-              >
-                <NavItem
-                  icon={<Library size={18} />}
-                  label="Library"
-                  active={!nowOpen && onLibrary}
-                  onSelect={() => root({ kind: "library" })}
-                />
-                <NavItem
-                  icon={<Disc3 size={18} />}
-                  label="Now playing"
-                  active={nowOpen}
-                  onSelect={() => toggleNow(!nowOpen)}
-                />
-                <NavSection title="You">
+      <OpenReader.Provider value={openReader}>
+        {roomView}
+        {readerView}
+        <DownloadsProvider onManage={openDownloads}>
+          <ItemMenuHost narrow={false} handlers={menuHandlers} trackSource={trackSource}>
+            <AmbientBackdrop src={track.artUrl} />
+            <AppShell
+              flush={!nowOpen}
+              sidebar={
+                <Sidebar
+                  label="Main"
+                  header={<span className="app-wordmark">Tonearm</span>}
+                  footer={
+                    <AccountFooter info={info} onDisconnect={onDisconnect} onConnect={onConnect} />
+                  }
+                >
                   <NavItem
-                    icon={<Heart size={18} />}
-                    label="Favourites"
-                    active={!nowOpen && screen.kind === "favourites"}
-                    onSelect={() => root({ kind: "favourites" })}
+                    icon={<Library size={18} />}
+                    label="Library"
+                    active={!nowOpen && onLibrary}
+                    onSelect={() => root({ kind: "library" })}
                   />
                   <NavItem
-                    icon={<HistoryIcon size={18} />}
-                    label="History"
-                    active={!nowOpen && screen.kind === "history"}
-                    onSelect={() => root({ kind: "history" })}
+                    icon={<Disc3 size={18} />}
+                    label="Now playing"
+                    active={nowOpen}
+                    onSelect={() => toggleNow(!nowOpen)}
                   />
-                  <NavItem
-                    icon={<ChartNoAxesColumn size={18} />}
-                    label="Stats"
-                    active={!nowOpen && (screen.kind === "stats" || screen.kind === "recap")}
-                    onSelect={() => root({ kind: "stats" })}
-                  />
-                  <NavItem
-                    icon={<Sparkles size={18} />}
-                    label="Discover"
-                    active={
-                      !nowOpen && ["mixes", "mix", "builder", "station"].includes(screen.kind)
-                    }
-                    onSelect={() => root({ kind: "mixes" })}
-                  />
-                  <NavItem
-                    icon={<ListMusic size={18} />}
-                    label="Playlists"
-                    active={!nowOpen && screen.kind === "playlists"}
-                    onSelect={() => root({ kind: "playlists" })}
-                  />
-                </NavSection>
-                {recentPlaylists.map((pl) => (
-                  <NavItem
-                    key={pl.id}
-                    icon={<PlaylistArt playlist={pl} size={64} className="app-nav-art" />}
-                    label={pl.name}
-                    active={!nowOpen && screen.kind === "playlist" && screen.playlist.id === pl.id}
-                    onSelect={() =>
-                      navigate(() => {
-                        setDirection("forward");
-                        setStack([
-                          { kind: "playlists" },
-                          { kind: "playlist", scope: playlistScope, playlist: pl },
-                        ]);
-                        setNowOpen(false);
-                      })
-                    }
-                  />
-                ))}
-                <NavSection title="Playback">
-                  <NavItem
-                    icon={<Speaker size={18} />}
-                    label="Output device"
-                    active={!nowOpen && screen.kind === "devices"}
-                    onSelect={() => root({ kind: "devices" })}
-                  />
-                  <NavItem
-                    icon={<Cast size={18} />}
-                    label="Receivers"
-                    active={!nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")}
-                    onSelect={() => root({ kind: "receivers" })}
-                  />
-                  {info && (
+                  <NavSection title="You">
                     <NavItem
-                      icon={<MonitorSpeaker size={18} />}
-                      label="Tonearm Connect"
-                      active={
-                        !nowOpen &&
-                        (screen.kind === "connect" ||
-                          screen.kind === "connect-player" ||
-                          screen.kind === "room")
-                      }
-                      onSelect={() => root({ kind: "connect" })}
+                      icon={<Heart size={18} />}
+                      label="Favourites"
+                      active={!nowOpen && screen.kind === "favourites"}
+                      onSelect={() => root({ kind: "favourites" })}
                     />
-                  )}
-                  <NavItem
-                    icon={<Waves size={18} />}
-                    label="Ambient sound"
-                    active={!nowOpen && screen.kind === "ambient"}
-                    onSelect={() => root({ kind: "ambient" })}
-                  />
-                  <NavItem
-                    icon={<Activity size={18} />}
-                    label="Diagnostics"
-                    active={!nowOpen && screen.kind === "diagnostics"}
-                    onSelect={() => root({ kind: "diagnostics" })}
-                  />
-                </NavSection>
-                <NavItem
-                  icon={<SettingsIcon size={18} />}
-                  label="Settings"
-                  active={!nowOpen && screen.kind === "settings"}
-                  onSelect={() => root({ kind: "settings" })}
-                />
-              </Sidebar>
-            }
-            player={
-              <PlayerBar
-                glow={materials.glow !== "off" && materials.barGlow}
-                visualizer={room ? undefined : visualizer}
-                waveform={waveform}
-                buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-                track={track}
-                favourite={p.current && !p.current.ambient ? currentHeart : undefined}
-                playing={p.playing}
-                shuffle={p.shuffle}
-                onShuffle={p.toggleShuffle}
-                repeat={p.repeat}
-                onRepeat={p.cycleRepeat}
-                onPlayPause={p.playPause}
-                onStop={p.stop}
-                onPrevious={p.previous}
-                onNext={p.next}
-                position={positionSec}
-                onSeek={p.seek}
-                follow={followed}
-                signalPath={p.signalPath}
-                onOpenSignalPath={() => setSignalOpen(true)}
-                outputName={route.target?.device.name ?? outputName}
-                casting={!!route.target}
-                volume={volume?.level}
-                onVolume={volume?.onLevel}
-                muted={volume?.muted}
-                onMuted={volume?.onMuted}
-                volumeLabel={volume?.label}
-                volumeDisabled={volume?.disabled}
-                onOpenOutput={openOutput}
-                onOpenNowPlaying={() => toggleNow(!nowOpen)}
-                onOpenMini={desktop ? () => void windows.showMini() : undefined}
-                artTransitionName={nowOpen ? undefined : "now-art"}
-              />
-            }
-          >
-            {nowOpen && (
-              <NowPlayingView
-                follow={followed}
-                viewActions={views}
-                sleepTimer={sleepButton}
-                visualizer={room ? undefined : visualizer}
-                track={track}
-                favourite={p.current && !p.current.ambient ? currentHeart : undefined}
-                palette={palette}
-                playing={p.playing}
-                position={positionSec}
-                signalPath={p.signalPath}
-                lyrics={currentLyrics}
-                soundSettings={ambientNow || undefined}
-                details={{ ...trackDetails(p.current), ...analysisDetails(analysis) }}
-                queue={queuePanel}
-                onSeek={p.seek}
-                onClose={() => toggleNow(false)}
-                tab={tab}
-                onTabChange={setTab}
-                artTransitionName="now-art"
-              />
-            )}
-            <Glass
-              level="thin"
-              flat
-              as="section"
-              className="app-pane app-pane--panes"
-              data-covered={nowOpen || undefined}
-              aria-hidden={nowOpen}
-              // Not `inert`: in WebKitGTK that restyles every card, half a second for a long list.
-              onFocus={nowOpen ? (e) => skipFocus(e.currentTarget, e.nativeEvent) : undefined}
-            >
-              <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
-              {toasts}
-            </Glass>
-          </AppShell>
-          <Dialog
-            open={signalOpen}
-            onClose={() => setSignalOpen(false)}
-            title="Signal path"
-            variant="sheet"
-          >
-            {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
-          </Dialog>
-          <Dialog
-            open={outputOpen}
-            onClose={() => setOutputOpen(false)}
-            title="Output device"
-            variant="sheet"
-          >
-            {outputOpen && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
-            {outputOpen && (
-              <OutputList
-                dsd={dsd}
-                format={soundFormat}
-                compact={narrow}
-                castRoute={route}
-                onConnect={
-                  info
-                    ? () => {
-                        setOutputOpen(false);
-                        root({ kind: "connect" });
+                    <NavItem
+                      icon={<HistoryIcon size={18} />}
+                      label="History"
+                      active={!nowOpen && screen.kind === "history"}
+                      onSelect={() => root({ kind: "history" })}
+                    />
+                    <NavItem
+                      icon={<ChartNoAxesColumn size={18} />}
+                      label="Stats"
+                      active={!nowOpen && (screen.kind === "stats" || screen.kind === "recap")}
+                      onSelect={() => root({ kind: "stats" })}
+                    />
+                    <NavItem
+                      icon={<Sparkles size={18} />}
+                      label="Discover"
+                      active={
+                        !nowOpen && ["mixes", "mix", "builder", "station"].includes(screen.kind)
                       }
-                    : undefined
-                }
-                android={android}
-                onChosen={() => {
-                  setOutputVersion((v) => v + 1);
-                  setOutputOpen(false);
-                }}
-                onReceivers={() => {
-                  setOutputOpen(false);
-                  root({ kind: "receivers" });
-                }}
-              />
-            )}
-          </Dialog>
-        </ItemMenuHost>
-      </DownloadsProvider>
+                      onSelect={() => root({ kind: "mixes" })}
+                    />
+                    <NavItem
+                      icon={<ListMusic size={18} />}
+                      label="Playlists"
+                      active={!nowOpen && screen.kind === "playlists"}
+                      onSelect={() => root({ kind: "playlists" })}
+                    />
+                  </NavSection>
+                  {recentPlaylists.map((pl) => (
+                    <NavItem
+                      key={pl.id}
+                      icon={<PlaylistArt playlist={pl} size={64} className="app-nav-art" />}
+                      label={pl.name}
+                      active={
+                        !nowOpen && screen.kind === "playlist" && screen.playlist.id === pl.id
+                      }
+                      onSelect={() =>
+                        navigate(() => {
+                          setDirection("forward");
+                          setStack([
+                            { kind: "playlists" },
+                            { kind: "playlist", scope: playlistScope, playlist: pl },
+                          ]);
+                          setNowOpen(false);
+                        })
+                      }
+                    />
+                  ))}
+                  <NavSection title="Playback">
+                    <NavItem
+                      icon={<Speaker size={18} />}
+                      label="Output device"
+                      active={!nowOpen && screen.kind === "devices"}
+                      onSelect={() => root({ kind: "devices" })}
+                    />
+                    <NavItem
+                      icon={<Cast size={18} />}
+                      label="Receivers"
+                      active={
+                        !nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")
+                      }
+                      onSelect={() => root({ kind: "receivers" })}
+                    />
+                    {info && (
+                      <NavItem
+                        icon={<MonitorSpeaker size={18} />}
+                        label="Tonearm Connect"
+                        active={
+                          !nowOpen &&
+                          (screen.kind === "connect" ||
+                            screen.kind === "connect-player" ||
+                            screen.kind === "room")
+                        }
+                        onSelect={() => root({ kind: "connect" })}
+                      />
+                    )}
+                    <NavItem
+                      icon={<Waves size={18} />}
+                      label="Ambient sound"
+                      active={!nowOpen && screen.kind === "ambient"}
+                      onSelect={() => root({ kind: "ambient" })}
+                    />
+                    <NavItem
+                      icon={<Activity size={18} />}
+                      label="Diagnostics"
+                      active={!nowOpen && screen.kind === "diagnostics"}
+                      onSelect={() => root({ kind: "diagnostics" })}
+                    />
+                  </NavSection>
+                  <NavItem
+                    icon={<SettingsIcon size={18} />}
+                    label="Settings"
+                    active={!nowOpen && screen.kind === "settings"}
+                    onSelect={() => root({ kind: "settings" })}
+                  />
+                </Sidebar>
+              }
+              player={
+                <PlayerBar
+                  glow={materials.glow !== "off" && materials.barGlow}
+                  visualizer={room ? undefined : visualizer}
+                  waveform={waveform}
+                  buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
+                  track={track}
+                  favourite={p.current && !p.current.ambient ? currentHeart : undefined}
+                  playing={p.playing}
+                  shuffle={p.shuffle}
+                  onShuffle={p.toggleShuffle}
+                  repeat={p.repeat}
+                  onRepeat={p.cycleRepeat}
+                  onPlayPause={p.playPause}
+                  onStop={p.stop}
+                  onPrevious={p.previous}
+                  onNext={p.next}
+                  position={positionSec}
+                  onSeek={p.seek}
+                  follow={followed}
+                  signalPath={p.signalPath}
+                  onOpenSignalPath={() => setSignalOpen(true)}
+                  outputName={route.target?.device.name ?? outputName}
+                  casting={!!route.target}
+                  volume={volume?.level}
+                  onVolume={volume?.onLevel}
+                  muted={volume?.muted}
+                  onMuted={volume?.onMuted}
+                  volumeLabel={volume?.label}
+                  volumeDisabled={volume?.disabled}
+                  onOpenOutput={openOutput}
+                  onOpenNowPlaying={() => toggleNow(!nowOpen)}
+                  onOpenMini={desktop ? () => void windows.showMini() : undefined}
+                  artTransitionName={nowOpen ? undefined : "now-art"}
+                />
+              }
+            >
+              {nowOpen && (
+                <NowPlayingView
+                  follow={followed}
+                  viewActions={views}
+                  sleepTimer={sleepButton}
+                  visualizer={room ? undefined : visualizer}
+                  track={track}
+                  favourite={p.current && !p.current.ambient ? currentHeart : undefined}
+                  palette={palette}
+                  playing={p.playing}
+                  position={positionSec}
+                  signalPath={p.signalPath}
+                  lyrics={currentLyrics}
+                  soundSettings={ambientNow || undefined}
+                  details={{ ...trackDetails(p.current), ...analysisDetails(analysis) }}
+                  onPerson={creditPerson}
+                  queue={queuePanel}
+                  onSeek={p.seek}
+                  onClose={() => toggleNow(false)}
+                  tab={tab}
+                  onTabChange={setTab}
+                  artTransitionName="now-art"
+                />
+              )}
+              <Glass
+                level="thin"
+                flat
+                as="section"
+                className="app-pane app-pane--panes"
+                data-covered={nowOpen || undefined}
+                aria-hidden={nowOpen}
+                // Not `inert`: in WebKitGTK that restyles every card, half a second for a long list.
+                onFocus={nowOpen ? (e) => skipFocus(e.currentTarget, e.nativeEvent) : undefined}
+              >
+                <BrowseCache.Provider value={browseCache}>{panes}</BrowseCache.Provider>
+                {toasts}
+              </Glass>
+            </AppShell>
+            <Dialog
+              open={signalOpen}
+              onClose={() => setSignalOpen(false)}
+              title="Signal path"
+              variant="sheet"
+            >
+              {signalOpen && <SignalPathPanel path={p.signalPath} hideLabel />}
+            </Dialog>
+            <Dialog
+              open={outputOpen}
+              onClose={() => setOutputOpen(false)}
+              title="Output device"
+              variant="sheet"
+            >
+              {outputOpen && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
+              {outputOpen && (
+                <OutputList
+                  dsd={dsd}
+                  format={soundFormat}
+                  compact={narrow}
+                  castRoute={route}
+                  onConnect={
+                    info
+                      ? () => {
+                          setOutputOpen(false);
+                          root({ kind: "connect" });
+                        }
+                      : undefined
+                  }
+                  android={android}
+                  onChosen={() => {
+                    setOutputVersion((v) => v + 1);
+                    setOutputOpen(false);
+                  }}
+                  onReceivers={() => {
+                    setOutputOpen(false);
+                    root({ kind: "receivers" });
+                  }}
+                />
+              )}
+            </Dialog>
+          </ItemMenuHost>
+        </DownloadsProvider>
+      </OpenReader.Provider>
     </SourceProvider>
   );
 }

@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import type { TrackCredit } from "../types/credits";
 import type { TrackDetailsData, TrackProfile, TrackTexture } from "../types/player";
 import type { SignalPath } from "../types/signalPath";
+import { CreditList, groupCredits } from "./Credits";
 import { describeSignalPath, SignalTrace } from "./SignalPath";
 
 export function formatBytes(bytes: number): string {
@@ -102,6 +104,8 @@ export interface TrackDetailsProps {
   signalPath?: SignalPath | undefined;
   /** Whether ReplayGain is currently applied to playback. */
   replayGainApplied?: boolean;
+  /** Opens a credited person; leave out to show plain names. */
+  onPerson?: ((credit: TrackCredit) => void) | undefined;
 }
 
 /** Everything known about the playing track: credits, the file itself, and loudness data. */
@@ -109,6 +113,7 @@ export function TrackDetails({
   details: d,
   signalPath,
   replayGainApplied = false,
+  onPerson,
 }: TrackDetailsProps) {
   const f = d.file;
   const tags = d.recordingTags;
@@ -206,7 +211,12 @@ export function TrackDetails({
         </section>
       )}
       <Profile profile={d.profile} texture={d.texture} />
-      {d.credits.length > 0 && (
+      {d.people?.length ? (
+        <section className="ta-details__section">
+          <h3 className="ta-label">Credits</h3>
+          <CreditList groups={groupCredits(d.people)} onPerson={onPerson} />
+        </section>
+      ) : d.credits.length > 0 ? (
         <section className="ta-details__section">
           <h3 className="ta-label">Credits</h3>
           <dl>
@@ -217,7 +227,7 @@ export function TrackDetails({
             ))}
           </dl>
         </section>
-      )}
+      ) : null}
       <section className="ta-details__section">
         <h3 className="ta-label">File</h3>
         <dl>

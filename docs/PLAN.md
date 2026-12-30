@@ -562,14 +562,19 @@ and later the map and music universe. Keep existing [radio](radio.md) controls.
 
 ### Phase 22 — Albums and credits
 
-- [ ] Read local back covers, disc art, scans, liner notes and PDF booklets.
-      Browse them from albums and Listening Room. Extend optional Cover Art
-      Archive lookup to cache [back covers, disc art and booklet pages for the
-      matched release](roadmap-options.md#album-material-and-people). Keep local
-      art first. Test an album with no local scans and incomplete online coverage.
-- [ ] Index tagged performer, production and engineering credits. Follow a
-      person to other recordings in the collection. Offer a sourced online
-      lookup for additional relationships and profiles with match review.
+- [x] **Album material backend.** Read local back covers, disc art, scans,
+      liner notes and PDF booklets. Cache [Cover Art Archive pages for the
+      matched release](roadmap-options.md#album-material-and-people) on
+      demand. Keep local art first and extra downloads opt-in per album.
+- [x] **Credits and people backend.** Index tagged performer, production
+      and engineering credits. List a person's recordings, including offline.
+      Support sourced MusicBrainz relationships and admin match review.
+- [x] **App and admin screens.** Open [artwork and booklets](album-materials.md)
+      from albums and Listening Room, explore credits and recordings, choose
+      offline extras per album and review shared profiles in admin.
+- [ ] **Device and catalogue checks.** Try an album with no local scans and
+      incomplete online coverage, a multi-disc release, ambiguous credits
+      and offline access on [real devices](testing/manual-checklist.md#albums-and-credits).
 
 ### Phase 23 — Dynamic downloads
 

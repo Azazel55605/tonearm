@@ -4,6 +4,10 @@ import { tvTextField } from "./tvRemote";
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { OtherEditions } from "./OtherEditions";
+import { AlbumCredits, type PersonRef } from "./AlbumCredits";
+import { ReaderButton } from "./AlbumReader";
+import { AlbumExtras } from "./KeepMaterials";
+import { readerAlbum } from "./reader";
 import { folderQueue, useItemMenu, type MenuApi } from "./ItemMenu";
 import {
   downloadKey,
@@ -143,6 +147,8 @@ export function trackRows(
   menu: MenuApi | null = null,
   marks: DownloadMarks | null = null,
   favourites: FavouriteStore | null = null,
+  /** Said after the artist, such as someone's part in the recording. */
+  note?: (t: Track) => string,
 ) {
   return tracks.map((t, i) => (
     <TrackRow
@@ -159,7 +165,7 @@ export function trackRows(
       }
       index={numbered(t, i)}
       title={t.title}
-      artist={t.artist.name}
+      artist={[t.artist.name, note?.(t)].filter(Boolean).join(" · ")}
       durationSec={t.durationMs / 1000}
       format={formatBadge(t.format)}
       current={t.id === currentId}
@@ -1512,11 +1518,13 @@ export const AlbumScreen = memo(function AlbumScreen({
   onQueue,
   onBack,
   onOpenAlbum,
+  onPerson,
 }: PlayProps & {
   album: Album;
   mobile: boolean;
   onBack: () => void;
   onOpenAlbum: (album: Album) => void;
+  onPerson?: ((person: PersonRef) => void) | undefined;
 }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
@@ -1556,6 +1564,7 @@ export const AlbumScreen = memo(function AlbumScreen({
             >
               Play album
             </Button>
+            {mobile && <ReaderButton album={readerAlbum(a)} compact />}
             {onQueue && (
               <Button
                 variant="ghost"
@@ -1566,6 +1575,7 @@ export const AlbumScreen = memo(function AlbumScreen({
                 Add to queue
               </Button>
             )}
+            {!mobile && <ReaderButton album={readerAlbum(a)} />}
             {albumHeart && <FavouriteButton {...albumHeart} />}
             {menu && (
               <MenuButton
@@ -1595,6 +1605,10 @@ export const AlbumScreen = memo(function AlbumScreen({
           favourites,
         )}
       </TrackList>
+      {library.kind !== "device" && (
+        <AlbumExtras albumId={a.id} title={a.title} trackIds={tracks.map((t) => t.id)} />
+      )}
+      <AlbumCredits tracks={tracks} onPerson={onPerson} />
       {library.kind === "server" && (
         <OtherEditions key={album.id} albumId={album.id} mobile={mobile} onOpen={onOpenAlbum} />
       )}

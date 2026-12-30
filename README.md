@@ -65,12 +65,18 @@ unchanged. Music stored only on a phone or desktop stays local.
   missing years, genres, disc and track numbers and recording and release IDs.
   Automatic searches need a unique edition and a consistent track list.
   The server paces requests, so large libraries can take time.
+  In **Folders & scans → People**, an admin can look up a credited person
+  by tagged artist ID or name.
+  Name searches need admin confirmation before a profile is shared.
 - **[Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API)**
   requests a front cover by release ID when the album lacks local art. If
   the exact cover is missing and a MusicBrainz release group is known, the
   server tries that group. Enable both sources for albums without tagged IDs.
   The Internet Archive delivers the images. Tonearm caches the cover and
-  uses its normal thumbnail and colour pipeline.
+  uses its normal thumbnail and colour pipeline. When a client asks for
+  [additional album material](docs/album-materials.md), only the exact
+  release can supply back covers, disc art and booklet pages. Local scans
+  come first. Keep personal documents outside shared album and scan folders.
 - **[LRCLIB](https://lrclib.net/docs)** receives the title, artist, album
   if known and duration when a client, download or Listening Room requests
   missing lyrics. Embedded lyrics and adjacent `.lrc` files take priority.

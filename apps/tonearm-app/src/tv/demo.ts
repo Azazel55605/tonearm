@@ -1026,7 +1026,7 @@ export function installTvDemo() {
         window.__tonearmTVKey?.(e.key as "Enter");
       } else if (e.key === "Escape" || e.key === "Backspace") {
         e.preventDefault();
-        const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+        const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
         if (dialog) dialog.close();
         else if (backChannel)
           internals().runCallback(backChannel.id, { index: backIndex++, message: {} });

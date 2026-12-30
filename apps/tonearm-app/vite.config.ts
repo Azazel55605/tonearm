@@ -1,12 +1,13 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { pdfAssets } from "./pdfAssets.ts";
 
 // Set by `tauri android dev` / `tauri ios dev` so devices on the network can reach the dev server.
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pdfAssets()],
   clearScreen: false,
   server: {
     port: 1420,

@@ -1,6 +1,7 @@
 /** The item menu: what can be done with a track, album, artist or folder. */
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import {
+  BookOpen,
   Disc3,
   BookmarkPlus,
   Download,
@@ -45,7 +46,10 @@ import {
   type Track,
 } from "./bridge";
 import { isBroadcaster, providerName, sourceOf, type ProviderPlace } from "./providers";
+import { personOf, type PersonRef } from "./AlbumCredits";
+import { OpenReader } from "./AlbumReader";
 import { ArchiveAttribution } from "./Attribution";
+import { readerAlbum, type ReaderAlbum } from "./reader";
 import { analysisDetails, useAnalysis } from "./analysis";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
@@ -97,6 +101,10 @@ export interface MenuHandlers {
   openAlbum: (album: Album) => void;
   openArtist: (artist: Artist) => void;
   showFolder: (at: FolderRef) => void;
+  /** Opens the artwork and booklet reader. */
+  openReader?: ((album: ReaderAlbum) => void) | undefined;
+  /** Opens a credited person. */
+  openPerson?: ((person: PersonRef) => void) | undefined;
   /** Opens a YouTube Music album or artist for a streamed track. */
   openProvider?: (place: ProviderPlace) => void;
   /** Radio from an item: start it now, or save it as a station. */
@@ -178,6 +186,7 @@ export function trackDetails(t: Track | null): TrackDetailsData {
     trackNumber: t?.trackNumber ?? undefined,
     discNumber: t?.discNumber ?? undefined,
     genre: t?.genre ?? undefined,
+    people: t?.credits,
     credits: credits.flatMap(([role, name]) => (name ? [{ role, names: [name] }] : [])),
     recordingTags: tags,
     acoustidId: t?.acoustidId ?? undefined,
@@ -493,6 +502,12 @@ export function menuActions(
         run("Couldn't open the artist", async () => h.openArtist(await library.artist(artistId))),
     });
   }
+  if (item.kind === "album" && h.openReader)
+    go.push({
+      label: "Artwork & booklet",
+      icon: <BookOpen size={16} />,
+      onSelect: () => h.openReader?.(readerAlbum(item.album)),
+    });
   if (item.kind === "track" || item.kind === "album") {
     go.push({
       label: "Show in folder",
@@ -732,7 +747,15 @@ function Rows({ rows }: { rows: [string, ReactNode, boolean?][] }) {
 
 const length = (ms: number) => formatDuration(ms / 1000);
 
-function TrackInfo({ track, replayGainApplied }: { track: Track; replayGainApplied: boolean }) {
+function TrackInfo({
+  track,
+  replayGainApplied,
+  onPerson,
+}: {
+  track: Track;
+  replayGainApplied: boolean;
+  onPerson?: ((person: PersonRef) => void) | undefined;
+}) {
   const source = useLibrarySource();
   // Streamed music has no local analysis.
   const analysis = useAnalysis(
@@ -744,6 +767,7 @@ function TrackInfo({ track, replayGainApplied }: { track: Track; replayGainAppli
       <TrackDetails
         details={{ ...trackDetails(track), ...analysisDetails(analysis) }}
         replayGainApplied={replayGainApplied}
+        onPerson={onPerson && ((credit) => onPerson(personOf(track, credit)))}
       />
       {attribution && <ArchiveAttribution source={attribution} />}
     </>
@@ -754,14 +778,18 @@ function TrackInfo({ track, replayGainApplied }: { track: Track; replayGainAppli
 export function ItemInfo({
   item,
   replayGainApplied = false,
+  onPerson,
 }: {
   item: MenuItem;
   /** For a track: it's playing at the level of its ReplayGain tags. */
   replayGainApplied?: boolean;
+  onPerson?: ((person: PersonRef) => void) | undefined;
 }) {
   switch (item.kind) {
     case "track":
-      return <TrackInfo track={item.track} replayGainApplied={replayGainApplied} />;
+      return (
+        <TrackInfo track={item.track} replayGainApplied={replayGainApplied} onPerson={onPerson} />
+      );
     case "album": {
       const a = item.album;
       const format = a.format
@@ -840,11 +868,13 @@ export function ItemMenuHost({
   const run = (failed: string, f: () => Promise<void>) => {
     f().catch((e: unknown) => setFailure({ title: failed, message: errorText(e) }));
   };
+  const openReader = useContext(OpenReader);
   const store = useDownloadStore();
   const downloads = useDownloads();
   const showDownloads = useOpenDownloads();
   const allHandlers: MenuHandlers = {
     ...handlers,
+    openReader: openReader ?? undefined,
     download: (item, tracks) => {
       const { title, subtitle, artworkId, seed } = describe(item);
       return store.add(
@@ -907,6 +937,13 @@ export function ItemMenuHost({
           <ItemInfo
             item={info}
             replayGainApplied={info.kind === "track" && !!handlers.replayGainApplied?.(info.track)}
+            onPerson={
+              handlers.openPerson &&
+              ((person) => {
+                setInfo(null);
+                handlers.openPerson?.(person);
+              })
+            }
           />
         )}
       </Dialog>
