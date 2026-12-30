@@ -36,7 +36,7 @@ pub use media::{
 use std::sync::OnceLock;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
-use jni::objects::{Global, JByteBuffer, JObject, JString};
+use jni::objects::{Global, JByteArray, JByteBuffer, JObject, JString};
 use jni::{Env, EnvUnowned, JavaVM, jni_mangle, jni_sig, jni_str};
 use serde::Deserialize;
 use tonearm_ac3::Ac3;
@@ -151,6 +151,27 @@ pub fn music_card_changed<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>)
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+#[jni_mangle("com.tonearm.player.AudioBridge")]
+pub fn decode_music_card<'a>(
+    mut unowned: EnvUnowned<'a>,
+    _bridge: JObject<'a>,
+    pixels: JByteArray<'a>,
+    width: i32,
+    height: i32,
+) -> jni::sys::jstring {
+    unowned
+        .with_env(|env| -> JniResult<_> {
+            let luma = env.convert_byte_array(&pixels)?;
+            let code = crate::music_cards::scanner::decode(
+                &luma,
+                width.try_into().unwrap_or_default(),
+                height.try_into().unwrap_or_default(),
+            );
+            Ok(env.new_string(code.unwrap_or_default())?.into_raw())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 pub fn music_card(action: &str) -> std::result::Result<serde_json::Value, String> {

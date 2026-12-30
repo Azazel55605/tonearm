@@ -1,7 +1,9 @@
 package com.tonearm.player
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
@@ -14,11 +16,6 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -42,6 +39,15 @@ internal object MusicCards {
         else emit("preview", match.groupValues[1])
     }
 
+    fun scanResult(code: Int, data: Intent?) {
+        when (code) {
+            Activity.RESULT_OK -> scanned(data?.getStringExtra("card"))
+            Activity.RESULT_FIRST_USER -> emit("error", message = data?.getStringExtra("error")
+                ?: "Can't open the camera. You can paste a link under Music cards.")
+            else -> emit("cancelled")
+        }
+    }
+
     fun accept(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW || intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
             if (intent.data?.scheme == "tonearm") scanned(intent.dataString)
@@ -54,10 +60,11 @@ internal object MusicCards {
         if (type == "take") return (pending.getAndSet(null) ?: JSONObject()).toString()
         if (screen == null) return JSONObject().put("error", "Open Tonearm first.").toString()
         if (type == "status") {
-            val nfc = NfcAdapter.getDefaultAdapter(screen)
-            val scanner = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(screen)
-            return JSONObject().put("scanner", scanner == ConnectionResult.SUCCESS)
-                .put("nfc", nfc != null).put("enabled", nfc?.isEnabled == true).toString()
+            // A disabled or unavailable NFC service shouldn't hide the camera.
+            val nfc = runCatching { NfcAdapter.getDefaultAdapter(screen)?.isEnabled }.getOrNull()
+            val scanner = screen.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+            return JSONObject().put("scanner", scanner)
+                .put("nfc", nfc != null).put("enabled", nfc == true).toString()
         }
         main.post {
             try {
@@ -66,18 +73,14 @@ internal object MusicCards {
                     "cancel" -> leave(screen)
                     "scan" -> {
                         leave(screen)
-                        val options = GmsBarcodeScannerOptions.Builder()
-                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-                        GmsBarcodeScanning.getClient(screen, options).startScan()
-                            .addOnSuccessListener { scanned(it.rawValue) }
-                            .addOnCanceledListener { emit("cancelled") }
-                            .addOnFailureListener { emit("error", message = "Can't open the QR scanner. Check Google Play services or paste the card link.") }
+                        screen.scanMusicCard()
                     }
                     "write" -> begin(screen, request)
                     "print" -> printCards(screen, request)
                 }
             } catch (e: Exception) {
-                emit("error", message = e.message ?: "Couldn't open the card tool.")
+                emit("error", message = if (type == "scan") screen.getString(R.string.card_camera_error)
+                    else e.message ?: "Couldn't open the card tool.")
             }
         }
         return "{}"

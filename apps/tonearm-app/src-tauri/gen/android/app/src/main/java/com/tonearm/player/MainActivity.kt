@@ -15,6 +15,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 class MainActivity : TauriActivity() {
   private var tvRemote: TvRemote? = null
   private val musicFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree(), DeviceFolders::complete)
+  private val cardScanner = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    MusicCards.scanResult(it.resultCode, it.data)
+  }
+  fun scanMusicCard() = cardScanner.launch(android.content.Intent(this, CardScannerActivity::class.java))
   private val bluetoothAccess = BluetoothAccess(this)
   private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(this, "To connect to a LAN server, allow Nearby devices in Tonearm’s app settings.", Toast.LENGTH_LONG).show()

@@ -16,6 +16,7 @@ import { CardEditor, type EditorStart } from "./CardEditor";
 import { CardHostProvider, kindNames, useCardHost, type CardHost } from "./cardHost";
 import { cardLink, useCardLink, useCardTools } from "./cardLink";
 import { CardSheet } from "./CardSheet";
+import type { Target } from "./castBridge";
 import {
   musicCardId,
   musicCards,
@@ -26,6 +27,18 @@ import {
 } from "./musicCards";
 import { useNoticeStore } from "./notices";
 import { Head } from "./screens";
+
+/** Phones and tablets are signed-in controllers. They don't need a reader key. */
+export function CardScanButton() {
+  const tools = useCardTools(true);
+  return tools?.scanner ? (
+    <IconButton
+      label="Scan a music card"
+      icon={<ScanLine size={20} />}
+      onClick={() => void cardLink.scan()}
+    />
+  ) : null;
+}
 
 /** Previews loaded at once. A long list fills in from the top. */
 const AT_ONCE = 4;
@@ -324,6 +337,7 @@ function RevokeDialog({
 /** Opens cards for everything inside it, and for codes scanned on the phone. */
 export function MusicCardsHost({
   signedIn,
+  target,
   offline,
   android,
   narrow,
@@ -334,6 +348,7 @@ export function MusicCardsHost({
   children,
 }: {
   signedIn: boolean;
+  target?: Target | null;
   offline: boolean;
   android: boolean;
   narrow: boolean;
@@ -413,6 +428,7 @@ export function MusicCardsHost({
         <CardSheet
           key={shown}
           id={shown}
+          target={target ?? null}
           card={own?.id === shown ? own : undefined}
           android={android}
           narrow={narrow}

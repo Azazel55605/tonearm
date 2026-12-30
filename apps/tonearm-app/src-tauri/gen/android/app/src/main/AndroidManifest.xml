@@ -15,6 +15,10 @@
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
@@ -60,6 +64,7 @@
                 <data android:scheme="tonearm" android:host="card" android:pathPrefix="/" />
             </intent-filter>
         </activity>
+        <activity android:name=".CardScannerActivity" android:exported="false" />
         <!-- Older NFC services don't have Android 17's dispatch permission.
              Enable exactly one NFC alias without restricting the main launcher. -->
         <activity-alias android:name=".LegacyMusicTag" android:targetActivity=".MainActivity"

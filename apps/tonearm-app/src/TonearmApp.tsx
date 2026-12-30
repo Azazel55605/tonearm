@@ -85,7 +85,7 @@ import {
   DownloadsProvider,
   DownloadsScreen,
 } from "./DownloadsUi";
-import { MusicCardsHost, CardsScreen } from "./CardsUi";
+import { CardScanButton, MusicCardsHost, CardsScreen } from "./CardsUi";
 import { CardPrintScreen } from "./PrintCards";
 import { CardReadersSection } from "./CardReaders";
 import { cardLink, useCardLink } from "./cardLink";
@@ -1282,7 +1282,16 @@ function Connected({
   });
   const openDownloads = () => (narrow ? push({ kind: "downloads" }) : root({ kind: "downloads" }));
   const signedIn = !!info;
-  const downloadsButton = useMemo(() => (signedIn ? <DownloadsButton /> : undefined), [signedIn]);
+  const downloadsButton = useMemo(
+    () =>
+      signedIn ? (
+        <>
+          {android && <CardScanButton />}
+          <DownloadsButton />
+        </>
+      ) : undefined,
+    [android, signedIn],
+  );
   const chooseSource = useStable((next: SourceChoice) => {
     setChoice(next);
     setQuery("");
@@ -1536,6 +1545,7 @@ function Connected({
   const withCards = (content: ReactNode) => (
     <MusicCardsHost
       signedIn={!!info}
+      target={route.target}
       offline={!online}
       android={android}
       narrow={narrow}

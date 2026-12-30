@@ -108,7 +108,10 @@ repositories {
 }
 
 dependencies {
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    val cameraVersion = "1.7.0"
+    implementation("androidx.camera:camera-camera2:$cameraVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraVersion")
+    implementation("androidx.camera:camera-view:$cameraVersion")
     implementation("com.google.oboe:oboe:1.11.2")
     implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
     implementation("androidx.webkit:webkit:1.14.0")

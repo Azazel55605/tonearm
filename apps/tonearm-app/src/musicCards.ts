@@ -107,6 +107,8 @@ export const musicCards = {
   pairings: () => server.get<Pairing[]>("jukebox/pairings"),
   pair: (policy: PairingPolicy) =>
     server.send<Pairing & { token: string }>("POST", "jukebox/pairings", policy),
+  updateReader: (id: string, policy: Extract<PairingPolicy, { type: "reader" }>) =>
+    server.send<Pairing>("PUT", "jukebox/pairings/" + checked(id), policy),
   unpair: (id: string) => server.send<null>("DELETE", "jukebox/pairings/" + checked(id)),
 };
 
@@ -130,9 +132,16 @@ export const androidMusicCards = {
         })
         .catch(failed);
     const stop = await listen("music-card-changed", take);
+    // The scanner activity can finish before Android resumes the WebView.
+    // Native take is atomic, so a delayed event can't re-open the same card.
+    const resume = () => {
+      if (!document.hidden) take();
+    };
+    document.addEventListener("visibilitychange", resume);
     take();
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", resume);
       stop();
     };
   },

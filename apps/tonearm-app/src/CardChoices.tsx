@@ -66,7 +66,8 @@ const kinds: Record<CardOutput["kind"], string> = {
   connect: "Tonearm player",
 };
 
-export const outputKey = (o: Pick<CardOutput, "output">) => JSON.stringify(o.output);
+export const outputKey = ({ output }: Pick<CardOutput, "output">) =>
+  output.type === "connect" ? "connect:" + output.player : "cast:" + output.device;
 
 /** An output as a row. `blocked` says why it can't be used although it's there. */
 export function outputChoice(o: CardOutput, blocked?: string | null): Choice {

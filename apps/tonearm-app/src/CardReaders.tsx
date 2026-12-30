@@ -1,4 +1,4 @@
-/** Settings → Music cards: readers that play the cards held to them in one room. */
+/** Settings → Music cards: external readers and their current destinations. */
 import { useEffect, useState } from "react";
 import { Copy, Plus, QrCode } from "lucide-react";
 import { Button, Checkbox, Dialog, Glass, Segmented, TextField } from "@tonearm/design";
@@ -64,19 +64,21 @@ function CopyText({ label, text, what }: { label: string; text: string; what: st
 
 function PairReader({
   url,
+  reader,
   narrow,
   onPaired,
   onClose,
 }: {
   url: string;
+  reader: Reader | null;
   narrow: boolean;
   onPaired: () => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(reader?.policy.name ?? "");
   const [outputs, setOutputs] = useState<CardOutput[] | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [privately, setPrivately] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(reader ? outputKey(reader.policy) : null);
+  const [privately, setPrivately] = useState(reader?.policy.pauseHistory ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Only ever kept here: closing the dialog forgets it.
@@ -99,13 +101,18 @@ function PairReader({
     setBusy(true);
     setError(null);
     try {
-      const made = await musicCards.pair({
+      const policy: ReaderPolicy = {
         type: "reader",
         name: name.trim(),
         output: output.output,
         pauseHistory: privately,
-      });
-      setToken(made.token);
+      };
+      if (reader) {
+        await musicCards.updateReader(reader.id, policy);
+        onClose();
+      } else {
+        setToken((await musicCards.pair(policy)).token);
+      }
       onPaired();
     } catch (e) {
       setError(errorText(e));
@@ -150,7 +157,7 @@ function PairReader({
     <Dialog
       open
       onClose={onClose}
-      title="Pair a reader"
+      title={reader ? "Change reader output" : "Pair a reader"}
       variant={narrow ? "sheet" : "dialog"}
       className="app-card-editor"
       actions={
@@ -163,12 +170,17 @@ function PairReader({
             disabled={busy || !name.trim() || !output}
             onClick={() => void pair()}
           >
-            {busy ? "Pairing…" : "Pair reader"}
+            {reader ? (busy ? "Saving…" : "Save changes") : busy ? "Pairing…" : "Pair reader"}
           </Button>
         </>
       }
     >
       <div className="app-card-body">
+        {reader && (
+          <p className="ta-secondary">
+            The next card plays on the new output. The reader keeps its key.
+          </p>
+        )}
         <TextField
           label="Name"
           placeholder="Kitchen reader"
@@ -220,7 +232,7 @@ export function CardReadersSection({
   const [readers, setReaders] = useState<Reader[] | null>(null);
   const [outputs, setOutputs] = useState<CardOutput[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [pairing, setPairing] = useState(false);
+  const [pairing, setPairing] = useState<Reader | "new" | null>(null);
   const [removing, setRemoving] = useState<Reader | null>(null);
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
@@ -244,19 +256,19 @@ export function CardReadersSection({
       live = false;
     };
   }, [round]);
-  const roomOf = (r: Reader) =>
-    outputs.find((o) => outputKey(o) === JSON.stringify(r.policy.output))?.name;
+  const roomOf = (r: Reader) => outputs.find((o) => outputKey(o) === outputKey(r.policy))?.name;
   return (
     <Glass as="section" className="app-readers">
       <div className="app-scenes__head">
         <h2 className="ta-title">Readers</h2>
-        <Button size="sm" icon={<Plus size={16} />} onClick={() => setPairing(true)}>
+        <Button size="sm" icon={<Plus size={16} />} onClick={() => setPairing("new")}>
           Pair a reader
         </Button>
       </div>
       <p className="ta-secondary">
-        A QR scanner or NFC reader on a computer in the room. It plays the cards held to it on the
-        output you choose, and can do nothing else.
+        On Android, scan from Library and choose a player each time. Phones and tablets need no
+        pairing. Pair a USB scanner or NFC reader here to play cards automatically on a chosen
+        output.
       </p>
       {error && (
         <div className="app-card-actions">
@@ -287,6 +299,13 @@ export function CardReadersSection({
               </span>
               <Button
                 size="sm"
+                onClick={() => setPairing(r)}
+                aria-label={`Change output for ${r.policy.name}`}
+              >
+                Change output
+              </Button>
+              <Button
+                size="sm"
                 variant="ghost"
                 aria-label={`Disconnect ${r.policy.name}`}
                 onClick={() => setRemoving(r)}
@@ -303,7 +322,13 @@ export function CardReadersSection({
         </Button>
       </div>
       {pairing && (
-        <PairReader url={url} narrow={narrow} onPaired={reload} onClose={() => setPairing(false)} />
+        <PairReader
+          url={url}
+          reader={pairing === "new" ? null : pairing}
+          narrow={narrow}
+          onPaired={reload}
+          onClose={() => setPairing(null)}
+        />
       )}
       <Dialog
         open={removing !== null}

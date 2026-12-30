@@ -84,7 +84,7 @@ fn sharing_request(method: &str, path: &str) -> bool {
             ("GET" | "POST", ["cards" | "pairings"]) | ("POST", ["print"]) => true,
             ("GET" | "PUT" | "DELETE", ["cards", id])
             | ("POST", ["cards", id, "play"])
-            | ("DELETE", ["pairings", id]) => playlist(id),
+            | ("DELETE" | "PUT", ["pairings", id]) => playlist(id),
             _ => false,
         };
     }
@@ -864,6 +864,14 @@ mod tests {
             &format!("jukebox/cards/{}/play", "a".repeat(32))
         ));
         assert!(!sharing_request("POST", "jukebox/reader"));
+        assert!(sharing_request(
+            "PUT",
+            &format!("jukebox/pairings/{}", "a".repeat(32))
+        ));
+        assert!(!sharing_request(
+            "PUT",
+            &format!("jukebox/admin/cards/{}", "a".repeat(32))
+        ));
         assert!(!sharing_request("POST", "home-assistant"));
         assert!(!sharing_request("POST", "jukebox/cards/../play"));
         assert!(sharing_request("GET", &room));

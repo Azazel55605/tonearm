@@ -16,7 +16,9 @@ connection, even if the music is downloaded.
 | Desktop and phone **You → Music cards** | List my cards, scan or paste a code, preview, play, reassign, print several or revoke. Confirm reassignment and revocation separately. |
 | Card details | Cover, name, actual selection, sharing, **Print or export**, and **Write NFC sticker** on supported phones. |
 | Phone app root | Listen for QR results and incoming NFC or card links, including cold starts. Open a confirmation sheet. |
-| **Settings → Music cards → Readers** | Pair a room reader to one output, review its settings and disconnect it. |
+| Android **Library** | Tap **Scan a music card** beside Downloads. Choose a destination on each scan without pairing the phone or tablet. |
+| **Settings → Music cards → Readers** | Pair a dedicated reader, change its current output and history settings or disconnect it. |
+| Server admin **Music cards** | Find cards by owner, name, type or code. Rename, change what plays, share, make private, reprint or revoke. |
 | Server admin **Integrations → Home Assistant** | Select outputs, controls, metadata and buttons. Issue or revoke a key. |
 
 [`MusicCardsHost`](../apps/tonearm-app/src/CardsUi.tsx) holds the shared
@@ -141,7 +143,7 @@ pending preview ID until sign-in finishes. Gate buttons on
 
 | Interaction | Call or event |
 | --- | --- |
-| **Scan QR** | If `scanner`, call `androidMusicCards.scan()`. Uses [Google Code Scanner](https://developers.google.com/ml-kit/vision/barcode-scanning/code-scanner). Offer paste when unavailable. |
+| **Scan QR** | If `scanner`, call `androidMusicCards.scan()`. Camera access is requested on tap. The scanner uses [CameraX](https://developer.android.com/media/camera/camerax/analyze) and a local QR decoder. Offer paste when unavailable. |
 | Scan, NFC read or deep link | `{type:"preview",id}` opens the preview. Require an explicit Play or Run action. |
 | **Write NFC sticker** | If `nfc && enabled`, call `androidMusicCards.write(card.id)`. Prompt to hold a blank writable sticker near the phone on `waiting`. |
 | Existing Tonearm sticker | After a separate replacement confirmation call `write(card.id, true)` and tap again. Other NDEF data is refused. |
@@ -157,7 +159,8 @@ Load `musicCards.preview(id)` and `musicCards.outputs()` (GET
 the duplicate `here` entry, and disable unavailable destinations. Keep the
 returned `output` intact. It is `{type:"cast",device:number}` or
 `{type:"connect",player:string}`, including browser players and Sendspin
-groups. Never fall back to another output when a selected room disappears.
+groups. Preselect the current Connect player or shared receiver when opening
+the sheet. Never fall back to another output when a selected room disappears.
 
 On confirmation call `musicCards.play(preview, output, pauseHistory)`. It
 posts `{revision,output,pauseHistory}` to `jukebox/cards/{id}/play`. Disable
@@ -182,6 +185,21 @@ native scene runner. Shared scene cards can only run on compatible server
 outputs. Private scene definitions stay with the owner. For owned scenes,
 the output's `scenes` array lists allowed choices.
 
+## Server admin
+
+The **Music cards** page requires a signed-in administrator. The playback
+API and Home Assistant keep their usual access checks. An administrator
+can manage someone else's private card without gaining playback access to it.
+Reassignment changes what the existing code plays and preserves its owner.
+
+| Call relative to `/api/v1/jukebox/admin` | Purpose |
+| --- | --- |
+| GET `cards?q=&offset=0` | Up to 24 results with username, assignment and sharing. A missing assignment has null `info`. Use `next` for the next offset. |
+| GET `cards/{id}/choices?kind=playlist&q=&offset=0` | Albums or the owner's playlists, stations and synced scenes. Returns names and IDs without private scene definitions or radio seeds. |
+| PUT `cards/{id}` | Send `{revision,label,shared}`. Include `selection` only for an explicit reassignment. Renaming or disabling sharing works even after an item disappears. |
+| DELETE `cards/{id}?revision=…` | Revoke all copies after confirmation. A stale revision on edit or revoke returns 409. |
+| POST `print` | Uses the same job and self-contained print document as the app. Reprinting leaves the code, sharing and revision unchanged. |
+
 ## Pairings and room readers
 
 Use `musicCards.pairings()` (GET `jukebox/pairings`) for this account.
@@ -190,12 +208,14 @@ policy directly to that path) and display the returned key **once**. The
 201 response contains `{id, createdAt, policy, token}`. Subsequent reads omit
 the token. Never log the token, store it in app preferences or print it on
 a card. `musicCards.unpair(id)` deletes `jukebox/pairings/{id}` and returns
-204. Change permissions or outputs by replacing the pairing. Restoring a
-server backup requires pairing again.
+204. Replace a Home Assistant pairing to change its permissions. Restoring
+a server backup requires pairing again.
 
-For a reader, let the user choose a single available output and history
-preference. The room belongs to the pairing, so the same card can play in
-different rooms.
+Only dedicated readers need a key. The signed-in owner can change a reader's
+output, name or history preference with `musicCards.updateReader(id, policy)`
+(PUT `jukebox/pairings/{id}`). The key stays valid. The sequence advances
+and a held tag must be removed before the next start. A reader key can only
+submit scans for the current output.
 
 ```ts
 const reader = await musicCards.pair({

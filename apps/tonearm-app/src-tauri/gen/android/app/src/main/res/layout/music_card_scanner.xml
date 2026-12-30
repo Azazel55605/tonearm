@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/card_scanner" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/ta_surface">
+    <TextView android:id="@+id/card_prompt"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="@dimen/ta_space_4" android:gravity="center"
+        android:text="@string/card_scan_opening" android:textColor="@color/ta_text_primary"
+        android:textSize="@dimen/ta_font_size_body_large" android:accessibilityLiveRegion="polite"/>
+    <androidx.camera.view.PreviewView android:id="@+id/card_camera"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+    <Button android:id="@+id/card_cancel"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_margin="@dimen/ta_space_3" android:layout_gravity="center_horizontal"
+        android:text="@android:string/cancel" android:textAllCaps="false"
+        android:backgroundTint="@color/ta_accent" android:textColor="@color/ta_accent_on"/>
+</LinearLayout>

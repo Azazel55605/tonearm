@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Copy, Nfc, Pencil, Play, Printer, Trash2 } from "lucide-react";
 import { Artwork, Button, Checkbox, Dialog } from "@tonearm/design";
 import { artUrl, errorText } from "./bridge";
+import type { Target } from "./castBridge";
 import { ChoiceList, outputChoice, outputKey, type Choice } from "./CardChoices";
 import { copyCardText, kindNames, useCardHost } from "./cardHost";
 import { cardLink, useCardLink, useCardTools } from "./cardLink";
@@ -94,6 +95,7 @@ function WriteSticker({ card }: { card: MusicCard }) {
 
 export function CardSheet({
   id,
+  target,
   card: known,
   android,
   narrow,
@@ -102,6 +104,7 @@ export function CardSheet({
   onClose,
 }: {
   id: string;
+  target: Target | null;
   /** From the owner's list: keeps its actions when the preview can't load. */
   card?: MusicCard | undefined;
   android: boolean;
@@ -117,7 +120,15 @@ export function CardSheet({
   const [problem, setProblem] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<CardOutput[] | null>(null);
   const [outputsError, setOutputsError] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<string>(HERE);
+  // Snapshot the controller's destination at open. Later route changes must
+  // never redirect a scan while the user is confirming it.
+  const [chosen, setChosen] = useState(() => {
+    if (target?.kind === "connect")
+      return outputKey({ output: { type: "connect", player: target.id } });
+    if (target?.kind === "shared")
+      return outputKey({ output: { type: "cast", device: target.id } });
+    return HERE;
+  });
   const [privately, setPrivately] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

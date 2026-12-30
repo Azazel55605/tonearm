@@ -119,6 +119,7 @@ object AudioBridge {
     external fun outputsChanged()
     external fun sceneRequested()
     external fun musicCardChanged()
+    external fun decodeMusicCard(pixels: ByteArray, width: Int, height: Int): String
     fun musicCard(data: String): String = MusicCards.request(activity.get(), data)
     fun takeScene(): String = SceneShortcuts.take()
     fun sceneShortcuts(json: String) = SceneShortcuts.publish(context, json)

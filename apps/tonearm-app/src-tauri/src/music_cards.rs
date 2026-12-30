@@ -1,6 +1,9 @@
 //! Export the exact preview. No device file paths or card credentials come from JS.
 use serde_json::Value;
 
+#[cfg(any(test, target_os = "android"))]
+pub(crate) mod scanner;
+
 #[cfg(target_os = "android")]
 fn action(value: &Value) -> Result<Value, String> {
     let reply = crate::android::music_card(&value.to_string())?;

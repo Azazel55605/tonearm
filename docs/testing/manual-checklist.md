@@ -1551,6 +1551,16 @@ Keep online sources off for the first two checks.
 
 ## Home Assistant and music cards
 
+- [ ] On an Android phone and tablet, tap Scan beside Downloads in Library.
+      Test camera permission, denial, cancel and retry, rotation, and an
+      existing wallet card. Choose two different Connect players in turn
+      without pairing. Disconnect one before confirmation and check that
+      playback never moves to a different output automatically.
+- [ ] From server admin, search by owner for another account's private card.
+      Reprint it, rename it, change what plays, share and make private again.
+      Verify the owner and QR stay the same. Revoke and rescan the original.
+- [ ] Change an external reader's output while a card is present. Remove it
+      and scan again using the original key. Only the new room should start.
 - [ ] Create album, playlist, station and scene cards. Preview each on a
       signed-in phone. Verify that a scan prompts for an output and waits
       for confirmation. Test cold launch, switching accounts, no Play

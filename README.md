@@ -383,11 +383,15 @@ for the current setup, native receiver support and format requirements.
 
 [Music cards](docs/music-cards.md) link printable QR cards and
 NFC stickers to albums, playlists, saved radio stations and listening scenes.
-A room reader can start playback on one assigned output. The
+On Android, tap **Scan a music card** beside Downloads in Library. Choose
+this device, a Tonearm Connect player, a group or a receiver for each scan.
+Phones and tablets need no reader pairing. A dedicated USB reader plays
+automatically on the output you select in Settings. The
 [Home Assistant integration](integrations/home-assistant/README.md) exposes
 selected players, controls and buttons. Make and print cards under
-**You → Music cards** in the app. Pair readers in **Settings → Music cards**
-and Home Assistant under **Integrations** in the server admin. The integration
+**You → Music cards** in the app. Pair or redirect USB readers in
+**Settings → Music cards**. Server admins can manage and reprint all users'
+cards under **Music cards** and pair Home Assistant under **Integrations**. The integration
 is installed manually for now.
 
 ## Shared listening

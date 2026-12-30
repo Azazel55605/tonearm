@@ -57,7 +57,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 lofty = "0.26.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 qrcode = { version = "0.15.0", default-features = false, features = ["std", "svg"] }
-# Tests only: checks that the styled codes on music cards still scan.
+# Android scanner and scan checks for printed music cards.
 rqrr = { version = "0.11.0", default-features = false }
 # Rasterises ambient cover layers for the TV; no text or embedded images.
 resvg = { version = "0.51.0", default-features = false }

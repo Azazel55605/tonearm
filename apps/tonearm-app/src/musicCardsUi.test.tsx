@@ -12,10 +12,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
 
-const { MusicCardsHost, CardsScreen } = await import("./CardsUi");
+const { CardScanButton, MusicCardsHost, CardsScreen } = await import("./CardsUi");
 const { CardPrintScreen } = await import("./PrintCards");
 const { CardReadersSection, readerCommands } = await import("./CardReaders");
 const { CardLink, cardLink } = await import("./cardLink");
+const { androidMusicCards } = await import("./musicCards");
 const { finishCard, loadTracks } = await import("./cardPlay");
 const { cardsOf, cardFrame } = await import("./cardPrint");
 const { menuActions } = await import("./ItemMenu");
@@ -164,6 +165,38 @@ describe("a scanned card", () => {
     routes[`GET jukebox/cards/${id("a")}`] = () => preview(card("a"), patch);
     routes["GET jukebox/outputs"] = () => outputs;
   };
+
+  it("scans from Library and lets one phone choose any connected player without a pairing", async () => {
+    const desk = { type: "connect" as const, player: "desk" };
+    const tv = { type: "connect" as const, player: "tv" };
+    ready({}, [room({ output: desk, name: "Desktop" }), room({ output: tv, name: "TV" })]);
+    routes.android_music_card = () => ({ scanner: true, nfc: false, enabled: false });
+    const path = `jukebox/cards/${id("a")}/play`;
+    routes[`POST ${path}`] = () => ({ type: "started", output: tv });
+    const { onPlay } = host(<CardScanButton />, {
+      android: true,
+      narrow: true,
+      target: { kind: "connect", id: "desk", device: { id: "desk", name: "Desktop" } },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Scan a music card" }));
+    expect(invoke).toHaveBeenCalledWith("android_music_card", { request: { type: "scan" } });
+    scan("a");
+    expect(await screen.findByRole("radio", { name: /Desktop/ })).toHaveProperty("checked", true);
+    fireEvent.click(screen.getByRole("radio", { name: /TV/ }));
+    expect(sent("POST", path)).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(onPlay).toHaveBeenCalledTimes(1));
+    expect(sent("POST", path)).toEqual([{ revision: 1, output: tv, pauseHistory: false }]);
+    expect(sent("POST", "jukebox/pairings")).toHaveLength(0);
+  });
+
+  it("hides the scan shortcut on devices without cameras", async () => {
+    routes.android_music_card = () => ({ scanner: false, nfc: false, enabled: false });
+    await act(async () => {
+      render(<CardScanButton />);
+    });
+    expect(screen.queryByRole("button", { name: "Scan a music card" })).toBeNull();
+  });
 
   it("waits for sign-in, and never starts by itself", async () => {
     ready();
@@ -420,6 +453,26 @@ describe("what a card starts", () => {
 });
 
 describe("events from the phone", () => {
+  it("collects a pending result once when the WebView resumes after the camera", async () => {
+    let pending = false;
+    routes.android_music_card = () => {
+      if (!pending) return {};
+      pending = false;
+      return { type: "preview", id: id("b") };
+    };
+    const received = vi.fn();
+    const stop = await androidMusicCards.subscribe(received, vi.fn());
+    try {
+      pending = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor(() => expect(received).toHaveBeenCalledTimes(1));
+      expect(received).toHaveBeenCalledWith({ type: "preview", id: id("b") });
+    } finally {
+      stop();
+    }
+  });
+
   it("tells a sticker problem from a scan problem", () => {
     const link = new CardLink();
     link.receive({ type: "error", message: "Scan a Tonearm music card." });
@@ -485,6 +538,23 @@ describe("readers", () => {
     expect(readerCommands("manual", "https://[::1]/Sam's Music/")).toBe(
       "python3 integrations/reader/reader.py 'https://[::1]/Sam'\\''s Music'",
     );
+  });
+
+  it("redirects an existing reader without a new key", async () => {
+    const policy = { type: "reader", name: "Scanner", output: room().output, pauseHistory: true };
+    const office = room({ name: "Office", output: { type: "connect", player: "office" } });
+    routes["GET jukebox/pairings"] = () => [{ id: id("b"), createdAt: 1, policy }];
+    routes["GET jukebox/outputs"] = () => [room(), office];
+    render(<CardReadersSection url="http://tonearm.local:8350" narrow onCards={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Change output for Scanner" }));
+    expect(await screen.findByRole("radio", { name: /Kitchen/ })).toHaveProperty("checked", true);
+    fireEvent.click(screen.getByRole("radio", { name: /Office/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent("PUT", "jukebox/pairings/" + id("b"))).toEqual([
+      { ...policy, output: office.output },
+    ]);
+    expect(sent("POST", "jukebox/pairings")).toHaveLength(0);
   });
 
   it("shows the key once", async () => {

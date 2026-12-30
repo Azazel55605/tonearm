@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { Link } from "react-router";
 import { repo } from "../links";
 
-const updated = "19 December 2026";
+const updated = "30 December 2026";
 
 export function Privacy() {
   return (
@@ -57,6 +57,14 @@ export function Privacy() {
               album and duration to find missing lyrics. These lookups are off by default.
             </li>
           </ul>
+
+          <h2 className="ta-title">Music cards</h2>
+          <p>
+            On Android, Tonearm asks for camera access when you choose to scan a music card. It
+            reads the QR code on your device and discards the camera frames. Only the card
+            identifier goes to your Tonearm server to look up the card. Server administrators can
+            view, edit, share, reprint and revoke cards, including private ones.
+          </p>
 
           <h2 className="ta-title">GitHub</h2>
           <p>

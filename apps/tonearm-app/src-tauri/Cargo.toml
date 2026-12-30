@@ -63,6 +63,7 @@ window-vibrancy.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 tonearm-ac3.workspace = true
+rqrr.workspace = true
 jni.workspace = true
 rustls-platform-verifier.workspace = true
 
@@ -74,6 +75,8 @@ webkit2gtk = "3.1.0"
 souvlaki.workspace = true
 
 [dev-dependencies]
+rqrr.workspace = true
+qrcode.workspace = true
 tonearm-library = { workspace = true, features = ["testing"] }
 tonearm-cast = { workspace = true, features = ["testing"] }
 ureq.workspace = true

@@ -92,10 +92,12 @@ describe("the privacy page", () => {
       "In short",
       "This website",
       "The apps and the server",
+      "Music cards",
       "GitHub",
       "Questions",
     ]);
     expect(page.body.textContent).toContain("Cloudflare");
+    expect(page.body.textContent).toContain("discards the camera frames");
     expect(
       page.querySelector('a[href="https://github.com/Azazel55605/tonearm/issues"]'),
     ).toBeTruthy();

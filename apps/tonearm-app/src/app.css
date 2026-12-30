@@ -938,6 +938,16 @@ html[data-tv] .app-connect .app-form {
   display: flex;
   align-items: center;
 }
+@media (max-width: 425px) {
+  .app-library-actions:has(.app-offline-pill) {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .app-library-actions .app-offline-pill.ta-button {
+    margin-inline-end: auto;
+  }
+}
 .app-library-actions .ta-icon-button,
 .app-mobile .app-row-actions .ta-icon-button {
   min-inline-size: 44px;
@@ -4320,8 +4330,12 @@ html[data-tv] .app-connect .app-form {
 }
 .app-readers__list > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ta-space-3);
+}
+.app-readers__list .app-stations__text {
+  flex-basis: 12rem;
 }
 .app-reader-copy {
   display: grid;
