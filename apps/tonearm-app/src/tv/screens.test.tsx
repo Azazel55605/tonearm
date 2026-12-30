@@ -10,6 +10,7 @@ import { TvCollectionPage } from "./TvCollection";
 import { TvSettings } from "./TvSettings";
 import { TvSoundscapes } from "./TvAmbient";
 import { TvQueue } from "./TvQueue";
+import { TvScenes } from "./TvScenes";
 import { TvRadioControls, tvStation } from "./TvRadio";
 import { TvProviderPage, TvStreaming } from "./TvStreaming";
 import { ROOM_CONTROLS_HIDE_MS, TvRoom } from "./TvRoom";
@@ -652,5 +653,61 @@ describe("TV streaming", () => {
     expect(await screen.findByRole("button", { name: /Second page/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /First page/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+});
+
+describe("TV scenes", () => {
+  it("maps, runs once and restores a scene from the remote", async () => {
+    let library = {
+      scope: "a",
+      version: 1,
+      revision: 1,
+      scenes: [{ id: "desk", name: "Desk", target: "output", eq: "off" }],
+      bindings: {} as Record<string, unknown>,
+      active: null as { id: string; ceiling: null } | null,
+      lastRun: null,
+      conflict: null,
+    };
+    const port = { id: "1", name: "USB DAC", key: "usb", trigger: true, direct: true };
+    invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      const mapped = !!library.bindings.desk;
+      switch (cmd) {
+        case "scenes_get":
+          return library;
+        case "scenes_outputs":
+          return [port];
+        case "scenes_preview":
+          return {
+            ready: mapped,
+            destination: mapped ? "USB DAC" : null,
+            issues: mapped ? [] : [{ component: "target", message: "Map this scene first." }],
+            warnings: [],
+          };
+        case "scenes_configure":
+          library = { ...library, version: 2, bindings: { desk: args?.setup } };
+          return library;
+        case "scenes_run":
+          library = { ...library, active: { id: "desk", ceiling: null } };
+          return { warnings: ["The queue stays."] };
+        case "scenes_restore":
+          library = { ...library, active: null };
+          return { warnings: [] };
+        default:
+          throw new Error(cmd);
+      }
+    });
+    const say = vi.fn();
+    render(withTv(<TvScenes />, { say }));
+    fireEvent.click(await screen.findByRole("button", { name: /Desk/ }));
+    await screen.findByText("Map this scene first.");
+    expect(screen.getByRole("button", { name: "Check again", hidden: true })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Play on USB DAC", hidden: true }));
+    await screen.findByText("Plays on USB DAC");
+    fireEvent.click(await screen.findByRole("button", { name: "Run scene", hidden: true }));
+    await vi.waitFor(() => expect(say).toHaveBeenCalledWith("Desk is on. The queue stays."));
+    const runs = invoke.mock.calls.filter(([cmd]) => cmd === "scenes_run");
+    expect(runs).toEqual([["scenes_run", { scope: "a", version: 2, id: "desk" }]]);
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore settings/ }));
+    await vi.waitFor(() => expect(say).toHaveBeenCalledWith("Previous settings restored."));
   });
 });

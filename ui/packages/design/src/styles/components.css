@@ -134,6 +134,7 @@
 
 .ta-button[data-variant="primary"]:disabled {
   background: var(--ta-color-base-plinth-raised);
+  color: var(--ta-color-text-disabled);
   box-shadow: none;
 }
 

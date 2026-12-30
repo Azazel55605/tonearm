@@ -14,6 +14,7 @@ vi.mock("./castBridge", () => ({
     focus: vi.fn(),
     current: vi.fn(),
     onUpdate: vi.fn(),
+    onSceneFocus: vi.fn(),
     snapshot: vi.fn(),
     tracks: vi.fn(),
     command: vi.fn(),
@@ -77,6 +78,7 @@ describe("casting from the regular player", () => {
     vi.useFakeTimers();
     vi.mocked(cast.current).mockResolvedValue(null);
     vi.mocked(cast.onUpdate).mockResolvedValue(vi.fn());
+    vi.mocked(cast.onSceneFocus).mockResolvedValue(vi.fn());
     vi.mocked(cast.join).mockResolvedValue(snap);
     vi.mocked(cast.tracks).mockResolvedValue([track]);
   });
@@ -84,6 +86,21 @@ describe("casting from the regular player", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("follows native scene changes without rejoining or loading a receiver queue", async () => {
+    vi.mocked(cast.snapshot).mockResolvedValue(snap);
+    const { result } = renderHook(() => useCastPlayer(local()));
+    const follow = vi.mocked(cast.onSceneFocus).mock.lastCall?.[0];
+    if (!follow) throw new Error("Missing scene focus listener");
+    await act(async () => follow(target));
+    expect(result.current.route.target).toEqual(target);
+    expect(result.current.p.playing).toBe(true);
+    await act(async () => follow(null));
+    expect(result.current.route.target).toBeNull();
+    expect(result.current.p.playing).toBe(false);
+    expect(cast.command).not.toHaveBeenCalled();
+    expect(cast.join).not.toHaveBeenCalled();
   });
 
   it("routes radio through the selected player with its queue revision", async () => {

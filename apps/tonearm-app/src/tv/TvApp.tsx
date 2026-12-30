@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Home, Library, ListMusic, Radio, Search, Settings, Waves } from "lucide-react";
 import { server, type ServerInfo } from "../bridge";
+import { useSceneNotices } from "../sceneStore";
 import { useTvBack } from "./back";
 import { TvProvider, type TvContextValue } from "./context";
 import { sectionLabel, type TvEntry, type TvRoute, type TvSection } from "./nav";
@@ -90,6 +91,8 @@ export function TvApp() {
     const timer = setTimeout(() => setMessage(null), 3000);
     return () => clearTimeout(timer);
   }, [message]);
+
+  useSceneNotices(setMessage);
 
   const top = stack.at(-1) ?? { route: { name: "home" } };
   const section = sectionOf(stack);

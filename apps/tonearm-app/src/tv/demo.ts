@@ -4,6 +4,7 @@
  * Open http://localhost:1420/tv.html (add ?signin to start at the sign-in page).
  * Arrows and Enter drive the remote adapter; Escape or Backspace is Back.
  */
+import type { Scene, SceneLibrary, SceneSetup } from "../scenes";
 import type { EditionAlbum } from "@tonearm/design";
 import { generatedCover } from "@tonearm/design";
 import { mockIPC } from "@tauri-apps/api/mocks";
@@ -509,6 +510,32 @@ function get(path: string): unknown {
   throw new Error(`Demo has no ${url.pathname}`);
 }
 
+let demoScenes: SceneLibrary = {
+  scope: "demo",
+  version: 1,
+  revision: 1,
+  scenes: [
+    {
+      id: "evening",
+      name: "Evening",
+      target: "local",
+      volume: 25,
+      ceiling: 40,
+      ambient: { mode: "overlay", mix: { rain: 35 }, level: 12 },
+      timer: { mode: "minutes", minutes: 30 },
+    },
+    { id: "focus", name: "Focus", target: "output", eq: "off", crossfeed: "light" },
+  ],
+  bindings: {},
+  pending: false,
+  conflict: null,
+  syncError: null,
+  lastRun: null,
+  active: null,
+  gain: { level: 100, muted: false },
+  shortcuts: false,
+};
+
 let backChannel: ChannelLike | null = null;
 let backIndex = 0;
 
@@ -745,6 +772,54 @@ export function installTvDemo() {
             backIndex = 0;
           }
           return null;
+        case "scenes_get":
+          return demoScenes;
+        case "scenes_outputs":
+          return [{ id: "usb", name: "USB DAC", key: "usb", trigger: true, direct: true }];
+        case "scenes_preview": {
+          const scene = args.scene as Scene;
+          const mapped = scene.target !== "output" || !!demoScenes.bindings[scene.id]?.endpoint;
+          return {
+            ready: mapped,
+            destination: mapped ? (scene.target === "output" ? "USB DAC" : "TV speakers") : null,
+            issues: mapped
+              ? []
+              : [
+                  {
+                    component: "target",
+                    message: "Map this scene to a destination on this device first.",
+                  },
+                ],
+            warnings:
+              scene.ambient?.mode === "overlay"
+                ? ["The overlay mixes with local PCM music and waits while paused."]
+                : [],
+            playing: false,
+            remote: false,
+          };
+        }
+        case "scenes_configure":
+          demoScenes = {
+            ...demoScenes,
+            version: demoScenes.version + 1,
+            bindings: { ...demoScenes.bindings, [String(args.id)]: args.setup as SceneSetup },
+          };
+          return demoScenes;
+        case "scenes_run": {
+          const id = String(args.id);
+          const lastRun = {
+            id,
+            reason: "manual" as const,
+            atMs: Date.now(),
+            error: null,
+            warnings: [],
+          };
+          demoScenes = { ...demoScenes, active: { id, ceiling: null }, lastRun };
+          return lastRun;
+        }
+        case "scenes_restore":
+          demoScenes = { ...demoScenes, active: null };
+          return { warnings: [] };
         default:
           return null;
       }

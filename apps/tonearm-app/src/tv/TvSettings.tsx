@@ -35,6 +35,7 @@ import { connect, type ConnectSettings } from "../connectBridge";
 import { receiverText, useReceiverName, useSyncReceiver } from "../Sendspin";
 import { useTv } from "./context";
 import { useTvLoad } from "./parts";
+import { TvScenes } from "./TvScenes";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
@@ -659,6 +660,7 @@ export function TvSettings({
   return (
     <div className="tv-page tv-scroll tv-settings">
       <h1 className="tv-page__title">Settings</h1>
+      <TvScenes />
       <Output />
       <Glow />
       <section className="tv-settings__section">

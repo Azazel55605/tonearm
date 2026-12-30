@@ -11,6 +11,7 @@ import {
 } from "@tonearm/design";
 import type { PlayerState } from "./usePlayer";
 import { AndroidAudioDiagnostics } from "./AndroidAudio";
+import { LastScene } from "./Scenes";
 import { TimelineCard } from "./Timeline";
 import { appInfo, engineSelfTest, inTauri, type AppInfo } from "./bridge";
 
@@ -103,6 +104,7 @@ export function Diagnostics({
       </header>
 
       {inTauri() && <TimelineCard />}
+      {inTauri() && <LastScene />}
 
       <div className="app-stacks">
         <div className="app-stack">

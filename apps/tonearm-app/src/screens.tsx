@@ -1722,6 +1722,7 @@ export function SearchResults({
 // Devices --------------------------------------------------------------------
 
 export function DevicesScreen({
+  scenes,
   android = false,
   dsd = false,
   format,
@@ -1730,6 +1731,8 @@ export function DevicesScreen({
   onConnect,
   onReceivers,
 }: {
+  /** Listening scenes, above the outputs. */
+  scenes?: ReactNode;
   android?: boolean;
   dsd?: boolean;
   format?: AudioFormat | undefined;
@@ -1742,6 +1745,7 @@ export function DevicesScreen({
   return (
     <>
       <Head title="Output device" />
+      {scenes}
       <OutputList
         android={android}
         dsd={dsd}
@@ -1760,12 +1764,15 @@ export function DevicesScreen({
  * so neither list has to scroll past the other.
  */
 export function OutputHub({
+  scenes,
   onConnect,
   outputName,
   receiversText,
   onDevice,
   onReceivers,
 }: {
+  /** Listening scenes, above the destinations. */
+  scenes?: ReactNode;
   outputName: string;
   receiversText: string;
   /** Opens Tonearm Connect; left out when not signed in to a server. */
@@ -1776,6 +1783,7 @@ export function OutputHub({
   return (
     <>
       <Head title="Output" />
+      {scenes}
       <ul className="app-devices app-output-hub" aria-label="Output">
         <li>
           <button type="button" className="app-device" onClick={onDevice}>

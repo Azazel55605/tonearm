@@ -205,6 +205,8 @@ import {
   useConnectPrompt,
 } from "./Connect";
 import { CrossfadeSection, HistorySection, SoundProvider } from "./SoundSettings";
+import { SceneNotices, ScenesButton, ScenesPanel } from "./Scenes";
+import { SceneSettings } from "./SceneSettings";
 import { Settings } from "./Settings";
 import { RoomScreen, SharedListening } from "./Rooms";
 import { rooms, useActiveRoom } from "./roomApi";
@@ -1007,8 +1009,13 @@ function Connected({
       notices?.show({ id: "visualizer", tone: "problem", message: errorText(error) }),
     );
   };
+  const editScenes = () => {
+    setOutputOpen(false);
+    root({ kind: "settings", category: "playback", highlight: "Listening scenes" });
+  };
   const views = (
     <>
+      <ScenesButton narrow={narrow} onEdit={editScenes} />
       {!route.target && p.current && <MarkGlitch narrow={narrow} />}
       {roomAvailable && (
         <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
@@ -1400,6 +1407,7 @@ function Connected({
     ) : screen.kind === "devices" ? (
       <>
         <DevicesScreen
+          scenes={!narrow && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
           android={android}
           dsd={dsd}
           format={soundFormat}
@@ -1412,6 +1420,7 @@ function Connected({
       </>
     ) : screen.kind === "outputs" ? (
       <OutputHub
+        scenes={<ScenesPanel narrow={narrow} onEdit={editScenes} />}
         onConnect={info ? () => push({ kind: "connect" }) : undefined}
         outputName={route.target ? `Playing on ${route.target.device.name}` : outputName}
         receiversText={receiversSummary}
@@ -1621,15 +1630,16 @@ function Connected({
           {
             id: "playback",
             label: "Playback",
-            summary: "Crossfade, the end of the queue and Tonearm Connect",
+            summary: "Crossfade, the end of the queue, listening scenes and Tonearm Connect",
             icon: <Disc3 size={18} />,
             keywords:
-              "gapless smart fade queue connect player remote lights lighting Govee LAN ambient reactive",
+              "gapless smart fade scene schedule shortcut widget queue connect player remote lights lighting Govee LAN ambient reactive",
             content: (
               <>
                 <CrossfadeSection phone={android}>
                   <QueueEndSetting signedIn={!!info} />
                 </CrossfadeSection>
+                <SceneSettings narrow={narrow} />
                 <ConnectPreferences signedIn={!!info} />
                 <Glass as="section" className="app-playback-settings">
                   <LightingSettings
@@ -2206,6 +2216,7 @@ function Connected({
             title="Output device"
             variant="sheet"
           >
+            {outputOpen && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
             {outputOpen && (
               <OutputList
                 dsd={dsd}
@@ -2387,6 +2398,7 @@ function Stores({
   useEffect(() => device.start(), [device]);
   return (
     <NoticeProvider value={notices}>
+      <SceneNotices />
       <SoundProvider>
         <DownloadsStoreProvider value={store}>
           <ConnectionProvider value={monitor}>

@@ -10,6 +10,7 @@ import {
 import { sameMix } from "./ambientMix";
 import { Amount } from "./AmbientControls";
 import { SceneGroup } from "./AmbientScene";
+import { scenes } from "./scenes";
 
 /** Music keeps the applied recipe until Update, even while the draft changes. */
 export function MusicOverlay({
@@ -32,18 +33,24 @@ export function MusicOverlay({
   const sending = useRef(false);
   useEffect(() => {
     let active = true;
-    ambient.overlay().then(
-      (current) => {
-        if (!active) return;
-        confirmed.current = current;
-        setOverlay(current);
-      },
-      (e: unknown) => {
-        if (active) setError(errorText(e));
-      },
-    );
+    const read = () =>
+      void ambient.overlay().then(
+        (current) => {
+          // A change being sent here answers with the newer state.
+          if (!active || sending.current) return;
+          confirmed.current = current;
+          setOverlay(current);
+        },
+        (e: unknown) => {
+          if (active) setError(errorText(e));
+        },
+      );
+    read();
+    // Running or restoring a listening scene can change the background.
+    const off = scenes.onChange(read).catch(() => undefined);
     return () => {
       active = false;
+      void off.then((stop) => stop?.());
     };
   }, []);
 

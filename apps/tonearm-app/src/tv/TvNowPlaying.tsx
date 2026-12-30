@@ -24,6 +24,7 @@ import { useTv } from "./context";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
 import { TvRadioControls } from "./TvRadio";
+import { TvScenesButton } from "./TvScenes";
 import { tvPlayer, useTvProgress } from "./player";
 
 type Panel = "cover" | "lyrics" | "visualizer";
@@ -187,6 +188,7 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
             <ListMusic aria-hidden="true" size={20} />
             Queue
           </button>
+          <TvScenesButton />
           <button
             type="button"
             id="tv-now-room"

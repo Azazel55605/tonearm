@@ -547,16 +547,16 @@ function SavedQueue({ resume }: { resume: NonNullable<Directory["resume"]> }) {
 
 // Alarm form ------------------------------------------------------------------------------
 
-const DAYS = 7;
-const HOURS = Array.from({ length: 24 }, (_, h) => h);
-const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
+export const DAYS = 7;
+export const HOURS = Array.from({ length: 24 }, (_, h) => h);
+export const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5);
 
 /** Midnight `offset` days from today, local time. */
 function day(offset: number, now = new Date()) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
 }
 
-function dayLabel(offset: number, now: Date) {
+export function dayLabel(offset: number, now: Date) {
   if (offset === 0) return "Today";
   if (offset === 1) return "Tomorrow";
   return day(offset, now).toLocaleDateString(undefined, {
@@ -566,7 +566,7 @@ function dayLabel(offset: number, now: Date) {
   });
 }
 
-const hourLabel = (h: number) =>
+export const hourLabel = (h: number) =>
   new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
 
 /** When the alarm starts, in Unix ms. */

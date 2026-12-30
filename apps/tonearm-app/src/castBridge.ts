@@ -81,6 +81,8 @@ export const cast = {
   focus: (focus: Target | null, snapshot?: Snapshot) =>
     invoke<undefined>("cast_focus", { focus, snapshot }),
   current: () => invoke<Target | null>("cast_current"),
+  onSceneFocus: (apply: (target: Target | null) => void) =>
+    listen<Target | null>("scene-focus", (e) => apply(e.payload)),
   onUpdate: (refresh: () => void) => listen("cast-updated", refresh),
   onVolumeError: (cb: (message: string) => void) =>
     listen<string>("volume-error", (e) => cb(e.payload)),

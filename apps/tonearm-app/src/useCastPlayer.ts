@@ -161,11 +161,27 @@ export function useCastPlayer(local: Player, desktop = false) {
     };
   }, [target, refresh, desktop]);
 
-  // A stale gesture must never edit different queue indices after another remote's change.
+  // Scenes can switch the native controller while this webview is asleep.
+  // Discard the old snapshot so no gesture can address the previous queue.
   useEffect(() => {
     let live = true;
-    void cast
-      .current()
+    const off = cast
+      .onSceneFocus((t) => {
+        if (!live) return;
+        ++issued.current;
+        selected.current = t;
+        snapshotRef.current = null;
+        accepted.current = 0;
+        setTarget(t);
+        setQueue([]);
+        setSnapshot(null);
+        setError(null);
+        setConnectionError(null);
+        if (t) void refresh(t);
+      })
+      .catch(() => undefined);
+    void off
+      .then(() => cast.current())
       .then(async (t) => {
         if (!live || !t || switching.current || issued.current > 0) return;
         selected.current = t;
@@ -175,6 +191,7 @@ export function useCastPlayer(local: Player, desktop = false) {
       .catch(() => {});
     return () => {
       live = false;
+      void off.then((stop) => stop?.());
     };
   }, [refresh]);
 
