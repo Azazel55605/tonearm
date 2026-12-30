@@ -22,6 +22,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
+fs4.workspace = true
 syncspin-client.workspace = true
 anyhow.workspace = true
 time = { workspace = true, features = ["local-offset"] }
@@ -57,6 +58,7 @@ tauri = { version = "2.13.0", features = ["tray-icon"] }
 tauri-plugin-single-instance.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Networking_Connectivity", "System_Power"] }
 window-vibrancy.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

@@ -53,7 +53,8 @@ object AudioBridge {
     val attributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
 
-    @Volatile private var downloadWifiAvailable = false
+    @Volatile private var downloadNetwork = 0
+    @Volatile private var downloadPowered = false
     fun pickMusicFolder(): String = DeviceFolders.pick(context.contentResolver)
     fun musicFolderChildren(uri: String): String = DeviceFolders.children(context.contentResolver, uri)
     fun openMusicDocument(value: String): Int =
@@ -64,22 +65,36 @@ object AudioBridge {
         } catch (_: SecurityException) { /* The grant may already have been revoked in Settings. */ }
     }
 
-    fun downloadWifi(): Boolean = downloadWifiAvailable
+    fun downloadWifi(): Boolean = downloadNetwork and 1 != 0
+    // Rust checks the cached state between reads. Never query a system service per audio block.
+    fun downloadConditions(): Int = downloadNetwork or (if (downloadPowered) 4 else 0)
     fun downloadActive(active: Boolean) = DownloadService.worker(context, active)
     fun downloadAllowed(): Boolean = DownloadService.allowed
 
     private fun watchDownloadNetwork() {
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
         // The default network is the one the HTTP client actually uses, including after a handover.
-        fun update() {
-            downloadWifiAvailable = network.getNetworkCapabilities(network.activeNetwork)
-                ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        fun update(c: android.net.NetworkCapabilities?) {
+            val wifi = c?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            val unmetered = c?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+            downloadNetwork = (if (wifi) 1 else 0) or (if (unmetered) 2 else 0)
         }
+        update(network.getNetworkCapabilities(network.activeNetwork))
         network.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(n: android.net.Network, c: android.net.NetworkCapabilities) = update()
-            override fun onLost(n: android.net.Network) = update()
+            override fun onAvailable(n: android.net.Network) = update(null)
+            override fun onCapabilitiesChanged(n: android.net.Network, c: android.net.NetworkCapabilities) = update(c)
+            override fun onLost(n: android.net.Network) = update(null)
         })
-        update()
+        androidx.core.content.ContextCompat.registerReceiver(context, object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: android.content.Intent) {
+                val status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+                downloadPowered = !i.getBooleanExtra(android.os.BatteryManager.EXTRA_PRESENT, true) ||
+                    status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                    (status == android.os.BatteryManager.BATTERY_STATUS_FULL &&
+                        i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0)
+            }
+        }, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     fun attach(context: Context) {

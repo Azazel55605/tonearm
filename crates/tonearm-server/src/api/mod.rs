@@ -11,6 +11,7 @@ pub mod cast_media;
 pub mod cast_video;
 pub mod casting;
 pub mod connect;
+mod downloads;
 pub mod dto;
 mod enrichment;
 pub mod folders;
@@ -140,6 +141,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .merge(metadata_routes())
         .merge(maintenance::routes())
         .routes(routes!(library::changes))
+        .routes(routes!(downloads::candidates))
         .routes(routes!(library::analysis))
         .routes(routes!(recap::annual))
         .routes(routes!(library::list_roots, library::add_root))

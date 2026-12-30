@@ -1,6 +1,6 @@
 //! Reconcile saved collections with complete server snapshots. Never hold the
 //! download mutex during HTTP, or apply stale results over a user edit.
-use super::{Downloads, Entry, Item, Status, Track, wifi_available};
+use super::{Downloads, Item, Status, Track, wifi_available};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -63,7 +63,7 @@ impl FileMove {
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
-struct Changes {
+pub(super) struct Changes {
     #[serde(default, rename = "fileMoves")]
     files: Vec<FileMove>,
     #[serde(default, rename = "folderMoves")]
@@ -77,6 +77,22 @@ struct Changes {
     day: i64,
 }
 impl Changes {
+    pub(super) fn dynamic_stamp(&self, favourites: bool, history: bool) -> Result<String, String> {
+        if self.scanning {
+            return Err(
+                "The library is scanning. Dynamic downloads will refresh after the scan.".into(),
+            );
+        }
+        Ok(format!(
+            "{}:{}:{}:{}:{}",
+            self.instance,
+            self.revision,
+            if favourites { self.favourites } else { 0 },
+            if history { self.mixes } else { 0 },
+            if history { self.day } else { 0 }
+        ))
+    }
+
     fn relocate(&self, catalog: &mut super::Catalog) -> bool {
         if self.files.is_empty() && self.moves.is_empty() {
             return false;
@@ -156,7 +172,7 @@ impl Changes {
     }
 }
 
-fn decode<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
+pub(super) fn decode<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
     serde_json::from_value(v).map_err(|e| format!("Incomplete download list from the server. {e}"))
 }
 
@@ -332,13 +348,19 @@ impl Downloads {
         let Ok(_guard) = self.sync_lock.try_lock() else {
             return Ok(());
         };
+        self.sync_pinned(account, force)?;
+        self.sync_dynamic(account, force)
+    }
+
+    fn sync_pinned(self: &Arc<Self>, account: &str, force: bool) -> Result<(), String> {
         let (mut generation, since) = {
             let s = self.lock();
             self.validate(&s, account)?;
             if s.catalog.settings.offline_mode
                 || s.catalog.paused
                 || (s.catalog.settings.wifi_only && !wifi_available())
-                || s.catalog.entries.is_empty()
+                || !s.catalog.entries.iter().any(|e| !e.automatic())
+                    && s.catalog.materials.is_empty()
             {
                 return Ok(());
             }
@@ -372,7 +394,7 @@ impl Downloads {
             s.catalog
                 .entries
                 .iter()
-                .filter(|e| e.item.kind != "track" && e.state != Status::Paused)
+                .filter(|e| !e.automatic() && e.item.kind != "track" && e.state != Status::Paused)
                 .filter_map(|e| {
                     let stamp = changes.stamp(&e.item);
                     (force || e.revision.as_ref() != Some(&stamp)).then(|| (e.item.clone(), stamp))
@@ -392,7 +414,10 @@ impl Downloads {
             // audio even if no collection's membership has changed.
             let retry = {
                 let s = self.lock();
-                s.catalog.entries.iter().any(Entry::interrupted)
+                s.catalog
+                    .entries
+                    .iter()
+                    .any(|e| !e.automatic() && e.interrupted())
                     || (force && !s.catalog.materials.is_empty())
             };
             if retry {
@@ -447,7 +472,11 @@ impl Downloads {
         }
         let mut next = s.catalog.clone();
         let mut changed = false;
-        for entry in next.entries.iter_mut().filter(|e| e.interrupted()) {
+        for entry in next
+            .entries
+            .iter_mut()
+            .filter(|e| !e.automatic() && e.interrupted())
+        {
             entry.state = Status::Waiting;
             entry.error = None;
             changed = true;

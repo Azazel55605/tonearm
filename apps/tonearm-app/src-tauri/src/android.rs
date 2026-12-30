@@ -203,6 +203,19 @@ impl Drop for Multicast {
     }
 }
 
+pub fn download_conditions() -> i32 {
+    with_bridge(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("downloadConditions"),
+            jni_sig!(() -> int),
+            &[],
+        )?
+        .i()
+    })
+    .unwrap_or(0)
+}
+
 pub fn download_wifi() -> bool {
     with_bridge(|env, bridge| {
         env.call_method(

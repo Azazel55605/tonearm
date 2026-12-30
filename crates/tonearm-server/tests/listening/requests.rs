@@ -166,6 +166,34 @@ async fn favourites_plays_stats_and_mixes_are_per_account() {
         0
     );
     let page = api(&s, &admin, "GET", "plays?limit=10", None, StatusCode::OK).await;
+    for (source, expected) in [("favourites", id(1)), ("frequent", id(2))] {
+        let path = format!("library/download-candidates?source={source}");
+        let ranked = api(&s, &admin, "GET", &path, None, StatusCode::OK).await;
+        assert_eq!(ranked.as_array().unwrap().len(), 1);
+        assert_eq!(ranked[0]["id"], expected);
+        assert!(ranked[0]["fileSize"].as_i64().unwrap() > 0);
+        assert!(ranked[0].get("path").is_none());
+        assert_eq!(
+            api(&s, &listener, "GET", &path, None, StatusCode::OK).await,
+            json!([])
+        );
+    }
+    let recent = api(
+        &s,
+        &listener,
+        "GET",
+        "library/download-candidates?source=recent",
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(recent.as_array().unwrap().len(), 3);
+    assert_eq!(
+        s.get("/api/v1/library/download-candidates?source=unknown", &admin)
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
     assert_eq!(page["plays"][0]["title"], "Phone song");
     assert_eq!(page["plays"][0]["trackId"], Value::Null);
     assert_eq!(page["plays"][1]["track"]["title"], "Song 2");

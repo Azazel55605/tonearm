@@ -360,6 +360,19 @@ async fn downloads_action(
     blocking(app, move |s| s.server.downloads()?.apply(&account, action)).await
 }
 #[tauri::command]
+async fn downloads_preview_dynamic(
+    app: tauri::AppHandle,
+    account: String,
+    policy: Option<downloads::Policy>,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |s| {
+        s.server
+            .downloads()?
+            .preview_dynamic(&account, policy.as_ref())
+    })
+    .await
+}
+#[tauri::command]
 async fn downloads_sync(app: tauri::AppHandle, account: String, force: bool) -> Result<(), String> {
     blocking(app, move |s| s.server.downloads()?.sync(&account, force)).await
 }
@@ -1327,6 +1340,7 @@ pub fn run() {
             downloads_state,
             album_material,
             downloads_action,
+            downloads_preview_dynamic,
             downloads_tracks,
             downloads_library,
             downloads_sync,

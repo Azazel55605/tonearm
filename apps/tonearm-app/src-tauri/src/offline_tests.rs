@@ -413,3 +413,118 @@ fn a_confirmed_external_rename_keeps_the_download_and_the_offline_folder() {
         assert_eq!(tracks[0].file_name, "new name.flac");
     }
 }
+
+#[test]
+fn dynamic_downloads_preview_rotate_and_keep_manual_pins_on_offline_restart() {
+    let mut lib = Library::new();
+    let first = lib.scan("first.flac", 23);
+    let id = first["id"].as_i64().unwrap();
+    let size = first["fileSize"].as_u64().unwrap();
+    let policy = json!({"budgetBytes":size + size/2,"sources":{"recent":"original"},
+        "network":"any","chargingOnly":false});
+    let settings = serde_json::from_value(policy.clone()).unwrap();
+    let preview = || {
+        lib.downloads()
+            .preview_dynamic(&lib.account, Some(&settings))
+            .unwrap()
+    };
+    assert!(
+        lib.downloads()
+            .preview_dynamic("other", Some(&settings))
+            .is_err()
+    );
+    let p = preview();
+    assert_eq!(p["add"][0]["id"], id);
+    assert_eq!(p["downloadBytes"], size);
+    assert!(lib.downloads().library(&lib.account).unwrap().is_empty());
+    lib.act(json!({"kind":"setDynamic","policy":policy}));
+    wait(|| lib.downloads().file(id).is_some());
+    let second = lib.scan("second.flac", 24);
+    let id2 = second["id"].as_i64().unwrap();
+    let p = preview();
+    assert_eq!(p["add"][0]["id"], id2);
+    assert_eq!(p["remove"][0]["id"], id);
+    assert_eq!(p["reclaimBytes"], size);
+    let prev = lib.downloads().file(id).unwrap();
+    lib.downloads().sync(&lib.account, false).unwrap();
+    wait(|| lib.downloads().file(id2).is_some());
+    assert!(!prev.exists());
+    let saved = lib.downloads().file(id2).unwrap();
+    lib.act(json!({"kind":"pinDynamic","id":id2}));
+    wait(|| lib.downloads().file(id).is_some());
+    assert_eq!(lib.downloads().file(id2), Some(saved.clone()));
+    let p = preview();
+    assert_eq!(p["kept"], 1);
+    assert_eq!(p["add"], json!([]));
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    let d = lib.downloads();
+    let s = d.snapshot(&lib.account).unwrap();
+    assert_eq!(s["dynamic"]["blockedBy"], "offline");
+    assert_eq!(s["dynamic"]["storedBytes"], size);
+    assert_eq!(d.library(&lib.account).unwrap().len(), 2);
+    assert_eq!(d.tracks(&lib.account, "dynamic:recent").unwrap()[0].id, id);
+    let off = d.preview_dynamic(&lib.account, None).unwrap();
+    assert_eq!(off["remove"].as_array().unwrap().len(), 1);
+    assert_eq!(off["remove"][0]["id"], id);
+    lib.act(json!({"kind":"clearDynamic"}));
+    assert!(d.file(id).is_none());
+    assert_eq!(d.file(id2), Some(saved.clone()));
+    assert!(saved.exists());
+    drop(d);
+    lib.reopen();
+    assert_eq!(lib.downloads().library(&lib.account).unwrap().len(), 1);
+    assert!(lib.downloads().snapshot(&lib.account).unwrap()["dynamic"]["policy"].is_null());
+}
+
+#[test]
+fn dynamic_downloads_follow_favourites_and_discovery_and_change_quality() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        assert!(std::env::var_os("CI").is_none());
+        return;
+    }
+    let lib = Library::new();
+    let file = lib.scan("one.flac", 12);
+    let id = file["id"].as_i64().unwrap();
+    let heart = format!("favourites/track/{id}");
+    let d = lib.downloads();
+    let settings = |source: &str, quality: &str| {
+        json!({"budgetBytes":10_000_000,
+        "sources":{source:quality},"network":"any","chargingOnly":false})
+    };
+    let preview = |policy: Value| {
+        d.preview_dynamic(&lib.account, Some(&serde_json::from_value(policy).unwrap()))
+            .unwrap()
+    };
+    assert_eq!(preview(settings("favourites", "192"))["add"], json!([]));
+    let picks = preview(settings("discovery", "128"));
+    assert_eq!(picks["add"][0]["id"], id);
+    lib.server.send("PUT", &heart, None).unwrap();
+    lib.act(json!({"kind":"setDynamic","policy":settings("favourites","192")}));
+    wait(|| d.file(id).is_some());
+    let mp3 = d.file(id).unwrap();
+    assert_eq!(d.saved(id).unwrap().1, tonearm_client::Quality::Medium);
+    let original = settings("favourites", "original");
+    let changes = preview(original.clone());
+    assert_eq!(changes["add"][0]["quality"], "original");
+    assert_eq!(changes["remove"][0]["quality"], "192");
+    lib.act(json!({"kind":"setDynamic","policy":original}));
+    wait(|| {
+        d.saved(id)
+            .is_some_and(|(_, q)| q == tonearm_client::Quality::Original)
+    });
+    assert!(!mp3.exists());
+    lib.server.send("DELETE", &heart, None).unwrap();
+    d.sync(&lib.account, true).unwrap();
+    assert!(d.file(id).is_none());
+    // An empty selection stays subscribed.
+    lib.server.send("PUT", &heart, None).unwrap();
+    d.sync(&lib.account, false).unwrap();
+    wait(|| d.file(id).is_some());
+    lib.act(json!({"kind":"removeAll"}));
+    assert!(d.snapshot(&lib.account).unwrap()["dynamic"]["policy"].is_null());
+}

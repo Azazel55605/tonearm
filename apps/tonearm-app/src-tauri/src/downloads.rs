@@ -15,8 +15,10 @@ use std::{
 };
 use tonearm_client::{Client, Quality};
 
+mod dynamic;
 mod materials;
 mod sync;
+pub use dynamic::Policy;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,26 +29,25 @@ pub struct Track {
     #[serde(flatten)]
     pub metadata: serde_json::Map<String, Value>,
 }
+fn estimate(quality: Quality, ms: u64, start: u64, end: Option<u64>, file_size: u64) -> u64 {
+    // MP3 has a small header and frame padding. Check the actual length before saving.
+    match quality.kbps() {
+        Some(rate) if ms > 0 && start == 0 && end.is_none() => {
+            ms.saturating_mul(u64::from(rate)) / 8 + 4096
+        }
+        _ => file_size,
+    }
+}
 impl Track {
     fn projected(&self, quality: Quality) -> u64 {
-        // MP3 has a small header and frame padding. Check the actual length before saving.
-        match (
-            quality.kbps(),
-            self.metadata.get("durationMs").and_then(Value::as_u64),
-        ) {
-            (Some(rate), Some(ms))
-                if self
-                    .metadata
-                    .get("startMs")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default()
-                    == 0
-                    && self.metadata.get("endMs").is_none_or(Value::is_null) =>
-            {
-                ms.saturating_mul(u64::from(rate)) / 8 + 4096
-            }
-            _ => self.file_size,
-        }
+        let value = |field: &str| self.metadata.get(field).and_then(Value::as_u64);
+        estimate(
+            quality,
+            value("durationMs").unwrap_or_default(),
+            value("startMs").unwrap_or_default(),
+            value("endMs"),
+            self.file_size,
+        )
     }
     fn artwork_id(&self) -> Option<i64> {
         self.metadata.get("artworkId").and_then(Value::as_i64)
@@ -125,6 +126,8 @@ impl Default for Settings {
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Catalog {
     #[serde(default)]
+    dynamic: dynamic::Rotation,
+    #[serde(default)]
     materials: BTreeMap<i64, materials::Pack>,
     #[serde(default)]
     moves_through: Option<(String, i64)>,
@@ -138,6 +141,9 @@ struct Catalog {
 }
 impl Catalog {
     fn add(&mut self, info: Item, mut tracks: Vec<Track>) -> Result<(), String> {
+        if info.key.starts_with("dynamic:") {
+            return Err("Reserved download key.".into());
+        }
         let existing = self.entries.iter().position(|e| e.item.key == info.key);
         let quality = existing.map_or(self.settings.download_quality, |i| self.entries[i].quality);
         let mut seen = BTreeSet::new();
@@ -168,6 +174,7 @@ impl Catalog {
                 ));
             }
         }
+        self.invalidate_dynamic();
         // A shared track occupies one file even when several downloaded
         // collections reference it. Refresh metadata in every referencing row.
         for e in &mut self.entries {
@@ -220,7 +227,7 @@ impl Catalog {
     }
     fn projection(&self, replacing: Option<(&str, &[Track], Quality)>) -> BTreeMap<i64, u64> {
         let mut sizes = BTreeMap::new();
-        for entry in &self.entries {
+        for entry in self.entries.iter().filter(|e| !e.automatic()) {
             if replacing.is_some_and(|(key, _, _)| entry.item.key == key) {
                 continue;
             }
@@ -278,11 +285,9 @@ impl Catalog {
     // tracks shared with a different collection that finished out of order.
     fn advance(&mut self) {
         for e in &mut self.entries {
-            while e
-                .tracks
-                .get(e.cursor)
-                .is_some_and(|t| self.stored.contains_key(&t.id))
-            {
+            while e.tracks.get(e.cursor).is_some_and(|t| {
+                self.stored.contains_key(&t.id) && e.current_file(t.id, &self.encoded)
+            }) {
                 e.cursor += 1;
             }
             if e.cursor == e.tracks.len() {
@@ -300,16 +305,24 @@ impl Catalog {
         self.entries
             .iter()
             .filter(|e| e.state == Status::Waiting)
-            .find_map(|e| {
+            .filter_map(|e| {
                 e.tracks
                     .get(e.cursor)
                     .map(|t| (e.item.key.as_str(), t, e.quality))
             })
+            .min_by_key(|(key, _, _)| key.starts_with("dynamic:"))
     }
 }
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    SetDynamic {
+        policy: Policy,
+    },
+    ClearDynamic,
+    PinDynamic {
+        id: i64,
+    },
     SetAlbumMaterials {
         #[serde(rename = "albumId")]
         album_id: i64,
@@ -372,9 +385,17 @@ pub struct Progress {
 pub type Notify = Arc<dyn Fn(&str, Option<Progress>) + Send + Sync>;
 struct Active {
     sequence: u64,
+    quality: Quality,
     key: String,
     progress: Progress,
     original_size: u64,
+}
+#[derive(Default)]
+struct RotationWork {
+    waiting: Option<&'static str>,
+    due: bool,
+    refreshing: bool,
+    error: Option<String>,
 }
 struct State {
     catalog: Catalog,
@@ -384,9 +405,29 @@ struct State {
     closed: bool,
     storage_error: Option<String>,
     waiting_wifi: bool,
+    rotation: RotationWork,
     owner: Option<fs::File>,
     generation: u64,
     sync_error: Option<String>,
+}
+impl State {
+    fn work(&self) -> bool {
+        !self.closed
+            && self.storage_error.is_none()
+            && !self.catalog.paused
+            && !self.catalog.settings.offline_mode
+            && (self.rotation.due
+                || self.catalog.next().is_some()
+                || self.catalog.next_materials().is_some())
+    }
+
+    fn transferring(&self, sequence: u64) -> bool {
+        !self.closed
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|a| a.sequence == sequence && self.catalog.can_transfer(&a.key))
+    }
 }
 pub struct Downloads {
     dir: PathBuf,
@@ -444,6 +485,22 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
             .is_some_and(|ext| ext == "audio" || ext == "mp3")
         {
             if let Some((id, size, q)) = saved_file(&path, &sizes) {
+                // A crash after publishing a new rendition but before deleting the
+                // prior one may leave two complete files. Prefer the selected quality
+                // regardless of the order in which the filesystem enumerates them.
+                if catalog.stored.contains_key(&id) {
+                    let wanted = catalog
+                        .entries
+                        .iter()
+                        .find(|e| e.tracks.iter().any(|t| t.id == id))
+                        .map(|e| e.quality);
+                    if wanted != Some(q) || catalog.quality(id) == q {
+                        fs::remove_file(path).map_err(|e| e.to_string())?;
+                        continue;
+                    }
+                    fs::remove_file(catalog.path(dir, id)).map_err(|e| e.to_string())?;
+                    catalog.encoded.remove(&id);
+                }
                 catalog.stored.insert(id, size);
                 if q != Quality::Original {
                     catalog.encoded.insert(id, q);
@@ -459,6 +516,15 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
         }) {
             let _ = fs::remove_file(path);
         }
+    }
+    if catalog.has_previous() {
+        catalog.trim_dynamic();
+        let keep = catalog.sizes();
+        for &id in catalog.stored.keys().filter(|id| !keep.contains_key(id)) {
+            let _ = fs::remove_file(catalog.path(dir, id));
+        }
+        catalog.stored.retain(|id, _| keep.contains_key(id));
+        catalog.encoded.retain(|id, _| keep.contains_key(id));
     }
     catalog.reconcile();
     Ok(catalog)
@@ -496,6 +562,10 @@ impl Downloads {
             account,
             client,
             state: Mutex::new(State {
+                rotation: RotationWork {
+                    due: catalog.dynamic.policy.is_some(),
+                    ..RotationWork::default()
+                },
                 catalog,
                 generation: 0,
                 sync_error: None,
@@ -696,10 +766,15 @@ impl Downloads {
         self.validate(&s, account)?;
         let entries: Vec<_> = s.catalog.entries.iter().map(|entry| {
             let mut item = json!(entry.item);
+            item["quality"] = json!(entry.quality);
+            if let Some(source) = entry.item.key.strip_prefix("dynamic:") {
+                item["dynamicSource"] = json!(source);
+            }
             let tracks: Vec<_> = entry.tracks.iter().map(|track| {
                 json!({
                     "id": track.id,
-                    "bytes": s.catalog.bytes(track,entry.quality),
+                    "bytes": if entry.current_file(track.id, &s.catalog.encoded) { s.catalog.bytes(track,entry.quality) } else { track.projected(entry.quality) },
+                    "replacing": s.catalog.stored.contains_key(&track.id) && !entry.current_file(track.id, &s.catalog.encoded),
                     "artist": track.metadata.get("artist").and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or_default(),
                     "title": track.metadata.get("title").and_then(Value::as_str).unwrap_or(&track.file_name),
                 })
@@ -718,7 +793,7 @@ impl Downloads {
             item
         }).collect();
         Ok(
-            json!({"generation":s.generation,"syncError":s.sync_error,"cacheUsed":self.cache.used(),"entries":entries,"stored":s.catalog.stored,"partial":s.active.as_ref().map(|a|&a.progress),"paused":s.catalog.paused,"settings":s.catalog.settings,"waitingWifi":s.waiting_wifi,"materials":s.catalog.material_state()}),
+            json!({"generation":s.generation,"syncError":s.sync_error,"cacheUsed":self.cache.used(),"entries":entries,"stored":s.catalog.stored,"partial":s.active.as_ref().map(|a|&a.progress),"paused":s.catalog.paused,"settings":s.catalog.settings,"waitingWifi":s.waiting_wifi,"materials":s.catalog.material_state(), "dynamic":self.dynamic_state(&s)}),
         )
     }
 
@@ -729,12 +804,19 @@ impl Downloads {
         let pausing = matches!(action, Action::Pause { .. });
         let clear_cache = matches!(action, Action::ClearCache);
         match action {
+            Action::SetDynamic { policy } => next.configure_dynamic(Some(policy))?,
+            Action::ClearDynamic => next.configure_dynamic(None)?,
+            Action::PinDynamic { id } => next.pin_dynamic(id)?,
             Action::SetAlbumMaterials { album_id, value } => {
                 next.request_materials(album_id, value)?;
+                next.invalidate_dynamic();
             }
             Action::Add { info, tracks } => next.add(info, tracks)?,
-            Action::Remove { key } => next.entries.retain(|e| e.item.key != key),
-            Action::RemoveAll => next.entries.clear(),
+            Action::Remove { key } => next.remove_download(&key),
+            Action::RemoveAll => {
+                next.entries.clear();
+                next.configure_dynamic(None)?;
+            }
             Action::Pause { key } | Action::Resume { key } | Action::Retry { key } => {
                 if let Some(e) = next.entries.iter_mut().find(|e| e.item.key == key)
                     && e.state != Status::Done
@@ -749,7 +831,10 @@ impl Downloads {
             }
             Action::SetPaused { paused } => next.paused = paused,
             Action::SetWifiOnly { value } => next.settings.wifi_only = value,
-            Action::SetLimit { bytes } => next.settings.limit_bytes = bytes,
+            Action::SetLimit { bytes } => {
+                next.settings.limit_bytes = bytes;
+                next.invalidate_dynamic();
+            }
             Action::SetOffline { value } => next.settings.offline_mode = value,
             Action::SetCache { bytes } => next.settings.cache_bytes = bytes,
             Action::ClearCache => {}
@@ -761,6 +846,9 @@ impl Downloads {
             },
         }
         self.commit(&mut s, next, clear_cache)?;
+        if s.catalog.dynamic.policy.is_none() || s.rotation.due {
+            s.rotation.error = None;
+        }
         s.sync_error = None;
         drop(s);
         (self.notify)(&self.account, None);
@@ -768,6 +856,7 @@ impl Downloads {
         Ok(())
     }
     fn commit(&self, s: &mut State, mut next: Catalog, clear_cache: bool) -> Result<(), String> {
+        next.trim_dynamic();
         let needed = next.sizes();
         next.stored.retain(|id, _| needed.contains_key(id));
         next.encoded.retain(|id, _| needed.contains_key(id));
@@ -785,12 +874,12 @@ impl Downloads {
         self.client.set_offline(next.settings.offline_mode);
         self.cache.configure(next.settings.cache_bytes, clear_cache);
         s.generation += 1;
+        s.rotation.due = next.dynamic.policy.is_some() && next.dynamic.stamp.is_none();
         if let Some(active) = &s.active
-            && (next.paused
-                || next.settings.offline_mode
-                || (next.settings.wifi_only && !wifi_available())
+            && (!next.can_transfer(&active.key)
                 || !next.entries.iter().any(|e| {
                     e.item.key == active.key
+                        && e.quality == active.quality
                         && e.state == Status::Waiting
                         && e.tracks.iter().any(|t| {
                             t.id == active.progress.id && t.file_size == active.original_size
@@ -826,34 +915,43 @@ impl Downloads {
     fn wake(self: &Arc<Self>) {
         let mut s = self.lock();
         self.changed.notify_all();
-        if s.running
-            || s.closed
-            || s.storage_error.is_some()
-            || (s.catalog.next().is_none() && s.catalog.next_materials().is_none())
-        {
+        if s.running || !s.work() {
             return;
         }
         s.running = true;
         let this = self.clone();
         std::thread::spawn(move || this.run());
     }
-    fn run(&self) {
+    fn run(self: &Arc<Self>) {
         let mut service = None;
         loop {
             let mut s = self.lock();
-            if s.closed
-                || s.storage_error.is_some()
-                || (s.catalog.next().is_none() && s.catalog.next_materials().is_none())
-            {
+            if !s.work() {
                 s.running = false;
                 s.waiting_wifi = false;
+                s.rotation.waiting = None;
                 return;
             }
             let waiting_wifi = s.catalog.settings.wifi_only && !wifi_available();
-            if waiting_wifi || !allowed() {
+            let manual = s
+                .catalog
+                .next()
+                .is_some_and(|(key, _, _)| !key.starts_with("dynamic:"));
+            let extras = if manual {
+                None
+            } else {
+                s.catalog.next_materials()
+            };
+            let waiting_dynamic = if manual || extras.is_some() {
+                None
+            } else {
+                s.catalog.blocked_dynamic()
+            };
+            if waiting_wifi || !allowed() || waiting_dynamic.is_some() {
                 service.take();
-                if s.waiting_wifi != waiting_wifi {
+                if s.waiting_wifi != waiting_wifi || s.rotation.waiting != waiting_dynamic {
                     s.waiting_wifi = waiting_wifi;
+                    s.rotation.waiting = waiting_dynamic;
                     (self.notify)(&self.account, None);
                 }
                 drop(
@@ -863,14 +961,22 @@ impl Downloads {
                 );
                 continue;
             }
+            s.rotation.waiting = None;
+            s.waiting_wifi = false;
+            if let Some(album) = extras {
+                let generation = s.generation;
+                drop(s);
+                service.get_or_insert_with(TransferGuard::start);
+                self.transfer_materials(album, generation);
+                continue;
+            }
+            if !manual && s.rotation.due {
+                drop(s);
+                service.get_or_insert_with(TransferGuard::start);
+                self.plan_when_ready();
+                continue;
+            }
             let Some((key, track, quality)) = s.catalog.next() else {
-                if let Some(album) = s.catalog.next_materials() {
-                    let generation = s.generation;
-                    s.waiting_wifi = false;
-                    drop(s);
-                    service.get_or_insert_with(TransferGuard::start);
-                    self.transfer_materials(album, generation);
-                }
                 continue;
             };
             let key = key.to_owned();
@@ -880,6 +986,7 @@ impl Downloads {
             let sequence = s.sequence;
             s.active = Some(Active {
                 sequence,
+                quality,
                 original_size: track.file_size,
                 key: key.clone(),
                 progress: Progress {
@@ -908,17 +1015,24 @@ impl Downloads {
             return;
         }
         s.active = None;
+        let automatic = key.starts_with("dynamic:");
         let stored = match result {
+            _ if !s.catalog.can_transfer(key) => Ok(None),
+            Ok(Some((_, len))) if automatic && !s.catalog.dynamic_fits(track.id, len) => Err(
+                "Dynamic download budget reached. Increase the budget or choose a smaller quality."
+                    .into(),
+            ),
             Ok(Some((_, len)))
-                if s.catalog.settings.limit_bytes.is_some_and(|limit| {
-                    s.catalog
-                        .stored
-                        .values()
-                        .sum::<u64>()
-                        .saturating_add(s.catalog.material_bytes())
-                        .saturating_add(len)
-                        > limit
-                }) =>
+                if !automatic
+                    && s.catalog.settings.limit_bytes.is_some_and(|limit| {
+                        s.catalog
+                            .stored
+                            .values()
+                            .sum::<u64>()
+                            .saturating_add(s.catalog.material_bytes())
+                            .saturating_add(len)
+                            > limit
+                    }) =>
             {
                 Err("Storage limit reached. Increase the download limit and try again.".into())
             }
@@ -927,17 +1041,24 @@ impl Downloads {
                 .map(|_| Some(len))
                 .map_err(|e| e.to_string()),
             Ok(None) => Ok(None),
-            Err(_) if !allowed() || s.catalog.settings.wifi_only && !wifi_available() => Ok(None),
             Err(e) => Err(e),
         };
         let complete = matches!(stored, Ok(Some(_)));
         match stored {
             Ok(Some(len)) => {
-                s.catalog.stored.insert(track.id, len);
-                if quality != Quality::Original {
-                    s.catalog.encoded.insert(track.id, quality);
+                if automatic
+                    && (s.catalog.stored.contains_key(&track.id) || s.catalog.has_previous())
+                {
+                    if let Err(e) = self.replace_dynamic(&mut s, track.id, quality, len) {
+                        s.storage_error = Some(e);
+                    }
+                } else {
+                    s.catalog.stored.insert(track.id, len);
+                    if quality != Quality::Original {
+                        s.catalog.encoded.insert(track.id, quality);
+                    }
+                    s.catalog.advance();
                 }
-                s.catalog.advance();
             }
             Ok(None) => {}
             Err(error) => {
@@ -965,12 +1086,7 @@ impl Downloads {
         // A brief outage (e.g. moving to another access point) does not
         // invalidate the collection. Never concatenate unverified partial files.
         for delay in [0, 1, 3, 7] {
-            let active = |s: &State| {
-                !s.closed
-                    && s.active.as_ref().is_some_and(|a| a.sequence == seq)
-                    && allowed()
-                    && (!s.catalog.settings.wifi_only || wifi_available())
-            };
+            let active = |s: &State| s.transferring(seq);
             let (s, _) = self
                 .changed
                 .wait_timeout_while(self.lock(), Duration::from_secs(delay), |state| {
@@ -1003,6 +1119,14 @@ impl Downloads {
             .audio(track.id, quality)
             .map_err(|e| e.to_string())?;
         let expected = audio.length.unwrap_or(track.file_size);
+        if self
+            .lock()
+            .active
+            .as_ref()
+            .is_some_and(|a| a.key.starts_with("dynamic:"))
+        {
+            self.check_space(expected)?;
+        }
         if expected == 0 || (quality == Quality::Original && expected != track.file_size) {
             return Err("File size changed. Sync downloads and try again.".into());
         }
@@ -1012,11 +1136,7 @@ impl Downloads {
         let mut last = Instant::now();
         loop {
             let mut s = self.lock();
-            if s.closed
-                || !allowed()
-                || s.active.as_ref().is_none_or(|a| a.sequence != sequence)
-                || (s.catalog.settings.wifi_only && !wifi_available())
-            {
+            if !s.transferring(sequence) {
                 return Ok(None);
             }
             if let Some(active) = s.active.as_mut() {
@@ -1054,6 +1174,9 @@ impl Downloads {
             && !state.catalog.settings.offline_mode
             && state.catalog.stored.contains_key(&id)
             && (!state.catalog.settings.wifi_only || wifi_available())
+            && (state.catalog.dynamic.policy.is_none()
+                || state.catalog.blocked_dynamic().is_none()
+                || !state.catalog.automatic_tracks().any(|t| t.id == id))
     }
     fn save_extras(&self, t: &Track) {
         if !Self::can_save_extra(&self.lock(), t.id) {
