@@ -1,11 +1,20 @@
 import { useEffect, useState } from "react";
-import type { TrackAnalysis } from "@tonearm/design";
+import type { TrackDetailsData } from "@tonearm/design";
 import { trackAnalysis } from "./bridge";
+
+type Analysis = Awaited<ReturnType<typeof trackAnalysis>>;
+
+/** The parts of Track Info that come from analysis. */
+export function analysisDetails(
+  data: Analysis | undefined,
+): Pick<TrackDetailsData, "analysis" | "profile" | "texture"> {
+  return { analysis: data, profile: data?.profile, texture: data?.textureHints };
+}
 
 /** Keep audio independent from metadata. Poll only while a server job is
  * pending and this window is visible. Never carry a response across tracks. */
 export function useAnalysis(id?: number) {
-  const [current, setCurrent] = useState<{ id: number; data: TrackAnalysis }>();
+  const [current, setCurrent] = useState<{ id: number; data: Analysis }>();
   useEffect(() => {
     if (!id) return;
     let live = true;

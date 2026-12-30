@@ -22,6 +22,8 @@ export interface MiniState {
   next: { title: string; artist: string } | null;
   shuffle: boolean;
   repeat: RepeatMode;
+  /** The scheduled station the player follows, or can rejoin. */
+  follow?: { name: string; live: boolean } | null;
 }
 
 export const idleMiniState: MiniState = {
@@ -36,7 +38,7 @@ export const idleMiniState: MiniState = {
 };
 
 export type MiniAction =
-  | { type: "playPause" | "next" | "previous" | "shuffle" | "repeat" }
+  | { type: "playPause" | "next" | "previous" | "shuffle" | "repeat" | "leave" | "rejoin" }
   | { type: "seek"; sec: number }
   | { type: "openOutput" | "openSignalPath" };
 

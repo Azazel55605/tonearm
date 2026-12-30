@@ -3266,3 +3266,296 @@ html[data-tv] .app-connect .app-form {
   align-content: start;
   gap: var(--ta-space-3);
 }
+
+/* Discover: picks, recipes, the mix builder and scheduled stations. */
+.app-discover__section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  margin-block-start: var(--ta-space-6);
+}
+.app-you-head + .app-discover__section {
+  margin-block-start: 0;
+}
+:is(.app-discover__section, .app-station-page, .app-mix, .app-live-queue) :is(p, h2, h3) {
+  margin: 0;
+}
+.app-discover__section > .ta-button {
+  justify-self: start;
+}
+.app-discover__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-2) var(--ta-space-4);
+}
+.app-discover__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.app-discover__title {
+  margin-block: var(--ta-space-6) var(--ta-space-3);
+}
+/* The cover takes the track number's place. */
+.app-picks .ta-track-row__hit {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+}
+.app-picks .ta-track-row__index {
+  display: none;
+}
+/* Discover has two labelled actions, too wide to sit beside the title on phones. */
+.app-mobile .app-you-head:has(.app-library-head__tools > :nth-child(2)) {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--ta-space-3);
+  margin-block-end: var(--ta-space-5);
+}
+.app-discover__loading {
+  min-block-size: calc(6 * var(--ta-space-12));
+}
+.app-stations__open {
+  display: grid;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: var(--ta-layout-touch-target);
+  align-content: center;
+  padding: var(--ta-space-1) 0;
+  border: 0;
+  border-radius: var(--ta-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.app-stations__open:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+
+/* The builder: controls beside the list, or in a sheet on phones. */
+.app-mix__body {
+  display: grid;
+  grid-template-columns: minmax(0, calc(var(--ta-space-20) * 4)) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ta-space-8);
+}
+.app-mix[data-narrow] .app-mix__body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-mix__preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  transition: opacity var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+.app-mix__preview[aria-busy="true"] {
+  opacity: 0.6;
+}
+.app-mix-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-5);
+}
+.app-mix-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-2);
+}
+.app-mix-field :is(p, h2) {
+  margin: 0;
+}
+.app-mix-field > :is(.ta-button, .ta-segmented) {
+  justify-self: start;
+}
+.app-mix-tempo,
+.app-programme__time {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ta-space-3);
+}
+.app-mix-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-mix-sources > li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  max-inline-size: 100%;
+  padding-inline-start: var(--ta-space-3);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-line-hairline);
+}
+.app-mix-sources > li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-mix-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+/* Lines up with the title: past the handle, the padding, the cover and its gap. */
+.app-mix-below {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ta-space-1) var(--ta-space-3);
+  padding-inline-start: calc(
+    32px + 40px + var(--ta-space-1) + var(--ta-space-2) + var(--ta-space-3)
+  );
+  padding-block-end: var(--ta-space-2);
+  padding-inline-end: var(--ta-space-3);
+  font-size: var(--ta-font-size-small);
+}
+.app-mix-transition {
+  margin-inline-start: auto;
+}
+.app-mix-why > summary {
+  color: var(--ta-color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.app-mix-why > ul {
+  margin: var(--ta-space-1) 0 0;
+  padding-inline-start: var(--ta-space-4);
+}
+.app-mix-why[open] {
+  flex-basis: 100%;
+}
+
+/* Finding music in a dialog keeps one height, so results don't move the field. */
+.app-picker.ta-dialog {
+  inline-size: min(calc(var(--ta-space-20) * 7), calc(100vw - 2 * var(--ta-space-4)));
+  max-inline-size: none;
+}
+.app-picker__results {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-4);
+  block-size: min(calc(var(--ta-space-20) * 5), 50vh);
+  margin-block-start: var(--ta-space-3);
+  overflow-y: auto;
+}
+.app-picker__results :is(p, h3) {
+  margin: 0;
+}
+.app-picker__results > .ta-button {
+  justify-self: start;
+}
+.app-picker__group {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-picker .ta-field {
+  margin-block-start: var(--ta-space-3);
+}
+
+/* A scheduled station's page. */
+.app-station-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-6);
+}
+.app-station-page__now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-6);
+}
+.app-station-page__art {
+  flex: none;
+  inline-size: min(calc(var(--ta-space-20) * 3), 100%);
+}
+.app-station-page__info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 calc(var(--ta-space-20) * 4);
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.app-station-page__info :is(.app-head, .app-actions) {
+  margin-block: 0;
+}
+.app-station-page__info .ta-live {
+  justify-content: start;
+}
+.app-station-page__more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--ta-space-20) * 4)), 1fr));
+  align-items: start;
+  gap: var(--ta-space-6);
+}
+.app-station-page__more > .app-discover__section {
+  margin-block-start: 0;
+}
+.app-live-progress {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+  max-inline-size: calc(var(--ta-space-20) * 6);
+}
+.app-timetable {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-timetable > li {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+}
+.app-schedule.ta-dialog:not([data-variant="sheet"]) {
+  inline-size: min(calc(var(--ta-space-20) * 8), calc(100vw - 2 * var(--ta-space-4)));
+  max-inline-size: none;
+}
+.app-schedule__cover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+}
+.app-schedule h3 {
+  margin: 0;
+}
+.app-programme {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--ta-space-3) var(--ta-space-4) var(--ta-space-4);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-md);
+}
+.app-programme > .ta-button {
+  justify-self: start;
+}
+.app-station-form > .ta-button {
+  justify-self: start;
+}
+.app-schedule__note {
+  padding: var(--ta-space-3) var(--ta-space-4);
+  border-radius: var(--ta-radius-md);
+  background: var(--ta-color-line-hairline);
+}
+.app-device-analysis {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-device-analysis p {
+  margin: 0;
+}

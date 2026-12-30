@@ -21,6 +21,7 @@ import {
   Trash2,
   User,
   Radio as RadioIcon,
+  Blend,
 } from "lucide-react";
 import {
   Dialog,
@@ -45,7 +46,7 @@ import {
 } from "./bridge";
 import { isBroadcaster, providerName, sourceOf, type ProviderPlace } from "./providers";
 import { ArchiveAttribution } from "./Attribution";
-import { useAnalysis } from "./analysis";
+import { analysisDetails, useAnalysis } from "./analysis";
 import { NEEDS_SERVER, serverSource, useLibrarySource, type LibrarySource } from "./sources";
 import {
   playlistCount,
@@ -109,6 +110,14 @@ export interface MenuHandlers {
     /** Server stations can't be saved while it can't be reached. */
     canSave: (library: PlaylistScope) => boolean;
   };
+  /** Opens the mix builder with an item as its first source. */
+  mix?: {
+    build: (source: StationSource, name: string) => void;
+    /** Server mixes can't be built while it can't be reached. */
+    canBuild: (library: PlaylistScope) => boolean;
+  };
+  /** The scheduled station this player follows: its queue isn't ours to change. */
+  following?: { name: string; request?: ((track: Track) => void) | undefined };
   /** Whether this is the playing track and its level comes from its ReplayGain tags. */
   replayGainApplied?: (track: Track) => boolean;
   /** Opens the ambient mixer with this sound's mix, to change or save it. */
@@ -337,6 +346,9 @@ export function menuActions(
             use(tracks);
           })
       : withTracks(failed, (tracks) => use(shuffle ? shuffled(tracks) : tracks));
+  const queueing = h.following
+    ? { disabled: true, hint: `Leave ${h.following.name} to change the queue` }
+    : {};
   const play: MenuAction[] = [
     {
       label: "Play",
@@ -359,11 +371,13 @@ export function menuActions(
     {
       label: "Play next",
       icon: <ListStart size={16} />,
+      ...queueing,
       onSelect: withQueue(`Couldn't queue ${title}`, (t) => h.enqueue(t, "next")),
     },
     {
       label: "Add to queue",
       icon: <ListPlus size={16} />,
+      ...queueing,
       onSelect: withQueue(`Couldn't queue ${title}`, (t) => h.enqueue(t, "end")),
     },
   ];
@@ -606,6 +620,18 @@ export function menuActions(
           },
         ]
       : [];
+  const mix = h.mix;
+  const mixActions: MenuAction[] =
+    mix && library.kind !== "offline"
+      ? [
+          {
+            label: "Build a mix from here",
+            icon: <Blend size={16} />,
+            ...(mix.canBuild(station.library) ? {} : { disabled: true, hint: NEEDS_SERVER }),
+            onSelect: () => mix.build(station, title),
+          },
+        ]
+      : [];
   const room = h.room;
   const request: MenuAction[] =
     room && item.kind === "track" && requestable(item.track) && !offline
@@ -617,8 +643,15 @@ export function menuActions(
           },
         ]
       : [];
+  const ask = h.following?.request;
+  if (h.following && ask && item.kind === "track" && requestable(item.track) && !offline)
+    request.push({
+      label: `Request in ${h.following.name}`,
+      icon: <RadioIcon size={16} />,
+      onSelect: () => ask(item.track),
+    });
   return [
-    [...play, ...radioActions],
+    [...play, ...radioActions, ...mixActions],
     go,
     [
       ...request,
@@ -709,7 +742,7 @@ function TrackInfo({ track, replayGainApplied }: { track: Track; replayGainAppli
   return (
     <>
       <TrackDetails
-        details={{ ...trackDetails(track), analysis }}
+        details={{ ...trackDetails(track), ...analysisDetails(analysis) }}
         replayGainApplied={replayGainApplied}
       />
       {attribution && <ArchiveAttribution source={attribution} />}

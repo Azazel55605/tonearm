@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Home, Library, ListMusic, Radio, Search, Settings, Waves } from "lucide-react";
+import { Home, Library, ListMusic, Radio, Search, Settings, Sparkles, Waves } from "lucide-react";
 import { server, type ServerInfo } from "../bridge";
 import { useSceneNotices } from "../sceneStore";
+import { tunerStore, useTuner } from "../tunerStore";
 import { useTvBack } from "./back";
 import { TvProvider, type TvContextValue } from "./context";
 import { sectionLabel, type TvEntry, type TvRoute, type TvSection } from "./nav";
@@ -10,6 +11,7 @@ import { useTvPlayer } from "./player";
 import { TvCollectionPage } from "./TvCollection";
 import { TvAmbient } from "./TvAmbient";
 import { TvConnect } from "./TvConnect";
+import { TvDiscover } from "./TvDiscover";
 import { TvHome } from "./TvHome";
 import { TvLibrary } from "./TvLibrary";
 import { TvNowPlaying } from "./TvNowPlaying";
@@ -25,6 +27,7 @@ const sections: { id: TvSection; Icon: typeof Home }[] = [
   { id: "home", Icon: Home },
   { id: "search", Icon: Search },
   { id: "library", Icon: Library },
+  { id: "discover", Icon: Sparkles },
   { id: "streaming", Icon: Radio },
   { id: "ambient", Icon: Waves },
   { id: "queue", Icon: ListMusic },
@@ -93,6 +96,21 @@ export function TvApp() {
   }, [message]);
 
   useSceneNotices(setMessage);
+  // Keep the rejoin window current even when the listener is browsing.
+  const { station } = useTuner();
+  const currentId = playback?.current?.id;
+  const nextId = playback?.next?.id;
+  useEffect(() => {
+    if (station && currentId !== undefined)
+      tunerStore.hear(nextId === undefined ? [currentId] : [currentId, nextId]);
+  }, [station, currentId, nextId]);
+  useEffect(
+    () =>
+      tunerStore.onProblem((text, station) =>
+        setMessage(station ? `${station.name} stopped: ${text}` : text),
+      ),
+    [],
+  );
 
   const top = stack.at(-1) ?? { route: { name: "home" } };
   const section = sectionOf(stack);
@@ -160,6 +178,7 @@ export function TvApp() {
 
   const signOut = () => {
     void server.disconnect().finally(() => {
+      tunerStore.reset();
       setSession(null);
       setDeviceOnly(false);
       setEpoch((e) => e + 1);
@@ -203,6 +222,8 @@ export function TvApp() {
         return <TvSearch />;
       case "library":
         return <TvLibrary />;
+      case "discover":
+        return <TvDiscover />;
       case "streaming":
         return <TvStreaming session={session} />;
       case "ambient":

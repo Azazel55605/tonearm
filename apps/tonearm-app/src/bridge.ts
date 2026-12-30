@@ -1,5 +1,6 @@
 /** Calls into the Rust side when running inside Tauri; reports that it isn't otherwise. */
 import type { RadioStatus } from "./radio";
+import type { MusicProfile, TextureHints } from "./discovery";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { ambientCover } from "./ambientArt";
 import type { Control } from "./ambientMix";
@@ -377,7 +378,9 @@ export const library: LibraryApi = makeLibrary(server.get);
 export const deviceLibrary: LibraryApi = makeLibrary((path) => invoke("local_get", { path }));
 
 /** Reading the device cache never starts a scan or sends IDs to a server. */
-export function trackAnalysis(id: number) {
+export function trackAnalysis(
+  id: number,
+): Promise<TrackAnalysis & { profile?: MusicProfile | null; textureHints?: TextureHints }> {
   const path = `tracks/${id}/analysis`;
   return id < 0 ? invoke<TrackAnalysis>("local_get", { path }) : server.get<TrackAnalysis>(path);
 }

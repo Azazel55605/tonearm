@@ -75,6 +75,24 @@ export interface CastTransition {
   smart: boolean;
 }
 
+/** One decode of the whole track. The 0–100 values compare tracks with each other. */
+export interface TrackProfile {
+  bpm: number | null;
+  key: string | null;
+  energy: number;
+  rhythm: number;
+  bass: number;
+  midrange: number;
+  brightness: number;
+  tonal: number;
+}
+
+/** What the recording sounds like. Hints only: no singer or instrument is recognised. */
+export interface TrackTexture {
+  vocals: "lyrics" | "instrumentalTag" | "unknown";
+  textures: ("percussive" | "sustained" | "bassForward" | "bright")[];
+}
+
 /** Measured from the source file before output processing. */
 export type TrackAnalysis =
   | { status: "pending" | "unavailable" }
@@ -111,6 +129,9 @@ export interface RecordingTags {
 
 export interface TrackDetailsData {
   analysis?: TrackAnalysis | undefined;
+  /** Whole-track measurements, preferred over the tempo and key in `analysis`. */
+  profile?: TrackProfile | null | undefined;
+  texture?: TrackTexture | undefined;
   title: string;
   artist: string;
   album: string;

@@ -3,6 +3,7 @@ import { discoveryText } from "@tonearm/design";
 import { errorText } from "../bridge";
 import type { PlaylistScope } from "../playlists";
 import { defaultDiscovery, radio, type StationSource } from "../radio";
+import { tunerStore } from "../tunerStore";
 import { useTv } from "./context";
 import type { TvCollection } from "./library";
 
@@ -28,6 +29,7 @@ export function tvStation(collection: TvCollection, library: PlaylistScope): Sta
 
 /** Starts a station on this TV at the listener's usual balance. */
 export function startTvRadio(source: StationSource) {
+  tunerStore.forget();
   return defaultDiscovery().then((discovery) => radio.start({ ...source, discovery }));
 }
 

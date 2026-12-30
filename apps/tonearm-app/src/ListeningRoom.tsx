@@ -6,13 +6,13 @@ import {
   Glass,
   IconButton,
   ImmersiveBackdrop,
-  LiveBar,
-  SeekBar,
+  PositionBar,
   Transport,
   Visualizer,
   VolumeControl,
   useReactiveGlow,
   type NowPlayingTrack,
+  type StationFollow,
   type VisualizerSource,
 } from "@tonearm/design";
 import type { Player } from "./usePlayer";
@@ -96,6 +96,7 @@ export function ListeningRoom({
   narrow,
   volume,
   movingCover,
+  follow,
   close,
 }: {
   p: Player;
@@ -106,6 +107,8 @@ export function ListeningRoom({
   desktop: boolean;
   narrow: boolean;
   volume?: VolumeModel | null;
+  /** The scheduled station this player follows, or can rejoin. */
+  follow?: StationFollow | null;
   /** A moving cover for ambient sound; only the room shows one. */
   /** An ambient cover's layers, moving over its still version. */
   movingCover?: CoverLayer[] | undefined;
@@ -175,21 +178,20 @@ export function ListeningRoom({
       <Glass className="app-room__transport">
         <h1 className="ta-headline">{track.title}</h1>
         <p className="ta-secondary">{[track.artist, track.album].filter(Boolean).join(" · ")}</p>
-        {track.live ? (
-          <LiveBar />
-        ) : (
-          <SeekBar
-            key={track.id}
-            waveform={waveform}
-            position={position}
-            duration={track.durationSec}
-            onSeek={p.seek}
-            buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
-            seeking={p.seekTargetMs !== null}
-          />
-        )}
+        <PositionBar
+          key={track.id}
+          live={track.live}
+          follow={follow}
+          waveform={waveform}
+          position={position}
+          duration={track.durationSec}
+          onSeek={p.seek}
+          buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
+          seeking={p.seekTargetMs !== null}
+        />
         <Transport
           live={track.live}
+          follow={follow}
           onStop={p.stop}
           playing={p.playing}
           onPlayPause={p.playPause}

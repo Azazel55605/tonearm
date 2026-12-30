@@ -10,6 +10,9 @@ import { TvCollectionPage } from "./TvCollection";
 import { TvSettings } from "./TvSettings";
 import { TvSoundscapes } from "./TvAmbient";
 import { TvQueue } from "./TvQueue";
+import { TvDiscover } from "./TvDiscover";
+import { TvNowPlaying } from "./TvNowPlaying";
+import { tunerStore } from "../tunerStore";
 import { TvScenes } from "./TvScenes";
 import { TvRadioControls, tvStation } from "./TvRadio";
 import { TvProviderPage, TvStreaming } from "./TvStreaming";
@@ -709,5 +712,93 @@ describe("TV scenes", () => {
     expect(runs).toEqual([["scenes_run", { scope: "a", version: 2, id: "desk" }]]);
     fireEvent.click(await screen.findByRole("button", { name: /^Restore settings/ }));
     await vi.waitFor(() => expect(say).toHaveBeenCalledWith("Previous settings restored."));
+  });
+});
+
+describe("TV Discover", () => {
+  const pick = {
+    seed: 1,
+    entries: [{ track: track(21, "Picked"), reasons: ["You haven’t heard this"], profile: null }],
+    durationMs: 1,
+    transitions: [],
+    coverage: { total: 1, analysed: 1 },
+  };
+  const station = { id: "s", name: "House radio", owner: false, requests: false, artworkId: null };
+  const live = {
+    station,
+    serverTimeMs: 0,
+    positionMs: 0,
+    nextProgrammeMs: null,
+    queue: [
+      {
+        startMs: 0,
+        endMs: 9e6,
+        track: track(1, "Playing"),
+        programme: "All day",
+        requested: false,
+      },
+      {
+        startMs: 9e6,
+        endMs: 1e7,
+        track: track(2, "Later"),
+        programme: "All day",
+        requested: false,
+      },
+    ],
+    recent: [],
+  };
+  let joined: string | null = null;
+  const serve = () =>
+    invoke.mockImplementation(async (cmd: string, args?: { path?: string; id?: string }) => {
+      const path = args?.path ?? "";
+      if (cmd === "broadcast_get") return joined;
+      if (cmd === "broadcast_join") return void (joined = args?.id ?? null);
+      if (cmd === "broadcast_leave") return void (joined = null);
+      if (cmd === "tv_queue") return { items: [], total: 0, offset: 0, index: 0, revision: 3 };
+      if (path === "discovery/picks") return pick;
+      if (path === "discovery/recipes") return [];
+      if (path.endsWith("/live")) return live;
+      if (path.startsWith("broadcasts")) return [station];
+      return undefined;
+    });
+  afterEach(() => act(() => tunerStore.leave()));
+
+  it("plays picks and joins a scheduled station from its menu", async () => {
+    serve();
+    const push = vi.fn();
+    render(withTv(<TvDiscover />, { push }));
+    fireEvent.click((await screen.findAllByText("Picked"))[0] as HTMLElement);
+    expect(invoke).toHaveBeenCalledWith("player_load", expect.objectContaining({ start: 0 }));
+    // jsdom lacks showModal. Match WebView's default focus on the Close button.
+    const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => {
+      dialog.open = true;
+      dialog.querySelector("button")?.focus();
+    };
+    fireEvent.click(screen.getByText("House radio"));
+    const join = await screen.findByRole("button", { name: "Join live", hidden: true });
+    expect(document.activeElement).toBe(join);
+    fireEvent.click(join);
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("broadcast_join", { id: "s" });
+    expect(push).toHaveBeenCalledWith({ name: "now" });
+  });
+
+  it("leaves only play, pause and Leave while following, and a queue nobody edits", async () => {
+    serve();
+    const now = render(withTv(<TvNowPlaying onBack={vi.fn()} />));
+    await act(() => tunerStore.join(station));
+    expect(screen.getByRole("button", { name: "Leave House radio" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /next/i })).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
+    now.unmount();
+
+    render(withTv(<TvQueue />));
+    await act(() => tunerStore.join(station));
+    await screen.findByText("Later");
+    fireEvent.click(screen.getByRole("button", { name: "Leave House radio" }));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("broadcast_leave");
   });
 });

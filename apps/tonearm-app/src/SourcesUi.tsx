@@ -1,6 +1,15 @@
 /** The library source picker, the server's connection status, and music on this device. */
 import { useEffect, useState, type ReactNode } from "react";
-import { Button, Dialog, EmptyState, Glass, IconButton, NavItem } from "@tonearm/design";
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  EmptyState,
+  Glass,
+  IconButton,
+  NavItem,
+  Progress,
+} from "@tonearm/design";
 import {
   CloudOff,
   FolderPlus,
@@ -378,6 +387,29 @@ function scannedText(f: DeviceFolder): string {
 }
 
 /** Settings → Music on this device. */
+function AnalysisProgress({
+  running,
+  pending,
+  total,
+}: {
+  running: boolean;
+  pending: number;
+  total: number;
+}) {
+  if (!pending) return <p className="ta-secondary">All music on this device is analysed.</p>;
+  // Files that can't be measured can leave more waiting than the library counts.
+  const done = Math.max(0, total - pending);
+  return (
+    <>
+      <Progress label="Analysing music" value={total ? done / total : undefined} />
+      <p className="ta-secondary" role="status">
+        {running ? "Analysing" : "Waiting to analyse"} · {pending.toLocaleString()}{" "}
+        {pending === 1 ? "track" : "tracks"} left
+      </p>
+    </>
+  );
+}
+
 export function DeviceFoldersSection() {
   const s = useDevice();
   const store = useDeviceStore();
@@ -457,6 +489,23 @@ export function DeviceFoldersSection() {
           >
             Add folder
           </Button>
+          {s.discovery && (
+            <div className="app-device-analysis">
+              <Checkbox
+                label="Analyse music for Discover"
+                hint="Measures tempo, key and energy for better mixes. Reading the whole library can take a while and use extra battery. The results stay on this device."
+                checked={s.discovery.enabled}
+                onChange={(e) => void store?.act({ kind: "discovery", enabled: e.target.checked })}
+              />
+              {s.discovery.enabled && <AnalysisProgress {...s.discovery} total={tracks} />}
+              {!s.discovery.enabled && s.discovery.pending < tracks && tracks > 0 && (
+                <p className="ta-tertiary">
+                  {(tracks - s.discovery.pending).toLocaleString()} of {tracks.toLocaleString()}{" "}
+                  tracks are already analysed. Discover keeps using them.
+                </p>
+              )}
+            </div>
+          )}
           {s.folders.length > 0 && (
             <p className="ta-tertiary">Removing a folder only removes it from Tonearm.</p>
           )}

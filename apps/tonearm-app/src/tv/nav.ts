@@ -4,7 +4,7 @@ import type { TvCollection } from "./library";
 
 /** The places on the rail. Everything else is pushed on top of one of them. */
 export type TvSection =
-  "home" | "search" | "library" | "streaming" | "ambient" | "queue" | "settings";
+  "home" | "search" | "library" | "discover" | "streaming" | "ambient" | "queue" | "settings";
 
 /** What a detail page shows above its rows. The TV collection API returns only rows. */
 export interface TvHeader {
@@ -42,6 +42,7 @@ export const sectionLabel: Record<TvSection, string> = {
   home: "Home",
   search: "Search",
   library: "Library",
+  discover: "Discover",
   streaming: "Streaming",
   ambient: "Ambient sound",
   queue: "Queue",

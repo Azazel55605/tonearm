@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { TrackDetailsData } from "../types/player";
+import type { TrackDetailsData, TrackProfile, TrackTexture } from "../types/player";
 import type { SignalPath } from "../types/signalPath";
 import { describeSignalPath, SignalTrace } from "./SignalPath";
 
@@ -36,6 +36,67 @@ function Row({
   );
 }
 
+const TEXTURE: Record<TrackTexture["textures"][number], string> = {
+  percussive: "Percussive",
+  sustained: "Sustained tones",
+  bassForward: "Strong bass",
+  bright: "Bright",
+};
+const VOCALS: Record<TrackTexture["vocals"], string | null> = {
+  lyrics: "Has lyrics",
+  instrumentalTag: "Tagged as instrumental",
+  unknown: null,
+};
+
+/** Relative measurements used by Discover. Missing ones are left out. */
+function Profile({
+  profile: p,
+  texture,
+}: {
+  profile?: TrackProfile | null | undefined;
+  texture?: TrackTexture | undefined;
+}) {
+  const vocals = texture && VOCALS[texture.vocals];
+  const textures = texture?.textures.map((t) => TEXTURE[t]).filter(Boolean) ?? [];
+  if (!p && !vocals && !textures.length) return null;
+  const level = (n: number) => `${Math.round(n)} of 100`;
+  return (
+    <section className="ta-details__section" aria-label="Sound character">
+      <h3 className="ta-label">Sound character</h3>
+      <dl>
+        {p && (
+          <>
+            <Row term="Energy" data>
+              {level(p.energy)}
+            </Row>
+            <Row term="Rhythm" data>
+              {level(p.rhythm)}
+            </Row>
+            <Row term="Bass" data>
+              {level(p.bass)}
+            </Row>
+            <Row term="Midrange" data>
+              {level(p.midrange)}
+            </Row>
+            <Row term="Brightness" data>
+              {level(p.brightness)}
+            </Row>
+            <Row term="Tonal" data>
+              {level(p.tonal)}
+            </Row>
+          </>
+        )}
+        {textures.length > 0 && <Row term="May sound">{textures.join(", ")}</Row>}
+        {vocals && <Row term="Vocals">{vocals}</Row>}
+      </dl>
+      <p className="ta-secondary">
+        Rough estimates for comparing tracks. They describe the recording, not its singers or
+        instruments.
+      </p>
+    </section>
+  );
+}
+
 export interface TrackDetailsProps {
   details: TrackDetailsData;
   signalPath?: SignalPath | undefined;
@@ -51,6 +112,9 @@ export function TrackDetails({
 }: TrackDetailsProps) {
   const f = d.file;
   const tags = d.recordingTags;
+  const measured = d.analysis?.status === "ready" ? d.analysis : null;
+  const bpm = d.profile?.bpm ?? measured?.bpm;
+  const key = d.profile?.key ?? measured?.key;
   const position =
     d.trackNumber !== undefined
       ? `${d.discNumber !== undefined ? `Disc ${d.discNumber}, ` : ""}track ${d.trackNumber}${d.trackCount ? ` of ${d.trackCount}` : ""}`
@@ -102,9 +166,9 @@ export function TrackDetails({
             <>
               <dl>
                 <Row term="Tempo" data>
-                  {d.analysis.bpm ? `${d.analysis.bpm} BPM` : "—"}
+                  {bpm ? `${Math.round(bpm)} BPM` : "—"}
                 </Row>
-                <Row term="Key">{d.analysis.key ?? "—"}</Row>
+                <Row term="Key">{key ?? "—"}</Row>
                 <Row term="Loudness" data>
                   {measurement(d.analysis.loudnessLufs, "LUFS")}
                 </Row>
@@ -141,6 +205,7 @@ export function TrackDetails({
           )}
         </section>
       )}
+      <Profile profile={d.profile} texture={d.texture} />
       {d.credits.length > 0 && (
         <section className="ta-details__section">
           <h3 className="ta-label">Credits</h3>

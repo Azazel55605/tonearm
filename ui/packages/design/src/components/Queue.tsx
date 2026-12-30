@@ -26,8 +26,15 @@ interface Drag {
   target: number;
 }
 
+export interface ReorderableItem extends QueueItem {
+  /** Under the row: why it's here, or how it leads into the next one. */
+  below?: ReactNode;
+  /** Buttons at the end of the row. */
+  trailing?: ReactNode;
+}
+
 export interface ReorderableListProps {
-  items: QueueItem[];
+  items: ReorderableItem[];
   label: string;
   onMove: (from: number, to: number) => void;
   onRemove?: ((id: string) => void) | undefined;
@@ -42,7 +49,7 @@ const FIRST_ROWS = 30;
 const MORE_ROWS = 60;
 
 interface RowProps {
-  item: QueueItem;
+  item: ReorderableItem;
   index: number;
   offset: number;
   dragging: boolean;
@@ -78,6 +85,7 @@ const QueueRow = memo(function QueueRow({
       className="ta-queue-row"
       data-dragging={dragging || undefined}
       data-unplayable={item.unplayable || undefined}
+      data-tall={item.below ? "" : undefined}
       style={offset ? { transform: `translateY(${offset}px)` } : undefined}
     >
       {reorderable && (
@@ -124,6 +132,8 @@ const QueueRow = memo(function QueueRow({
           onClick={() => handlers.remove(item.id)}
         />
       )}
+      {item.trailing}
+      {item.below && <div className="ta-queue-row__below">{item.below}</div>}
     </li>
   );
 });

@@ -10,6 +10,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Radio as RadioIcon,
   Repeat,
   Repeat1,
   Shuffle,
@@ -22,7 +23,7 @@ import { cx, formatDuration } from "../util";
 import { useReactiveGlow } from "../visualizer/glow";
 import type { VisualizerSource } from "../visualizer/types";
 import { Artwork, generatedCover } from "./Artwork";
-import { IconButton } from "./Button";
+import { Button, IconButton } from "./Button";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
 import { SignalTrace } from "./SignalPath";
@@ -38,6 +39,17 @@ export interface NowPlayingTrack {
   durationSec: number;
   /** A live radio station: no seeking, no end, no lyrics. */
   live?: boolean | undefined;
+}
+
+/** A scheduled station this player follows, or followed until a private pause. */
+export interface StationFollow {
+  name: string;
+  /** Playing along with everyone else: no seeking, skipping, shuffle or repeat. */
+  live: boolean;
+  /** Stops following and stops the music. */
+  onLeave?: (() => void) | undefined;
+  /** Catches up with the station; offered while `live` is false. */
+  onRejoin?: (() => void) | undefined;
 }
 
 export type RepeatMode = "off" | "all" | "one";
@@ -58,6 +70,8 @@ export interface TransportProps {
   live?: boolean | undefined;
   /** Stops a live station; falls back to `onPlayPause`. */
   onStop?: (() => void) | undefined;
+  /** While following a station live, only play and pause are left. */
+  follow?: StationFollow | null | undefined;
 }
 
 const REPEAT_LABEL: Record<RepeatMode, string> = {
@@ -78,13 +92,15 @@ export function Transport({
   onRepeat,
   live = false,
   onStop,
+  follow,
 }: TransportProps) {
+  const following = !!follow?.live;
   const stop = live && playing;
   const iconSize = size === "lg" ? 26 : 20;
   const small = size === "lg" ? 22 : 17;
   return (
     <div className="ta-transport" data-size={size}>
-      {onShuffle && (
+      {onShuffle && !following && (
         <IconButton
           label={shuffle ? "Shuffle: on" : "Shuffle: off"}
           icon={<Shuffle size={small} />}
@@ -93,7 +109,9 @@ export function Transport({
           className="ta-transport__mode"
         />
       )}
-      <IconButton label="Previous" icon={<SkipBack size={iconSize} />} onClick={onPrevious} />
+      {!following && (
+        <IconButton label="Previous" icon={<SkipBack size={iconSize} />} onClick={onPrevious} />
+      )}
       <IconButton
         label={stop ? "Stop" : playing ? "Pause" : "Play"}
         icon={
@@ -109,8 +127,10 @@ export function Transport({
         size="lg"
         onClick={stop ? (onStop ?? onPlayPause) : onPlayPause}
       />
-      <IconButton label="Next" icon={<SkipForward size={iconSize} />} onClick={onNext} />
-      {onRepeat && (
+      {!following && (
+        <IconButton label="Next" icon={<SkipForward size={iconSize} />} onClick={onNext} />
+      )}
+      {onRepeat && !following && (
         <IconButton
           label={REPEAT_LABEL[repeat]}
           icon={repeat === "one" ? <Repeat1 size={small} /> : <Repeat size={small} />}
@@ -286,6 +306,51 @@ export function LiveBar({
   );
 }
 
+export interface PositionBarProps extends SeekBarProps {
+  /** A live radio stream, which has no position. */
+  live?: boolean | undefined;
+  follow?: StationFollow | null | undefined;
+}
+
+/**
+ * Where the music is: the seek bar, or Live for a stream or a followed station. A followed
+ * station names itself and offers Leave; after a private pause, Rejoin live.
+ */
+export function PositionBar({ live, follow, ...seek }: PositionBarProps) {
+  if (follow?.live) {
+    return (
+      <div className="ta-follow">
+        <LiveBar detail={follow.name} />
+        {follow.onLeave && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Leave ${follow.name}`}
+            onClick={follow.onLeave}
+          >
+            Leave
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (live) return <LiveBar />;
+  if (!follow?.onRejoin) return <SeekBar {...seek} />;
+  return (
+    <div className="ta-follow" data-away="">
+      <SeekBar {...seek} />
+      <Button
+        size="sm"
+        icon={<RadioIcon size={14} />}
+        title={`Catch up with ${follow.name}`}
+        onClick={follow.onRejoin}
+      >
+        Rejoin live
+      </Button>
+    </div>
+  );
+}
+
 export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   waveform?: number[] | undefined;
   buffered?: number | undefined;
@@ -374,18 +439,16 @@ export function PlayerBar(props: PlayerBarProps) {
       </button>
       <div className="ta-player-bar__center">
         <Transport {...props} live={track.live} />
-        {track.live ? (
-          <LiveBar />
-        ) : (
-          <SeekBar
-            key={track.id}
-            waveform={props.waveform}
-            position={position}
-            duration={track.durationSec}
-            onSeek={onSeek}
-            buffered={props.buffered}
-          />
-        )}
+        <PositionBar
+          key={track.id}
+          live={track.live}
+          follow={props.follow}
+          waveform={props.waveform}
+          position={position}
+          duration={track.durationSec}
+          onSeek={onSeek}
+          buffered={props.buffered}
+        />
       </div>
       <div className="ta-player-bar__end">
         {props.favourite && <FavouriteButton {...props.favourite} />}
@@ -440,6 +503,8 @@ export interface MiniPlayerProps {
   volume?: ReactNode;
   /** Stops a live station; falls back to `onPlayPause`. */
   onStop?: (() => void) | undefined;
+  /** A scheduled station: its name shows with Live, or Rejoin live after a private pause. */
+  follow?: StationFollow | null | undefined;
 }
 
 /** Mobile mini player, docked above the tab bar. Tapping the track expands Now Playing. */
@@ -453,6 +518,7 @@ export function MiniPlayer({
   artTransitionName,
   volume,
   onStop,
+  follow,
 }: MiniPlayerProps) {
   const stop = !!track.live && playing;
   const pct = track.durationSec ? (position / track.durationSec) * 100 : 0;
@@ -468,12 +534,21 @@ export function MiniPlayer({
         />
         <span className="ta-mini-player__titles">
           <span className="ta-mini-player__title">{track.title}</span>
-          <span className="ta-secondary">{track.artist}</span>
+          <span className="ta-secondary">
+            {follow?.live ? `Live · ${follow.name}` : track.artist}
+          </span>
         </span>
         <span className="ta-visually-hidden">Open now playing</span>
       </button>
       <SignalTrace path={signalPath} className="ta-mini-player__trace" />
       {volume}
+      {follow?.onRejoin && !follow.live && (
+        <IconButton
+          label={`Rejoin ${follow.name} live`}
+          icon={<RadioIcon size={20} />}
+          onClick={follow.onRejoin}
+        />
+      )}
       <IconButton
         label={stop ? "Stop" : playing ? "Pause" : "Play"}
         icon={

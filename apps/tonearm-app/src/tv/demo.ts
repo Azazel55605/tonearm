@@ -4,9 +4,12 @@
  * Open http://localhost:1420/tv.html (add ?signin to start at the sign-in page).
  * Arrows and Enter drive the remote adapter; Escape or Backspace is Back.
  */
+import type { BroadcastDetail, BroadcastLive } from "../broadcasts";
+import type { MixDraw, MixPreview, MixRecipe, SavedRecipe } from "../discovery";
 import type { Scene, SceneLibrary, SceneSetup } from "../scenes";
 import type { EditionAlbum } from "@tonearm/design";
 import { generatedCover } from "@tonearm/design";
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Album, Artist, Folder, Track } from "../bridge";
 import { shuffled } from "../ItemMenu";
@@ -380,6 +383,170 @@ function demoEdition(id: number): EditionAlbum {
   };
 }
 
+// Discover: a fixed order of the pretend library, so a seed always gives the same mix.
+const recipe = (patch: MixRecipe = {}): Required<MixRecipe> => ({
+  sources: [],
+  onlySources: false,
+  mode: "forYou",
+  minutes: 45,
+  discovery: 50,
+  minBpm: null,
+  maxBpm: null,
+  curve: "balanced",
+  fadeSeconds: 6,
+  ...patch,
+});
+let demoRecipes: SavedRecipe[] = [
+  {
+    id: "gym",
+    name: "Gym",
+    available: true,
+    updatedAt: 0,
+    recipe: recipe({ curve: "rising", minBpm: 120 }),
+  },
+  {
+    id: "gone",
+    name: "Old favourites",
+    available: false,
+    updatedAt: 0,
+    recipe: recipe({ sources: [{ kind: "album", id: 999 }], onlySources: true }),
+  },
+];
+
+function demoMix(draw: MixDraw, count = 12): MixPreview {
+  const seed = draw.seed ?? Math.floor(Math.random() * 1000);
+  const left = tracks.filter((t) => !draw.exclude?.includes(t.id) && t.id !== draw.replaceId);
+  const start = { forYou: 0, unheard: 40, rediscover: 80 }[draw.recipe?.mode ?? "forYou"];
+  const drawn = left.map((_, i) => left[(start + seed + i * 7) % left.length] as Track);
+  const pool = [...new Set(drawn)];
+  const list = draw.trackIds
+    ? draw.trackIds.map((id) =>
+        id === draw.replaceId
+          ? (pool.find((t) => !draw.trackIds?.includes(t.id)) as Track)
+          : (tracks.find((t) => t.id === id) as Track),
+      )
+    : pool.slice(0, count);
+  const fade = draw.recipe?.fadeSeconds ?? 6;
+  return {
+    seed,
+    entries: list.map((track, i) => ({
+      track,
+      reasons: [
+        ["Because you like Lena Osk", "You haven’t heard this", "Similar sound to Low Tide"][
+          i % 3
+        ] as string,
+        ...(i % 2 ? ["Fits the energy curve"] : []),
+      ],
+      profile:
+        i % 4 === 3
+          ? null
+          : {
+              bpm: 96 + ((track.id * 5) % 60),
+              key: "A minor",
+              energy: 30 + ((track.id * 7) % 60),
+              rhythm: 50,
+              tonal: 50,
+              bass: 50,
+              midrange: 50,
+              brightness: 50,
+            },
+    })),
+    durationMs: list.reduce((sum, t) => sum + t.durationMs, 0),
+    transitions: list.slice(1).map((to, i) => ({
+      from: (list[i] as Track).id,
+      to: to.id,
+      reason: !fade ? "off" : i % 4 === 2 ? "format" : i % 2 ? "fixed" : "smart",
+      overlapMs: !fade || i % 4 === 2 ? 0 : fade * 1000,
+      plan: null,
+    })),
+    coverage: { total: tracks.length, analysed: tracks.length - 9 },
+  };
+}
+
+let followed: string | null = null;
+const demoStation: BroadcastDetail = {
+  id: "house",
+  owner: true,
+  name: "House radio",
+  timeZone: "Europe/Paris",
+  artworkId: 41,
+  requests: true,
+  programmeCount: 2,
+  publishedMs: Date.now() - 3_600_000,
+  revision: 1,
+  unavailable: 0,
+  members: [{ userId: 2, username: "guest" }],
+  programmes: [
+    {
+      name: "Breakfast",
+      days: [1, 2, 3, 4, 5],
+      minute: 420,
+      source: { kind: "playlist", id: "focus" },
+    },
+    {
+      name: "All evening",
+      days: [1, 2, 3, 4, 5, 6, 7],
+      minute: 1050,
+      source: { kind: "playlist", id: "evening" },
+    },
+  ],
+};
+function demoLive(): BroadcastLive {
+  const now = Date.now();
+  let at = now - 74_000;
+  return {
+    station: demoStation,
+    serverTimeMs: now,
+    positionMs: 74_000,
+    nextProgrammeMs: now + 7_200_000,
+    queue: tracks.slice(30, 38).map((track, i) => {
+      const startMs = at;
+      at += track.durationMs;
+      return { startMs, endMs: at, track, programme: "All evening", requested: i === 2 };
+    }),
+    recent: tracks.slice(26, 30).map((track, i) => ({
+      startMs: now - (i + 1) * 260_000,
+      endMs: now - i * 260_000,
+      track,
+      programme: "All evening",
+      requested: false,
+    })),
+  };
+}
+
+function sent(method: string, path: string, body: unknown): unknown {
+  const [area, kind, id] = path.split("/");
+  if (area === "discovery" && kind === "picks")
+    return demoMix({ recipe: body as MixRecipe, seed: 3 }, 30);
+  if (area === "discovery" && kind === "preview") return demoMix(body as MixDraw);
+  if (area === "discovery") {
+    const found = demoRecipes.find((r) => r.id === id);
+    if (method === "GET") return id ? found : demoRecipes;
+    if (method === "DELETE") {
+      demoRecipes = demoRecipes.filter((r) => r !== found);
+      return null;
+    }
+    const input = body as { name: string; recipe: MixRecipe };
+    const saved: SavedRecipe = {
+      id: id ?? `recipe-${demoRecipes.length + 1}`,
+      name: input.name,
+      available: true,
+      updatedAt: Date.now(),
+      recipe: recipe(input.recipe),
+    };
+    demoRecipes = [...demoRecipes.filter((r) => r.id !== saved.id), saved];
+    return saved;
+  }
+  if (area === "broadcasts") {
+    if (path.endsWith("/live")) return demoLive();
+    if (path.endsWith("/requests"))
+      return { startMs: Date.now() + 240_000, endMs: Date.now() + 480_000 };
+    if (method !== "GET") return demoStation;
+    return kind ? demoStation : [demoStation];
+  }
+  return get(path);
+}
+
 function get(path: string): unknown {
   const url = new URL(path, "http://demo/");
   const q = url.searchParams;
@@ -477,6 +644,8 @@ function get(path: string): unknown {
           updatedAt: 0,
         },
       ];
+    case "/radio/stations":
+      return [];
     case "/mixes":
       return [
         {
@@ -560,9 +729,22 @@ export function installTvDemo() {
         case "api_send":
           if (args.path === "library/editions/compare")
             return { albums: (args.body as { albumIds: number[] }).albumIds.map(demoEdition) };
-          return get(args.path as string);
+          return sent(args.method as string, args.path as string, args.body);
         case "local_send":
-          return get(args.path as string);
+          return sent(args.method as string, args.path as string, args.body);
+        case "broadcast_get":
+          return followed;
+        case "broadcast_join":
+          followed = args.id as string;
+          state.queue = demoLive().queue.map((q) => q.track);
+          changeQueue();
+          jump(0);
+          void emit("broadcast-changed");
+          return null;
+        case "broadcast_leave":
+          followed = null;
+          void emit("broadcast-changed");
+          return null;
         case "app_info":
           return {
             version: "0.1.0-demo",
@@ -673,7 +855,13 @@ export function installTvDemo() {
           return null;
         case "player_command":
           if (args.command === "play") state.state = "playing";
-          if (args.command === "pause") state.state = "paused";
+          if (args.command === "pause") {
+            state.state = "paused";
+            if (followed) {
+              followed = null;
+              void emit("broadcast-changed");
+            }
+          }
           if (args.command === "stop") state.state = "stopped";
           if (args.command === "next") jump(state.index + 1);
           if (args.command === "previous")

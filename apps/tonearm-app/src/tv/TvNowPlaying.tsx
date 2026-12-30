@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, Expand, ListMusic, MicVocal } from "lucide-react";
+import { AudioLines, Expand, ListMusic, MicVocal, Radio as RadioIcon } from "lucide-react";
 import {
   Artwork,
+  LiveBar,
   LyricsView,
   Transport,
   Visualizer,
@@ -20,6 +21,7 @@ import {
   type Lyrics,
   type Track,
 } from "../bridge";
+import { useFollow } from "../tunerStore";
 import { useTv } from "./context";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
@@ -97,6 +99,9 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
   // The glow moves with the music only while the cover is shown.
   useReactiveGlow(root, panel === "cover" ? engineVisualizer : undefined, 30);
 
+  // A scheduled station: only play, pause and Leave until a private pause.
+  const follow = useFollow(track?.id, playback?.state === "stopped", say);
+
   // Start on play/pause, the control people reach for most.
   useEffect(() => {
     root.current?.querySelector<HTMLElement>('.ta-transport [data-variant="primary"]')?.focus();
@@ -136,7 +141,9 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
       </div>
       <section className="tv-now__info" aria-labelledby="tv-now-title">
         <p className="tv-now__label">
-          {playback.total > 1 ? `Track ${playback.index + 1} of ${playback.total}` : "Now playing"}
+          {!follow?.live && playback.total > 1
+            ? `Track ${playback.index + 1} of ${playback.total}`
+            : "Now playing"}
         </p>
         <h1 id="tv-now-title" className="tv-now__title">
           {track.title}
@@ -149,11 +156,12 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
           <span>{playback.signal.text}</span>
           {playback.output && <span className="tv-now__output">{playback.output}</span>}
         </p>
-        {!live && <Progress track={track} />}
+        {follow?.live ? <LiveBar detail={follow.name} /> : !live && <Progress track={track} />}
         <Transport
           size="lg"
           playing={playing}
           live={live}
+          follow={follow}
           onPlayPause={() => void act(tvPlayer.transport(playing ? "pause" : "play"))}
           onStop={() => void act(tvPlayer.transport("stop"))}
           onPrevious={() => void act(tvPlayer.transport("previous"))}
@@ -164,6 +172,17 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
           onRepeat={() => void act(tvPlayer.modes({ repeat: nextRepeat[playback.repeat] }))}
         />
         <div className="tv-now__views">
+          {follow && (
+            <button
+              type="button"
+              id="tv-now-station"
+              className="tv-pill"
+              onClick={follow.live ? follow.onLeave : follow.onRejoin}
+            >
+              <RadioIcon aria-hidden="true" size={20} />
+              {follow.live ? `Leave ${follow.name}` : "Rejoin live"}
+            </button>
+          )}
           {!isScene && (
             <button
               type="button"

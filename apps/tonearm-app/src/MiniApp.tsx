@@ -100,6 +100,13 @@ export function MiniApp({ placement }: { placement: Placement }) {
         onShuffle={() => sendMiniAction({ type: "shuffle" })}
         repeat={s.repeat}
         onRepeat={() => sendMiniAction({ type: "repeat" })}
+        follow={
+          s.follow && {
+            ...s.follow,
+            onLeave: () => sendMiniAction({ type: "leave" }),
+            onRejoin: () => sendMiniAction({ type: "rejoin" }),
+          }
+        }
         signalPath={s.signalPath}
         onOpenSignalPath={() => sendMiniAction({ type: "openSignalPath" })}
         outputName={s.outputName}

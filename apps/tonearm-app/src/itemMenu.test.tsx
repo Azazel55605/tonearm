@@ -530,3 +530,37 @@ describe("radio from the item menu", () => {
     ).toBeUndefined();
   });
 });
+
+describe("mixes and live stations in the item menu", () => {
+  const item: MenuItem = { kind: "track", track: track(4) };
+  const actions = (h: object) =>
+    menuActions(
+      item,
+      { playTracks: vi.fn(), enqueue: vi.fn(), ...h } as never,
+      vi.fn(),
+      vi.fn(),
+    ).flat();
+
+  it("builds a mix from the same source as a station", () => {
+    const build = vi.fn();
+    const action = (canBuild: boolean) =>
+      actions({ mix: { build, canBuild: () => canBuild } }).find(
+        (a) => a.label === "Build a mix from here",
+      );
+    action(true)?.onSelect();
+    expect(build.mock.calls[0]?.[0]).toMatchObject({ seed: { kind: "track", id: 4 } });
+    expect(action(false)?.disabled).toBe(true);
+  });
+
+  it("keeps the queue as it is while following a station, and offers a request", () => {
+    const request = vi.fn();
+    const list = actions({ following: { name: "House radio", request } });
+    for (const label of ["Play next", "Add to queue"])
+      expect(list.find((a) => a.label === label)).toMatchObject({
+        disabled: true,
+        hint: "Leave House radio to change the queue",
+      });
+    list.find((a) => a.label === "Request in House radio")?.onSelect();
+    expect(request).toHaveBeenCalledWith(item.track);
+  });
+});

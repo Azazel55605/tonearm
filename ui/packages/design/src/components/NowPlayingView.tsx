@@ -30,12 +30,12 @@ import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
 import { LyricsView } from "./Lyrics";
 import {
-  LiveBar,
-  SeekBar,
+  PositionBar,
   SignalButton,
   Transport,
   type NowPlayingTrack,
   type RepeatMode,
+  type StationFollow,
 } from "./Player";
 import { SignalPathPanel } from "./SignalPath";
 import { Tabs } from "./Tabs";
@@ -58,6 +58,8 @@ interface Shared {
   volume?: ReactNode;
   /** Stops a live station; falls back to pausing. */
   onStop?: (() => void) | undefined;
+  /** The scheduled station this player follows, or can rejoin. */
+  follow?: StationFollow | null | undefined;
   palette?: ArtPalette | null | undefined;
   playing: boolean;
   position: number;
@@ -195,7 +197,9 @@ export function NowPlayingView(props: NowPlayingViewProps) {
                         <LyricsView
                           lyrics={lyrics}
                           positionMs={position * 1000}
-                          onSeek={(ms) => onSeek(ms / 1000)}
+                          {...(!props.follow?.live && {
+                            onSeek: (ms: number) => onSeek(ms / 1000),
+                          })}
                         />
                       ),
                     },
@@ -356,6 +360,7 @@ export function MobileNowPlaying(props: MobileNowPlayingProps) {
 function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: number) => void }) {
   const { track, playing, position, signalPath, lyrics, details, queue, onSeek, onClose, onPull } =
     props;
+  const following = !!props.follow?.live;
   const [face, setFace] = useState<"cover" | "lyrics" | "visualizer">("cover");
   // A live station has no lyrics, and generated sound has settings instead: the cover shows.
   const showLyrics = face === "lyrics" && !track.live && !props.soundSettings;
@@ -433,9 +438,14 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
     onPull,
     onSlide: drag,
     left:
-      !offset && props.nextTrack !== null && props.onNext ? () => skip(1, props.onNext) : undefined,
+      !offset && !following && props.nextTrack !== null && props.onNext
+        ? () => skip(1, props.onNext)
+        : undefined,
     right:
-      !offset && props.previousTrack !== null && (props.onSwipePrevious || props.onPrevious)
+      !offset &&
+      !following &&
+      props.previousTrack !== null &&
+      (props.onSwipePrevious || props.onPrevious)
         ? () => skip(-1, props.onSwipePrevious ?? props.onPrevious)
         : undefined,
   });
@@ -524,7 +534,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           <LyricsView
             lyrics={lyrics}
             positionMs={position * 1000}
-            onSeek={(ms) => onSeek(ms / 1000)}
+            {...(!following && { onSeek: (ms: number) => onSeek(ms / 1000) })}
           />
         </Glass>
         {props.visualizer !== undefined && (
@@ -549,21 +559,20 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         </div>
       </div>
       <Glass level="thin" className="ta-np-mobile__controls">
-        {track.live ? (
-          <LiveBar />
-        ) : (
-          <SeekBar
-            key={track.id ?? `${track.title}/${track.album}`}
-            position={position}
-            duration={track.durationSec}
-            waveform={details.analysis?.status === "ready" ? details.analysis.waveform : undefined}
-            onSeek={onSeek}
-            seeking={props.seeking}
-            buffered={props.buffered}
-          />
-        )}
+        <PositionBar
+          key={track.id ?? `${track.title}/${track.album}`}
+          live={track.live}
+          follow={props.follow}
+          position={position}
+          duration={track.durationSec}
+          waveform={details.analysis?.status === "ready" ? details.analysis.waveform : undefined}
+          onSeek={onSeek}
+          seeking={props.seeking}
+          buffered={props.buffered}
+        />
         <Transport
           live={track.live}
+          follow={props.follow}
           onStop={props.onStop}
           playing={playing}
           onPlayPause={props.onPlayPause}

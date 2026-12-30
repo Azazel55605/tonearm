@@ -11,6 +11,7 @@ import {
   type Track,
 } from "./bridge";
 import { makeRadioApi } from "./radio";
+import { makeDiscoveryApi } from "./discovery";
 import type { PlaylistScope, Send } from "./playlists";
 
 export type FavouriteKind = "track" | "album" | "artist";
@@ -77,6 +78,7 @@ export function makeListeningApi(send: Send) {
   const smartAt = (id: string) => `smart-playlists/${encodeURIComponent(id)}`;
   return {
     radio: makeRadioApi(send),
+    discovery: makeDiscoveryApi(send),
     ids: () => send<FavouriteIds>("GET", "favourites/ids"),
     favourites: <T>(kind: FavouriteKind) =>
       send<{ items: Favourite<T>[] }>("GET", `favourites?kind=${kind}`),

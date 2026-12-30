@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Dialog } from "@tonearm/design";
+import { Dialog, LiveBar } from "@tonearm/design";
 import { errorText, type Track } from "../bridge";
+import { LiveSchedule, useLive } from "../live";
+import { leaveLive, useTuner, type TunedStation } from "../tunerStore";
 import { useTv } from "./context";
 import { tvId } from "./nav";
 import { TRACK_ROW_HEIGHT, TvError, TvTrackRow, useTvWindow } from "./parts";
@@ -10,11 +12,41 @@ import { TvRadioControls } from "./TvRadio";
 
 const PAGE = 32;
 
+/** The programme of a followed station, which nobody can edit. */
+function TvLiveQueue({ station }: { station: TunedStation }) {
+  const { say } = useTv();
+  const { live, error } = useLive(station.id);
+  return (
+    <div className="tv-page tv-queue">
+      <header className="tv-page__header">
+        <h1 className="tv-page__title">Queue</h1>
+        <LiveBar detail={station.name} />
+        <button
+          type="button"
+          id="tv-queue-leave"
+          className="tv-pill"
+          data-tv-default
+          onClick={() => void leaveLive(say)}
+        >
+          Leave {station.name}
+        </button>
+      </header>
+      {error && <TvError message={error} />}
+      <div className="tv-scroll ta-queue">{live && <LiveSchedule live={live} />}</div>
+    </div>
+  );
+}
+
+export function TvQueue() {
+  const { station } = useTuner();
+  return station ? <TvLiveQueue key={station.id} station={station} /> : <TvOwnQueue />;
+}
+
 /**
  * The TV's queue around the current track. Rows are keyed by absolute position,
  * so the same track twice stays two rows. Pages from an older revision are dropped.
  */
-export function TvQueue() {
+function TvOwnQueue() {
   const { playback, say } = useTv();
   const revision = playback?.revision ?? -1;
   const total = playback?.total ?? 0;

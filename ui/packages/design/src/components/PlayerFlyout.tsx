@@ -5,7 +5,13 @@ import { cx } from "../util";
 import { Artwork, generatedCover } from "./Artwork";
 import { Button, IconButton } from "./Button";
 import { Glass } from "./Glass";
-import { LiveBar, SeekBar, Transport, type NowPlayingTrack, type RepeatMode } from "./Player";
+import {
+  PositionBar,
+  Transport,
+  type NowPlayingTrack,
+  type RepeatMode,
+  type StationFollow,
+} from "./Player";
 import { StatusBadge } from "./Status";
 
 /** Status plus the format that reaches the output, e.g. "Bit-perfect · 24-bit / 96 kHz". */
@@ -33,6 +39,8 @@ export interface PlayerFlyoutProps {
   onShuffle: () => void;
   repeat: RepeatMode;
   onRepeat: () => void;
+  /** The scheduled station the player follows, or can rejoin. */
+  follow?: StationFollow | null | undefined;
   signalPath: SignalPath;
   onOpenSignalPath: () => void;
   outputName: string;
@@ -138,13 +146,16 @@ export function PlayerFlyout(props: PlayerFlyoutProps) {
               <span className="ta-visually-hidden">. Show signal path</span>
             </button>
           )}
-          {track.live ? (
-            <LiveBar />
-          ) : (
-            <SeekBar position={props.position} duration={track.durationSec} onSeek={props.onSeek} />
-          )}
+          <PositionBar
+            live={track.live}
+            follow={props.follow}
+            position={props.position}
+            duration={track.durationSec}
+            onSeek={props.onSeek}
+          />
           <Transport
             live={track.live}
+            follow={props.follow}
             playing={props.playing}
             onPlayPause={props.onPlayPause}
             onPrevious={props.onPrevious}

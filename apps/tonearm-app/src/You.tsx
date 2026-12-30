@@ -1,6 +1,7 @@
-/** The You tab and its pages: favourites, history, stats, mixes and smart playlists. */
+/** The You tab and its pages: favourites, history, stats, Discover and smart playlists. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  Blend,
   CalendarDays,
   ChartNoAxesColumn,
   Download,
@@ -10,6 +11,7 @@ import {
   Play,
   Plus,
   Shuffle,
+  Sparkles,
   Trash2,
   Waves,
 } from "lucide-react";
@@ -60,6 +62,7 @@ import {
 } from "./downloads";
 import { useLibrarySource } from "./sources";
 import type { Station } from "./radio";
+import { PicksSection, RecipesSection, type DiscoverActions } from "./Discover";
 import { StationsSection } from "./Stations";
 import { Head, Problem } from "./screens";
 import { shuffled, useItemMenu } from "./ItemMenu";
@@ -127,6 +130,8 @@ export function YouScreen({
   onStats,
   onMix,
   onNewSmart,
+  onDiscover,
+  onBuild,
   onAmbient,
   playlists,
 }: {
@@ -141,6 +146,9 @@ export function YouScreen({
   onStats: () => void;
   onMix: (m: MixSummary) => void;
   onNewSmart: () => void;
+  /** Opens picks, recipes and stations. */
+  onDiscover?: () => void;
+  onBuild?: () => void;
   /** Opens the ambient sound mixer, which works without a server. */
   onAmbient?: () => void;
   /** The playlist grid with New playlist. */
@@ -182,8 +190,20 @@ export function YouScreen({
       </ShortcutRow>
       <section aria-labelledby="you-mixes" className="app-you__section">
         <h2 id="you-mixes" className="ta-title">
-          Mixes
+          Discover
         </h2>
+        <div className="app-discover__buttons">
+          {onDiscover && (
+            <Button icon={<Sparkles size={16} />} onClick={onDiscover}>
+              Picks and stations
+            </Button>
+          )}
+          {onBuild && (
+            <Button icon={<Blend size={16} />} disabled={!api} onClick={onBuild}>
+              Build a mix
+            </Button>
+          )}
+        </div>
         <MixRow api={api} onOpen={onMix} onNew={onNewSmart} />
       </section>
       <section aria-label="Playlists" className="app-you__section">
@@ -298,13 +318,14 @@ function MixRow({
   );
 }
 
-/** Desktop: every mix and smart playlist. */
-export function MixesScreen({
+/** Daily picks, every mix and smart playlist, recipes and stations. */
+export function DiscoverScreen({
   api,
   picker,
   onOpen,
   onNewSmart,
   radio,
+  discover,
 }: {
   api: ListeningApi | null;
   picker?: ReactNode;
@@ -312,15 +333,37 @@ export function MixesScreen({
   onNewSmart: () => void;
   /** Saved stations: whether the player takes commands, and how to start one. */
   radio?: { ready: boolean; blocked?: boolean; play: (station: Station) => void };
+  discover?: DiscoverActions;
 }) {
   const mixes = useMixes(api);
   return (
     <>
-      <PageHead title="Mixes" picker={picker}>
+      <PageHead title="Discover" picker={picker}>
+        {discover && (
+          <Button
+            variant="primary"
+            icon={<Blend size={16} />}
+            disabled={!api}
+            onClick={() => discover.onBuild()}
+          >
+            Build a mix
+          </Button>
+        )}
         <Button icon={<Plus size={16} />} onClick={onNewSmart} disabled={!api}>
           New smart playlist
         </Button>
       </PageHead>
+      {!api && discover && (
+        <p className="ta-secondary">Connect to the server for your picks, recipes and stations.</p>
+      )}
+      {api && discover && (
+        <PicksSection
+          api={api.discovery}
+          onPlay={discover.onPlay}
+          onBuild={(mode) => discover.onBuild(mode)}
+        />
+      )}
+      <h2 className="ta-title app-discover__title">Mixes</h2>
       {!api && !mixes.data?.length ? (
         <p className="ta-secondary">No downloaded mixes</p>
       ) : mixes.error ? (
@@ -337,7 +380,15 @@ export function MixesScreen({
           ))}
         </AlbumGrid>
       )}
-      {radio && (
+      {api && discover && (
+        <RecipesSection
+          key={`recipes-${discover.version}`}
+          api={api.discovery}
+          onPlay={discover.onPlay}
+          onOpen={discover.onRecipe}
+        />
+      )}
+      {radio && (api || !discover) && (
         <StationsSection
           api={api?.radio ?? null}
           ready={radio.ready}
@@ -345,6 +396,7 @@ export function MixesScreen({
           onPlay={radio.play}
         />
       )}
+      {api && discover?.scheduled}
     </>
   );
 }

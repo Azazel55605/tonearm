@@ -14,6 +14,8 @@ import {
 } from "../bridge";
 import type { PlaysPage } from "../listening";
 import type { PlaylistScope } from "../playlists";
+import { tunerStore } from "../tunerStore";
+import { ownQueue } from "./player";
 
 export type TvCollection =
   | { kind: "album" | "artist"; id: number }
@@ -69,12 +71,18 @@ export const tvCollection = {
   page: (handle: number, offset: number, limit = 12) =>
     invoke<TvPage>("tv_page", { handle, offset, limit: pageSize(limit) }),
   close: (handle: number) => invoke<undefined>("tv_close", { handle }),
-  play: (handle: number, index = 0) =>
-    invoke<undefined>("tv_play", { handle, index, action: "play" }),
-  folder: (handle: number, action: "play" | "next" | "end") =>
-    invoke<undefined>("tv_play", { handle, index: 0, action, folder: true }),
+  play: (handle: number, index = 0) => {
+    tunerStore.forget();
+    return invoke<undefined>("tv_play", { handle, index, action: "play" });
+  },
+  folder: (handle: number, action: "play" | "next" | "end") => {
+    const run = () => invoke<undefined>("tv_play", { handle, index: 0, action, folder: true });
+    if (action !== "play") return ownQueue(run);
+    tunerStore.forget();
+    return run();
+  },
   enqueue: (handle: number, action: "next" | "end") =>
-    invoke<undefined>("tv_play", { handle, index: 0, action }),
+    ownQueue(() => invoke<undefined>("tv_play", { handle, index: 0, action })),
   /** Translate a zero-based index in page.tracks to the collection's playable index. */
   trackIndex: (page: TvPage, row: number) => Math.max(0, page.offset - page.folderCount) + row,
 };

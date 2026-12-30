@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AudioLines, Disc3, Minimize } from "lucide-react";
 import {
   Artwork,
+  LiveBar,
   Transport,
   Visualizer,
   artStyle,
@@ -10,6 +11,7 @@ import {
   useReactiveGlow,
 } from "@tonearm/design";
 import { engineVisualizer, errorText, type Track } from "../bridge";
+import { useFollow } from "../tunerStore";
 import { useTv } from "./context";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
@@ -48,6 +50,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
   const [presses, setPresses] = useState(0);
   const shownRef = useRef(shown);
   const track = playback?.current;
+  const follow = useFollow(track?.id, playback?.state === "stopped", say);
   const palette = useArtPalette(tvTrackArt(track, "list"));
   useReactiveGlow(root, view === "cover" ? engineVisualizer : undefined, 30);
 
@@ -137,7 +140,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
         </p>
       </section>
       <div className="tv-room__controls">
-        {!live && <RoomProgress track={track} />}
+        {follow?.live ? <LiveBar detail={follow.name} /> : !live && <RoomProgress track={track} />}
         <div className="tv-room__buttons">
           <button
             type="button"
@@ -156,6 +159,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
             size="lg"
             playing={playing}
             live={live}
+            follow={follow}
             onPlayPause={() => void act(tvPlayer.transport(playing ? "pause" : "play"))}
             onStop={() => void act(tvPlayer.transport("stop"))}
             onPrevious={() => void act(tvPlayer.transport("previous"))}

@@ -5,6 +5,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { RadioStatus } from "../radio";
 import type { StageStatus } from "@tonearm/design";
 import { errorText, player, type Page, type Track } from "../bridge";
+import { tunerStore } from "../tunerStore";
 
 export interface TvProgress {
   positionMs: number;
@@ -122,11 +123,22 @@ export function useTvProgress() {
   return useSyncExternalStore(store.subscribeProgress, store.progress);
 }
 
+/** A followed station owns the queue; adding to it would drop out of the programme. */
+export function ownQueue<T>(change: () => Promise<T>): Promise<T> {
+  const { station } = tunerStore.getSnapshot();
+  return station
+    ? Promise.reject(new Error(`Leave ${station.name} to change the queue.`))
+    : change();
+}
+
 export const tvPlayer = {
   queue: (offset = 0, limit = 12) => invoke<TvQueuePage>("tv_queue", { offset, limit }),
   /** For short selections such as search results. Collections have a native play command. */
-  play: (tracks: Track[], index = 0) => player.load(tracks, index, { withMetadata: true }),
-  insert: (tracks: Track[], at: number) => player.insert(tracks, at, true),
+  play: (tracks: Track[], index = 0) => {
+    tunerStore.forget();
+    return player.load(tracks, index, { withMetadata: true });
+  },
+  insert: (tracks: Track[], at: number) => ownQueue(() => player.insert(tracks, at, true)),
   transport: player.command,
   seek: player.seek,
   modes: player.modes,

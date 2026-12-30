@@ -1,4 +1,4 @@
-/** Saved radio stations: the list under You → Mixes, and saving, editing and deleting one. */
+/** Saved radio stations: the list under You → Discover, and saving, editing and deleting one. */
 import { useEffect, useState } from "react";
 import { Pencil, Play, Trash2 } from "lucide-react";
 import {
@@ -122,7 +122,7 @@ export function StationDialog({
   );
 }
 
-/** You → Mixes: this library's stations, played fresh each time. */
+/** You → Discover: this library's stations, played fresh each time. */
 export function StationsSection({
   api,
   ready,

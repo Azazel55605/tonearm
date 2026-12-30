@@ -1984,6 +1984,18 @@ button.ta-crumbs__item:hover {
   border-radius: inherit;
 }
 
+/* A second line, e.g. why a mix picked the track. */
+.ta-queue-row[data-tall] {
+  flex-wrap: wrap;
+}
+.ta-queue-row[data-tall] > .ta-queue-row__main {
+  flex-basis: 0;
+}
+.ta-queue-row__below {
+  flex: 1 0 100%;
+  min-inline-size: 0;
+}
+
 .ta-queue-row__text {
   display: grid;
   min-inline-size: 0;
@@ -4401,6 +4413,35 @@ button.ta-ranked__hit:hover {
   gap: var(--ta-space-2);
   min-block-size: var(--ta-space-6);
   min-inline-size: 0;
+}
+
+/* A followed station: Live and its name with Leave, or the seek bar with Rejoin live. */
+.ta-follow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.ta-follow > .ta-seek {
+  flex: 1;
+  min-inline-size: 0;
+}
+.ta-follow > .ta-button {
+  flex: none;
+}
+/* The bar keeps its height when a station starts. */
+.ta-player-bar .ta-follow > .ta-button {
+  min-height: var(--ta-space-6);
+}
+.ta-np-mobile .ta-follow {
+  flex-wrap: wrap;
+}
+.ta-np-mobile .ta-follow > .ta-seek {
+  flex-basis: 100%;
+}
+.ta-np-mobile .ta-follow > .ta-button {
+  min-height: var(--ta-layout-touch-target);
 }
 
 .ta-live__dot {

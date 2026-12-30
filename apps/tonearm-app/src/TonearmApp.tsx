@@ -15,7 +15,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { skipFocus } from "./skipFocus";
 import { dismissTvPopup, tvPopupOpen, watchTvPopups } from "./tvRemote";
 import { useCoverTheme } from "./appearance";
-import { useAnalysis } from "./analysis";
+import { analysisDetails, useAnalysis } from "./analysis";
 import { ListeningRoom, useListeningRoom, ViewActions } from "./ListeningRoom";
 import { useMediaQuery } from "./useMediaQuery";
 import { defaultBindings, ShortcutSettings, useShortcuts } from "./Shortcuts";
@@ -40,6 +40,7 @@ import {
   PlaylistStore,
   makePlaylistApi,
   usePlaylists,
+  usePlaylistStore,
   type Send,
   type PlaylistScope,
   type PlaylistSummary,
@@ -181,7 +182,7 @@ import {
   FavouritesScreen,
   HistoryScreen,
   MixScreen,
-  MixesScreen,
+  DiscoverScreen,
   SmartEditor,
   StatsScreen,
   YouScreen,
@@ -197,6 +198,14 @@ import {
 import { SyncReceiver } from "./Sendspin";
 import { isSendspinGroup } from "./sendspinBridge";
 import { StationDialog, type StationEditing } from "./Stations";
+import type { DiscoverActions } from "./Discover";
+import type { FullRecipe } from "./mix";
+import { seedKey } from "./mix";
+import { MixBuilder, type MixStart } from "./MixBuilder";
+import { BroadcastScreen, BroadcastsSection, ScheduleEditor } from "./ScheduledStations";
+import { broadcasts } from "./broadcasts";
+import { LiveQueue, whenText } from "./live";
+import { tunerStore, useFollow, useTuner, useTunerNotices } from "./tunerStore";
 import {
   ConnectPlayerScreen,
   ConnectPreferences,
@@ -267,6 +276,8 @@ type Screen =
   | { kind: "recap" }
   | { kind: "mixes" }
   | { kind: "mix"; id: string; scope: PlaylistScope }
+  | { kind: "builder"; scope: PlaylistScope; start: MixStart }
+  | { kind: "station"; id: string; name: string }
   | { kind: "provider"; place: ProviderPlace }
   | { kind: "ambient"; preset?: AmbientPreset | undefined };
 
@@ -374,7 +385,7 @@ const ProviderPage = memo(ProviderScreen);
 const FavouritesPage = memo(FavouritesScreen);
 const HistoryPage = memo(HistoryScreen);
 const StatsPage = memo(StatsScreen);
-const MixesPage = memo(MixesScreen);
+const DiscoverPage = memo(DiscoverScreen);
 const MixPage = memo(MixScreen);
 const PlaylistsPage = memo(PlaylistsScreen);
 const PlaylistPage = memo(PlaylistScreen);
@@ -504,6 +515,41 @@ const QueueList = memo(function QueueList({
   );
 });
 
+/** The mix builder for either library, whichever one the picker shows. */
+function BuilderScreen({
+  scope,
+  connected,
+  start,
+  narrow,
+  onPlay,
+  onSaved,
+}: {
+  scope: PlaylistScope;
+  connected: boolean;
+  start: MixStart;
+  narrow: boolean;
+  onPlay: (tracks: Track[], start: number) => void;
+  onSaved: (message: string) => void;
+}) {
+  const api = useListeningApi(scope, connected)?.discovery ?? null;
+  const store = usePlaylistStore();
+  return (
+    <MixBuilder
+      api={api}
+      scope={scope}
+      library={scope === "device" ? deviceLibrary : library}
+      start={start}
+      narrow={narrow}
+      onPlay={onPlay}
+      onPlaylistSaved={(name) => {
+        void store?.refresh(scope);
+        onSaved(`Saved ${name} to Playlists`);
+      }}
+      onRecipeSaved={(saved) => onSaved(`Saved ${saved.name} to Recipes`)}
+    />
+  );
+}
+
 const deviceSource: LibrarySource = { kind: "device", ...deviceLibrary };
 const defaultPlace: FolderPlace = { at: null, layout: "tiles", order: "number" };
 
@@ -590,7 +636,36 @@ function Connected({
   useEffect(() => {
     if (local.skippedOffline) reachability?.report("Can't reach the server");
   }, [local.skippedOffline, reachability]);
-  const { p, route } = useCastPlayer(local, os === "linux" || os === "windows");
+  const { p: routed, route } = useCastPlayer(local, os === "linux" || os === "windows");
+  // A scheduled station plays on this device only. While it's followed, the queue belongs to it.
+  const notices = useNoticeStore();
+  useTunerNotices(notices);
+  const say = useStable((message: string, problem?: boolean) =>
+    notices?.show({ id: "discover", message, tone: problem ? "problem" : "info" }),
+  );
+  const liveProblem = useCallback((message: string) => say(message, true), [say]);
+  const { station: tunedTo } = useTuner();
+  useEffect(() => {
+    if (tunedTo) tunerStore.hear(local.queue.map((t) => t.id));
+  }, [tunedTo, local.queue]);
+  const follow = useFollow(local.current?.id, local.state === "stopped", liveProblem);
+  const followed = !route.target && follow ? follow : null;
+  const followingLive = !!followed?.live;
+  const own =
+    <A extends unknown[]>(play: (...args: A) => void) =>
+    (...args: A) => {
+      tunerStore.forget();
+      play(...args);
+    };
+  const p: Player = {
+    ...routed,
+    playTracks: own(routed.playTracks),
+    startRadio: own(routed.startRadio),
+    shuffleLibrary: own(routed.shuffleLibrary),
+    enqueue: followingLive
+      ? () => say(`Leave ${followed?.name ?? "the station"} to change the queue`)
+      : routed.enqueue,
+  };
   // Live preview changes a local ambient track playing here, never a receiver's.
   const castingTo = route.target?.device.name ?? null;
   const playingId = !route.target && p.current?.ambient ? p.current.id : null;
@@ -599,7 +674,6 @@ function Connected({
     () => (playingId === null ? null : { id: playingId, title: playingTitle }),
     [playingId, playingTitle],
   );
-  const notices = useNoticeStore();
   const openRoom = useActiveRoom();
   useEffect(() => {
     if (p.error) notices?.show(playbackNotice(p.error));
@@ -897,9 +971,16 @@ function Connected({
     next: nextUp ? { title: nextUp.title, artist: nextUp.artist.name } : null,
     shuffle: p.shuffle,
     repeat: p.repeat,
+    follow: followed && { name: followed.name, live: followed.live },
   };
   const miniAct = (a: MiniAction) => {
+    // Everyone hears the station together: only play and pause are left while it's live.
+    if (followingLive && ["next", "previous", "shuffle", "repeat", "seek"].includes(a.type)) return;
     switch (a.type) {
+      case "leave":
+        return followed?.onLeave?.();
+      case "rejoin":
+        return followed?.onRejoin?.();
       case "playPause":
         return p.playPause();
       case "next":
@@ -1036,15 +1117,16 @@ function Connected({
       narrow={narrow}
       source={visualizer}
       volume={volume}
+      follow={followed}
       close={() => setRoom(false)}
     />
   );
   useShortcuts(desktop, bindings, (action) => {
     switch (action) {
       case "back":
-        return p.seek(Math.max(0, positionSec - 10));
+        return followingLive ? undefined : p.seek(Math.max(0, positionSec - 10));
       case "forward":
-        return p.seek(Math.min(track.durationSec, positionSec + 10));
+        return followingLive ? undefined : p.seek(Math.min(track.durationSec, positionSec + 10));
       case "room":
         return setRoom(!room);
       case "mini":
@@ -1320,6 +1402,39 @@ function Connected({
     () => ({ ready: p.ready, blocked: inGroup, play: playStation }),
     [p.ready, inGroup, playStation],
   );
+  // Discover: the builder, recipes and scheduled stations.
+  const online = !!info && status !== "offline" && status !== "signedOut";
+  const [discoverVersion, setDiscoverVersion] = useState(0);
+  const [newStation, setNewStation] = useState(false);
+  const openBuilder = useStable((start: MixStart, scope: PlaylistScope = playlistScope) =>
+    push({ kind: "builder", scope, start }),
+  );
+  const openStation = useStable((station: { id: string; name: string }) =>
+    push({ kind: "station", id: station.id, name: station.name }),
+  );
+  const joinBlocked = route.target
+    ? `Music is playing on ${route.target.device.name}. Switch to this device to join live.`
+    : null;
+  const discoverActions = useMemo<DiscoverActions>(
+    () => ({
+      onPlay: actions.playTracks,
+      onBuild: (mode?: FullRecipe["mode"]) => openBuilder(mode ? { recipe: { mode } } : {}),
+      onRecipe: (saved) => openBuilder({ saved }),
+      version: discoverVersion,
+      scheduled: online && playlistScope === "server" && (
+        <BroadcastsSection
+          blocked={joinBlocked}
+          say={say}
+          onOpen={openStation}
+          onNew={() => setNewStation(true)}
+          version={discoverVersion}
+        />
+      ),
+    }),
+    [actions, openBuilder, openStation, discoverVersion, online, playlistScope, joinBlocked, say],
+  );
+  const serverListening = useListeningApi("server", online);
+  const serverPlaylists = usePlaylists("server").list ?? [];
   const editSmart = useStable(
     (id: string) =>
       void listening
@@ -1470,6 +1585,8 @@ function Connected({
         onStats={() => push({ kind: "stats" })}
         onMix={(m) => openMix(m.id)}
         onNewSmart={() => setSmartEditing(null)}
+        onDiscover={() => push({ kind: "mixes" })}
+        onBuild={() => openBuilder({})}
         onAmbient={() => push({ kind: "ambient" })}
         playlists={
           <PlaylistsPage
@@ -1521,14 +1638,55 @@ function Connected({
     ) : screen.kind === "recap" ? (
       withBack(screen, <RecapScreen />)
     ) : screen.kind === "mixes" ? (
-      <MixesPage
-        key={playlistScope}
-        api={listening}
-        picker={narrow ? null : picker}
-        onOpen={openMixOf}
-        onNewSmart={newSmart}
-        radio={mixRadio}
-      />
+      withBack(
+        screen,
+        <DiscoverPage
+          key={playlistScope}
+          api={listening}
+          picker={narrow ? null : picker}
+          onOpen={openMixOf}
+          onNewSmart={newSmart}
+          radio={mixRadio}
+          discover={discoverActions}
+        />,
+      )
+    ) : screen.kind === "builder" ? (
+      withBack(
+        screen,
+        <BuilderScreen
+          scope={screen.scope}
+          connected={online}
+          start={screen.start}
+          narrow={narrow}
+          onPlay={actions.playTracks}
+          onSaved={(message) => {
+            say(message);
+            setDiscoverVersion((v) => v + 1);
+          }}
+        />,
+      )
+    ) : screen.kind === "station" ? (
+      withBack(
+        screen,
+        online ? (
+          <BroadcastScreen
+            key={screen.id}
+            id={screen.id}
+            name={screen.name}
+            blocked={joinBlocked}
+            say={say}
+            listening={serverListening}
+            playlists={serverPlaylists}
+            narrow={narrow}
+            onGone={() => {
+              setDiscoverVersion((v) => v + 1);
+              back();
+            }}
+          />
+        ) : (
+          <Problem message="Scheduled stations need the server. Connect to it to open this one." />
+        ),
+      )
     ) : screen.kind === "provider" ? (
       withBack(
         screen,
@@ -1805,6 +1963,27 @@ function Connected({
         ),
       canSave: (library) => library === "device" || (!!info && status !== "offline"),
     },
+    mix: {
+      build: (source, name) =>
+        openBuilder(
+          { recipe: { sources: [source.seed] }, names: { [seedKey(source.seed)]: name } },
+          source.library,
+        ),
+      canBuild: (library) => library === "device" || online,
+    },
+    ...(followingLive &&
+      tunedTo && {
+        following: {
+          name: tunedTo.name,
+          request: tunedTo.requests
+            ? (t: Track) =>
+                void broadcasts.request(tunedTo.id, t.id).then(
+                  ({ startMs }) => say(`${t.title} plays ${whenText(startMs)}`),
+                  (e: unknown) => say(`Couldn’t request ${t.title}: ${errorText(e)}`, true),
+                )
+            : undefined,
+        },
+      }),
     // Only the playing track's Signal Path says which levels are applied.
     replayGainApplied: (t) =>
       t.id === p.current?.id && normalizationSource(p.signalPath) === "replayGain",
@@ -1861,6 +2040,20 @@ function Connected({
     <>
       <Notices />
       {smartDialogs}
+      {newStation && online && (
+        <ScheduleEditor
+          station={null}
+          listening={serverListening}
+          playlists={serverPlaylists}
+          narrow={narrow}
+          onClose={() => setNewStation(false)}
+          onSaved={(saved) => {
+            setNewStation(false);
+            setDiscoverVersion((v) => v + 1);
+            openStation(saved);
+          }}
+        />
+      )}
       {stationSaving && stationApi && (
         <StationDialog
           api={stationApi}
@@ -1868,12 +2061,36 @@ function Connected({
           onClose={() => setStationSaving(null)}
           onSaved={(saved) => {
             setStationSaving(null);
-            notices?.show({ id: "station", message: `Saved ${saved.name} to Mixes` });
+            setDiscoverVersion((v) => v + 1);
+            notices?.show({ id: "station", message: `Saved ${saved.name} to Discover` });
           }}
         />
       )}
     </>
   );
+
+  const queuePanel =
+    followingLive && tunedTo ? (
+      <LiveQueue
+        key={tunedTo.id}
+        id={tunedTo.id}
+        name={tunedTo.name}
+        onLeave={() => followed?.onLeave?.()}
+        onOpen={() => openStation(tunedTo)}
+      />
+    ) : (
+      <QueueList
+        queue={p.queue}
+        index={p.index}
+        actions={actions}
+        onSave={saveQueue}
+        radio={p.radio}
+        ready={p.ready}
+        finite={inGroup}
+        local={!route.target}
+        narrow={narrow}
+      />
+    );
 
   if (narrow) {
     const previous = p.queue[p.index - 1];
@@ -1887,6 +2104,7 @@ function Connected({
             <div className="app-mobile-player">
               <MobileNowPlaying
                 viewActions={views}
+                follow={followed}
                 volume={volume?.kind === "receiver" && <VolumeSheetButton model={volume} />}
                 sleepTimer={sleepButton}
                 visualizer={room ? undefined : visualizer}
@@ -1908,20 +2126,8 @@ function Connected({
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
                 soundSettings={ambientNow || undefined}
-                details={{ ...trackDetails(p.current), analysis }}
-                queue={
-                  <QueueList
-                    queue={p.queue}
-                    index={p.index}
-                    actions={actions}
-                    onSave={saveQueue}
-                    radio={p.radio}
-                    ready={p.ready}
-                    finite={inGroup}
-                    local={!route.target}
-                    narrow={narrow}
-                  />
-                }
+                details={{ ...trackDetails(p.current), ...analysisDetails(analysis) }}
+                queue={queuePanel}
                 onSeek={p.seek}
                 onPlayPause={p.playPause}
                 onStop={p.stop}
@@ -1954,6 +2160,7 @@ function Connected({
                   onStop={p.stop}
                   onExpand={() => toggleNow(true)}
                   signalPath={p.signalPath}
+                  follow={followed}
                   artTransitionName="now-art"
                   volume={
                     volume?.kind === "receiver" && <VolumeSheetButton model={volume} compact />
@@ -2042,8 +2249,10 @@ function Connected({
                   />
                   <NavItem
                     icon={<Sparkles size={18} />}
-                    label="Mixes"
-                    active={!nowOpen && (screen.kind === "mixes" || screen.kind === "mix")}
+                    label="Discover"
+                    active={
+                      !nowOpen && ["mixes", "mix", "builder", "station"].includes(screen.kind)
+                    }
                     onSelect={() => root({ kind: "mixes" })}
                   />
                   <NavItem
@@ -2137,6 +2346,7 @@ function Connected({
                 onNext={p.next}
                 position={positionSec}
                 onSeek={p.seek}
+                follow={followed}
                 signalPath={p.signalPath}
                 onOpenSignalPath={() => setSignalOpen(true)}
                 outputName={route.target?.device.name ?? outputName}
@@ -2156,6 +2366,7 @@ function Connected({
           >
             {nowOpen && (
               <NowPlayingView
+                follow={followed}
                 viewActions={views}
                 sleepTimer={sleepButton}
                 visualizer={room ? undefined : visualizer}
@@ -2167,20 +2378,8 @@ function Connected({
                 signalPath={p.signalPath}
                 lyrics={currentLyrics}
                 soundSettings={ambientNow || undefined}
-                details={{ ...trackDetails(p.current), analysis }}
-                queue={
-                  <QueueList
-                    queue={p.queue}
-                    index={p.index}
-                    actions={actions}
-                    onSave={saveQueue}
-                    radio={p.radio}
-                    ready={p.ready}
-                    finite={inGroup}
-                    local={!route.target}
-                    narrow={narrow}
-                  />
-                }
+                details={{ ...trackDetails(p.current), ...analysisDetails(analysis) }}
+                queue={queuePanel}
                 onSeek={p.seek}
                 onClose={() => toggleNow(false)}
                 tab={tab}

@@ -32,6 +32,7 @@ export interface DeviceFolder {
 export interface DeviceState {
   /** Changes when library data is published, independently of scan status. */
   catalogRevision?: number;
+  discovery?: { enabled: boolean; running: boolean; pending: number };
   loudness?: { enabled: boolean; running: boolean; pending: number };
   error?: string | null;
   folders: DeviceFolder[];
@@ -40,7 +41,10 @@ export interface DeviceState {
 }
 
 export type DeviceAction =
-  { kind: "addFolder" } | { kind: "removeFolder"; id: number } | { kind: "rescan"; id: number };
+  | { kind: "discovery"; enabled: boolean }
+  | { kind: "addFolder" }
+  | { kind: "removeFolder"; id: number }
+  | { kind: "rescan"; id: number };
 
 export interface DeviceSnapshot extends DeviceState {
   loaded: boolean;
