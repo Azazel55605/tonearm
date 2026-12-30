@@ -6,9 +6,9 @@ use super::{
     store::{Binding, Schedule},
     update,
 };
-use chrono::{Datelike, Timelike};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+use time::OffsetDateTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
@@ -17,10 +17,18 @@ enum Slot {
     Run,
 }
 
-fn slot(b: &mut Binding, now: &chrono::DateTime<impl chrono::TimeZone>) -> Slot {
+// Read each clock once per pass. A missing local offset must never run weekly
+// scenes at UTC times or prevent an absolute one-shot from firing.
+#[derive(Clone, Copy)]
+struct Clock {
+    ms: i64,
+    local: Option<OffsetDateTime>,
+}
+
+fn slot(b: &mut Binding, now: Clock) -> Slot {
     match &b.setup.schedule {
-        Some(Schedule::Once { at_ms }) if now.timestamp_millis() >= *at_ms => {
-            let late = now.timestamp_millis().saturating_sub(*at_ms);
+        Some(Schedule::Once { at_ms }) if now.ms >= *at_ms => {
+            let late = now.ms.saturating_sub(*at_ms);
             b.setup.schedule = None;
             if late < 60_000 {
                 Slot::Run
@@ -29,12 +37,14 @@ fn slot(b: &mut Binding, now: &chrono::DateTime<impl chrono::TimeZone>) -> Slot 
             }
         }
         Some(Schedule::Weekly { days, minute }) => {
-            let day = now.date_naive().num_days_from_ce();
+            let Some(local) = now.local else {
+                return Slot::Wait;
+            };
+            // Keep the persisted day numbering, where 0001-01-01 is day 1.
+            let day = local.to_julian_day() - 1_721_425;
             if b.last_day != Some(day)
-                && u32::from(*minute) == now.hour() * 60 + now.minute()
-                && days
-                    .iter()
-                    .any(|d| u32::from(*d) == now.weekday().number_from_monday())
+                && *minute == u16::from(local.hour()) * 60 + u16::from(local.minute())
+                && days.contains(&local.weekday().number_from_monday())
             {
                 b.last_day = Some(day);
                 Slot::Run
@@ -46,7 +56,7 @@ fn slot(b: &mut Binding, now: &chrono::DateTime<impl chrono::TimeZone>) -> Slot 
     }
 }
 
-fn claim(lib: &mut Library, now: &chrono::DateTime<impl chrono::TimeZone>) -> Option<String> {
+fn claim(lib: &mut Library, now: Clock) -> Option<String> {
     let mut due = None;
     for scene in &lib.catalog.scenes {
         if let Some(b) = lib.bindings.get_mut(&scene.id) {
@@ -181,11 +191,14 @@ async fn shortcuts(app: &AppHandle, owner: &str, lib: &Library) -> bool {
 }
 
 async fn scheduled(app: &AppHandle, owner: &str, lib: &mut Library) -> Result<(), String> {
-    let now = chrono::Local::now();
+    let now = Clock {
+        ms: tonearm_listening::now_ms(),
+        local: OffsetDateTime::now_local().ok(),
+    };
     if !lib
         .bindings
         .values()
-        .any(|b| slot(&mut b.clone(), &now) != Slot::Wait)
+        .any(|b| slot(&mut b.clone(), now) != Slot::Wait)
     {
         return Ok(());
     }
@@ -194,7 +207,7 @@ async fn scheduled(app: &AppHandle, owner: &str, lib: &mut Library) -> Result<()
     let (due, next) = blocking(app.clone(), move |s| {
         update(s, &who, |disk| {
             disk.check(version)?;
-            let id = claim(disk, &now);
+            let id = claim(disk, now);
             Ok((id, disk.clone()))
         })
     })
@@ -268,11 +281,8 @@ pub async fn watch(app: AppHandle) {
                 let _ = app.emit("scene-error", e);
             }
             let refresh = state.scenes.refresh.notified();
-            let Some(delay) = next_check(
-                &lib,
-                devices.pending(),
-                chrono::Utc::now().timestamp_millis(),
-            ) else {
+            let Some(delay) = next_check(&lib, devices.pending(), tonearm_listening::now_ms())
+            else {
                 refresh.await;
                 break;
             };
@@ -288,30 +298,43 @@ pub async fn watch(app: AppHandle) {
 mod tests {
     use super::*;
     #[test]
-    fn one_shot_expires_and_repeated_local_hour_fires_once() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-10-25T02:31:00+02:00").unwrap();
+    fn one_shot_expires_and_fires_without_a_local_offset() {
+        let now = Clock {
+            ms: 120_000,
+            local: None,
+        };
         let mut b = Binding::default();
         b.setup.schedule = Some(Schedule::Once {
-            at_ms: now.timestamp_millis() - 60_000,
+            at_ms: now.ms - 60_000,
         });
-        assert_eq!(slot(&mut b, &now), Slot::Missed);
+        assert_eq!(slot(&mut b, now), Slot::Missed);
         assert!(b.setup.schedule.is_none());
-        b.setup.schedule = Some(Schedule::Once {
-            at_ms: now.timestamp_millis(),
-        });
-        assert_eq!(slot(&mut b, &now), Slot::Run);
-        assert_eq!(slot(&mut b, &now), Slot::Wait);
+        b.setup.schedule = Some(Schedule::Once { at_ms: now.ms });
+        assert_eq!(slot(&mut b, now), Slot::Run);
+        assert_eq!(slot(&mut b, now), Slot::Wait);
+    }
+
+    #[test]
+    fn repeated_local_hour_fires_once_and_keeps_stored_day_numbers() {
+        use time::format_description::well_known::Rfc3339;
+        let clock = |date| {
+            let local = OffsetDateTime::parse(date, &Rfc3339).unwrap();
+            Clock {
+                ms: local.unix_timestamp() * 1000,
+                local: Some(local),
+            }
+        };
+        let now = clock("2026-10-25T02:31:00+02:00");
+        let mut b = Binding::default();
         b.setup.schedule = Some(Schedule::Weekly {
             days: vec![7],
             minute: 151,
         });
-        assert_eq!(slot(&mut b, &now), Slot::Run);
-        let same_hour = chrono::DateTime::parse_from_rfc3339("2026-10-25T02:31:00+01:00").unwrap();
-        assert_eq!(slot(&mut b, &same_hour), Slot::Wait);
-        assert_eq!(
-            slot(&mut b, &(same_hour + chrono::Duration::days(7))),
-            Slot::Run
-        );
+        assert_eq!(slot(&mut b, Clock { local: None, ..now }), Slot::Wait);
+        assert_eq!(slot(&mut b, now), Slot::Run);
+        assert_eq!(b.last_day, Some(739_914));
+        assert_eq!(slot(&mut b, clock("2026-10-25T02:31:00+01:00")), Slot::Wait);
+        assert_eq!(slot(&mut b, clock("2026-11-01T02:31:00+01:00")), Slot::Run);
     }
 
     #[test]

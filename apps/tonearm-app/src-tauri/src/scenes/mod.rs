@@ -348,7 +348,7 @@ async fn run(
     reason: Reason,
 ) -> Result<Value, String> {
     let result = activate(app, owner, id, version, reason).await;
-    let report = json!({"id":id,"reason":reason,"atMs":chrono::Utc::now().timestamp_millis(),
+    let report = json!({"id":id,"reason":reason,"atMs":tonearm_listening::now_ms(),
         "error":result.as_ref().err(),"warnings":result.as_ref().ok().cloned().unwrap_or_default()});
     let who = owner.to_owned();
     let saved = report.clone();

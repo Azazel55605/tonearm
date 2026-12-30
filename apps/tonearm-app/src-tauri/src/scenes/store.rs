@@ -107,7 +107,7 @@ impl Setup {
             return Err("Map the destination on this device first.".into());
         }
         match &self.schedule {
-            Some(Schedule::Once { at_ms }) if *at_ms <= chrono::Utc::now().timestamp_millis() => {
+            Some(Schedule::Once { at_ms }) if *at_ms <= tonearm_listening::now_ms() => {
                 Err("Choose a time in the future.".into())
             }
             Some(Schedule::Weekly { days, minute })
