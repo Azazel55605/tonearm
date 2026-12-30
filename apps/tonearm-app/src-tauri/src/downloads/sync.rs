@@ -160,6 +160,8 @@ fn decode<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
     serde_json::from_value(v).map_err(|e| format!("Incomplete download list from the server. {e}"))
 }
 
+type Refreshed = (Item, Vec<Track>, String);
+
 impl Downloads {
     fn get(&self, path: &str) -> Result<Value, String> {
         {
@@ -283,6 +285,49 @@ impl Downloads {
         Ok(files)
     }
 
+    // A single saved song has no changing collection to reconcile. On a
+    // manual refresh, update only credits for the same file and CUE cut.
+    fn single_credits(&self, generation: u64, changes: &Changes) -> Result<Vec<Refreshed>, String> {
+        let songs: Vec<_> = {
+            let s = self.lock();
+            s.catalog
+                .entries
+                .iter()
+                .filter(|e| e.item.kind == "track" && e.state != Status::Paused)
+                .filter_map(|e| Some((e.item.clone(), e.tracks.first()?.clone())))
+                .collect()
+        };
+        let mut updated = vec![];
+        for batch in songs.chunks(100) {
+            if self.lock().generation != generation {
+                return Ok(vec![]);
+            }
+            let ids = batch
+                .iter()
+                .map(|(_, t)| t.id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let tracks: Vec<Track> = decode(self.get(&format!("cast/queue/tracks?ids={ids}"))?)?;
+            for (item, old) in batch {
+                let Some(new) = tracks.iter().find(|t| {
+                    t.id == old.id
+                        && t.file_size == old.file_size
+                        && t.file_name == old.file_name
+                        && t.album_id() == old.album_id()
+                        && t.metadata.get("startMs") == old.metadata.get("startMs")
+                }) else {
+                    continue;
+                };
+                if let Some(credits) = new.metadata.get("credits").filter(|c| c.is_array()) {
+                    let mut row = old.clone();
+                    row.metadata.insert("credits".into(), credits.clone());
+                    updated.push((item.clone(), vec![row], changes.stamp(item)));
+                }
+            }
+        }
+        Ok(updated)
+    }
+
     pub fn sync(self: &Arc<Self>, account: &str, force: bool) -> Result<(), String> {
         let Ok(_guard) = self.sync_lock.try_lock() else {
             return Ok(());
@@ -334,16 +379,27 @@ impl Downloads {
                 })
                 .collect()
         };
-        if pending.is_empty() {
+        let mut loaded = Vec::new();
+        let mut problem = None;
+        if force {
+            match self.single_credits(generation, &changes) {
+                Ok(tracks) => loaded = tracks,
+                Err(e) => problem = Some(format!("Couldn't refresh track credits. {e}")),
+            }
+        }
+        if pending.is_empty() && loaded.is_empty() && problem.is_none() {
             // A successful authenticated probe is enough to resume interrupted
             // audio even if no collection's membership has changed.
-            if self.lock().catalog.entries.iter().any(Entry::interrupted) {
+            let retry = {
+                let s = self.lock();
+                s.catalog.entries.iter().any(Entry::interrupted)
+                    || (force && !s.catalog.materials.is_empty())
+            };
+            if retry {
                 return self.publish_sync(account, generation, force, vec![], None);
             }
             return Ok(());
         }
-        let mut loaded = Vec::new();
-        let mut problem = None;
         for (mut item, stamp) in pending {
             if self.lock().generation != generation {
                 return Ok(());
@@ -381,7 +437,7 @@ impl Downloads {
         account: &str,
         generation: u64,
         force: bool,
-        loaded: Vec<(Item, Vec<Track>, String)>,
+        loaded: Vec<Refreshed>,
         mut problem: Option<String>,
     ) -> Result<(), String> {
         let mut s = self.lock();
@@ -410,6 +466,10 @@ impl Downloads {
                 }
                 changed = true;
             }
+        }
+        if force && !next.materials.is_empty() {
+            next.refresh_materials();
+            changed = true;
         }
         if changed {
             self.commit(&mut s, next, false)?;

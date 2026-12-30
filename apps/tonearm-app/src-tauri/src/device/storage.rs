@@ -27,6 +27,8 @@ fn kind(path: &Path) -> Option<FileKind> {
         .is_some_and(|x| x.eq_ignore_ascii_case("lrc"))
     {
         Some(FileKind::Lyrics)
+    } else if tonearm_library::materials::document(path) {
+        Some(FileKind::Document)
     } else {
         FileKind::of(path)
     }

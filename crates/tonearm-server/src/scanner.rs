@@ -150,7 +150,7 @@ impl Scanner {
                 Ok(()) if me.cancel.load(Ordering::SeqCst) => progress.status = "cancelled".into(),
                 Ok(()) => progress.status = "completed".into(),
                 Err(e) => {
-                    tracing::error!(error = %e, "scan failed");
+                    tracing::error!(error = ?e, "scan failed");
                     progress.status = "failed".into();
                     progress.message = Some(e.to_string());
                 }
@@ -259,11 +259,12 @@ impl Scanner {
             )
             .fetch_all(&self.db)
             .await?;
-            // Libraries indexed before recording tags were added need one
+            // Libraries indexed before recording tags or structured credits need one
             // local re-read, even on an incremental scan.
             let unindexed: HashSet<String> = sqlx::query_scalar(
                 "SELECT DISTINCT f.path FROM files f JOIN tracks t ON t.file_id=f.id
-                 LEFT JOIN recording_tags g ON g.track_id=t.id WHERE f.root_id=? AND g.track_id IS NULL",
+                 LEFT JOIN recording_tags g ON g.track_id=t.id LEFT JOIN track_extras x ON x.track_id=t.id
+                 WHERE f.root_id=? AND (g.track_id IS NULL OR x.track_id IS NULL)",
             )
             .bind(root.id)
             .fetch_all(&self.db)
@@ -373,7 +374,7 @@ impl Scanner {
                     progress.errors += outcome.errors;
                 }
                 Err(e) => {
-                    tracing::error!(dir = %work.dir.display(), error = %e, "could not index folder");
+                    tracing::error!(dir = %work.dir.display(), error = ?e, "could not index folder");
                     progress.errors += 1;
                 }
             }
@@ -462,7 +463,7 @@ impl Scanner {
                 FileKind::Audio => "audio",
                 FileKind::Cue => "cue",
                 FileKind::Image => "image",
-                FileKind::Lyrics => continue,
+                FileKind::Lyrics | FileKind::Document => continue,
             };
             let size = i64::try_from(f.size).unwrap_or(i64::MAX);
             let error = read.errors.get(&f.path).cloned();
@@ -877,6 +878,17 @@ async fn upsert_track(
     .bind(missing_title)
     .bind(incomplete)
     .bind(sqlx::types::Json(&g.recording_tags))
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO track_extras(track_id,credits,pictures) VALUES(?,?,?)
+        ON CONFLICT(track_id) DO UPDATE SET credits=excluded.credits,pictures=excluded.pictures",
+    )
+    .bind(id)
+    .bind(sqlx::types::Json(&g.credits))
+    .bind(sqlx::types::Json(tonearm_library::materials::pictures(
+        &g.pictures,
+    )))
     .execute(&mut **tx)
     .await?;
     Ok(id)

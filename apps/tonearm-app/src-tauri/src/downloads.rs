@@ -15,6 +15,7 @@ use std::{
 };
 use tonearm_client::{Client, Quality};
 
+mod materials;
 mod sync;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -124,6 +125,8 @@ impl Default for Settings {
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Catalog {
     #[serde(default)]
+    materials: BTreeMap<i64, materials::Pack>,
+    #[serde(default)]
     moves_through: Option<(String, i64)>,
     entries: Vec<Entry>,
     paused: bool,
@@ -154,8 +157,9 @@ impl Catalog {
             let projected = self.projection(Some((&info.key, &tracks, quality)));
             let total =
                 |sizes: &BTreeMap<i64, u64>| sizes.values().copied().fold(0, u64::saturating_add);
-            let after = total(&projected);
-            let before = total(&known);
+            let extra = self.material_bytes();
+            let after = total(&projected).saturating_add(extra);
+            let before = total(&known).saturating_add(extra);
             if after > limit && after > before {
                 return Err(format!(
                     "Storage limit reached. This needs {} more bytes and {} bytes are available.",
@@ -306,20 +310,51 @@ impl Catalog {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
-    Add { info: Item, tracks: Vec<Track> },
-    Pause { key: String },
-    Resume { key: String },
-    Retry { key: String },
-    Remove { key: String },
+    SetAlbumMaterials {
+        #[serde(rename = "albumId")]
+        album_id: i64,
+        value: bool,
+    },
+    Add {
+        info: Item,
+        tracks: Vec<Track>,
+    },
+    Pause {
+        key: String,
+    },
+    Resume {
+        key: String,
+    },
+    Retry {
+        key: String,
+    },
+    Remove {
+        key: String,
+    },
     RemoveAll,
-    SetPaused { paused: bool },
-    SetWifiOnly { value: bool },
-    SetLimit { bytes: Option<u64> },
-    SetOffline { value: bool },
-    SetCache { bytes: u64 },
+    SetPaused {
+        paused: bool,
+    },
+    SetWifiOnly {
+        value: bool,
+    },
+    SetLimit {
+        bytes: Option<u64>,
+    },
+    SetOffline {
+        value: bool,
+    },
+    SetCache {
+        bytes: u64,
+    },
     ClearCache,
-    SetPrefetch { value: bool },
-    SetQuality { target: Target, quality: Quality },
+    SetPrefetch {
+        value: bool,
+    },
+    SetQuality {
+        target: Target,
+        quality: Quality,
+    },
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -401,6 +436,7 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
         Err(e) => return Err(e.to_string()),
     };
     let sizes = catalog.sizes();
+    let extras = catalog.check_materials(dir);
     for file in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let path = file.map_err(|e| e.to_string())?.path();
         if path
@@ -415,11 +451,12 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
             } else {
                 fs::remove_file(path).map_err(|e| e.to_string())?;
             }
-        } else if path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with(".transfer-"))
-        {
+        } else if path.file_name().and_then(|s| s.to_str()).is_some_and(|s| {
+            s.starts_with(".transfer-")
+                || (s.starts_with("material-")
+                    && path.extension().is_some_and(|ext| ext == "extra")
+                    && !extras.contains(&path))
+        }) {
             let _ = fs::remove_file(path);
         }
     }
@@ -681,7 +718,7 @@ impl Downloads {
             item
         }).collect();
         Ok(
-            json!({"generation":s.generation,"syncError":s.sync_error,"cacheUsed":self.cache.used(),"entries":entries,"stored":s.catalog.stored,"partial":s.active.as_ref().map(|a|&a.progress),"paused":s.catalog.paused,"settings":s.catalog.settings,"waitingWifi":s.waiting_wifi}),
+            json!({"generation":s.generation,"syncError":s.sync_error,"cacheUsed":self.cache.used(),"entries":entries,"stored":s.catalog.stored,"partial":s.active.as_ref().map(|a|&a.progress),"paused":s.catalog.paused,"settings":s.catalog.settings,"waitingWifi":s.waiting_wifi,"materials":s.catalog.material_state()}),
         )
     }
 
@@ -692,6 +729,9 @@ impl Downloads {
         let pausing = matches!(action, Action::Pause { .. });
         let clear_cache = matches!(action, Action::ClearCache);
         match action {
+            Action::SetAlbumMaterials { album_id, value } => {
+                next.request_materials(album_id, value)?;
+            }
             Action::Add { info, tracks } => next.add(info, tracks)?,
             Action::Remove { key } => next.entries.retain(|e| e.item.key != key),
             Action::RemoveAll => next.entries.clear(),
@@ -731,6 +771,15 @@ impl Downloads {
         let needed = next.sizes();
         next.stored.retain(|id, _| needed.contains_key(id));
         next.encoded.retain(|id, _| needed.contains_key(id));
+        if !next.materials.is_empty() {
+            let albums: BTreeSet<_> = next
+                .entries
+                .iter()
+                .flat_map(|e| &e.tracks)
+                .filter_map(Track::album_id)
+                .collect();
+            next.materials.retain(|album, _| albums.contains(album));
+        }
         next.reconcile();
         crate::save_json(&self.dir.join("catalog.json"), &next)?;
         self.client.set_offline(next.settings.offline_mode);
@@ -751,6 +800,7 @@ impl Downloads {
             s.active = None;
         }
         let old = std::mem::replace(&mut s.catalog, next);
+        s.catalog.clean_materials(&old, &self.dir);
         for id in old
             .stored
             .keys()
@@ -776,7 +826,11 @@ impl Downloads {
     fn wake(self: &Arc<Self>) {
         let mut s = self.lock();
         self.changed.notify_all();
-        if s.running || s.closed || s.storage_error.is_some() || s.catalog.next().is_none() {
+        if s.running
+            || s.closed
+            || s.storage_error.is_some()
+            || (s.catalog.next().is_none() && s.catalog.next_materials().is_none())
+        {
             return;
         }
         s.running = true;
@@ -787,15 +841,14 @@ impl Downloads {
         let mut service = None;
         loop {
             let mut s = self.lock();
-            let Some((key, track, quality)) = s
-                .catalog
-                .next()
-                .filter(|_| !s.closed && s.storage_error.is_none())
-            else {
+            if s.closed
+                || s.storage_error.is_some()
+                || (s.catalog.next().is_none() && s.catalog.next_materials().is_none())
+            {
                 s.running = false;
                 s.waiting_wifi = false;
                 return;
-            };
+            }
             let waiting_wifi = s.catalog.settings.wifi_only && !wifi_available();
             if waiting_wifi || !allowed() {
                 service.take();
@@ -810,6 +863,16 @@ impl Downloads {
                 );
                 continue;
             }
+            let Some((key, track, quality)) = s.catalog.next() else {
+                if let Some(album) = s.catalog.next_materials() {
+                    let generation = s.generation;
+                    s.waiting_wifi = false;
+                    drop(s);
+                    service.get_or_insert_with(TransferGuard::start);
+                    self.transfer_materials(album, generation);
+                }
+                continue;
+            };
             let key = key.to_owned();
             let track = track.clone();
             s.waiting_wifi = false;
@@ -828,56 +891,69 @@ impl Downloads {
             (self.notify)(&self.account, None);
             service.get_or_insert_with(TransferGuard::start);
             let result = self.retry_transfer(&track, quality, sequence);
-            let mut s = self.lock();
-            if s.active.as_ref().is_none_or(|a| a.sequence != sequence) {
-                continue;
-            }
-            s.active = None;
-            let stored = match result {
-                Ok(Some((_, len)))
-                    if s.catalog.settings.limit_bytes.is_some_and(|limit| {
-                        s.catalog.stored.values().sum::<u64>().saturating_add(len) > limit
-                    }) =>
-                {
-                    Err("Storage limit reached. Increase the download limit and try again.".into())
-                }
-                Ok(Some((file, len))) => file
-                    .persist(audio_path(&self.dir, track.id, quality, len))
-                    .map(|_| Some(len))
-                    .map_err(|e| e.to_string()),
-                Ok(None) => Ok(None),
-                Err(_) if !allowed() || s.catalog.settings.wifi_only && !wifi_available() => {
-                    Ok(None)
-                }
-                Err(e) => Err(e),
-            };
-            let complete = matches!(stored, Ok(Some(_)));
-            match stored {
-                Ok(Some(len)) => {
-                    s.catalog.stored.insert(track.id, len);
-                    if quality != Quality::Original {
-                        s.catalog.encoded.insert(track.id, quality);
-                    }
-                    s.catalog.advance();
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    if let Some(e) = s.catalog.entries.iter_mut().find(|e| e.item.key == key) {
-                        e.error = Some(error);
-                        e.state = Status::Failed;
-                    }
-                }
-            }
-            if !complete
-                && let Err(e) = crate::save_json(&self.dir.join("catalog.json"), &s.catalog)
+            self.finish_transfer(&track, &key, quality, sequence, result);
+        }
+    }
+
+    fn finish_transfer(
+        &self,
+        track: &Track,
+        key: &str,
+        quality: Quality,
+        sequence: u64,
+        result: Result<Option<(tempfile::NamedTempFile, u64)>, String>,
+    ) {
+        let mut s = self.lock();
+        if s.active.as_ref().is_none_or(|a| a.sequence != sequence) {
+            return;
+        }
+        s.active = None;
+        let stored = match result {
+            Ok(Some((_, len)))
+                if s.catalog.settings.limit_bytes.is_some_and(|limit| {
+                    s.catalog
+                        .stored
+                        .values()
+                        .sum::<u64>()
+                        .saturating_add(s.catalog.material_bytes())
+                        .saturating_add(len)
+                        > limit
+                }) =>
             {
-                s.storage_error = Some(e);
+                Err("Storage limit reached. Increase the download limit and try again.".into())
             }
-            drop(s);
-            (self.notify)(&self.account, None);
-            if complete {
-                self.save_extras(&track);
+            Ok(Some((file, len))) => file
+                .persist(audio_path(&self.dir, track.id, quality, len))
+                .map(|_| Some(len))
+                .map_err(|e| e.to_string()),
+            Ok(None) => Ok(None),
+            Err(_) if !allowed() || s.catalog.settings.wifi_only && !wifi_available() => Ok(None),
+            Err(e) => Err(e),
+        };
+        let complete = matches!(stored, Ok(Some(_)));
+        match stored {
+            Ok(Some(len)) => {
+                s.catalog.stored.insert(track.id, len);
+                if quality != Quality::Original {
+                    s.catalog.encoded.insert(track.id, quality);
+                }
+                s.catalog.advance();
             }
+            Ok(None) => {}
+            Err(error) => {
+                if let Some(e) = s.catalog.entries.iter_mut().find(|e| e.item.key == key) {
+                    e.error = Some(error);
+                    e.state = Status::Failed;
+                }
+            }
+        }
+        if !complete && let Err(e) = crate::save_json(&self.dir.join("catalog.json"), &s.catalog) {
+            s.storage_error = Some(e);
+        }
+        drop(s);
+        (self.notify)(&self.account, None);
+        if complete {
+            self.save_extras(track);
         }
     }
     fn retry_transfer(
@@ -1116,14 +1192,14 @@ mod tests {
     use axum::{Router, extract::Path as TrackPath, routing::get};
     use tokio::sync::Notify as Gate;
 
-    fn add(key: &str, ids: &[i64]) -> Action {
+    pub(super) fn add(key: &str, ids: &[i64]) -> Action {
         serde_json::from_value(json!({
             "kind":"add", "info":{"key":key,"kind":key.split(':').next().unwrap(),"title":key,"subtitle":"","artworkId":null,"seed":key},
             "tracks":ids.iter().map(|id|json!({"id":id,"fileName":"song.flac","fileSize":8})).collect::<Vec<_>>(),
         })).unwrap()
     }
 
-    async fn stored(d: &Downloads, id: i64) {
+    pub(super) async fn stored(d: &Downloads, id: i64) {
         tokio::time::timeout(Duration::from_secs(8), async {
             while d.file(id).is_none() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

@@ -96,9 +96,9 @@ impl Row {
         };
         let artist = self.artist.unwrap_or_else(|| label.to_owned());
         let artist_id = name_id(d.artist_id.as_deref(), self.id);
-        let id = self.id;
         Track {
-            id,
+            id: self.id,
+            credits: Vec::new(),
             title: self.title,
             artist: NameRef {
                 id: artist_id,
@@ -109,7 +109,7 @@ impl Row {
                 name: artist,
             },
             album: NameRef {
-                id: name_id(d.album_id.as_deref(), id),
+                id: name_id(d.album_id.as_deref(), self.id),
                 name: self.album.unwrap_or_default(),
             },
             provider: Some(ProviderRef {
@@ -145,7 +145,7 @@ impl Row {
             file_size: layout.zip(generated).map_or(0, |((minutes, channels), f)| {
                 i64::try_from(f.stream_len_for(minutes, channels)).unwrap_or_default()
             }),
-            file_name: format!("{id}.{ext}"),
+            file_name: format!("{}.{ext}", self.id),
             folder: TrackFolder {
                 root_id: 0,
                 root_name: label.into(),
@@ -164,7 +164,7 @@ impl Row {
             identified_title: None,
             has_lyrics: d.lyrics_available.unwrap_or(false),
             artwork_id: self.artwork_id,
-            stream_url: format!("/api/v1/tracks/{id}/stream"),
+            stream_url: format!("/api/v1/tracks/{}/stream", self.id),
         }
     }
 }

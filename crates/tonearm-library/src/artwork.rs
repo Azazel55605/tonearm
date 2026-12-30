@@ -6,7 +6,7 @@
 //!    or `albumart…` (in that order). Folder images are usually the full
 //!    resolution scan.
 //! 2. An embedded front cover.
-//! 3. Any other embedded picture.
+//! 3. An embedded picture with an unspecified purpose.
 //! 4. Any other image in the folder, except ones that are clearly not the
 //!    front (`back`, `cd`, `disc`, `inlay`, `booklet`, `tray`, …).
 
@@ -71,8 +71,8 @@ pub fn choose(folder_images: &[PathBuf], embedded: &[EmbeddedPicture]) -> Option
     if let Some(i) = embedded.iter().position(|p| p.front_cover) {
         return Some(ArtworkSource::Embedded(i));
     }
-    if !embedded.is_empty() {
-        return Some(ArtworkSource::Embedded(0));
+    if let Some(i) = embedded.iter().position(|p| p.kind.is_none()) {
+        return Some(ArtworkSource::Embedded(i));
     }
     best_file.map(|(_, p)| ArtworkSource::File(p.clone()))
 }
@@ -168,6 +168,7 @@ mod tests {
     fn pic(front: bool) -> EmbeddedPicture {
         EmbeddedPicture {
             front_cover: front,
+            kind: None,
             mime: Some("image/png".into()),
             data: vec![1],
         }
@@ -205,6 +206,17 @@ mod tests {
         assert_eq!(
             choose(&files, &[pic(false)]),
             Some(ArtworkSource::Embedded(0))
+        );
+    }
+
+    #[test]
+    fn embedded_material_is_not_a_front_cover() {
+        let mut back = pic(false);
+        back.kind = Some(crate::materials::Kind::Back);
+        assert!(choose(&[], &[back.clone()]).is_none());
+        assert_eq!(
+            choose(&[], &[back, pic(false)]),
+            Some(ArtworkSource::Embedded(1))
         );
     }
 

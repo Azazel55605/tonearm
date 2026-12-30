@@ -225,7 +225,7 @@ struct Search {
 }
 
 // Quote the whole term and prevent tags from changing the search expression.
-fn phrase(s: &str) -> String {
+pub(super) fn phrase(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 

@@ -32,6 +32,7 @@ pub struct TrackTags {
     pub acoustid_fingerprint: Option<String>,
     /// Public, explicitly selected edition metadata and credits.
     pub recording_tags: BTreeMap<&'static str, String>,
+    pub credits: Vec<crate::credits::Credit>,
     pub replaygain_track_gain: Option<f64>,
     pub replaygain_track_peak: Option<f64>,
     pub replaygain_album_gain: Option<f64>,
@@ -59,6 +60,7 @@ pub struct AudioProperties {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbeddedPicture {
     pub front_cover: bool,
+    pub kind: Option<crate::materials::Kind>,
     pub mime: Option<String>,
     pub data: Vec<u8>,
 }
@@ -227,7 +229,9 @@ pub fn read_file(path: &Path, file: impl Read + Seek) -> Result<TrackTags, TagEr
             }
             err(cause.to_string())
         })?;
-    Ok(track_tags(&tagged))
+    let mut out = track_tags(&tagged);
+    crate::credits::read(tagged, &mut out.credits);
+    Ok(out)
 }
 
 fn track_tags(tagged: &lofty::file::TaggedFile) -> TrackTags {
@@ -318,6 +322,12 @@ fn track_tags(tagged: &lofty::file::TaggedFile) -> TrackTags {
         for p in tag.pictures() {
             out.pictures.push(EmbeddedPicture {
                 front_cover: p.pic_type() == PictureType::CoverFront,
+                kind: match p.pic_type() {
+                    PictureType::CoverBack => Some(crate::materials::Kind::Back),
+                    PictureType::Media => Some(crate::materials::Kind::Disc),
+                    PictureType::Leaflet => Some(crate::materials::Kind::Booklet),
+                    _ => None,
+                },
                 mime: p.mime_type().map(|m: &MimeType| m.as_str().to_owned()),
                 data: p.data().to_vec(),
             });

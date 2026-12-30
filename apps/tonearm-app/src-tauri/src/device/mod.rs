@@ -3,6 +3,7 @@ mod covers;
 mod index;
 mod listening;
 mod loudness;
+mod materials;
 mod playlists;
 mod query;
 mod storage;
@@ -83,7 +84,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=11 => {}
+            2..=12 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -132,6 +133,10 @@ impl Library {
             migration.execute_batch(tonearm_listening::discovery::SCHEMA)?;
             migration.execute_batch(include_str!("discovery.sql"))?;
             migration.pragma_update(None, "user_version", 11)?;
+        }
+        if version < 12 {
+            migration.execute_batch(include_str!("materials.sql"))?;
+            migration.pragma_update(None, "user_version", 12)?;
         }
         let discovery = migration.query_row(
             "SELECT enabled FROM discovery_settings WHERE id=1",

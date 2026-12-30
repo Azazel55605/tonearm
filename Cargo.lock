@@ -6177,6 +6177,8 @@ version = "0.1.5"
 dependencies = [
  "image",
  "lofty",
+ "serde",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tonearm-core",

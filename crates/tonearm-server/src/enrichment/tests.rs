@@ -22,6 +22,30 @@ const ALL: OnlineSources = OnlineSources {
 
 fn remote(uri: &Uri, ambiguous: bool) -> axum::response::Response {
     let path = uri.path();
+    if path == "/artist" {
+        return Json(json!({"artists":[{"id":OTHER,"name":"Lena","country":"DE"},{"id":GROUP,"name":"Lena","disambiguation":"Drummer"}]})).into_response();
+    }
+    if path == format!("/artist/{OTHER}") {
+        return Json(
+            json!({"id":OTHER,"name":"Lena","type":"Person","relations":[
+            {"type":"member of band","artist":{"id":GROUP,"name":"The Players"}},
+            {"type":"official homepage","url":{"resource":"https://artist.example/"}},
+            {"type":"other","url":{"resource":"javascript:unsafe"}}]}),
+        )
+        .into_response();
+    }
+    if path == format!("/release/{RELEASE}") && uri.query().is_none() {
+        return Json(
+            json!({"release":format!("https://musicbrainz.org/release/{RELEASE}"),"images":[
+            {"id":5,"types":["Front"]},{"id":6,"types":["Other"]},
+            {"id":17,"types":["Booklet"],"image":"https://example.invalid/never"},
+            {"id":17,"types":["Booklet"]},{"id":18,"types":["Back"],"approved":false}]}),
+        )
+        .into_response();
+    }
+    if path == format!("/release/{RELEASE}/17-1200") {
+        return testing::png(32, 32, [10, 20, 30]).into_response();
+    }
     if path == "/get" {
         return Json(
             json!({"trackName":"Needle","artistName":"Lena","albumName":"Quiet",
@@ -496,4 +520,75 @@ async fn enabling_metadata_catches_up_existing_albums_and_new_scans_wake_the_wor
     f.scanner.start(false, None).await.unwrap();
     wait_for(2).await;
     assert_eq!(f.calls.lock().await.len(), 5);
+}
+
+#[tokio::test]
+async fn album_material_is_opt_in_cached_and_exact_to_one_edition() {
+    let f = Fixture::new(true, false).await;
+    assert_eq!(f.service.scans(1, RELEASE).await.unwrap().0, "disabled");
+    f.service.configure(ALL).await.unwrap();
+    assert_eq!(f.service.scans(1, OTHER).await.unwrap().0, "unmatched");
+    assert!(f.calls.lock().await.is_empty());
+    let (status, pages) = f.service.scans(1, RELEASE).await.unwrap();
+    assert_eq!(status, "available");
+    assert_eq!(pages.len(), 1);
+    let page = &pages[0];
+    assert_eq!(page.item.kind, tonearm_library::materials::Kind::Booklet);
+    assert_eq!(page.item.source, "coverArtArchive");
+    assert_eq!(f.calls.lock().await.len(), 1);
+    for _ in 0..2 {
+        assert_eq!(f.service.scans(1, RELEASE).await.unwrap().1.len(), 1);
+        let bytes = f
+            .service
+            .page_bytes(1, RELEASE, page, f.dir.path())
+            .await
+            .unwrap();
+        assert!(page.item.valid(&bytes));
+    }
+    assert_eq!(f.calls.lock().await.len(), 2);
+    f.service.configure(OnlineSources::default()).await.unwrap();
+    assert!(
+        f.service
+            .page_bytes(1, RELEASE, page, f.dir.path())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn person_names_require_review_and_preserve_tagged_credits() {
+    use super::people::Decision;
+    let f = Fixture::new(false, false).await;
+    let id: String = f
+        .one("SELECT person FROM contributor_names WHERE name='Lena' LIMIT 1")
+        .await;
+    let decide = async |d| f.service.decide_person(&id, d).await;
+    assert!(decide(Decision::Lookup).await.is_err());
+    assert!(f.calls.lock().await.is_empty());
+    f.service.configure(ALL).await.unwrap();
+    let review = decide(Decision::Lookup).await.unwrap();
+    assert_eq!(review["status"], "review");
+    assert_eq!(review["candidates"].as_array().unwrap().len(), 2);
+    let reader = f.service.person(&id, false).await.unwrap();
+    assert!(reader.get("candidates").is_none());
+    assert!(reader["profile"].is_null());
+    let result = decide(Decision::Select {
+        artist_id: OTHER.to_owned(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(result["status"], "selected");
+    assert_eq!(result["profile"]["relationships"][0]["artist"]["id"], GROUP);
+    assert_eq!(result["profile"]["links"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["profile"]["sourceUrl"],
+        format!("https://musicbrainz.org/artist/{OTHER}")
+    );
+    f.scan().await;
+    assert_eq!(
+        f.service.person(&id, false).await.unwrap()["profile"]["id"],
+        OTHER
+    );
+    assert!(decide(Decision::Reset).await.unwrap()["profile"].is_null());
+    assert_eq!(f.calls.lock().await.len(), 2);
 }

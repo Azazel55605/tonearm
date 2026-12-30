@@ -23,6 +23,7 @@ pub enum FileKind {
     Cue,
     Image,
     Lyrics,
+    Document,
 }
 
 impl FileKind {

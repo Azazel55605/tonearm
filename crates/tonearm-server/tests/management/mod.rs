@@ -349,18 +349,17 @@ async fn grouped_health_scoped_scan_duplicate_review_and_editions() {
         Some(json!({"root":root,"path":"First","full":true})),
     )
     .await;
+    let mut scoped = job.clone();
     for _ in 0..300 {
-        if request(&s, &admin, "GET", &format!("scans/{}", job["id"]), None).await["status"]
-            != "running"
-        {
+        scoped = request(&s, &admin, "GET", &format!("scans/{}", job["id"]), None).await;
+        if scoped["status"] != "running" {
             break;
         }
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
-    assert_eq!(
-        get("library/health?kind=missingLyrics&path=First").await["total"],
-        1
-    );
+    assert_eq!(scoped["status"], "completed", "{scoped}");
+    let missing = get("library/health?kind=missingLyrics&path=First").await;
+    assert_eq!(missing["total"], 1, "{scoped} {missing}");
     assert_eq!(
         get("library/health?kind=unreadable&path=Second").await["total"],
         0
@@ -682,4 +681,149 @@ async fn scenes_are_private_portable_and_compare_revisions_even_on_delete() {
     assert_eq!(deleted, json!({"revision":2,"scenes":[]}));
     assert_eq!(put(saved).await.status, StatusCode::CONFLICT);
     assert_eq!(request(&s, user, "GET", "scenes", None).await, deleted);
+}
+
+#[tokio::test]
+async fn album_material_and_people_obey_library_and_admin_boundaries() {
+    let s = Server::new().await;
+    let art = s.music.join("Scans");
+    fs::create_dir(&art).unwrap();
+    let pixel = testing::png(32, 32, [44, 55, 66]);
+    fs::write(s.music.join("back.png"), &pixel).unwrap();
+    fs::write(art.join("Booklet 10.png"), &pixel).unwrap();
+    fs::write(art.join("Booklet 2.png"), &pixel).unwrap();
+    fs::write(s.music.join("liner notes.txt"), "Test notes").unwrap();
+    fs::write(s.music.join("booklet.pdf"), b"%PDF-1.6 test").unwrap();
+    fs::write(s.music.join("private.txt"), "private").unwrap();
+    fs::write(s.music.join("bank.pdf"), b"%PDF-1.5").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(s.music.join("private.txt"), art.join("credits.txt")).unwrap();
+    let write = |n: i32| {
+        testing::write_flac(
+            &s.music.join(format!("t{n}.flac")),
+            &FixtureTags {
+                album: "Music",
+                artist: "Ada",
+                title: &format!("Test {n}"),
+                extra: &[("PRODUCER", "Lynn"), ("ENGINEER", "Lynn")],
+                ..Default::default()
+            },
+            44100,
+            16,
+            44100,
+            None,
+        );
+    };
+    write(1);
+    write(2);
+    let admin = setup(&s).await;
+    let token = request(
+        &s,
+        &admin,
+        "POST",
+        "auth/tokens",
+        Some(json!({"name":"Read","scopes":["read"]})),
+    )
+    .await;
+    let read = token["secret"].as_str().unwrap();
+    let list = request(&s, read, "GET", "albums/1/materials?archive=true", None).await;
+    assert_eq!(list["archiveStatus"], "disabled");
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5, "{list}");
+    assert_eq!(items[1]["label"], "Booklet 2");
+    assert_eq!(items[2]["label"], "Booklet 10");
+    assert!(!list.to_string().contains(s.music.to_str().unwrap()));
+    for item in items {
+        let uri = format!(
+            "/api/v1/albums/1/materials/{}",
+            item["id"].as_str().unwrap()
+        );
+        let res = s.get(&uri, read).await;
+        assert_eq!(res.status, StatusCode::OK, "{item}");
+        assert_eq!(res.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(res.body.len() as u64, item["bytes"].as_u64().unwrap());
+        if item["kind"] == "back" {
+            assert_eq!(res.body, pixel);
+            fs::remove_file(s.music.join("back.png")).unwrap();
+            assert_eq!(s.get(&uri, read).await.status, StatusCode::NOT_FOUND);
+        }
+    }
+    let people = request(&s, &admin, "GET", "library/people?q=lynn", None).await;
+    assert_eq!(people["total"], 1, "{people}");
+    let person = &people["items"][0];
+    assert_eq!(person["trackCount"], 2);
+    let id = person["id"].as_str().unwrap();
+    let path = format!("people/{id}");
+    let recordings = request(&s, read, "GET", &format!("{path}?limit=1"), None).await;
+    assert_eq!(recordings["total"], 2);
+    assert_eq!(recordings["items"].as_array().unwrap().len(), 1);
+    assert!(recordings.get("candidates").is_none());
+    assert_eq!(
+        recordings["items"][0]["credits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["personId"] == id)
+            .count(),
+        2
+    );
+    for route in ["library/people", &format!("{path}/match")] {
+        assert_eq!(
+            s.get(&format!("/api/v1/{route}"), read).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let ignore = json!({"action":"ignore"});
+    assert_eq!(
+        s.call(
+            "PUT",
+            &format!("/api/v1/{path}/match"),
+            Some(read),
+            Some(ignore.clone()),
+            &[]
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    let updated = request(&s, &admin, "PUT", &format!("{path}/match"), Some(ignore)).await;
+    assert_eq!(updated["status"], "ignored");
+    fs::remove_file(s.music.join("t2.flac")).unwrap();
+    s.scan(&admin).await;
+    let details = request(&s, read, "GET", &path, None).await;
+    assert_eq!(details["total"], 1);
+    assert_eq!(details["status"], "ignored");
+}
+
+#[tokio::test]
+async fn album_material_avoids_generic_documents_in_a_mixed_music_folder() {
+    let s = Server::new().await;
+    for name in ["Album One", "Album Two"] {
+        testing::write_flac(
+            &s.music.join(format!("{name}.flac")),
+            &FixtureTags {
+                title: "Track",
+                artist: "Artist",
+                album: name,
+                ..Default::default()
+            },
+            44100,
+            16,
+            44100,
+            None,
+        );
+    }
+    fs::write(s.music.join("booklet.pdf"), b"%PDF-1.6").unwrap();
+    let admin = setup(&s).await;
+    for album in 1..=2 {
+        let list = request(
+            &s,
+            &admin,
+            "GET",
+            &format!("albums/{album}/materials"),
+            None,
+        )
+        .await;
+        assert_eq!(list["items"], json!([]));
+    }
 }

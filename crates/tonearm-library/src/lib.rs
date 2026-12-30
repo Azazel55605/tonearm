@@ -3,9 +3,11 @@
 //! up to the caller.
 
 pub mod artwork;
+pub mod credits;
 pub mod cue;
 pub mod directory;
 pub mod lyrics;
+pub mod materials;
 pub mod scan;
 pub mod tags;
 

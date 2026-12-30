@@ -62,6 +62,10 @@ impl Server {
     }
 
     async fn at_port(port: u16) -> Self {
+        let _ = tracing_subscriber::fmt()
+            .with_test_writer()
+            .with_max_level(tracing::Level::WARN)
+            .try_init();
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("music");
         std::fs::create_dir_all(&music).unwrap();

@@ -325,6 +325,26 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn album_material(
+    app: tauri::AppHandle,
+    album_id: i64,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    if album_id == 0 || !tonearm_library::materials::valid_key(&id) {
+        return Err("Invalid album material.".into());
+    }
+    blocking(app, move |s| {
+        if album_id < 0 {
+            s.device.material(album_id, &id).map_err(|e| e.to_string())
+        } else {
+            s.server.material(album_id, &id)
+        }
+    })
+    .await
+    .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
 async fn downloads_state(
     app: tauri::AppHandle,
     account: String,
@@ -1305,6 +1325,7 @@ pub fn run() {
             device::local_get,
             device::local_send,
             downloads_state,
+            album_material,
             downloads_action,
             downloads_tracks,
             downloads_library,

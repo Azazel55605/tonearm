@@ -2,9 +2,11 @@
 //! separate from scanning. Lyric lookups are demand-driven.
 pub(crate) mod acoustid;
 mod albums;
+pub(crate) mod archive;
 mod http;
 mod lyrics;
 mod musicbrainz;
+pub(crate) mod people;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +42,7 @@ pub(crate) struct Enrichment {
     priority: Mutex<BTreeSet<i64>>,
     album_locks: [Mutex<()>; 32],
     lyric_locks: [Mutex<()>; 32],
+    person_locks: [Mutex<()>; 32],
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -63,6 +66,7 @@ impl Enrichment {
             priority: Mutex::new(BTreeSet::new()),
             album_locks: std::array::from_fn(|_| Mutex::new(())),
             lyric_locks: std::array::from_fn(|_| Mutex::new(())),
+            person_locks: std::array::from_fn(|_| Mutex::new(())),
         }
     }
 

@@ -18,6 +18,8 @@ lofty.workspace = true
 image.workspace = true
 walkdir.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+sha2.workspace = true
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]

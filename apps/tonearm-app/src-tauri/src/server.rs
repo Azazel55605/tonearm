@@ -315,6 +315,9 @@ impl Server {
         );
         match result {
             Err(tonearm_client::ClientError::Network(e)) => {
+                if let Some(data) = conn.downloads.offline_extras(path) {
+                    return Ok(data);
+                }
                 let offline = if let Some(ids) = path.strip_prefix("cast/queue/tracks?ids=") {
                     let tracks: Option<Vec<_>> = ids
                         .split(',')
@@ -393,6 +396,17 @@ impl Server {
             .post_json("playback", &report)
             .map_err(|e| e.to_string())?;
         Ok(reply["command"].as_str().map(str::to_owned))
+    }
+
+    pub(crate) fn material(&self, album: i64, id: &str) -> Result<Vec<u8>, String> {
+        let c = self.read().ok_or("Connect to a server first.")?;
+        if let Some(bytes) = c.downloads.material(album, id) {
+            return Ok(bytes);
+        }
+        c.client
+            .get_bytes(&format!("albums/{album}/materials/{id}"))
+            .map(|(bytes, _)| bytes)
+            .map_err(|e| e.to_string())
     }
 
     /// Fetches artwork bytes and their content type.

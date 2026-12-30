@@ -873,3 +873,61 @@ async fn radio_device_stations_use_the_negative_namespace_and_survive_reopening(
         .is_err()
     );
 }
+
+#[test]
+fn album_material_and_people_follow_device_rescans() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    let folder = root.join("Album");
+    let cd = folder.join("CD 1");
+    fs::create_dir_all(&cd).unwrap();
+    fs::create_dir(folder.join("Booklet")).unwrap();
+    let image = png(24, 24, [20, 10, 20]);
+    fs::write(folder.join("Booklet/02.png"), &image).unwrap();
+    fs::write(folder.join("Booklet.pdf"), b"%PDF-1.4").unwrap();
+    fs::write(cd.join("notes.txt"), "session credits").unwrap();
+    fs::write(root.join("back.png"), &image).unwrap();
+    for n in 1..=2 {
+        tonearm_library::testing::write_flac(
+            &cd.join(format!("{n}.flac")),
+            &FixtureTags {
+                title: &format!("Test {n}"),
+                artist: "Test",
+                album: "Album",
+                extra: &[("PRODUCER", "Jay")],
+                ..Default::default()
+            },
+            44100,
+            16,
+            44100,
+            None,
+        );
+    }
+    let lib = Library::open(&temp.path().join("db"), || {}).unwrap();
+    lib.index_fixture(&root);
+    let album = lib.get("albums/-1/materials").unwrap();
+    let items = album["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{album}");
+    assert_eq!(items[0]["kind"], "booklet");
+    assert_eq!(
+        lib.material(-1, items[0]["id"].as_str().unwrap()).unwrap(),
+        image
+    );
+    assert!(lib.material(1, items[0]["id"].as_str().unwrap()).is_err());
+    let track = lib.get("tracks/-1").unwrap();
+    let credit = track["credits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Jay")
+        .unwrap();
+    let path = format!("people/{}?limit=1", credit["personId"].as_str().unwrap());
+    let page = lib.get(&path).unwrap();
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["items"][0]["album"]["id"], -1);
+    fs::remove_file(cd.join("2.flac")).unwrap();
+    fs::remove_file(folder.join("Booklet/02.png")).unwrap();
+    lib.index_fixture(&root);
+    assert_eq!(lib.get(&path).unwrap()["total"], 1);
+    assert!(lib.material(-1, items[0]["id"].as_str().unwrap()).is_err());
+}

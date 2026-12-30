@@ -121,8 +121,12 @@ impl Backups {
             .await?)
     }
     pub(crate) async fn status(&self) -> Result<Value> {
+        // The worker clears its interruption marker before releasing the lock.
+        // If it finishes during the query, keep showing progress for this poll
+        // instead of pairing an in-progress schedule with an idle worker.
+        let started_busy = self.lock.try_lock().is_err();
         let mut schedule = self.schedule().await?;
-        let running = self.lock.try_lock().is_err();
+        let running = started_busy || self.lock.try_lock().is_err();
         if running
             && schedule.last_error.as_deref() == Some("Snapshot interrupted before completion.")
         {

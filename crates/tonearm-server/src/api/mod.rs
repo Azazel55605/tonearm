@@ -18,8 +18,10 @@ pub mod library;
 pub(crate) mod lighting;
 pub mod listening;
 mod maintenance;
+mod materials;
 pub mod media;
 mod mixes;
+mod people;
 pub mod playback;
 pub mod playlists;
 pub(crate) mod providers;
@@ -101,6 +103,11 @@ pub async fn healthz() -> Json<dto::Health> {
 
 fn metadata_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(materials::list))
+        .routes(routes!(materials::file))
+        .routes(routes!(people::list))
+        .routes(routes!(people::recordings))
+        .routes(routes!(people::detail, people::decide))
         .routes(routes!(enrichment::get, enrichment::configure))
         .routes(routes!(enrichment::album_match, enrichment::set_match))
         .routes(routes!(enrichment::acoustid, enrichment::set_acoustid))

@@ -88,6 +88,22 @@ impl Library {
         let db = self.db();
         let parts: Vec<_> = path.split('/').collect();
         match parts.as_slice() {
+            ["albums", s, "materials"] => {
+                let id: i64 = s.parse()?;
+                let items: Vec<_> = super::materials::collect(&db, key(id)?)?
+                    .into_iter()
+                    .map(|f| f.item)
+                    .collect();
+                Ok(json!({"albumId":id,"items":items,"archiveStatus":"local","releaseId":null}))
+            }
+            ["people", person] if tonearm_library::materials::valid_key(person) => {
+                super::materials::person(
+                    &db,
+                    person,
+                    number(&q, "offset", 0)?.max(0),
+                    number(&q, "limit", 100)?.clamp(1, 500),
+                )
+            }
             ["albums" | "artists"] => page(&db, path, &q),
             ["albums", s] => {
                 let id = key(s.parse()?)?;

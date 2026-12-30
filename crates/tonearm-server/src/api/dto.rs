@@ -217,6 +217,8 @@ pub struct Track {
     pub has_acoustid_fingerprint: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recording_tags: Option<std::collections::HashMap<String, String>>,
+    #[schema(value_type = Vec<Object>)]
+    pub credits: Vec<tonearm_library::credits::Credit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identification_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

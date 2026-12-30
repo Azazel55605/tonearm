@@ -125,7 +125,7 @@ impl Enrichment {
         Ok(sources)
     }
 
-    fn album_lock(&self, id: i64) -> &tokio::sync::Mutex<()> {
+    pub(super) fn album_lock(&self, id: i64) -> &tokio::sync::Mutex<()> {
         &self.album_locks[usize::try_from(id).unwrap_or_default() % self.album_locks.len()]
     }
 

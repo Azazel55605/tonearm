@@ -411,7 +411,15 @@ impl Library {
                 });
             let mut metadata = track_metadata(track, size, root);
             metadata["hasLyrics"] = json!(lyrics.is_some());
-            kept.insert(store_track(&tx, track, file_id, cover, lyrics, &metadata)?);
+            let tid = store_track(&tx, track, file_id, cover, lyrics, &metadata)?;
+            kept.insert(tid);
+            tx.execute(
+                "INSERT OR REPLACE INTO track_pictures(track_id,pictures) VALUES(?,?)",
+                params![
+                    tid,
+                    json!(tonearm_library::materials::pictures(&track.tags.pictures))
+                ],
+            )?;
         }
         for file in files
             .iter()
@@ -532,7 +540,7 @@ fn track_metadata(t: &NewTrack, size: u64, root: &str) -> serde_json::Value {
         "durationMs":t.duration_ms,"startMs":t.start_ms,"endMs":t.end_ms,"year":g.year,"genre":g.genre,"composer":g.composer,
         "trackNumber":t.track_number,"discNumber":g.disc_number,"musicbrainzRecordingId":g.musicbrainz_recording_id,
         "musicbrainzReleaseId":g.musicbrainz_release_id,
-        "acoustidId":g.acoustid_id,"recordingTags":g.recording_tags,
+        "acoustidId":g.acoustid_id,"recordingTags":g.recording_tags,"credits":g.credits,
         "hasAcoustidFingerprint":g.acoustid_fingerprint.is_some(),
         "format":{"codec":a.codec,"sampleRate":a.sample_rate,"bitDepth":a.bit_depth,"channels":a.channels,"bitrateKbps":a.bitrate_kbps,"lossless":a.lossless},
         "replayGain":{"trackGain":g.replaygain_track_gain,"trackPeak":g.replaygain_track_peak,"albumGain":g.replaygain_album_gain,"albumPeak":g.replaygain_album_peak}})
