@@ -138,6 +138,19 @@ async fn cue_moves_check_bytes_and_offsets_preserve_references_and_survive_mount
         )
         .await;
     }
+    request(
+        &s,
+        &admin,
+        "POST",
+        "discovery/recipes",
+        Some(json!({"name":"Cues","recipe":{"sources":[
+            {"kind":"folder","rootId":root,"path":folder},{"kind":"track","id":track}
+        ]}})),
+    )
+    .await;
+    let broadcast=request(&s,&admin,"POST","broadcasts",Some(json!({"name":"Cue station","timeZone":"UTC",
+        "programmes":[{"days":[1],"minute":0,"name":"Cues","source":{"kind":"tracks","trackIds":[track]}}]}))).await;
+    let live = format!("broadcasts/{}/live", broadcast["id"].as_str().unwrap());
     let settings = json!({"rootId":root,"path":folder,"description":"From the server","artworkId":null,"playOrder":"filename","recursive":false,"shuffle":true,"excludedFromDiscovery":true});
     request(
         &s,
@@ -225,6 +238,13 @@ async fn cue_moves_check_bytes_and_offsets_preserve_references_and_survive_mount
     s.scan(&admin).await;
     fs::rename(&offline, &new).unwrap();
     s.scan(&admin).await;
+    let recipes = get("discovery/recipes").await;
+    assert_eq!(recipes[0]["available"], true);
+    assert_eq!(recipes[0]["recipe"]["sources"][0]["path"], "Moved");
+    assert_eq!(
+        request(&s, &admin, "GET", &live, None).await["queue"][0]["track"]["title"],
+        "Café Carrier"
+    );
     assert_eq!(
         get("favourites?kind=track").await["items"][0]["item"]["title"],
         "Café Carrier"

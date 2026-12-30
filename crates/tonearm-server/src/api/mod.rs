@@ -6,6 +6,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod auth;
+mod broadcasts;
 pub mod cast_media;
 pub mod cast_video;
 pub mod casting;
@@ -53,6 +54,7 @@ use crate::AppState;
         (name = "auth", description = "Setup, login, sessions and API tokens"),
         (name = "users", description = "Accounts (admins)"),
         (name = "library", description = "Browsing, search and library folders"),
+        (name = "broadcasts",description = "Private scheduled radio and shared programme clocks"),
         (name = "listening", description = "Favourites, listening history, stats and mixes"),
         (name = "playlists", description = "Personal and collaborative playlists"),
         (name = "casting", description = "Receiver discovery, shared playback and direct streaming"),
@@ -158,6 +160,16 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(playlists::members::list, playlists::members::share))
         .routes(routes!(playlists::members::remove))
         .merge(listening_routes())
+        .routes(routes!(broadcasts::list, broadcasts::create))
+        .routes(routes!(
+            broadcasts::get,
+            broadcasts::edit,
+            broadcasts::delete
+        ))
+        .routes(routes!(broadcasts::invite))
+        .routes(routes!(broadcasts::revoke))
+        .routes(routes!(broadcasts::request))
+        .routes(routes!(broadcasts::live))
         .merge(room_routes())
         .merge(casting_routes())
         .routes(routes!(media::stream))
@@ -246,6 +258,14 @@ fn listening_routes() -> OpenApiRouter<AppState> {
         )
         .routes(routes!(listening::play_remove))
         .routes(routes!(listening::stats))
+        .routes(routes!(listening::picks))
+        .routes(routes!(listening::preview))
+        .routes(routes!(listening::recipes, listening::create_recipe))
+        .routes(routes!(
+            listening::recipe,
+            listening::update_recipe,
+            listening::delete_recipe
+        ))
         .routes(routes!(listening::radio_next))
         .routes(routes!(listening::stations, listening::station_create))
         .routes(routes!(

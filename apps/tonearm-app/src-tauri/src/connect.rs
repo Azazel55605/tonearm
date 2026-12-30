@@ -1,5 +1,6 @@
 //! Native Connect runs while the webview sleeps. The server routes commands,
 //! the local engine remains the only source of playback events and history.
+pub(crate) mod broadcasts;
 mod clock;
 mod local;
 pub(crate) mod sessions;
@@ -373,11 +374,12 @@ pub fn engine_event(app: Option<&AppHandle>, s: &AppState, e: &PlayerEvent) {
         // guard if a new room transfer has already entered the player queue.
         let playback = s.playback();
         let live = s.connect.lock();
-        if !live.mirror.active && live.mirror.pending.is_none() {
+        if !live.mirror.active && live.mirror.pending.is_none() && playback.broadcast().is_none() {
             playback.send(tonearm_engine::Command::LeaveMirror);
         }
     }
     if end
+        && s.playback().broadcast().is_none()
         && matches!(action, EndAction::Restart | EndAction::ShuffleLibrary)
         && s.sleep.get().mode == crate::sleep::Mode::Off
         && !s.cast_system.active()

@@ -15,7 +15,7 @@ type Row = (String, String, sqlx::types::Json<Station>, String, i64, i64);
 
 /// Keys never leave the database. A rescan can give the same number to an
 /// unrelated file. Match the file path and CUE offset before offering Play.
-async fn key(
+pub(crate) async fn key(
     db: &mut SqliteConnection,
     scope: Scope,
     seed: &Seed,
@@ -50,7 +50,7 @@ async fn key(
 
 // Resolve a retired id only on mismatch. The normal case is a primary-key
 // lookup. In particular, two cues from the same file have different keys.
-async fn resolve(
+pub(crate) async fn resolve(
     db: &mut SqliteConnection,
     scope: Scope,
     seed: &mut Seed,

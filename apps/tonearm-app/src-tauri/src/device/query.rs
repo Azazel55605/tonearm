@@ -158,7 +158,16 @@ fn analysis(db: &Connection, id: i64) -> Result<Value> {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let fade = cache.and_then(|s| serde_json::from_str(&s).ok());
-    Ok(crate::sound::analysis_view(fade.as_ref(), lufs, peak))
+    let mut view = crate::sound::analysis_view(fade.as_ref(), lufs, peak);
+    let summary: Option<String> = db.query_row(
+        "SELECT profile FROM discovery_audio WHERE track_id=?",
+        [id],
+        |r| r.get(0),
+    )?;
+    view["profile"] = summary
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    Ok(view)
 }
 
 fn page(db: &Connection, path: &str, q: &Query) -> Result<Value> {

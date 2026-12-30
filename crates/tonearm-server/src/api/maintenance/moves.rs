@@ -171,8 +171,25 @@ async fn relink(
     sqlx::query("UPDATE playlist_entries SET file_path=? WHERE file_path=? AND start_ms IN(SELECT start_ms FROM tracks WHERE file_id=?)")
         .bind(&m.to_path).bind(&m.from_path).bind(m.file_id).execute(&mut *db).await.map_err(collision)?;
     for (offset, _) in current {
+        // Each recipe can reference the same CUE file at multiple offsets.
+        // Match keys, not volatile row IDs, even if an old ID was reused.
+        let seeds: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT r.id,k.key FROM mix_recipes r, json_each(r.identities) k
+             WHERE k.value=json_array(?,?)
+               AND json_extract(r.recipe,'$.sources['||k.key||'].kind')='track'",
+        )
+        .bind(&m.from_path)
+        .bind(offset)
+        .fetch_all(&mut *db)
+        .await?;
+        for (recipe, index) in seeds {
+            sqlx::query(
+                "UPDATE mix_recipes SET identities=json_set(identities,?,json_array(?,?)||'') WHERE id=?",
+            ).bind(format!("$[{index}]")).bind(&m.to_path).bind(offset).bind(recipe).execute(&mut *db).await?;
+        }
         for query in [
             "UPDATE favourites SET item_key=json_array(?1,?2) WHERE kind='track' AND item_key=json_array(?3,?2)",
+            "UPDATE broadcast_tracks SET track_key=json_array(?1,?2) WHERE track_key=json_array(?3,?2)",
             "UPDATE plays SET track_key=json_array(?1,?2) WHERE track_key=json_array(?3,?2)",
             "UPDATE radio_stations SET seed_key=json_array(?1,?2) WHERE seed_key=json_array(?3,?2) AND station->>'$.seed.kind'='track'",
         ] {
@@ -256,6 +273,27 @@ async fn folders(db: &mut SqliteConnection, moves: &[Candidate]) -> ApiResult<()
         sqlx::query("UPDATE radio_stations SET seed_key=?1,station=json_set(station,'$.seed.rootId',?2,'$.seed.path',?3||substr(station->>'$.seed.path',length(?4)+1))
             WHERE seed_key=?5 AND station->>'$.seed.kind'='folder' AND (station->>'$.seed.path'=?4 OR instr(station->>'$.seed.path',?4||'/')=1)")
             .bind(&m.new_base).bind(m.to_root).bind(&*to).bind(&*from).bind(&m.old_base).execute(&mut *db).await?;
+        let seeds: Vec<(String,i64,String)>=sqlx::query_as(
+            "SELECT r.id,j.key,j.value->>'$.path' FROM mix_recipes r,json_each(r.recipe,'$.sources') j
+             WHERE j.value->>'$.kind'='folder' AND json_extract(r.identities,'$['||j.key||']')=?1
+               AND (j.value->>'$.path'=?2 OR instr(j.value->>'$.path',?2||'/')=1)",
+        ).bind(&m.old_base).bind(&*from).fetch_all(&mut *db).await?;
+        for (recipe, index, path) in seeds {
+            let at = format!("$.sources[{index}]");
+            sqlx::query(
+                "UPDATE mix_recipes SET identities=json_set(identities,?,?),
+                 recipe=json_set(recipe,?,?,?,?) WHERE id=?",
+            )
+            .bind(format!("$[{index}]"))
+            .bind(&m.new_base)
+            .bind(format!("{at}.rootId"))
+            .bind(m.to_root)
+            .bind(format!("{at}.path"))
+            .bind(format!("{to}{}", &path[from.len()..]))
+            .bind(recipe)
+            .execute(&mut *db)
+            .await?;
+        }
         sqlx::query("UPDATE albums SET folder=?1||substr(folder,length(?2)+1) WHERE folder=?2 OR instr(folder,?2||'/')=1")
             .bind(new.to_string_lossy().as_ref()).bind(&*abs).execute(&mut *db).await?;
         sqlx::query("UPDATE download_revision SET revision=revision+1")

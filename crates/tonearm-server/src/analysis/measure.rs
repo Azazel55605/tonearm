@@ -1,5 +1,4 @@
-//! Streaming measurements. Only the envelope and pitch estimates are time
-//! limited. The waveform and R128 meter cover every decoded frame of the range.
+//! One streaming measurement per CUE range. Upgrades skip the R128 meter.
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -10,7 +9,7 @@ use tonearm_decode::loudness::{Blocks, Meter};
 use tonearm_decode::{Block, Decoder};
 
 use super::Job;
-use tonearm_core::smart_fade::{Analysis, Analyzer};
+use tonearm_core::smart_fade::Analyzer;
 
 const BINS: usize = 512;
 
@@ -41,7 +40,11 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
         .and_then(|end| end.checked_sub(start))
         .or_else(|| frames(job.duration_ms))
         .filter(|n| *n > 0)?;
-    let mut meter = Meter::new(format)?;
+    let mut meter = if job.backfill {
+        None
+    } else {
+        Some(Meter::new(format)?)
+    };
     let duration_ms = length.checked_mul(1000)? / u64::from(rate);
     let mut music = Analyzer::with_summary(rate, duration_ms);
     let mut waveform = [0_f32; BINS];
@@ -61,23 +64,31 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
                 &floats
             }
         };
-        meter.push(samples)?;
+        if let Some(m) = &mut meter {
+            m.push(samples)?;
+        }
         for frame in samples.chunks_exact(channels) {
             let i = ((position * BINS as u64 / length) as usize).min(BINS - 1);
             let peak = frame.iter().map(|f| f.abs()).fold(0., f32::max);
-            waveform[i] = waveform[i].max(peak);
+            if !job.backfill {
+                waveform[i] = waveform[i].max(peak);
+            }
             let mono = frame.iter().sum::<f32>() / channels as f32;
             music.add(peak, mono);
-            bandwidth.push(position, mono);
+            if !job.backfill {
+                bandwidth.push(position, mono);
+            }
             position += 1;
         }
     }
     if position == 0 {
         return None;
     }
-    let (blocks, loudness, range) = meter.finish();
+    let (blocks, loudness, range) = meter.map(Meter::finish).unwrap_or_default();
     let true_peak = blocks.peak_db;
-    let (bpm, key) = music.estimates();
+    let profile = music.profile();
+    let bpm = profile.as_ref().and_then(|p| p.bpm);
+    let key = profile.as_ref().and_then(|p| p.key.as_ref());
     // Metadata for a truncated stream can point far beyond its real end.
     // Keep useful waveform and loudness results but don't plan to a false tail.
     let smart_fade = (length.abs_diff(position) <= u64::from(rate) / 20).then(|| music.finish());
@@ -88,7 +99,7 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
     Some((
         json!({
             "status":"ready","suspiciousCutoffHz":bandwidth.cutoff(),"waveform":waveform,"bpm":bpm,"key":key,
-            "smartFade":smart_fade,
+            "smartFade":smart_fade,"profile":profile,
             "loudnessLufs": loudness, "truePeakDb":true_peak, "loudnessRangeLu": range,
             "dynamicRangeDb":true_peak.zip(loudness).map(|(p,l)| p-l)
         }),
@@ -96,21 +107,10 @@ pub(super) fn analyse(job: &Job, cancelled: impl Fn() -> bool) -> Option<(Value,
     ))
 }
 
-/// An upgrade shouldn't remeasure loudness or walk an entire long file.
-/// Decode only its two edges, bounded by the track's CUE range.
-pub(super) fn edges(job: &Job, active: impl Fn() -> bool) -> Option<Analysis> {
-    let mut decoder = Decoder::open_file(job.path.as_ref()).ok()?;
-    tonearm_decode::smart_fade::analyse(
-        &mut decoder,
-        u64::try_from(job.start_ms).ok()?,
-        job.end_ms.map(u64::try_from).transpose().ok()?,
-        &active,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tonearm_core::smart_fade::Analysis;
     use tonearm_library::testing::{FixtureTags, write_wav};
 
     #[test]
@@ -155,7 +155,17 @@ mod tests {
         let smart: Analysis = serde_json::from_value(result["smartFade"].clone()).unwrap();
         assert_eq!(smart.duration_ms, 1000);
         assert!(smart.intro.energy.iter().all(|level| *level < 190));
-        assert_eq!(edges(&cue, || true), Some(smart));
-        assert!(edges(&cue, || false).is_none());
+        assert!(result["profile"]["energy"].is_number());
+        let again = analyse(
+            &Job {
+                backfill: true,
+                ..cue
+            },
+            || false,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(again["profile"], result["profile"]);
+        assert_eq!(again["smartFade"], result["smartFade"]);
     }
 }

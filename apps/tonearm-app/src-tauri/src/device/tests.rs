@@ -745,6 +745,19 @@ fn device_loudness_runs_only_when_enabled_and_invalidates_changed_music() {
     assert!(lib.get("tracks/-1").unwrap()["loudness"]["trackLufs"].is_null());
     let cached = lib.track(-1, "song.wav");
     assert!(cached.cached_loudness().unwrap().track_lufs.is_none());
+    assert_eq!(
+        status["discovery"],
+        json!({"running":false, "enabled":false, "pending":1})
+    );
+    lib.set_discovery(true).unwrap();
+    for _ in 0..250 {
+        if lib.state().unwrap()["discovery"]["pending"] == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(lib.state().unwrap()["loudness"]["pending"], 1);
+    assert!(lib.get("tracks/-1/analysis").unwrap()["profile"]["energy"].is_number());
     lib.set_measurement(true);
     for _ in 0..250 {
         if lib.state().unwrap()["loudness"]["running"] == false {
@@ -767,8 +780,12 @@ fn device_loudness_runs_only_when_enabled_and_invalidates_changed_music() {
     drop(lib);
     let lib = Library::open(&data, || {}).unwrap();
     assert_eq!(&lib.get("tracks/-1").unwrap()["loudness"], levels);
+    assert_eq!(lib.state().unwrap()["discovery"]["enabled"], true);
+    lib.set_discovery(false).unwrap();
     record(48000);
     lib.index_fixture(&root);
+    assert_eq!(lib.state().unwrap()["discovery"]["pending"], 1);
+    assert!(lib.get("tracks/-1/analysis").unwrap()["profile"].is_null());
     assert_eq!(lib.state().unwrap()["loudness"]["pending"], 1);
     let current = lib.get("tracks/-1").unwrap();
     assert!(current["loudness"]["albumLufs"].is_null());
@@ -794,6 +811,16 @@ async fn radio_device_stations_use_the_negative_namespace_and_survive_reopening(
     let song = lib.get("tracks/random").unwrap()[0].clone();
     let id = song["id"].as_i64().unwrap();
     assert!(id < 0);
+    let preview = lib
+        .listening_request(
+            "POST",
+            "discovery/preview",
+            Some(json!({"recipe":{"sources":[{"kind":"track","id":id}]}})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview["entries"][0]["track"], song);
+    assert_eq!(preview["coverage"]["analysed"], 0);
     let made = lib
         .playlist_request(
             "POST",

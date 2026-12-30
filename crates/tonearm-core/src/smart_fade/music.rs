@@ -21,6 +21,7 @@ pub(super) struct Music {
     fft: Arc<dyn RealToComplex<f32>>,
     output: Vec<Complex32>,
     scratch: Vec<Complex32>,
+    pub(super) summary: Option<super::profile::Summary>,
     pub(super) chroma: [f32; 12],
 }
 
@@ -44,6 +45,7 @@ impl Music {
             output: fft.make_output_vec(),
             scratch: fft.make_scratch_vec(),
             fft,
+            summary: None,
             chroma: [0.; 12],
         }
     }
@@ -54,8 +56,12 @@ impl Music {
         self.tick += 100;
         if self.tick >= self.rate {
             let level = (self.energy * 100. / self.rate as f32).sqrt();
-            self.onsets.push((level - self.previous).max(0.));
+            let onset = (level - self.previous).max(0.);
+            if let Some(summary) = &mut self.summary {
+                summary.level(level, onset);
+            }
             if self.levels.len() < (EDGE_MS / 10) as usize {
+                self.onsets.push(onset);
                 self.levels.push(level);
             }
             self.previous = level;
@@ -85,6 +91,9 @@ impl Music {
         let hz = self.rate as f32 / (self.stride as f32 * N as f32);
         for (i, bins) in self.output.windows(3).enumerate() {
             let [l, mid, r] = [bins[0].norm(), bins[1].norm(), bins[2].norm()];
+            if let Some(summary) = &mut self.summary {
+                summary.bin((i as f32 + 1.) * hz, mid, mid > l && mid > r);
+            }
             if mid <= l || mid <= r || mid < 0.01 {
                 continue;
             }
@@ -97,8 +106,15 @@ impl Music {
         }
     }
 
+    pub(super) fn profile(&self) -> Option<super::Profile> {
+        self.summary.as_ref()?.finish(key(&self.chroma).0)
+    }
+
     pub(super) fn estimates(&self) -> (Option<u16>, Option<String>) {
-        (tempo(&self.onsets), key(&self.chroma).0)
+        self.profile().map_or_else(
+            || (tempo(&self.onsets), key(&self.chroma).0),
+            |p| (p.bpm, p.key),
+        )
     }
 
     pub(super) fn edge(&self, start_ms: u64, end_ms: u64, chroma: &[f32; 12], outro: bool) -> Edge {
@@ -120,7 +136,7 @@ impl Music {
     }
 }
 
-fn tempo(onsets: &[f32]) -> Option<u16> {
+pub(super) fn tempo(onsets: &[f32]) -> Option<u16> {
     if onsets.len() < 500 {
         return None;
     }

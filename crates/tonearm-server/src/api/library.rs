@@ -882,8 +882,20 @@ pub(super) async fn track_analysis(
     analysis: &tokio::sync::mpsc::Sender<i64>,
     id: i64,
 ) -> ApiResult<serde_json::Value> {
-    let result: Option<sqlx::types::Json<serde_json::Value>> = sqlx::query_scalar(
-        "SELECT json_set(x.result,'$.albumLufs',al.lufs,'$.albumPeakDb',al.peak_db)
+    #[derive(FromRow)]
+    struct Measured {
+        result: Option<sqlx::types::Json<serde_json::Value>>,
+        pending: bool,
+        lyrics: bool,
+        instrumental: bool,
+    }
+    let row = sqlx::query_as::<_,Measured>(
+        "SELECT json_set(x.result,'$.albumLufs',al.lufs,'$.albumPeakDb',al.peak_db,'$.profile',json(x.profile)) AS result,
+            (x.profile IS NULL OR x.fade_version=0) AS pending,
+            (length(trim(coalesce(t.lyrics,'')))>=32 OR EXISTS(
+                SELECT 1 FROM lyric_cache WHERE track_id=t.id AND length(trim(text))>=32)) AS lyrics,
+            (lower(trim(coalesce(t.genre,'')))='instrumental' OR lower(t.title) LIKE '%(instrumental)%'
+             OR lower(t.title) LIKE '%[instrumental]%') AS instrumental
             FROM track_analysis x JOIN tracks t ON t.id=x.track_id
             LEFT JOIN album_loudness al ON al.album_id=t.album_id WHERE x.track_id=?",
     )
@@ -891,11 +903,15 @@ pub(super) async fn track_analysis(
     .fetch_optional(db)
     .await?
     .ok_or(ApiError::NotFound("track"))?;
-    if let Some(result) = result {
-        if result.0["status"] == "ready" && result.0.get("smartFade").is_none() {
+    if let Some(sqlx::types::Json(mut result)) = row.result {
+        if result["status"] == "ready" && row.pending {
             let _ = analysis.try_send(id);
         }
-        return Ok(result.0);
+        if let Ok(profile) = serde_json::from_value(result["profile"].clone()) {
+            result["textureHints"] =
+                crate::analysis::texture::hints(&profile, row.lyrics, row.instrumental);
+        }
+        return Ok(result);
     }
     let _ = analysis.try_send(id);
     Ok(serde_json::json!({"status":"pending"}))

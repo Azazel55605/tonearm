@@ -48,3 +48,5 @@ END;
 CREATE TRIGGER listening_artist_removed AFTER DELETE ON artists BEGIN
     UPDATE favourites SET item_id=NULL WHERE kind='artist' AND item_id=OLD.id;
 END;
+
+CREATE TABLE discovery_audio(track_id INTEGER PRIMARY KEY,profile TEXT,fade TEXT,channels INTEGER);

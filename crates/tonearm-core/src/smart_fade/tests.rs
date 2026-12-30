@@ -170,3 +170,29 @@ fn silent_margins_and_even_pulses_do_not_invent_downbeats() {
     assert!(silence.intro.bpm.is_none());
     assert!(plan(&a, &silence, 4_000).is_none());
 }
+
+#[test]
+fn discovery_hears_the_middle_and_music_after_five_minutes() {
+    let mut scan = Analyzer::with_summary(8_000, 360_000);
+    clicks(&mut scan, 300_000, 500, 301_000, 4);
+    assert!(scan.profile().is_none());
+    clicks(&mut scan, 60_000, 500, 0, 4);
+    let p = scan.profile().unwrap();
+    assert_eq!(p.bpm, Some(120));
+    assert!(p.energy > 0 && p.rhythm > 0);
+    assert!(scan.finish().intro.bpm.is_none());
+}
+
+#[test]
+fn timbre_distinguishes_low_and_bright_tones() {
+    let profile = |hz: f32| {
+        let mut scan = Analyzer::with_summary(8_000, 8_000);
+        for i in 0..64_000 {
+            let v = 0.2 * (std::f32::consts::TAU * hz * i as f32 / 8000.).sin();
+            scan.add(v.abs(), v);
+        }
+        scan.profile().unwrap()
+    };
+    assert!(profile(90.).bass > 90);
+    assert!(profile(3000.).brightness > 90);
+}

@@ -302,9 +302,16 @@ impl From<Event> for PlayerEvent {
     }
 }
 
+struct Broadcast {
+    id: String,
+    ticket: u64,
+    cancel: Arc<tokio::sync::Notify>,
+}
+
 /// The engine owns the decoder, queue and output session on its player thread.
 pub struct Playback {
     radio_generation: std::sync::atomic::AtomicU64,
+    broadcast: Option<Broadcast>,
     player: Player,
     pub(crate) overlay: crate::ambient::Overlay,
     output: String,
@@ -327,6 +334,7 @@ impl Playback {
         spawn_forwarder(events, forward);
         Self {
             radio_generation: std::sync::atomic::AtomicU64::default(),
+            broadcast: None,
             player,
             overlay: crate::ambient::Overlay::default(),
             output: output.to_owned(),
@@ -419,10 +427,10 @@ impl Playback {
     /// Sets shuffle and repeat.
     pub fn modes(&self, shuffle: Option<bool>, repeat: Option<Repeat>) {
         if let Some(on) = shuffle {
-            self.player.send(Command::SetShuffle(on));
+            self.send(Command::SetShuffle(on));
         }
         if let Some(r) = repeat {
-            self.player.send(Command::SetRepeat(r));
+            self.send(Command::SetRepeat(r));
         }
     }
 
@@ -434,7 +442,34 @@ impl Playback {
         self.player.set_radio_source(source);
     }
 
+    pub fn broadcast(&self) -> Option<&str> {
+        self.broadcast
+            .as_ref()
+            .filter(|b| self.current_ticket(b.ticket))
+            .map(|b| b.id.as_str())
+    }
+
+    /// Called only under the playback lock, after checking the fetch ticket.
+    pub fn tune(
+        &mut self,
+        ticket: u64,
+        id: String,
+        cancel: Arc<tokio::sync::Notify>,
+        command: Command,
+    ) {
+        #[cfg(target_os = "android")]
+        self.command_intent(&command);
+        self.broadcast = Some(Broadcast { id, ticket, cancel });
+        self.player.send(command);
+    }
+
     pub fn radio_ticket(&self) -> u64 {
+        if let Some(b) = &self.broadcast
+            && self.current_ticket(b.ticket)
+        {
+            b.cancel.notify_one();
+            self.player.send(Command::LeaveMirror);
+        }
         self.radio_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             .wrapping_add(1)
@@ -457,7 +492,12 @@ impl Playback {
                 | Command::StopRadio
                 | Command::Pause
                 | Command::SleepFade
-                | Command::StopAfter(_)
+                | Command::StopAfter(Some(_))
+                | Command::Seek(_)
+                | Command::SetShuffle(_)
+                | Command::SetRepeat(_)
+                | Command::AdoptRadio(_)
+                | Command::ContinueRadio(_)
                 | Command::Radio { .. }
                 | Command::ClearUpcoming
                 | Command::Insert { .. }
@@ -605,6 +645,28 @@ fn spawn_forwarder(events: Receiver<Event>, forward: impl Fn(PlayerEvent) + Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_paused_or_edited_station_cannot_reclaim_the_player() {
+        let mut p = Playback::start(SILENT, |_| {});
+        let cancel = Arc::new(tokio::sync::Notify::new());
+        for command in [
+            Command::Pause,
+            Command::Seek(999),
+            Command::Stop,
+            Command::Next,
+            Command::SetShuffle(true),
+        ] {
+            let ticket = p.radio_ticket();
+            p.tune(ticket, "station".into(), cancel.clone(), Command::Fence(0));
+            p.send(Command::SetVolume(40));
+            p.send(Command::StopAfter(None));
+            assert_eq!(p.broadcast(), Some("station"));
+            p.send(command);
+            assert!(!p.current_ticket(ticket));
+            assert_eq!(p.broadcast(), None);
+        }
+    }
+
     #[test]
     fn sleep_stops_serialise_with_a_reason() {
         let json = serde_json::to_value(PlayerEvent::from(Event::Stopped(

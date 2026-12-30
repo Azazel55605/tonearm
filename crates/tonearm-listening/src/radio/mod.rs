@@ -24,7 +24,7 @@ fn validate(scope: Scope, station: &Station) -> Result<(), Error> {
     Ok(())
 }
 
-fn match_seed(q: &mut QueryBuilder<sqlx::Sqlite>, scope: Scope, seed: &Seed) {
+pub(crate) fn match_seed(q: &mut QueryBuilder<sqlx::Sqlite>, scope: Scope, seed: &Seed) {
     match seed {
         Seed::Track { id } => {
             q.push("t.id=").push_bind(scope.private(*id));

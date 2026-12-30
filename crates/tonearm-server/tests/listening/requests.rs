@@ -714,3 +714,186 @@ async fn radio_uses_real_folders_and_private_playlists() {
     assert_eq!(missing["available"], false);
     api(&s, &admin, "DELETE", &at, None, Code::NO_CONTENT).await;
 }
+
+#[tokio::test]
+async fn discovery_broadcasts_freeze_draws_share_by_invite_and_survive_restart() {
+    use StatusCode as Code;
+    let mut s = Server::new().await;
+    let admin = login(&s, "/api/v1/setup", "host").await;
+    s.call(
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"username":"guest","password":"listening fixture","role":"user"})),
+        &[],
+    )
+    .await;
+    let guest = login(&s, "/api/v1/auth/login", "guest").await;
+    for n in 1..=3 {
+        testing::write_wav(
+            &s.music.join(format!("{n}.wav")),
+            &tags(&format!("Song {n}"), "Artist", "Album", n),
+            44100,
+            16,
+            44100 * 20,
+            None,
+        );
+    }
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&admin).await;
+    let picks = api(
+        &s,
+        &admin,
+        "POST",
+        "discovery/picks",
+        Some(json!({})),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(picks["coverage"]["total"], 3);
+    let id = |n: usize| picks["entries"][n]["track"]["id"].as_i64().unwrap();
+    let preview = api(
+        &s,
+        &admin,
+        "POST",
+        "discovery/preview",
+        Some(json!({"trackIds":[id(1),id(0)]})),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(preview["transitions"][0]["reason"], "album");
+    let recipe = api(
+        &s,
+        &admin,
+        "POST",
+        "discovery/recipes",
+        Some(json!({"name":"Private mix","recipe":{}})),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(
+        api(&s, &guest, "GET", "discovery/recipes", None, Code::OK).await,
+        json!([])
+    );
+    let playlist = api(
+        &s,
+        &admin,
+        "POST",
+        "playlists",
+        Some(json!({"name":"My order","trackIds":[id(0),id(1)]})),
+        Code::CREATED,
+    )
+    .await;
+    let station=api(&s,&admin,"POST","radio/stations",Some(json!({"name":"Local tracks","station":{"library":"server","seed":{"kind":"track","id":id(0)},"discovery":30}})),Code::CREATED).await;
+    let mut draft = json!({"name":"All week","timeZone":"Europe/Vienna","programmes":[
+        {"name":"My order","days":[1],"minute":0,"source":{"kind":"playlist","id":playlist["id"]}},
+        {"name":"Recipe","days":[2],"minute":0,"source":{"kind":"recipe","id":recipe["id"]}},
+        {"name":"Radio","days":[3],"minute":0,"source":{"kind":"station","id":station["id"]}}
+    ]});
+    let created = api(
+        &s,
+        &admin,
+        "POST",
+        "broadcasts",
+        Some(draft.clone()),
+        Code::CREATED,
+    )
+    .await;
+    let path = format!("broadcasts/{}", created["id"].as_str().unwrap());
+    let live = format!("{path}/live");
+    let members = format!("{path}/members");
+    let requests = format!("{path}/requests");
+    assert_eq!(
+        api(&s, &guest, "GET", "broadcasts", None, Code::OK).await,
+        json!([])
+    );
+    api(&s, &guest, "GET", &live, None, Code::NOT_FOUND).await;
+    api(
+        &s,
+        &admin,
+        "PUT",
+        &members,
+        Some(json!({"username":"guest"})),
+        Code::NO_CONTENT,
+    )
+    .await;
+    let detail = api(&s, &guest, "GET", &path, None, Code::OK).await;
+    assert!(detail.get("members").is_none());
+    assert!(detail["programmes"][0].get("source").is_none());
+    let request = Some(json!({"trackId":id(2)}));
+    api(
+        &s,
+        &guest,
+        "POST",
+        &requests,
+        request.clone(),
+        Code::FORBIDDEN,
+    )
+    .await;
+    draft["revision"] = created["revision"].clone();
+    draft["requests"] = json!(true);
+    api(
+        &s,
+        &guest,
+        "PUT",
+        &path,
+        Some(draft.clone()),
+        Code::FORBIDDEN,
+    )
+    .await;
+    let updated = api(&s, &admin, "PUT", &path, Some(draft.clone()), Code::OK).await;
+    assert_eq!(updated["publishedMs"], created["publishedMs"]);
+    api(&s, &admin, "PUT", &path, Some(draft), Code::CONFLICT).await;
+    let first = api(&s, &admin, "GET", &live, None, Code::OK).await;
+    let queued = api(&s, &guest, "POST", &requests, request.clone(), Code::OK).await;
+    assert_eq!(queued["startMs"], first["queue"][0]["endMs"]);
+    api(&s, &guest, "POST", &requests, request, Code::CONFLICT).await;
+    // A new server process needs no in-memory timer, listener or previous snapshot.
+    let config_dir = s.dir.path().join("config");
+    let mut config = Config::default();
+    config.mdns.enabled = false;
+    s.app = router(
+        AppState::start(Settings {
+            config,
+            paths: Paths {
+                database: config_dir.join("tonearm.db"),
+                cache_dir: config_dir.join("cache"),
+                config_dir,
+            },
+            initial_admin: None,
+        })
+        .await
+        .unwrap(),
+    );
+    let second = api(&s, &guest, "GET", &live, None, Code::OK).await;
+    assert_eq!(
+        second["queue"][0]["track"]["id"],
+        first["queue"][0]["track"]["id"]
+    );
+    assert_eq!(second["queue"][0]["startMs"], first["queue"][0]["startMs"]);
+    assert_eq!(second["queue"][1]["track"]["id"], id(2));
+    assert_eq!(second["queue"][1]["requested"], true);
+    assert_eq!(
+        second["positionMs"].as_i64().unwrap(),
+        second["serverTimeMs"].as_i64().unwrap() - first["queue"][0]["startMs"].as_i64().unwrap()
+    );
+    let user = updated["members"][0]["userId"].as_i64().unwrap();
+    api(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("{members}/{user}"),
+        None,
+        Code::NO_CONTENT,
+    )
+    .await;
+    api(&s, &guest, "GET", &live, None, Code::NOT_FOUND).await;
+    api(&s, &admin, "DELETE", &path, None, Code::NO_CONTENT).await;
+}

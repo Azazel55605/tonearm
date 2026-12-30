@@ -83,7 +83,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=10 => {}
+            2..=11 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -128,6 +128,16 @@ impl Library {
             )?;
             migration.pragma_update(None, "user_version", 10)?;
         }
+        if version < 11 {
+            migration.execute_batch(tonearm_listening::discovery::SCHEMA)?;
+            migration.execute_batch(include_str!("discovery.sql"))?;
+            migration.pragma_update(None, "user_version", 11)?;
+        }
+        let discovery = migration.query_row(
+            "SELECT enabled FROM discovery_settings WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?;
         // The shared mix/radio queries use this view. Only server folders can opt out.
         migration.execute_batch(
             "CREATE VIEW IF NOT EXISTS discovery_exclusions AS SELECT NULL AS id WHERE 0;",
@@ -139,7 +149,7 @@ impl Library {
             async_pool: tokio::sync::OnceCell::new(),
             thumbnail_work: Mutex::default(),
             catalog_revision: AtomicU64::default(),
-            meter: loudness::Worker::default(),
+            meter: loudness::Worker::new(discovery),
             scans: Mutex::default(),
             errors: Mutex::default(),
             changed: Box::new(changed),
@@ -178,10 +188,11 @@ impl Library {
             }))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         let loudness = self.meter.status(&db)?;
+        let discovery = self.meter.profile_status(&db)?;
         let scan = (!scans.is_empty()).then(|| json!({"found":scans.values().sum::<u64>()}));
         let errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(
-            json!({"folders":folders,"scan":scan,"loudness":loudness,"error":errors.values().next(),
+            json!({"folders":folders,"scan":scan,"discovery":discovery,"loudness":loudness,"error":errors.values().next(),
             "catalogRevision":self.catalog_revision.load(Ordering::Relaxed)}),
         )
     }
@@ -430,6 +441,7 @@ impl StreamOpener for DeviceTrack {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(super) enum Action {
     AddFolder,
+    Discovery { enabled: bool },
     RemoveFolder { id: i64 },
     Rescan { id: i64 },
 }
@@ -446,6 +458,12 @@ pub(super) async fn local_action(
 ) -> Reply<()> {
     let lib = state.device.clone();
     match action {
+        Action::Discovery { enabled } => {
+            blocking(app, move |_| {
+                lib.set_discovery(enabled).map_err(|e| e.to_string())
+            })
+            .await
+        }
         Action::AddFolder => {
             if let Some(folder) = storage::pick(app).await.map_err(|e| e.to_string())? {
                 tauri::async_runtime::spawn_blocking(move || {

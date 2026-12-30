@@ -6,6 +6,7 @@
 //! triggers; see `test_index.sql` for the expected columns. Queries are checked at run
 //! time because rule queries are built dynamically, and this crate's tests run all of them.
 pub mod count;
+pub mod discovery;
 mod favourites;
 mod mixes;
 mod model;
@@ -118,6 +119,7 @@ pub(crate) fn values<T: serde::Serialize>(
 /// One listening request, from an API route or the device bridge.
 #[derive(Debug)]
 pub enum Request {
+    Discovery(discovery::Action),
     FavouriteIds,
     Favourites(Kind),
     Favourite {
@@ -151,6 +153,9 @@ impl Request {
     /// Changes something, so it needs a write transaction (and on the server, `stream` scope).
     #[must_use]
     pub fn writes(&self) -> bool {
+        if let Self::Discovery(a) = self {
+            return a.writes();
+        }
         matches!(
             self,
             Self::Favourite { .. }
@@ -191,8 +196,25 @@ pub async fn execute<C: Catalog>(
     } else {
         pool.begin().await?
     };
-    let db = &mut *tx;
+    let reply = execute_in(&mut tx, scope, catalog, request, now).await?;
+    tx.commit().await?;
+    Ok(reply)
+}
+
+/// Resolve a selection inside the caller's transaction, for example when
+/// publishing several programmes from the same library snapshot.
+///
+/// # Errors
+/// Invalid input, missing sources or a database error.
+pub async fn execute_in<C: Catalog>(
+    db: &mut SqliteConnection,
+    scope: Scope,
+    catalog: &C,
+    request: Request,
+    now: i64,
+) -> Result<Option<Value>, Error> {
     let reply = match request {
+        Request::Discovery(action) => discovery::run(db, scope, catalog, action, now).await?,
         Request::FavouriteIds => Some(favourites::ids(db, scope).await?),
         Request::Favourites(kind) => Some(favourites::list(db, scope, catalog, kind).await?),
         Request::Favourite { kind, id, on } => {
@@ -235,7 +257,6 @@ pub async fn execute<C: Catalog>(
         }
         Request::Preview(r) => Some(smart::preview(db, scope, &r, now).await?),
     };
-    tx.commit().await?;
     Ok(reply)
 }
 

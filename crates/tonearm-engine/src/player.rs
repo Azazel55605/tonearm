@@ -136,6 +136,12 @@ pub enum Command {
     SetCrossfade(Option<u32>),
     /// Beat-aligned transitions with the maximum and fallback in seconds.
     SetSmartCrossfade(u32),
+    /// Refresh a scheduled station's rolling window without seeking the
+    /// current track. Ignore a late response if the decoder advanced meanwhile.
+    Programme {
+        index: usize,
+        queue: Vec<TrackSpec>,
+    },
     /// Return transition timing to this player after leaving a shared room.
     LeaveMirror,
 
@@ -987,6 +993,7 @@ impl Engine {
                     self.radio.start(c.station, None, c.continuing);
                 }
             }
+            Command::Programme { index, queue } => self.programme(index, queue),
             Command::LeaveMirror => self.mirror = false,
             Command::Restore {
                 expected,
@@ -1086,6 +1093,39 @@ impl Engine {
                 }
             }
         }
+    }
+
+    fn programme(&mut self, index: usize, queue: Vec<TrackSpec>) {
+        if !self.mirror || index != self.index || self.current.is_none() {
+            return;
+        }
+        let Some((now, first)) = self.queue.get(index).zip(queue.first()) else {
+            return;
+        };
+        let same = |a: &TrackSpec, b: &TrackSpec| {
+            a.id == b.id && a.start_ms == b.start_ms && a.end_ms == b.end_ms
+        };
+        if !same(now, first) {
+            return;
+        }
+        // Preserve the decoder for the active track. A changed successor
+        // invalidates any speculative open for the previous schedule.
+        if !self
+            .queue
+            .get(index + 1)
+            .zip(queue.get(1))
+            .is_some_and(|(a, b)| same(a, b))
+        {
+            self.prepared = None;
+        } else if let Some(prepared) = &mut self.prepared {
+            prepared.index = 1;
+        }
+        self.queue = queue;
+        self.index = 0;
+        if self.prepared.is_none() {
+            self.prepare_next();
+        }
+        self.emit_queue();
     }
 
     /// Next skips the track even when repeating it.
@@ -3274,6 +3314,34 @@ mod stop_tests {
             play_until_still(&mut engine);
             assert_eq!(out.log().int.len(), 288_000 + 2 * 240_000);
         }
+    }
+
+    #[test]
+    fn programme_update_replaces_prefetch_without_restarting_current_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = track(dir.path(), "x", "a", 111, 144_000);
+        let before = track(dir.path(), "y", "b", 222, 144_000);
+        let after = track(dir.path(), "z", "c", 333, 144_000);
+        let out = MemoryOutput::new();
+        let (mut engine, _) = engine(&out);
+        engine.load(vec![now.clone(), before.clone()], 0, true);
+        engine.mirror = true;
+        engine.pump();
+        let at = engine.position_ms();
+        engine.handle(Command::Programme {
+            index: 0,
+            queue: vec![now.clone(), after],
+        });
+        assert_eq!(at, engine.position_ms());
+        engine.handle(Command::Programme {
+            index: 1,
+            queue: vec![now, before],
+        });
+        play_until_still(&mut engine);
+        assert_eq!(
+            out.log().int,
+            [vec![111; 144_000], vec![333; 144_000]].concat()
+        );
     }
 
     #[test]

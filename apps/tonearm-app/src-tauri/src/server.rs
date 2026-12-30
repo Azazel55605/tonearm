@@ -80,13 +80,17 @@ fn sharing_request(method: &str, path: &str) -> bool {
     let segments = path.split('/').collect::<Vec<_>>();
     let playlist = |id: &str| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit());
     match (method, segments.as_slice()) {
-        ("GET" | "PUT", ["playlists", id, "members"]) => playlist(id),
-        ("DELETE", ["playlists", id, "members", user]) => {
+        ("GET" | "POST", ["broadcasts" | "rooms"]) => true,
+        ("GET" | "PUT", ["playlists", id, "members"])
+        | ("GET" | "PUT" | "DELETE", ["broadcasts", id])
+        | ("GET", ["broadcasts", id, "live"])
+        | ("PUT", ["broadcasts", id, "members"])
+        | ("POST", ["broadcasts", id, "requests"]) => playlist(id),
+        ("DELETE", ["broadcasts" | "playlists", id, "members", user]) => {
             playlist(id)
                 && user.bytes().all(|c| c.is_ascii_digit())
                 && user.parse::<i64>().is_ok_and(|n| n > 0)
         }
-        ("GET" | "POST", ["rooms"]) => true,
         ("GET" | "POST" | "DELETE", ["rooms", id]) => id.strip_prefix("room_").is_some_and(|key| {
             key.len() == 43
                 && key
@@ -837,7 +841,15 @@ mod tests {
         assert!(sharing_request("POST", "rooms"));
         assert!(sharing_request("DELETE", &room));
         assert!(sharing_request("POST", &room));
+        let station = format!("broadcasts/{}", "e".repeat(32));
+        assert!(sharing_request("GET", &format!("{station}/live")));
+        assert!(sharing_request("POST", &format!("{station}/requests")));
+        assert!(!sharing_request("PUT", &format!("{station}/requests")));
         for path in [
+            &format!("{station}/members/-1"),
+            &format!("{station}/../users"),
+            &format!("{station}/live?debug"),
+            "broadcasts/invalid",
             "rooms/clock",
             "rooms/../users",
             "rooms/room_..",
@@ -970,6 +982,28 @@ mod tests {
             .send("GET", &format!("mixes/smart-{id}"), None)
             .unwrap();
         assert_eq!(mix["tracks"][0], *track);
+        let picks = server
+            .send("POST", "discovery/picks", Some(&json!({})))
+            .unwrap();
+        assert_eq!(picks["entries"][0]["track"]["id"], track["id"]);
+        let draft = json!({"name":"Hearts FM","timeZone":"UTC","programmes":[
+            {"name":"My favourites","days":[1],"minute":0,"source":{"kind":"mix","id":format!("smart-{id}")}}
+        ]});
+        let created = server.send("POST", "broadcasts", Some(&draft)).unwrap();
+        let broadcast = format!("broadcasts/{}", created["id"].as_str().unwrap());
+        let live = server
+            .send("GET", &format!("{broadcast}/live"), None)
+            .unwrap();
+        assert_eq!(live["queue"][0]["track"]["id"], track["id"]);
+        let rows: Vec<_> = live["queue"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["track"].clone())
+            .collect();
+        let (items, _) = crate::connect::queue_rows(&rows).unwrap();
+        assert_eq!(items.len(), 6);
+        assert!(server.send("DELETE", &broadcast, None).unwrap().is_null());
         let batch = json!({"plays":[{"id":"test","trackId":track["id"],"startedAt":10,"playedMs":1000,"counted":true}]});
         assert_eq!(
             server.send("POST", "plays", Some(&batch)).unwrap()["recorded"],

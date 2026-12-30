@@ -2,6 +2,7 @@
 //! Opening a track may bump it ahead of the backlog, never waits for decoding.
 mod bandwidth;
 mod measure;
+pub(crate) mod texture;
 
 use std::time::Duration;
 
@@ -56,11 +57,12 @@ async fn run_one(
         "SELECT a.generation, a.track_id, f.path, t.start_ms, t.end_ms, t.duration_ms,
                 a.blocks IS NOT NULL AS backfill
          FROM track_analysis a JOIN tracks t ON t.id=a.track_id JOIN files f ON f.id=t.file_id
-         WHERE (a.blocks IS NULL OR (a.fade_version=0 AND a.blocks!='null'))
+         WHERE (a.blocks IS NULL OR ((a.fade_version=0 OR a.profile IS NULL) AND a.blocks!='null'))
            AND a.generation=coalesce(
              (SELECT generation FROM track_analysis WHERE track_id=?),
              (SELECT min(generation) FROM track_analysis WHERE blocks IS NULL),
-             (SELECT min(generation) FROM track_analysis WHERE fade_version=0 AND blocks!='null'))",
+             (SELECT min(generation) FROM track_analysis WHERE fade_version=0 AND blocks!='null'),
+             (SELECT min(generation) FROM track_analysis WHERE profile IS NULL AND blocks!='null'))",
     )
     .bind(priority)
     .fetch_optional(db)
@@ -75,27 +77,7 @@ async fn run_one(
     let id = job.track_id;
     let generation = job.generation;
     let stop = cancel.clone();
-    if job.backfill {
-        let edges =
-            tokio::task::spawn_blocking(move || measure::edges(&job, || stop.strong_count() > 0))
-                .await
-                .ok()
-                .flatten();
-        if cancel.strong_count() > 0 {
-            // A missing file gets a JSON null. As for a full measurement,
-            // a new file generation invalidates even the unavailable result.
-            sqlx::query(
-                "UPDATE track_analysis
-                SET result=json_set(result, '$.smartFade', json(?)), fade_version=1
-                WHERE generation=?",
-            )
-            .bind(sqlx::types::Json(edges))
-            .bind(generation)
-            .execute(db)
-            .await?;
-        }
-        return Ok(true);
-    }
+    let backfill = job.backfill;
     let measurement =
         tokio::task::spawn_blocking(move || measure::analyse(&job, || stop.strong_count() == 0))
             .await
@@ -109,10 +91,24 @@ async fn run_one(
             },
             |(r, b)| (r, Some(b)),
         );
+        if backfill {
+            // Preserve a previously published fade, waveform and album loudness.
+            sqlx::query("UPDATE track_analysis SET profile=?,
+              result=CASE WHEN fade_version=0 THEN json_set(result,'$.smartFade',json(?)) ELSE result END,
+              fade_version=1 WHERE generation=?")
+              .bind(sqlx::types::Json(&result["profile"]))
+              .bind(sqlx::types::Json(&result["smartFade"])).bind(generation).execute(db).await?;
+            return Ok(true);
+        }
+        let mut result = result;
+        let profile = result
+            .as_object_mut()
+            .and_then(|object| object.remove("profile"))
+            .unwrap_or_default();
         // A JSON null distinguishes an unsupported file from a pending SQL NULL.
         sqlx::query(
             "UPDATE track_analysis SET result=CASE WHEN ? THEN ? ELSE coalesce(result,?) END,
-            blocks=?,lufs=coalesce(?,lufs),peak_db=coalesce(?,peak_db),fade_version=1 WHERE generation=?",
+            blocks=?,lufs=coalesce(?,lufs),peak_db=coalesce(?,peak_db),fade_version=1,profile=? WHERE generation=?",
         )
         .bind(blocks.is_some())
         .bind(sqlx::types::Json(&result))
@@ -120,6 +116,7 @@ async fn run_one(
         .bind(sqlx::types::Json(blocks))
         .bind(result["loudnessLufs"].as_f64())
         .bind(result["truePeakDb"].as_f64())
+        .bind(sqlx::types::Json(profile))
         .bind(generation)
         .execute(db)
         .await?;
@@ -175,7 +172,7 @@ mod tests {
     use tonearm_library::testing::{FixtureTags, write_wav};
 
     #[tokio::test]
-    async fn backfills_only_missing_edges_and_invalidates_changed_files_and_cue_ranges() {
+    async fn backfills_profiles_preserving_loudness_and_invalidates_changed_files_and_cue_ranges() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::open(&dir.path().join("test.db")).await.unwrap();
         let path = dir.path().join("album.wav");
@@ -241,7 +238,7 @@ mod tests {
             .await
             .unwrap();
         let stale:bool=sqlx::query_scalar(
-            "SELECT generation=? OR result IS NOT NULL OR fade_version!=0 FROM track_analysis WHERE track_id=1")
+            "SELECT generation=? OR result IS NOT NULL OR profile IS NOT NULL OR fade_version!=0 FROM track_analysis WHERE track_id=1")
             .bind(next).fetch_one(&db).await.unwrap();
         assert!(!stale);
         db.close().await;

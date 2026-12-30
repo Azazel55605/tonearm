@@ -1024,6 +1024,7 @@ fn build_state(
     })
     .map_err(std::io::Error::other)?;
     device.set_measurement(measure_device);
+    device.resume_measurement();
     let history = history::History::load(&config_dir);
     history.connected(&server);
     let state = AppState(Arc::new(AppData {
@@ -1253,6 +1254,9 @@ pub fn run() {
             #[cfg(any(target_os = "linux", windows))]
             desktop::visualizer_show,
             engine_self_test,
+            connect::broadcasts::broadcast_get,
+            connect::broadcasts::broadcast_join,
+            connect::broadcasts::broadcast_leave,
             radio::radio_get,
             radio::radio_start,
             radio::radio_continue,

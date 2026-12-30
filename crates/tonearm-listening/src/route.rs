@@ -27,6 +27,7 @@ fn number(query: &str, name: &str) -> Result<Option<i64>, Error> {
 /// [`Error::Route`] for unknown paths, methods or parameters; [`Error::Body`] for a
 /// malformed body.
 pub fn request(method: &str, path: &str, body: Option<Value>) -> Result<Request, Error> {
+    use crate::discovery::Action as D;
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
     let segments: Vec<&str> = path.split('/').collect();
     if !segments.iter().all(|s| segment_ok(s)) {
@@ -51,6 +52,21 @@ pub fn request(method: &str, path: &str, body: Option<Value>) -> Result<Request,
     let body = body.unwrap_or(Value::Null);
     let id = |s: &str| s.to_owned();
     Ok(match (method, segments.as_slice()) {
+        ("POST", ["discovery", "picks"]) => {
+            Request::Discovery(D::Picks(serde_json::from_value(body)?))
+        }
+        ("POST", ["discovery", "preview"]) => {
+            Request::Discovery(D::Preview(serde_json::from_value(body)?))
+        }
+        ("GET", ["discovery", "recipes"]) => Request::Discovery(D::List),
+        ("GET", ["discovery", "recipes", s]) => Request::Discovery(D::Get(id(s))),
+        ("POST", ["discovery", "recipes"]) => {
+            Request::Discovery(D::Save(None, serde_json::from_value(body)?))
+        }
+        ("PUT", ["discovery", "recipes", s]) => {
+            Request::Discovery(D::Save(Some(id(s)), serde_json::from_value(body)?))
+        }
+        ("DELETE", ["discovery", "recipes", s]) => Request::Discovery(D::Delete(id(s))),
         ("GET", ["favourites", "ids"]) => Request::FavouriteIds,
         ("GET", ["favourites"]) => {
             Request::Favourites(Kind::parse(param(query, "kind").ok_or(Error::Route)?)?)
@@ -103,6 +119,6 @@ pub fn is_listening_path(path: &str) -> bool {
     let head = path.split(['/', '?']).next().unwrap_or_default();
     matches!(
         head,
-        "favourites" | "plays" | "stats" | "mixes" | "smart-playlists" | "radio"
+        "favourites" | "plays" | "stats" | "mixes" | "smart-playlists" | "radio" | "discovery"
     )
 }

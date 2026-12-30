@@ -16,7 +16,7 @@ use crate::auth::{Principal, Role, Scope};
 use crate::error::{ApiError, ApiResult, ErrorBody};
 
 /// Library objects as the library endpoints return them.
-struct ServerItems(Role, i64);
+pub(super) struct ServerItems(pub(super) Role, pub(super) i64);
 
 impl Catalog for ServerItems {
     type Track = Track;
@@ -379,4 +379,63 @@ pub async fn station_delete(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     call(&s, &p, "DELETE", &format!("radio/stations/{id}"), None).await
+}
+
+#[utoipa::path(post,path="/discovery/picks",tag="listening", request_body=Value, responses((status=200,description="Personal discovery")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn picks(State(s): State<AppState>, p: Principal, input: Input) -> ApiResult<Response> {
+    call(&s, &p, "POST", "discovery/picks", body(input)?).await
+}
+
+#[utoipa::path(post,path="/discovery/preview",tag="listening", request_body=Value, responses((status=200,description="Personal discovery")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn preview(State(s): State<AppState>, p: Principal, input: Input) -> ApiResult<Response> {
+    call(&s, &p, "POST", "discovery/preview", body(input)?).await
+}
+
+#[utoipa::path(get,path="/discovery/recipes",tag="listening", responses((status=200,description="Personal discovery")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn recipes(State(s): State<AppState>, p: Principal) -> ApiResult<Response> {
+    call(&s, &p, "GET", "discovery/recipes", None).await
+}
+
+#[utoipa::path(post,path="/discovery/recipes",tag="listening", request_body=Value, responses((status=200,description="Personal discovery")),security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn create_recipe(
+    State(s): State<AppState>,
+    p: Principal,
+    input: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "POST", "discovery/recipes", body(input)?).await
+}
+
+#[utoipa::path(get,path="/discovery/recipes/{id}",tag="listening", params(("id"=String,Path)), responses((status=200,description="Personal discovery")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn recipe(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "GET", &format!("discovery/recipes/{id}"), None).await
+}
+
+#[utoipa::path(put,path="/discovery/recipes/{id}",tag="listening", params(("id"=String,Path)), request_body=Value, responses((status=200,description="Personal discovery")),security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn update_recipe(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    input: Input,
+) -> ApiResult<Response> {
+    call(
+        &s,
+        &p,
+        "PUT",
+        &format!("discovery/recipes/{id}"),
+        body(input)?,
+    )
+    .await
+}
+
+#[utoipa::path(delete,path="/discovery/recipes/{id}",tag="listening", params(("id"=String,Path)), responses((status=204,description="Personal discovery")),security(("bearer"=["read","stream"]),("cookie"=[])))]
+pub async fn delete_recipe(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    call(&s, &p, "DELETE", &format!("discovery/recipes/{id}"), None).await
 }

@@ -8,10 +8,12 @@
 )]
 mod music;
 mod planner;
+mod profile;
 mod rhythm;
 
 use music::Music;
 pub use planner::plan;
+pub use profile::Profile;
 use serde::{Deserialize, Serialize};
 
 /// The mixer allows at most 15 s. Keep extra context for estimating the pulse.
@@ -104,11 +106,16 @@ impl Analyzer {
         }
     }
 
-    /// Keep the existing five-minute tempo/key summary during a full server scan.
+    /// Also measure a bounded profile over every decoded frame.
     pub fn with_summary(rate: u32, duration_ms: u64) -> Self {
         let mut this = Self::new(rate, duration_ms);
-        this.head_frames = u64::from(this.rate) * 300;
+        this.head_frames = u64::MAX;
+        this.head.summary = Some(profile::Summary::new());
         this
+    }
+
+    pub fn profile(&self) -> Option<Profile> {
+        self.head.profile()
     }
 
     pub fn estimates(&self) -> (Option<u16>, Option<String>) {
