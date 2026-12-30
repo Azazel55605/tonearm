@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type InputHTMLAttributes,
@@ -148,6 +149,23 @@ function placement(el: HTMLElement | null): "below" | "above" {
   return below < LIST_MAX && above > below ? "above" : "below";
 }
 
+/** Puts an open list beside its field in the window, on the side with room. */
+function fitList(list: HTMLElement, field: HTMLElement) {
+  const gap = 4;
+  const edge = 8;
+  const box = field.getBoundingClientRect();
+  const below = window.innerHeight - box.bottom - gap - edge;
+  const above = box.top - gap - edge;
+  const up = below < Math.min(LIST_MAX, list.scrollHeight) && above > below;
+  const { style } = list;
+  style.minInlineSize = `${box.width}px`;
+  style.maxBlockSize = `${Math.max(80, Math.min(LIST_MAX, up ? above : below))}px`;
+  style.top = up ? "auto" : `${box.bottom + gap}px`;
+  style.bottom = up ? `${window.innerHeight - box.top + gap}px` : "auto";
+  style.right = "auto";
+  style.left = `${Math.max(edge, Math.min(box.left, window.innerWidth - list.offsetWidth - edge))}px`;
+}
+
 /**
  * A labelled select drawn in the design language: a button that opens a glass
  * list. Keyboard: arrows, Home/End and typing a letter move; Enter or Space
@@ -194,10 +212,40 @@ export function SelectField({
     setPlace(placement(root.current));
     setOpen(true);
   };
-  // Bring a list that opened below into view when its container scrolls.
-  useEffect(() => {
-    if (open && place === "below") list.current?.scrollIntoView?.({ block: "nearest" });
+  useLayoutEffect(() => {
+    const el = list.current;
+    const field = root.current;
+    if (!open || !el || !field) return;
+    if (!el.showPopover) {
+      // An older web view: bring a list that opened below into view when its container scrolls.
+      if (place === "below") el.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    // Set here, not in the markup: without popover support the attribute could only hide the list.
+    el.popover = "manual";
+    el.showPopover();
+    fitList(el, field);
+    const follow = (e: Event) => {
+      if (e.target !== el) fitList(el, field);
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+      if (el.isConnected && el.matches(":popover-open")) el.hidePopover();
+    };
   }, [open, place]);
+  // Keep the option the keyboard is on in sight in a long list.
+  useEffect(() => {
+    const el = list.current;
+    const option = open ? el?.children[active] : undefined;
+    if (!el || !(option instanceof HTMLElement)) return;
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+  }, [open, active]);
   const choose = (i: number) => {
     const o = options[i];
     setOpen(false);

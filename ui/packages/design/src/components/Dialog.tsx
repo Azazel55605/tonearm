@@ -16,10 +16,18 @@ export interface DialogProps {
   swipeToClose?: boolean;
 }
 
+/** Whether anything between a touch and its dialog is scrolled down, so a pull scrolls it back. */
+function scrolled(from: Element, dialog: Element) {
+  for (let el: Element | null = from; el; el = el === dialog ? null : el.parentElement)
+    if (el.scrollTop > 0) return true;
+  return false;
+}
+
 /**
  * Built on the native <dialog> element, which provides focus trapping,
  * Escape to close and an inert background without extra code. React also hands a dialog the
- * events of dialogs inside it, so each one answers only its own.
+ * events of dialogs inside it, so each one answers only its own. Long content scrolls between
+ * the title and the actions, which stay in place.
  */
 export function Dialog({
   open,
@@ -76,7 +84,7 @@ export function Dialog({
               if (
                 e.touches.length === 1 &&
                 t &&
-                e.currentTarget.scrollTop <= 0 &&
+                !scrolled(e.target as Element, e.currentTarget) &&
                 (e.target as Element).closest("dialog") === e.currentTarget &&
                 !(e.target as Element).closest("input, textarea, select, [data-no-swipe]")
               ) {

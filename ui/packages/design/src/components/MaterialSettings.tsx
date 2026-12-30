@@ -71,93 +71,104 @@ export function MaterialSettings({
   return (
     <Glass as="section" className="ta-material-settings" aria-label="Advanced materials">
       <h2 className="ta-title">Advanced materials</h2>
-      <div
-        className="ta-material-preview"
-        role="img"
-        aria-label="Preview of overlapping glass over album artwork"
-      >
-        <Artwork src={artUrl} seed="tonearm-server" alt="" className="ta-material-preview__art" />
-        <Glass level="regular" flat />
-        <Glass level="thin" flat />
+      <div className="ta-material-settings__groups">
+        <div>
+          <div
+            className="ta-material-preview"
+            role="img"
+            aria-label="Preview of overlapping glass over album artwork"
+          >
+            <Artwork
+              src={artUrl}
+              seed="tonearm-server"
+              alt=""
+              className="ta-material-preview__art"
+            />
+            <Glass level="regular" flat />
+            <Glass level="thin" flat />
+          </div>
+          <SelectField
+            label="Theme"
+            options={[
+              { value: "dark", label: "Dark" },
+              { value: "light", label: "Light (cream)" },
+              { value: "system", label: "Match system" },
+            ]}
+            value={theme}
+            onChange={(e) => updateMaterials({ theme: e.target.value as Theme })}
+          />
+          <Checkbox
+            label="Match theme to album artwork"
+            hint="Light or dark to suit the cover. Without a cover, the theme above applies."
+            checked={artworkTheme}
+            onChange={(e) => updateMaterials({ artworkTheme: e.currentTarget.checked })}
+          />
+          <SelectField
+            label="Glow behind the cover"
+            options={[
+              { value: "off", label: "Off" },
+              { value: "subtle", label: "Subtle" },
+              { value: "lively", label: "Lively" },
+            ]}
+            value={glow}
+            onChange={(e) => updateMaterials({ glow: e.target.value as GlowLevel })}
+          />
+          {miniPlayer && glow !== "off" && (
+            <Checkbox
+              label="Also in the mini player"
+              hint="The cover lights the mini player too."
+              checked={miniGlow}
+              onChange={(e) => updateMaterials({ miniGlow: e.currentTarget.checked })}
+            />
+          )}
+          {playerBar && glow !== "off" && (
+            <Checkbox
+              label="Also in the player bar"
+              hint="The cover lights the bar at the bottom of the window."
+              checked={barGlow}
+              onChange={(e) => updateMaterials({ barGlow: e.currentTarget.checked })}
+            />
+          )}
+        </div>
+        <div>
+          <Checkbox
+            label="Glass surfaces"
+            checked={glass}
+            onChange={(e) => updateMaterials({ glass: e.currentTarget.checked })}
+          />
+          {systemReduced && (
+            <p className="ta-secondary">
+              Your system’s reduced transparency setting keeps surfaces opaque.
+            </p>
+          )}
+          <MaterialRange
+            label="Glass transparency"
+            value={transparency}
+            disabled={!glass || systemReduced}
+            onChange={(value) => updateMaterials({ transparency: value })}
+          />
+          <Checkbox
+            label="Fine grain"
+            hint="Add a fine texture to surfaces and the background."
+            checked={grain}
+            onChange={(e) => updateMaterials({ grain: e.currentTarget.checked })}
+          />
+          <MaterialRange
+            label="Grain strength"
+            value={grainStrength}
+            disabled={!grain}
+            onChange={(value) => updateMaterials({ grainStrength: value })}
+          />
+          {touch && (
+            <Checkbox
+              label="Tilt the cover with your phone"
+              hint="In Now playing, the cover leans as you move your phone."
+              checked={motionTilt}
+              onChange={(e) => updateMaterials({ motionTilt: e.currentTarget.checked })}
+            />
+          )}
+        </div>
       </div>
-      <SelectField
-        label="Theme"
-        options={[
-          { value: "dark", label: "Dark" },
-          { value: "light", label: "Light (cream)" },
-          { value: "system", label: "Match system" },
-        ]}
-        value={theme}
-        onChange={(e) => updateMaterials({ theme: e.target.value as Theme })}
-      />
-      <Checkbox
-        label="Match theme to album artwork"
-        hint="Light or dark to suit the cover. Without a cover, the theme above applies."
-        checked={artworkTheme}
-        onChange={(e) => updateMaterials({ artworkTheme: e.currentTarget.checked })}
-      />
-      <Checkbox
-        label="Glass surfaces"
-        checked={glass}
-        onChange={(e) => updateMaterials({ glass: e.currentTarget.checked })}
-      />
-      {systemReduced && (
-        <p className="ta-secondary">
-          Your system’s reduced transparency setting keeps surfaces opaque.
-        </p>
-      )}
-      <MaterialRange
-        label="Glass transparency"
-        value={transparency}
-        disabled={!glass || systemReduced}
-        onChange={(value) => updateMaterials({ transparency: value })}
-      />
-      <Checkbox
-        label="Fine grain"
-        hint="Add a fine texture to surfaces and the background."
-        checked={grain}
-        onChange={(e) => updateMaterials({ grain: e.currentTarget.checked })}
-      />
-      <MaterialRange
-        label="Grain strength"
-        value={grainStrength}
-        disabled={!grain}
-        onChange={(value) => updateMaterials({ grainStrength: value })}
-      />
-      {touch && (
-        <Checkbox
-          label="Tilt the cover with your phone"
-          hint="In Now playing, the cover leans as you move your phone."
-          checked={motionTilt}
-          onChange={(e) => updateMaterials({ motionTilt: e.currentTarget.checked })}
-        />
-      )}
-      <SelectField
-        label="Glow behind the cover"
-        options={[
-          { value: "off", label: "Off" },
-          { value: "subtle", label: "Subtle" },
-          { value: "lively", label: "Lively" },
-        ]}
-        value={glow}
-        onChange={(e) => updateMaterials({ glow: e.target.value as GlowLevel })}
-      />
-      {miniPlayer && glow !== "off" && (
-        <Checkbox
-          label="Also in the mini player"
-          hint="The cover lights the mini player too."
-          checked={miniGlow}
-          onChange={(e) => updateMaterials({ miniGlow: e.currentTarget.checked })}
-        />
-      )}
-      {playerBar && glow !== "off" && (
-        <Checkbox
-          label="Also in the player bar"
-          hint="The cover lights the bar at the bottom of the window."
-          checked={barGlow}
-          onChange={(e) => updateMaterials({ barGlow: e.currentTarget.checked })}
-        />
-      )}
     </Glass>
   );
 }

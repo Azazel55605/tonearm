@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from "react";
 import { LampFloor, Radar } from "lucide-react";
 import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 import { SelectField, TextField, type SelectOption } from "./Form";
 import { Segmented } from "./Segmented";
 import { Slider } from "./Slider";
@@ -186,205 +187,231 @@ function LightPanel({ api, targets, scope, editText }: Props) {
   };
 
   const disabled = busy !== null || !status;
-  const existing = lights.some((l) => l.address === edit?.address);
+  const saved = lights.find((l) => l.address === edit?.address);
+  const existing = saved !== undefined;
   const available = targets.some((t) => t.value === edit?.target);
   const canKeepTarget = existing && (scope !== "server" || edit?.mode === "off");
   const remaining = lights.filter((l) => l.address !== edit?.address);
+  const cancel = () => {
+    setEdit(null);
+    setError("");
+  };
+  const problem = error && error !== status?.error && <p role="alert">{error}</p>;
+  const fields = edit && (
+    <>
+      <div>
+        <strong>{edit.address}</strong>
+        <p className="ta-secondary">
+          Pause or stop playback to restore the previous colour, brightness and power.
+        </p>
+      </div>
+      <TextField
+        label="Light name"
+        value={edit.name}
+        maxLength={64}
+        onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+        {...editText?.("lightName", edit.name, (name) => setEdit({ ...edit, name }))}
+      />
+      <SelectField
+        label="Follow playback on"
+        options={
+          available ? targets : [{ value: edit.target, label: "Output unavailable" }, ...targets]
+        }
+        value={edit.target}
+        onChange={(e) => setEdit({ ...edit, target: e.target.value })}
+      />
+      <div>
+        <Segmented
+          label="Lighting mode"
+          options={modes}
+          value={edit.mode}
+          onChange={(mode) => setEdit({ ...edit, mode })}
+        />
+        <p className="ta-secondary ta-lights__hint">
+          {edit.mode === "off"
+            ? "Keep this light saved without controlling it."
+            : edit.mode === "ambient"
+              ? "Match the cover artwork. Music without a cover uses warm amber."
+              : "Match the cover and pulse with bass and loudness. Falls back to ambient when audio is unavailable."}
+        </p>
+      </div>
+      {edit.mode !== "off" && (
+        <>
+          <LightSlider
+            label="Brightness"
+            min={1}
+            value={edit.brightness}
+            onChange={(brightness) => setEdit({ ...edit, brightness })}
+          />
+          {edit.mode === "reactive" && (
+            <LightSlider
+              label="Smoothing"
+              value={edit.smoothing}
+              onChange={(smoothing) => setEdit({ ...edit, smoothing })}
+            />
+          )}
+          <LightSlider
+            label="Light delay"
+            delay
+            value={edit.delayMs}
+            onChange={(delayMs) => setEdit({ ...edit, delayMs })}
+          />
+        </>
+      )}
+    </>
+  );
+  const saveButton = edit && (
+    <Button
+      variant="primary"
+      disabled={disabled || !edit.name.trim() || (!available && !canKeepTarget)}
+      onClick={() => {
+        const next = { ...edit, name: edit.name.trim() };
+        void save(
+          existing ? lights.map((l) => (l.address === edit.address ? next : l)) : [...lights, next],
+        );
+      }}
+    >
+      Save light
+    </Button>
+  );
+  const cancelButton = (
+    <Button disabled={disabled} onClick={cancel}>
+      Cancel
+    </Button>
+  );
+  const removeButton = existing && (
+    <Button variant="ghost" disabled={disabled} onClick={() => void save(remaining)}>
+      Remove light
+    </Button>
+  );
+  // A remote moves through one page, so the TV edits in place.
+  if (edit && scope === "tv")
+    return (
+      <div className="ta-lights">
+        {status?.error && <p role="alert">{status.error}</p>}
+        {fields}
+        <div className="ta-lights__actions">
+          {saveButton}
+          {cancelButton}
+          {removeButton}
+        </div>
+        {readError && <p role="alert">{readError}</p>}
+        {problem}
+      </div>
+    );
   return (
     <div className="ta-lights">
       {status?.error && <p role="alert">{status.error}</p>}
-      {edit ? (
-        <>
-          <div>
-            <strong>{edit.address}</strong>
-            <p className="ta-secondary">
-              Pause or stop playback to restore the previous colour, brightness and power.
-            </p>
-          </div>
-          <TextField
-            label="Light name"
-            value={edit.name}
-            maxLength={64}
-            onChange={(e) => setEdit({ ...edit, name: e.target.value })}
-            {...editText?.("lightName", edit.name, (name) => setEdit({ ...edit, name }))}
-          />
-          <SelectField
-            label="Follow playback on"
-            options={
-              available
-                ? targets
-                : [{ value: edit.target, label: "Output unavailable" }, ...targets]
-            }
-            value={edit.target}
-            onChange={(e) => setEdit({ ...edit, target: e.target.value })}
-          />
-          <div>
-            <Segmented
-              label="Lighting mode"
-              options={modes}
-              value={edit.mode}
-              onChange={(mode) => setEdit({ ...edit, mode })}
-            />
-            <p className="ta-secondary ta-lights__hint">
-              {edit.mode === "off"
-                ? "Keep this light saved without controlling it."
-                : edit.mode === "ambient"
-                  ? "Match the cover artwork. Music without a cover uses warm amber."
-                  : "Match the cover and pulse with bass and loudness. Falls back to ambient when audio is unavailable."}
-            </p>
-          </div>
-          {edit.mode !== "off" && (
-            <>
-              <LightSlider
-                label="Brightness"
-                min={1}
-                value={edit.brightness}
-                onChange={(brightness) => setEdit({ ...edit, brightness })}
-              />
-              {edit.mode === "reactive" && (
-                <LightSlider
-                  label="Smoothing"
-                  value={edit.smoothing}
-                  onChange={(smoothing) => setEdit({ ...edit, smoothing })}
-                />
-              )}
-              <LightSlider
-                label="Light delay"
-                delay
-                value={edit.delayMs}
-                onChange={(delayMs) => setEdit({ ...edit, delayMs })}
-              />
-            </>
-          )}
-          <div className="ta-lights__actions">
+      {lights.map((l) => {
+        const active = status?.activity[l.address];
+        const target = targets.find((t) => t.value === l.target);
+        const description = active
+          ? (active.error ?? states[active.state])
+          : target
+            ? null
+            : "Output unavailable";
+        return (
+          <div key={l.address} className="ta-lights__row">
+            <div>
+              <strong>{l.name}</strong>
+              <p className="ta-secondary">
+                {l.address} · {modes.find((m) => m.value === l.mode)?.label}
+                {target && ` · ${target.label}`}
+              </p>
+              {description && <p role="status">{description}</p>}
+            </div>
             <Button
-              variant="primary"
-              disabled={disabled || !edit.name.trim() || (!available && !canKeepTarget)}
-              onClick={() => {
-                const next = { ...edit, name: edit.name.trim() };
-                void save(
-                  existing
-                    ? lights.map((l) => (l.address === edit.address ? next : l))
-                    : [...lights, next],
-                );
-              }}
-            >
-              Save light
-            </Button>
-            <Button
+              size="sm"
+              aria-label={`Edit ${l.name}`}
               disabled={disabled}
               onClick={() => {
-                setEdit(null);
                 setError("");
+                setEdit(l);
               }}
             >
-              Cancel
+              Edit
             </Button>
-            {existing && (
-              <Button variant="ghost" disabled={disabled} onClick={() => void save(remaining)}>
-                Remove light
-              </Button>
-            )}
           </div>
-        </>
+        );
+      })}
+      {targets.length === 0 ? (
+        <p className="ta-secondary">Save a receiver first to assign a light.</p>
       ) : (
         <>
-          {lights.map((l) => {
-            const active = status?.activity[l.address];
-            const target = targets.find((t) => t.value === l.target);
-            const description = active
-              ? (active.error ?? states[active.state])
-              : target
-                ? null
-                : "Output unavailable";
+          <p className="ta-secondary">
+            Enable LAN Control in Govee Home. Assign each light to just one app or server.
+          </p>
+          <div className="ta-lights__actions">
+            <Button disabled={disabled} icon={<Radar size={18} />} onClick={() => void scan()}>
+              {busy === "scan" ? "Scanning…" : "Scan for lights"}
+            </Button>
+          </div>
+          {found?.length === 0 && (
+            <p role="status">No lights found. Check LAN Control or enter the light’s IP address.</p>
+          )}
+          {found?.map((f) => {
+            const added = lights.some((l) => l.address === f.address);
             return (
-              <div key={l.address} className="ta-lights__row">
-                <div>
-                  <strong>{l.name}</strong>
-                  <p className="ta-secondary">
-                    {l.address} · {modes.find((m) => m.value === l.mode)?.label}
-                    {target && ` · ${target.label}`}
-                  </p>
-                  {description && <p role="status">{description}</p>}
-                </div>
+              <div className="ta-lights__row" key={f.address}>
+                <span>
+                  {f.model} · {f.address}
+                </span>
                 <Button
                   size="sm"
-                  aria-label={`Edit ${l.name}`}
-                  disabled={disabled}
-                  onClick={() => {
-                    setError("");
-                    setEdit(l);
-                  }}
+                  disabled={disabled || added}
+                  aria-label={`Add ${f.model} at ${f.address}`}
+                  onClick={() => add(f.address, f.model)}
                 >
-                  Edit
+                  {added ? "Added" : "Add"}
                 </Button>
               </div>
             );
           })}
-          {targets.length === 0 ? (
-            <p className="ta-secondary">Save a receiver first to assign a light.</p>
-          ) : (
-            <>
-              <p className="ta-secondary">
-                Enable LAN Control in Govee Home. Assign each light to just one app or server.
-              </p>
-              <div className="ta-lights__actions">
-                <Button disabled={disabled} icon={<Radar size={18} />} onClick={() => void scan()}>
-                  {busy === "scan" ? "Scanning…" : "Scan for lights"}
-                </Button>
-              </div>
-              {found?.length === 0 && (
-                <p role="status">
-                  No lights found. Check LAN Control or enter the light’s IP address.
-                </p>
-              )}
-              {found?.map((f) => {
-                const added = lights.some((l) => l.address === f.address);
-                return (
-                  <div className="ta-lights__row" key={f.address}>
-                    <span>
-                      {f.model} · {f.address}
-                    </span>
-                    <Button
-                      size="sm"
-                      disabled={disabled || added}
-                      aria-label={`Add ${f.model} at ${f.address}`}
-                      onClick={() => add(f.address, f.model)}
-                    >
-                      {added ? "Added" : "Add"}
-                    </Button>
-                  </div>
-                );
-              })}
-              <div className="ta-lights__address">
-                <TextField
-                  label="Light IP address"
-                  placeholder="192.168.1.24"
-                  value={address}
-                  autoComplete="off"
-                  maxLength={15}
-                  onChange={(e) => setAddress(e.target.value)}
-                  {...editText?.("lightAddress", address, setAddress)}
-                />
-                <Button
-                  disabled={disabled || !address.trim()}
-                  onClick={() => add(address.trim(), "Govee light")}
-                >
-                  Add by IP
-                </Button>
-              </div>
-              {scope === "app" && (
-                <p className="ta-secondary">
-                  To choose a specific direct receiver, connect to it first. Set up shared receivers
-                  on the server.
-                </p>
-              )}
-            </>
+          <div className="ta-lights__address">
+            <TextField
+              label="Light IP address"
+              placeholder="192.168.1.24"
+              value={address}
+              autoComplete="off"
+              maxLength={15}
+              onChange={(e) => setAddress(e.target.value)}
+              {...editText?.("lightAddress", address, setAddress)}
+            />
+            <Button
+              disabled={disabled || !address.trim()}
+              onClick={() => add(address.trim(), "Govee light")}
+            >
+              Add by IP
+            </Button>
+          </div>
+          {scope === "app" && (
+            <p className="ta-secondary">
+              To choose a specific direct receiver, connect to it first. Set up shared receivers on
+              the server.
+            </p>
           )}
         </>
       )}
       {readError && <p role="alert">{readError}</p>}
-      {error && error !== status?.error && <p role="alert">{error}</p>}
+      {!edit && problem}
+      <Dialog
+        open={edit !== null}
+        onClose={cancel}
+        title={existing ? `Edit ${saved?.name}` : "Add light"}
+        className="ta-lights-dialog"
+        actions={
+          <>
+            {removeButton}
+            {cancelButton}
+            {saveButton}
+          </>
+        }
+      >
+        <div className="ta-lights">
+          {fields}
+          {problem}
+        </div>
+      </Dialog>
     </div>
   );
 }

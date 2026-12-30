@@ -114,9 +114,10 @@ describe("Touch navigation", () => {
       fireEvent.touchMove(body, { changedTouches: point(to) });
       fireEvent.touchEnd(body, { changedTouches: point(to) });
     };
-    dialog.scrollTop = 90;
+    const scroller = dialog.querySelector(".ta-dialog__body") as HTMLElement;
+    scroller.scrollTop = 90;
     swipe(40, 120);
-    dialog.scrollTop = 0;
+    scroller.scrollTop = 0;
     swipe(120, 40);
     expect(close).not.toHaveBeenCalled();
     fireEvent.touchStart(body, { touches: point(40) });

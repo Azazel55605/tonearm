@@ -7,6 +7,14 @@ import {
   type LightingStatus,
 } from "./LightingSettings";
 
+// jsdom has no modal dialogs.
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+};
+
 afterEach(cleanup);
 
 function setup() {
@@ -65,7 +73,7 @@ it("only scans on request and saves a light to the selected receiver", async () 
     },
   ]);
   fireEvent.click(screen.getByText("Remove light"));
-  await screen.findByText("Scan for lights");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(api.save).toHaveBeenLastCalledWith([]);
 });
 
@@ -78,6 +86,7 @@ it("allows manual entry without a scan and preserves a draft after a failed save
   expect(screen.getByRole("alert").textContent).toContain("IPv4");
   fireEvent.change(address, { target: { value: "192.168.22.15" } });
   fireEvent.click(screen.getByText("Add by IP"));
+  expect(screen.getByRole("dialog", { name: "Add light" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Light name"), { target: { value: "Desk" } });
   fireEvent.click(screen.getByRole("radio", { name: "Off" }));
   api.save.mockRejectedValueOnce("Check the receiver");
