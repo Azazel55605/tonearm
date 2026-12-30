@@ -1723,6 +1723,7 @@ export function SearchResults({
 
 export function DevicesScreen({
   scenes,
+  sync,
   android = false,
   dsd = false,
   format,
@@ -1733,6 +1734,8 @@ export function DevicesScreen({
 }: {
   /** Listening scenes, above the outputs. */
   scenes?: ReactNode;
+  /** Synchronized audio, after the settings of the output in use. */
+  sync?: ReactNode;
   android?: boolean;
   dsd?: boolean;
   format?: AudioFormat | undefined;
@@ -1752,6 +1755,7 @@ export function DevicesScreen({
         format={format}
         compact={compact}
         castRoute={castRoute}
+        sync={sync}
         onConnect={onConnect}
         onReceivers={onReceivers}
       />
@@ -1827,6 +1831,7 @@ export function OutputList({
   onConnect,
   onChosen,
   castRoute,
+  sync,
   android = false,
   dsd = false,
   format,
@@ -1835,6 +1840,8 @@ export function OutputList({
 }: {
   onChosen?: (id: string) => void;
   castRoute?: CastRoute | undefined;
+  /** Synchronized audio, left out where only an output is picked. */
+  sync?: ReactNode;
   /** Opens Tonearm Connect; left out when not signed in to a server. */
   onConnect?: (() => void) | undefined;
   android?: boolean;
@@ -2098,6 +2105,7 @@ export function OutputList({
           {picking && deviceList}
         </Dialog>
         {settings}
+        {sync}
         {links}
       </div>
     );
@@ -2119,6 +2127,7 @@ export function OutputList({
             </header>
           )}
           {settings}
+          {sync}
           {links}
         </div>
       </div>

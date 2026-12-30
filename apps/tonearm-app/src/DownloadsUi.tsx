@@ -653,7 +653,7 @@ export function DownloadSettingsSection({
   const limit = settings.limitBytes;
 
   return (
-    <>
+    <div className="app-stacks">
       <StreamingSettings android={android} />
       <Glass as="section" className="app-dl-settings" aria-labelledby="downloads-title">
         <h2 id="downloads-title" className="ta-title">
@@ -852,6 +852,6 @@ export function DownloadSettingsSection({
           </p>
         </Dialog>
       </Glass>
-    </>
+    </div>
   );
 }

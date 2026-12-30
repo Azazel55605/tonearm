@@ -197,7 +197,9 @@ body {
   display: grid;
   gap: var(--ta-space-4);
   min-inline-size: 0;
-  max-inline-size: 48rem;
+}
+.app-settings__category-pane .app-stacks {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
 }
 .app-settings__category-head {
   display: grid;
@@ -206,9 +208,6 @@ body {
 }
 .app-settings__category-head > * {
   margin: 0;
-}
-.app-settings__category-pane > .ta-material-settings {
-  max-inline-size: none;
 }
 .app-settings__empty {
   display: flex;
@@ -417,6 +416,7 @@ html[data-tv] .app-connect .app-form {
 }
 .app-edition-select .ta-select__list {
   min-inline-size: 0;
+  max-inline-size: min(28rem, calc(100vw - 2 * var(--ta-space-2)));
 }
 .app-edition-select [role="option"] {
   white-space: normal;
@@ -3106,10 +3106,6 @@ html[data-tv] .app-connect .app-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-6);
-}
-.app-sync-receiver {
-  margin-block-start: var(--ta-space-5);
-  max-inline-size: 60ch;
 }
 .app-sync-receiver p {
   margin: 0;

@@ -1520,19 +1520,17 @@ function Connected({
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <>
-        <DevicesScreen
-          scenes={!narrow && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
-          android={android}
-          dsd={dsd}
-          format={soundFormat}
-          compact={narrow}
-          castRoute={route}
-          onConnect={openConnect}
-          onReceivers={openReceivers}
-        />
-        {info && <SyncReceiver key={info.url + info.username} />}
-      </>
+      <DevicesScreen
+        scenes={!narrow && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
+        sync={info && <SyncReceiver key={info.url + info.username} />}
+        android={android}
+        dsd={dsd}
+        format={soundFormat}
+        compact={narrow}
+        castRoute={route}
+        onConnect={openConnect}
+        onReceivers={openReceivers}
+      />
     ) : screen.kind === "outputs" ? (
       <OutputHub
         scenes={<ScenesPanel narrow={narrow} onEdit={editScenes} />}
@@ -1763,26 +1761,28 @@ function Connected({
             icon: <Library size={18} />,
             keywords: "folders sources server account youtube tunein",
             content: (
-              <>
-                {info ? null : <ConnectServerSection onConnect={onConnect} />}
-                {narrow && info && (
-                  <section className="app-account" aria-label="Server connection">
-                    <span>
-                      {info.username} · {info.url}
-                    </span>
-                    {!info.checkCertificate && (
-                      <span className="app-account__warning">Certificate not checked</span>
-                    )}
-                    <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
-                      Disconnect
-                    </Button>
-                  </section>
-                )}
-                <DeviceFoldersSection />
+              <div className="app-stacks">
+                <div className="app-stack">
+                  {info ? null : <ConnectServerSection onConnect={onConnect} />}
+                  {narrow && info && (
+                    <section className="app-account" aria-label="Server connection">
+                      <span>
+                        {info.username} · {info.url}
+                      </span>
+                      {!info.checkCertificate && (
+                        <span className="app-account__warning">Certificate not checked</span>
+                      )}
+                      <Button icon={<LogOut size={16} />} onClick={onDisconnect}>
+                        Disconnect
+                      </Button>
+                    </section>
+                  )}
+                  <DeviceFoldersSection />
+                </div>
                 {info && status !== "offline" && (
                   <StreamingSettings statuses={providers.list} onSaved={providers.refresh} />
                 )}
-              </>
+              </div>
             ),
           },
           {
@@ -1793,32 +1793,34 @@ function Connected({
             keywords:
               "gapless smart fade scene schedule shortcut widget queue connect player remote lights lighting Govee LAN ambient reactive",
             content: (
-              <>
+              <div className="app-stacks">
                 <CrossfadeSection phone={android}>
                   <QueueEndSetting signedIn={!!info} />
                 </CrossfadeSection>
-                <SceneSettings narrow={narrow} />
-                <ConnectPreferences signedIn={!!info} />
-                <Glass as="section" className="app-playback-settings">
-                  <LightingSettings
-                    scope="app"
-                    api={lighting}
-                    targets={[
-                      { value: "local", label: "This device · any output" },
-                      ...lightOutputs.map((d) => ({ value: `output:${d.id}`, label: d.name })),
-                      { value: "direct", label: "Any direct cast" },
-                      ...(route.target?.kind === "direct"
-                        ? [
-                            {
-                              value: `direct:${route.target.device.id}`,
-                              label: `Direct · ${route.target.device.name}`,
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
-                </Glass>
-              </>
+                <div className="app-stack">
+                  <SceneSettings narrow={narrow} />
+                  <ConnectPreferences signedIn={!!info} />
+                  <Glass as="section" className="app-playback-settings">
+                    <LightingSettings
+                      scope="app"
+                      api={lighting}
+                      targets={[
+                        { value: "local", label: "This device · any output" },
+                        ...lightOutputs.map((d) => ({ value: `output:${d.id}`, label: d.name })),
+                        { value: "direct", label: "Any direct cast" },
+                        ...(route.target?.kind === "direct"
+                          ? [
+                              {
+                                value: `direct:${route.target.device.id}`,
+                                label: `Direct · ${route.target.device.name}`,
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </Glass>
+                </div>
+              </div>
             ),
           },
           ...(info
@@ -1852,10 +1854,10 @@ function Connected({
                   icon: <AppWindow size={18} />,
                   keywords: "tray background close keys hotkeys",
                   content: (
-                    <>
+                    <div className="app-stacks">
                       <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
                       <ShortcutSettings bindings={bindings} change={setBindings} />
-                    </>
+                    </div>
                   ),
                 },
               ]
