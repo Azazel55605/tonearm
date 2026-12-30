@@ -1,5 +1,8 @@
+import { installScrollEdges } from "./scrollEdges";
+
 /** Keep browser commands out of the player and admin UI. Events still reach the app's
- * own handlers, including long presses, text editing, sliders and navigation. */
+ * own handlers, including long presses, text editing, sliders and navigation. Also gives the
+ * scrollbars their reaction to the ends of a page. */
 export function installAppInteractions(surface: Window = window): () => void {
   const prevent = (event: Event) => event.preventDefault();
   const keydown = (event: KeyboardEvent) => {
@@ -27,7 +30,9 @@ export function installAppInteractions(surface: Window = window): () => void {
   surface.addEventListener("wheel", wheel, options);
   surface.addEventListener("gesturestart", prevent, options);
   surface.addEventListener("gesturechange", prevent, options);
+  const removeScrollEdges = installScrollEdges(surface);
   return () => {
+    removeScrollEdges();
     surface.removeEventListener("contextmenu", prevent, true);
     surface.removeEventListener("keydown", keydown, true);
     surface.removeEventListener("wheel", wheel, true);

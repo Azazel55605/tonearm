@@ -17,7 +17,105 @@ body {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--ta-color-line-strong) transparent;
+  scrollbar-color: color-mix(
+      in srgb,
+      var(--ta-color-text-tertiary),
+      var(--ta-art-vibrant) var(--ta-glass-rim-art-mix)
+    )
+    transparent;
+}
+
+/* How far the thumb has melted into the top and bottom of its track (0 to 1), and how hard it is
+   being squashed against them. scrollEdges.ts animates these on the scrolling element. They
+   aren't inherited, so a change doesn't restyle everything inside. */
+@property --ta-scroll-start {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+@property --ta-scroll-end {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --ta-scroll-press-start {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --ta-scroll-press-end {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+/* WebKitGTK redraws a scrollbar only when something its element passes on has changed, so this
+   runs along with the others. Everything resets it, so it goes no further than the children. */
+@property --ta-scroll-tick {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+/* With a mouse, the thumb takes the album colour like the glass rim: bright at the top, fading
+   down. The standard properties only take one colour, and setting them turns these off, so
+   other browsers and touch screens keep the plain bar above. */
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    * {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+      --ta-scroll-tick: 0;
+    }
+
+    ::-webkit-scrollbar {
+      inline-size: 8px;
+      block-size: 8px;
+    }
+
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      --_from: color-mix(
+        in srgb,
+        var(--ta-color-text-tertiary),
+        var(--ta-art-vibrant) var(--ta-glass-rim-art-mix)
+      );
+      min-block-size: 40px;
+      min-inline-size: 40px;
+      border: 2px solid transparent;
+      border-radius: var(--ta-radius-pill);
+      background: linear-gradient(to bottom, var(--_from), var(--ta-color-line-strong)) padding-box;
+    }
+
+    /* The transparent border is the space around the thumb. It closes at an end the thumb melts
+       into, and opens at the far end while the thumb is squashed. */
+    ::-webkit-scrollbar-thumb:vertical {
+      --ta-scroll-start: inherit;
+      --ta-scroll-end: inherit;
+      --ta-scroll-press-start: inherit;
+      --ta-scroll-press-end: inherit;
+      --_round-start: calc(2px * (1 - var(--ta-scroll-start)));
+      --_round-end: calc(2px * (1 - var(--ta-scroll-end)));
+      --_gap-start: calc(var(--_round-start) + 18px * var(--ta-scroll-press-end));
+      --_gap-end: calc(var(--_round-end) + 18px * var(--ta-scroll-press-start));
+      border-width: var(--_gap-start) 2px var(--_gap-end);
+      border-radius: 4px 4px 4px 4px / calc(var(--_gap-start) + var(--_round-start))
+        calc(var(--_gap-start) + var(--_round-start)) calc(var(--_gap-end) + var(--_round-end))
+        calc(var(--_gap-end) + var(--_round-end));
+    }
+
+    ::-webkit-scrollbar-thumb:horizontal {
+      background-image: linear-gradient(to right, var(--_from), var(--ta-color-line-strong));
+    }
+
+    ::-webkit-scrollbar-thumb:hover,
+    ::-webkit-scrollbar-thumb:active {
+      background-image: linear-gradient(to bottom, var(--_from), var(--_from));
+    }
+  }
 }
 
 ::selection {
