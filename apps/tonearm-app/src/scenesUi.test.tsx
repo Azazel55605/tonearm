@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ambient, outputs, sound } from "./bridge";
 import { NoticeProvider, NoticeStore } from "./notices";
-import { LastScene, SceneNotices, ScenesButton, ScenesPanel } from "./Scenes";
+import { LastScene, SceneNotices, ScenesButton, ScenesPanel } from "./SceneControls";
 import { SceneSettings } from "./SceneSettings";
 import { cleanScene, describeScene, liveSetup, sceneStore, withEndpoint } from "./sceneStore";
 import { scenes, type Scene, type SceneLibrary, type ScenePreview } from "./scenes";

@@ -11,7 +11,7 @@ import {
 } from "@tonearm/design";
 import type { PlayerState } from "./usePlayer";
 import { AndroidAudioDiagnostics } from "./AndroidAudio";
-import { LastScene } from "./Scenes";
+import { LastScene } from "./SceneControls";
 import { TimelineCard } from "./Timeline";
 import { appInfo, engineSelfTest, inTauri, type AppInfo } from "./bridge";
 

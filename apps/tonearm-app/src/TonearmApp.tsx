@@ -205,7 +205,7 @@ import {
   useConnectPrompt,
 } from "./Connect";
 import { CrossfadeSection, HistorySection, SoundProvider } from "./SoundSettings";
-import { SceneNotices, ScenesButton, ScenesPanel } from "./Scenes";
+import { SceneNotices, ScenesButton, ScenesPanel } from "./SceneControls";
 import { SceneSettings } from "./SceneSettings";
 import { Settings } from "./Settings";
 import { RoomScreen, SharedListening } from "./Rooms";
