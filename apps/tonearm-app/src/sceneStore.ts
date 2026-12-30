@@ -336,6 +336,7 @@ export const reasonLabels: Record<SceneRun["reason"], string> = {
   schedule: "Schedule",
   connection: "Output connected",
   shortcut: "Shortcut",
+  connect: "Tonearm Connect",
 };
 
 /** The scene's name, even after it was deleted. */

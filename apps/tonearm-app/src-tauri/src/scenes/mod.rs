@@ -29,6 +29,7 @@ pub(super) struct Scenes {
 #[serde(rename_all = "camelCase")]
 enum Reason {
     Manual,
+    Connect,
     Schedule,
     Connection,
     #[cfg(target_os = "android")]
@@ -295,6 +296,9 @@ async fn activate(
     }
     let endpoint = lib.bindings.get(id).and_then(|b| b.setup.endpoint.clone());
     let (preview, plan) = play::check(app, scene, endpoint.clone()).await;
+    if reason == Reason::Connect && plan.as_ref().is_some_and(|p| p.focus.is_some()) {
+        return Err("A connected scene cannot redirect playback to a different player.".into());
+    }
     if !preview.ready {
         return Err(preview.error());
     }
@@ -411,4 +415,22 @@ pub fn start(app: &AppHandle) {
         }
     });
     tauri::async_runtime::spawn(triggers::watch(app.clone()));
+}
+/// Never run a definition supplied over the network. The server and this
+/// installation must agree on the same local scene, including its settings.
+pub(super) async fn connected(app: &AppHandle, definition: &str) -> Result<(), String> {
+    let s = app.state::<AppState>();
+    let sc: Scene = serde_json::from_str(definition).map_err(|_| "Invalid scene.")?;
+    if !matches!(sc.target, Target::Current | Target::Local) || s.cast_system.focus().is_some() {
+        return Err("Choose a local scene and leave casting first.".into());
+    }
+    let owner = account(&s);
+    let who = owner.clone();
+    let lib = blocking(app.clone(), move |s| read(s, &who)).await?;
+    if lib.conflict.is_some() || lib.pending || lib.find(&sc.id)? != &sc {
+        return Err("Sync the scene on this player first.".into());
+    }
+    run(app, &owner, &sc.id, lib.version, Reason::Connect)
+        .await
+        .map(|_| ())
 }

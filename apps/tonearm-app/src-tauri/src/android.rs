@@ -140,6 +140,24 @@ pub fn scene_requested<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>) {
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
+#[jni_mangle("com.tonearm.player.AudioBridge")]
+pub fn music_card_changed<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>) {
+    use tauri::Emitter;
+    unowned
+        .with_env(|_| -> JniResult<()> {
+            if let Some(app) = media::app() {
+                let _ = app.emit("music-card-changed", ());
+            }
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+pub fn music_card(action: &str) -> std::result::Result<serde_json::Value, String> {
+    serde_json::from_str(&read_for_output(jni_str!("musicCard"), action)?)
+        .map_err(|e| e.to_string())
+}
+
 pub fn take_scene() -> Option<String> {
     with_bridge(|env, bridge| {
         let token = env

@@ -16,7 +16,7 @@ async fn grant(s: &Server, token: &str) -> String {
         .unwrap()
         .into()
 }
-async fn browser(s: &Server, token: &str) -> Value {
+pub(super) async fn browser(s: &Server, token: &str) -> Value {
     let code = grant(s, token).await;
     let pair = || {
         s.call(

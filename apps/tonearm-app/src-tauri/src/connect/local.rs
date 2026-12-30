@@ -30,6 +30,7 @@ fn details(app: &AppHandle) -> Details {
         .unwrap_or_default();
     Details {
         timed_play: true,
+        scenes: true,
         output: list.selected,
         outputs: list
             .devices
@@ -392,6 +393,44 @@ async fn media(
     }
 }
 
+async fn prepare_command(
+    app: &AppHandle,
+    client: &Client,
+    r: &Request,
+    limit: Option<Instant>,
+    mirror: bool,
+) -> Result<Option<Command>, String> {
+    let s = app.state::<AppState>();
+    Ok(match &r.action {
+        Action::Observe => None,
+        Action::Scene { definition } => {
+            if mirror || s.connect.mirroring() {
+                return Err("Leave the listening room first.".into());
+            }
+            crate::scenes::connected(app, definition).await?;
+            None
+        }
+        Action::AdoptRadio { continuation } => {
+            if mirror || s.connect.mirroring() {
+                return Err("A room follower cannot start a station.".into());
+            }
+            Some(Command::AdoptRadio(continuation.clone()))
+        }
+        Action::Align { at_ms, position_ms } => {
+            Some(super::clock::align(&s, client, r, limit.is_some(), *at_ms, *position_ms).await?)
+        }
+        Action::Output { id } => {
+            select(app, id.clone()).await?;
+            None
+        }
+        Action::Sound { output, sound } => {
+            set_sound(app, output.clone(), sound.clone()).await?;
+            None
+        }
+        _ => Some(media(app, client, r, limit, mirror).await?),
+    })
+}
+
 pub(super) async fn execute(
     app: &AppHandle,
     client: &Client,
@@ -406,27 +445,7 @@ pub(super) async fn execute(
     let _serial = s.connect.serial.lock().await;
     check(&s, client, &r, limit.is_some())?;
     let before = s.connect.lock().failures;
-    let command = match &r.action {
-        Action::Observe => None,
-        Action::AdoptRadio { continuation } => {
-            if mirror || s.connect.mirroring() {
-                return Err("A room follower cannot start a station.".into());
-            }
-            Some(Command::AdoptRadio(continuation.clone()))
-        }
-        Action::Align { at_ms, position_ms } => {
-            Some(super::clock::align(&s, client, &r, limit.is_some(), *at_ms, *position_ms).await?)
-        }
-        Action::Output { id } => {
-            select(app, id.clone()).await?;
-            None
-        }
-        Action::Sound { output, sound } => {
-            set_sound(app, output.clone(), sound.clone()).await?;
-            None
-        }
-        _ => Some(media(app, client, &r, limit, mirror).await?),
-    };
+    let command = prepare_command(app, client, &r, limit, mirror).await?;
     let mut receiver = s.connect.applied.subscribe();
     let id = s
         .connect

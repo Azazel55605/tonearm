@@ -22,6 +22,7 @@ use tower::ServiceExt;
 mod casting;
 #[path = "connect/requests.rs"]
 mod connect;
+mod jukebox;
 #[path = "listening/requests.rs"]
 mod listening;
 mod management;

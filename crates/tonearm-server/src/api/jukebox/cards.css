@@ -1,0 +1,171 @@
+/* This file is embedded verbatim in exported standalone print documents.
+   The drawn parts come from face.rs; this places the cover and the text. */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    3mm "Hanken Grotesk",
+    "Noto Sans",
+    system-ui,
+    sans-serif;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+section {
+  width: var(--pw);
+  height: var(--ph);
+  display: grid;
+  grid-template-columns: repeat(var(--cols), var(--w));
+  grid-template-rows: repeat(var(--rows), var(--h));
+  place-content: center;
+  gap: 5mm;
+  break-after: page;
+  overflow: hidden;
+  background: white;
+}
+section:last-child {
+  break-after: auto;
+}
+.trim {
+  position: relative;
+}
+.marks .trim:before,
+.marks .trim:after {
+  content: "";
+  position: absolute;
+  inset: -2mm 0;
+  border-inline: 0.16mm solid #777;
+}
+.marks .trim:after {
+  inset: 0 -2mm;
+  border-inline: none;
+  border-block: 0.16mm solid #777;
+  z-index: -1;
+}
+.marks .trim {
+  isolation: isolate;
+}
+article {
+  width: var(--w);
+  height: var(--h);
+  position: relative;
+  overflow: hidden;
+  color: var(--text);
+}
+article > svg,
+article > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+article > img {
+  inset: var(--cover-y) auto auto var(--cover-x);
+  width: var(--cover);
+  height: var(--cover);
+  border-radius: calc(var(--cover) * 0.035);
+  object-fit: cover;
+}
+.sleeve article > img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.label {
+  font-family: "Martian Mono", ui-monospace, monospace;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+.caption {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  left: var(--cover-x);
+  bottom: var(--cover-y);
+  width: var(--measure);
+}
+small {
+  font:
+    500 var(--kind) / 1 "Martian Mono",
+    ui-monospace,
+    monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+strong {
+  font:
+    700 var(--title) / 1.1 "Bricolage Grotesque",
+    "Hanken Grotesk",
+    "Noto Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+strong.long {
+  font-size: calc(var(--title) * 0.8);
+}
+.caption span {
+  font-size: var(--by);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.sleeve .caption span,
+.sleeve small {
+  color: var(--text);
+}
+.wallet {
+  --kind: 1.7mm;
+  --title: 4.3mm;
+  --by: 2.6mm;
+  --gap: 0.8mm;
+  --measure: 32mm;
+}
+.square {
+  --kind: 2.1mm;
+  --title: 7.4mm;
+  --by: 3.6mm;
+  --gap: 1.6mm;
+  --measure: 66mm;
+}
+.postcard {
+  --kind: 2.5mm;
+  --title: 8.2mm;
+  --by: 4.4mm;
+  --gap: 1.9mm;
+  --measure: 62mm;
+}
+@media screen {
+  body {
+    background: #b4b1ad;
+  }
+  section {
+    margin: 0 auto 14px;
+    box-shadow: 0 2px 6px #0002;
+  }
+  body.single {
+    background: none;
+  }
+}
+.single section {
+  display: block;
+}
+@media print {
+  section {
+    height: calc(var(--ph) - 0.1mm);
+    break-inside: avoid;
+  }
+}

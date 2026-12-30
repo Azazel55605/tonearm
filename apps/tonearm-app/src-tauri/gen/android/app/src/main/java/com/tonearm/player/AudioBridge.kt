@@ -118,6 +118,8 @@ object AudioBridge {
     private external fun nativeInit(context: Context, television: Boolean)
     external fun outputsChanged()
     external fun sceneRequested()
+    external fun musicCardChanged()
+    fun musicCard(data: String): String = MusicCards.request(activity.get(), data)
     fun takeScene(): String = SceneShortcuts.take()
     fun sceneShortcuts(json: String) = SceneShortcuts.publish(context, json)
     fun sceneUsbReady(id: String): Boolean = UsbAudio.outputs().singleOrNull { it.id == id }?.granted == true

@@ -15,6 +15,9 @@
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -50,7 +53,32 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tonearm" android:host="card" android:pathPrefix="/" />
+            </intent-filter>
         </activity>
+        <!-- Older NFC services don't have Android 17's dispatch permission.
+             Enable exactly one NFC alias without restricting the main launcher. -->
+        <activity-alias android:name=".LegacyMusicTag" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="@bool/legacy_music_tag">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tonearm" android:host="card" android:pathPrefix="/" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".MusicTag" android:targetActivity=".MainActivity"
+            android:enabled="@bool/protected_music_tag"
+            android:exported="true" android:permission="android.permission.DISPATCH_NFC_MESSAGE">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tonearm" android:host="card" android:pathPrefix="/" />
+            </intent-filter>
+        </activity-alias>
 
         <meta-data android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />

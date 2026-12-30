@@ -23,6 +23,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     AudioBridge.attach(applicationContext)
     if (savedInstanceState == null) SceneShortcuts.accept(intent)
+    if (savedInstanceState == null) MusicCards.accept(intent)
     volumeControlStream = AudioManager.STREAM_MUSIC
     // Start on the default surface until the saved appearance is loaded.
     val darkSurface = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -39,6 +40,7 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: android.content.Intent) {
     super.onNewIntent(intent)
     SceneShortcuts.accept(intent)
+    MusicCards.accept(intent)
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -58,7 +60,7 @@ class MainActivity : TauriActivity() {
     PlaybackService.receiverKey(event) || tvRemote?.dispatch(event) == true || super.dispatchKeyEvent(event)
 
   override fun onResume() { super.onResume(); AndroidOutputs.foreground(true); DownloadService.foreground(applicationContext) }
-  override fun onPause() { AndroidOutputs.foreground(false); super.onPause() }
+  override fun onPause() { MusicCards.leave(this); AndroidOutputs.foreground(false); super.onPause() }
 
   override fun onDestroy() {
     tvRemote?.dispose()

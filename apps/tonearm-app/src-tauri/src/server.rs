@@ -79,6 +79,15 @@ pub struct Server {
 fn sharing_request(method: &str, path: &str) -> bool {
     let segments = path.split('/').collect::<Vec<_>>();
     let playlist = |id: &str| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit());
+    if let ["jukebox", rest @ ..] = segments.as_slice() {
+        return match (method, rest) {
+            ("GET" | "POST", ["cards" | "pairings"]) | ("POST", ["print"]) => true,
+            ("GET" | "PUT" | "DELETE", ["cards", id])
+            | ("POST", ["cards", id, "play"])
+            | ("DELETE", ["pairings", id]) => playlist(id),
+            _ => false,
+        };
+    }
     match (method, segments.as_slice()) {
         ("GET" | "POST", ["broadcasts" | "rooms"]) => true,
         ("GET" | "PUT", ["playlists", id, "members"])
@@ -849,6 +858,14 @@ mod tests {
         let room = format!("rooms/room_{}", "_".repeat(43));
         assert!(sharing_request("GET", &playlist));
         assert!(sharing_request("GET", "rooms"));
+        assert!(sharing_request("POST", "jukebox/cards"));
+        assert!(sharing_request(
+            "POST",
+            &format!("jukebox/cards/{}/play", "a".repeat(32))
+        ));
+        assert!(!sharing_request("POST", "jukebox/reader"));
+        assert!(!sharing_request("POST", "home-assistant"));
+        assert!(!sharing_request("POST", "jukebox/cards/../play"));
         assert!(sharing_request("GET", &room));
         assert!(sharing_request("PUT", &playlist));
         assert!(sharing_request("DELETE", &format!("{playlist}/23")));

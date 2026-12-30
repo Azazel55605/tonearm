@@ -32,6 +32,7 @@ mod history;
 mod lighting;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod music_cards;
 mod playback;
 mod radio;
 #[cfg(any(test, target_os = "android"))]
@@ -1349,6 +1350,9 @@ pub fn run() {
             server_disconnect,
             api_get,
             api_send,
+            music_cards::music_card_export,
+            #[cfg(target_os = "android")]
+            music_cards::android_music_card,
             casting::cast_discover,
             casting_system::cast_focus,
             casting_system::cast_observe,

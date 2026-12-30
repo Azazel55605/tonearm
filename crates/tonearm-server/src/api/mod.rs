@@ -15,6 +15,7 @@ mod downloads;
 pub mod dto;
 mod enrichment;
 pub mod folders;
+mod jukebox;
 pub mod library;
 pub(crate) mod lighting;
 pub mod listening;
@@ -69,6 +70,7 @@ use crate::AppState;
         (name = "providers", description = "External music and live radio"),
         (name = "scans", description = "Library scans"),
         (name = "scenes", description = "Private listening scenes"),
+        (name = "jukebox", description = "Music cards, readers and Home Assistant"),
         (name = "system", description = "Health"),
     )
 )]
@@ -139,6 +141,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(connect::schedules::cancel))
         .routes(routes!(library::stats))
         .merge(metadata_routes())
+        .merge(jukebox::routes())
         .merge(maintenance::routes())
         .routes(routes!(library::changes))
         .routes(routes!(downloads::candidates))

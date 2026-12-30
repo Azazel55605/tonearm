@@ -57,7 +57,7 @@ export interface ScenePreview {
 }
 export interface SceneRun {
   id: string;
-  reason: "manual" | "schedule" | "connection" | "shortcut";
+  reason: "manual" | "schedule" | "connection" | "shortcut" | "connect";
   atMs: number;
   error: string | null;
   warnings: string[];

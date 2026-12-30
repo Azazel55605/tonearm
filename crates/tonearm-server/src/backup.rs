@@ -41,7 +41,7 @@ const EXCLUDED: &[&str] = &[
     "Music and sidecars",
     "Device downloads",
     "Environment variables and provider keys",
-    "Sessions, API tokens, Sendspin keys and pairings",
+    "Sessions, API tokens, Sendspin keys, reader and Home Assistant pairings",
     "Generated thumbnails and video",
 ];
 
@@ -213,7 +213,7 @@ impl Backups {
             .await?;
         ensure!(hex(&instance, 32), "Invalid server identity");
         sqlx::raw_sql("DELETE FROM sessions; DELETE FROM api_tokens; DELETE FROM provider_accounts;
-            DELETE FROM sendspin_players; DELETE FROM sendspin_identity;
+            DELETE FROM sendspin_players; DELETE FROM sendspin_identity; DELETE FROM automation_pairings;
             UPDATE acoustid_settings SET credentials=NULL, enabled=0;
             UPDATE backup_schedule SET enabled=0,last_attempt=NULL,last_success=NULL,last_error=NULL;
             UPDATE scan_jobs SET status='failed',finished_at=unixepoch(),message='Scan interrupted at snapshot.' WHERE status='running';
@@ -400,7 +400,7 @@ async fn validate(db: &mut SqliteConnection) -> Result<()> {
         "Restore with a matching Tonearm database version"
     );
     let invalid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM api_tokens)
-        OR EXISTS(SELECT 1 FROM provider_accounts) OR EXISTS(SELECT 1 FROM sendspin_identity) OR EXISTS(SELECT 1 FROM sendspin_players)
+        OR EXISTS(SELECT 1 FROM automation_pairings) OR EXISTS(SELECT 1 FROM provider_accounts) OR EXISTS(SELECT 1 FROM sendspin_identity) OR EXISTS(SELECT 1 FROM sendspin_players)
         OR EXISTS(SELECT 1 FROM acoustid_settings WHERE credentials IS NOT NULL)
         OR EXISTS(SELECT 1 FROM artwork WHERE hash NOT IN (SELECT name FROM backup_resources))").fetch_one(&mut *db).await?;
     ensure!(!invalid, "Incomplete or unsanitised snapshot");

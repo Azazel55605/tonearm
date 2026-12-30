@@ -24,6 +24,7 @@ tempfile.workspace = true
 tonearm-core = { workspace = true, features = ["utoipa"] }
 tonearm-decode.workspace = true
 image.workspace = true
+qrcode.workspace = true
 resvg.workspace = true
 tonearm-library.workspace = true
 tonearm-listening.workspace = true
@@ -56,6 +57,7 @@ tower.workspace = true
 [dev-dependencies]
 syncspin-client.workspace = true
 rcgen.workspace = true
+rqrr.workspace = true
 symphonia.workspace = true
 tonearm-cast = { workspace = true, features = ["testing"] }
 ureq.workspace = true

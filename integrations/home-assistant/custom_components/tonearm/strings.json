@@ -1,0 +1,37 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tonearm",
+        "description": "Use the server address and the Home Assistant pairing key from Tonearm admin.",
+        "data": { "url": "Tonearm server URL", "token": "Pairing key" }
+      },
+      "reauth_confirm": {
+        "title": "Pair Tonearm again",
+        "description": "Create a replacement Home Assistant pairing on the same Tonearm server.",
+        "data": {
+          "url": "[%key:component::tonearm::config::step::user::data::url%]",
+          "token": "[%key:component::tonearm::config::step::user::data::token%]"
+        }
+      },
+      "reconfigure": {
+        "title": "Update Tonearm connection",
+        "data": {
+          "url": "[%key:component::tonearm::config::step::user::data::url%]",
+          "token": "[%key:component::tonearm::config::step::user::data::token%]"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach this Tonearm server.",
+      "invalid_auth": "The pairing key is invalid or has been revoked.",
+      "invalid_url": "Enter a server URL starting with http:// or https://."
+    },
+    "abort": {
+      "already_configured": "This Tonearm server is already configured.",
+      "wrong_account": "Use the same Tonearm server.",
+      "reauth_successful": "Tonearm paired again.",
+      "reconfigure_successful": "Tonearm connection updated."
+    }
+  }
+}

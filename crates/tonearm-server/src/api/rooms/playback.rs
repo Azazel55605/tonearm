@@ -22,9 +22,9 @@ pub enum Target {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Endpoint {
+pub(in crate::api) struct Endpoint {
     pub target: Target,
-    name: String,
+    pub name: String,
     #[serde(skip)]
     session: String,
     pub timed: bool,

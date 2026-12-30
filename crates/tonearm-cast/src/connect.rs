@@ -40,6 +40,9 @@ pub struct Details {
     /// Can estimate the server clock and schedule a prepared playhead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub timed_play: bool,
+    /// Can validate and run a synced local listening scene.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scenes: bool,
     pub outputs: Vec<Choice>,
     pub output: String,
     pub presets: Vec<Choice>,
@@ -88,6 +91,10 @@ pub fn valid_tracks(ids: &[i64]) -> bool {
 pub enum Action {
     /// A handoff asks for a fresh playhead before starting the destination.
     Observe,
+    /// The player compares this with its own synced definition before activation.
+    Scene {
+        definition: String,
+    },
     /// Attach only after the old output acknowledged its pause.
     AdoptRadio {
         continuation: tonearm_core::radio::Continuation,
@@ -153,6 +160,9 @@ impl Request {
     pub fn valid(&self) -> bool {
         use crate::Command;
         match &self.action {
+            Action::Scene { definition } => {
+                self.session_id.is_some() && self.revision.is_some() && definition.len() <= 65536
+            }
             Action::AdoptRadio { continuation } => {
                 self.session_id.is_some() && self.revision.is_some() && continuation.server_valid()
             }

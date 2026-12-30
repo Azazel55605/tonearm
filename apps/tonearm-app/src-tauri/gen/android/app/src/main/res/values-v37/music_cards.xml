@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="legacy_music_tag">false</bool>
+    <bool name="protected_music_tag">true</bool>
+</resources>

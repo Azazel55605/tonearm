@@ -146,7 +146,7 @@ impl Casting {
             .unwrap_or(id)
     }
 
-    fn snapshot(&self, id: i64) -> Option<Snapshot> {
+    pub(super) fn snapshot(&self, id: i64) -> Option<Snapshot> {
         self.hosts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1078,6 +1078,34 @@ pub(crate) async fn record_plays(db: sqlx::SqlitePool, casting: std::sync::Weak<
             }
         }
     }
+}
+
+/// External controls must not wake an offline receiver or follow it to a
+/// different coordinator. Reuse the normal bounded receiver check cache.
+pub(super) async fn automation_ready(s: &AppState, id: i64) -> ApiResult<()> {
+    let (device, display) = saved(s, id).await?;
+    if !s.casting.active(id) {
+        let fresh = s
+            .casting
+            .checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .and_then(|c| c.at)
+            .is_some_and(|t| t.elapsed() < CHECK_EVERY);
+        if !fresh {
+            s.casting.probe(id, &device).await?;
+        }
+        if !matches!(
+            s.casting.entry(id, device, display).status,
+            ReceiverStatus::Available | ReceiverStatus::Playing
+        ) {
+            return Err(ApiError::Conflict(
+                "This receiver is busy or offline.".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

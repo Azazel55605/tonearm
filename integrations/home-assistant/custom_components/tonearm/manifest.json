@@ -1,0 +1,14 @@
+{
+  "domain": "tonearm",
+  "name": "Tonearm",
+  "categories": ["media_entertainment.music_radio_services"],
+  "codeowners": ["@Azazel55605"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://github.com/Azazel55605/tonearm/tree/main/integrations/home-assistant",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Azazel55605/tonearm/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

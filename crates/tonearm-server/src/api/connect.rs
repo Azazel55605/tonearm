@@ -168,6 +168,12 @@ impl Hub {
         }
         Ok(Some(p.wake.clone()))
     }
+    pub(super) fn owned(&self, user: i64, id: &str) -> bool {
+        self.lock()
+            .get(id)
+            .is_some_and(|p| p.owner == user && p.visible(user))
+    }
+
     /// Position reports arrive about a second apart. Project a playing
     /// snapshot to the instant the room samples it, without changing its revision.
     pub(super) fn observe(&self, user: i64, id: &str) -> ApiResult<(String, Snapshot)> {
@@ -225,8 +231,10 @@ impl Hub {
                 .filter(|p| p.visible(user))
                 .ok_or_else(unavailable)?;
             if (p.owner != user || mirror)
-                && (matches!(request.action, Action::AdoptRadio { .. })
-                    || matches!(&request.action, Action::Transfer{queue,..} if queue.continuation.is_some()))
+                && (matches!(
+                    request.action,
+                    Action::AdoptRadio { .. } | Action::Scene { .. }
+                ) || matches!(&request.action, Action::Transfer{queue,..} if queue.continuation.is_some()))
             {
                 return Err(ApiError::Forbidden);
             }
@@ -343,11 +351,11 @@ pub(super) fn remove_player(hub: &Hub, id: &str) {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-struct ConnectPlayer {
-    id: String,
-    name: String,
-    mine: bool,
-    here: bool,
+pub(super) struct ConnectPlayer {
+    pub id: String,
+    pub name: String,
+    pub mine: bool,
+    pub here: bool,
     state: tonearm_cast::State,
     current: Option<i64>,
     output: String,
@@ -368,23 +376,20 @@ pub struct ConnectDirectory {
     schedules: Vec<schedules::Alarm>,
 }
 
-/// Live players visible to this login plus private resume and schedule data.
-#[utoipa::path(get,path="/connect",tag="connect",responses((status=200,body=ConnectDirectory)),security(("bearer"=[])))]
-pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<ConnectDirectory>> {
-    let me = player_id(&s, &p).await?;
+pub(super) fn players(s: &AppState, user: i64, me: &str) -> Vec<ConnectPlayer> {
     let mut players: Vec<_> = s
         .connect
         .lock()
         .iter()
-        .filter(|(_, player)| player.visible(p.user_id))
+        .filter(|(_, player)| player.visible(user))
         .filter_map(|(id, player)| {
             let view = &player.snapshot;
             let details = view.connect.as_ref()?;
             Some(ConnectPlayer {
                 id: id.clone(),
                 name: player.name.clone(),
-                mine: player.owner == p.user_id,
-                here: id == &me,
+                mine: player.owner == user,
+                here: id == me,
                 state: view.state,
                 current: view.queue.get(view.index).copied(),
                 output: details.output.clone(),
@@ -392,22 +397,25 @@ pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Con
             })
         })
         .collect();
-    players.extend(
-        s.sendspin
-            .list(p.user_id)
-            .into_iter()
-            .map(|view| ConnectPlayer {
-                id: view.id,
-                name: view.name,
-                mine: true,
-                here: false,
-                state: view.state,
-                current: view.current,
-                output: "Sendspin".into(),
-                outputs: vec![],
-            }),
-    );
+    players.extend(s.sendspin.list(user).into_iter().map(|view| ConnectPlayer {
+        id: view.id,
+        name: view.name,
+        mine: true,
+        here: false,
+        state: view.state,
+        current: view.current,
+        output: "Sendspin".into(),
+        outputs: vec![],
+    }));
     players.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    players
+}
+
+/// Live players visible to this login plus private resume and schedule data.
+#[utoipa::path(get,path="/connect",tag="connect",responses((status=200,body=ConnectDirectory)),security(("bearer"=[])))]
+pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<ConnectDirectory>> {
+    let me = player_id(&s, &p).await?;
+    let players = players(&s, p.user_id, &me);
     let resume: Option<(i64, sqlx::types::Json<Queue>)> =
         sqlx::query_as("SELECT saved_at,queue FROM connect_resume WHERE user_id=?")
             .bind(p.user_id)
@@ -451,6 +459,9 @@ pub async fn control(
     Json(r): Json<Request>,
 ) -> ApiResult<Json<Snapshot>> {
     access(&p)?;
+    if matches!(r.action, Action::Scene { .. }) {
+        return Err(ApiError::Forbidden);
+    }
     Ok(Json(s.connect.dispatch(p.user_id, &id, r).await?))
 }
 

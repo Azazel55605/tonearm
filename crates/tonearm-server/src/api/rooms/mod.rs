@@ -15,7 +15,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use playback::{Endpoint, Target};
+pub(super) use playback::{Endpoint, Target};
 use requests::{Board, HOST, Song};
 use serde::Deserialize;
 use serde_json::{Value, json};
