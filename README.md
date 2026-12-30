@@ -1,5 +1,9 @@
 # Tonearm
 
+[![CI](https://github.com/Azazel55605/tonearm/actions/workflows/ci.yml/badge.svg)](https://github.com/Azazel55605/tonearm/actions/workflows/ci.yml)
+[![Release app](https://github.com/Azazel55605/tonearm/actions/workflows/release-app.yml/badge.svg)](https://github.com/Azazel55605/tonearm/actions/workflows/release-app.yml)
+[![Release image](https://github.com/Azazel55605/tonearm/actions/workflows/release-image.yml/badge.svg)](https://github.com/Azazel55605/tonearm/actions/workflows/release-image.yml)
+
 A bit-perfect music player ecosystem: a self-hosted media server for your NAS
 or Linux box, plus native Rust-based desktop and mobile apps that play local
 files, stream from the server, and send audio to network renderers.
