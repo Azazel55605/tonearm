@@ -416,19 +416,56 @@ pub(crate) async fn sessions_edit(
         Edit::Undo => QueueEdit::Undo,
         Edit::Redo => QueueEdit::Redo,
     };
-    restore(app, Some(guard), None, kind).await.map(|_| ())
+    restore(app, Some(guard), None, kind, None)
+        .await
+        .map(|_| ())
 }
 
 #[tauri::command]
 pub(crate) async fn sessions_open(app: AppHandle, guard: Guard, id: String) -> Result<(), String> {
-    restore(app, Some(guard), Some(id), QueueEdit::Local)
+    restore(app, Some(guard), Some(id), QueueEdit::Local, None)
         .await
         .map(|_| ())
 }
 
 #[tauri::command]
 pub(crate) async fn sessions_recover(app: AppHandle) -> Result<bool, String> {
-    restore(app, None, Some(LAST.into()), QueueEdit::Recover).await
+    restore(app, None, Some(LAST.into()), QueueEdit::Recover, None).await
+}
+
+/// A scene may replace the queue only at the checked revision. Restoring it
+/// is a guarded, paused undo, including when there was no previous queue.
+pub(crate) async fn scene_queue(
+    app: AppHandle,
+    expected: &tonearm_cast::Snapshot,
+    next: Queue,
+    play: bool,
+) -> Result<(), String> {
+    let guard = Guard {
+        session_id: expected.session_id.clone(),
+        revision: expected.revision,
+    };
+    let kind = if play {
+        QueueEdit::Local
+    } else {
+        QueueEdit::Undo
+    };
+    restore(app, Some(guard), None, kind, Some((next, play)))
+        .await
+        .map(|_| ())
+}
+
+fn validate_queue(queue: &Queue) -> Result<(), String> {
+    if queue.ids.len() > MAX_QUEUE
+        || queue.ids.contains(&0)
+        || queue
+            .continuation
+            .as_ref()
+            .is_some_and(|c| !c.station.valid())
+    {
+        return Err("Invalid saved queue.".into());
+    }
+    Ok(())
 }
 
 async fn restore(
@@ -436,6 +473,7 @@ async fn restore(
     guard: Option<Guard>,
     id: Option<String>,
     kind: QueueEdit,
+    scene: Option<(Queue, bool)>,
 ) -> Result<bool, String> {
     let s = app.state::<AppState>();
     let _serial = s.connect.serial.lock().await;
@@ -471,6 +509,13 @@ async fn restore(
             l.failures,
         )
     };
+    let forced = scene.as_ref().map(|(_, play)| *play);
+    let old = scene
+        .map(|(queue, _)| Checkpoint {
+            queue,
+            state: State::Paused,
+        })
+        .or(old);
     let Some(saved) = old.or_else(|| sessions.read(account.as_deref(), id.as_deref()?)) else {
         return if kind == QueueEdit::Recover {
             Ok(false)
@@ -481,19 +526,13 @@ async fn restore(
     if s.cast_system.active() || s.sendspin.enabled() {
         return Err("Return to local playback first.".into());
     }
-    let play = playing
-        && matches!(kind, QueueEdit::Undo | QueueEdit::Redo)
-        && saved.state == State::Playing;
+    let play = forced.unwrap_or(
+        playing
+            && matches!(kind, QueueEdit::Undo | QueueEdit::Redo)
+            && saved.state == State::Playing,
+    );
     let queue = saved.queue;
-    if queue.ids.len() > MAX_QUEUE
-        || queue.ids.contains(&0)
-        || queue
-            .continuation
-            .as_ref()
-            .is_some_and(|c| !c.station.valid())
-    {
-        return Err("Invalid saved queue.".into());
-    }
+    validate_queue(&queue)?;
     let ids = queue.ids.clone();
     let tracks = blocking(app.clone(), move |s| rows(s, &ids)).await?;
     guard.check(&s.connect.lock())?;

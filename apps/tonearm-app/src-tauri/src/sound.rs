@@ -96,14 +96,18 @@ pub async fn sound_set(
     crate::blocking(app, move |state| {
         store.validate();
         let mut playback = state.playback();
-        if save {
-            crate::save_json(&state.config_dir.join(FILE), &store)?;
-        }
+        let defaults = if save {
+            let defaults = state.scenes.sound_defaults(&store)?;
+            crate::save_json(&state.config_dir.join(FILE), &defaults)?;
+            Some(defaults)
+        } else {
+            None
+        };
         playback.set_sound(store.clone());
         drop(playback);
-        if save {
+        if let Some(defaults) = defaults {
             state.device.set_measurement(store.normalization.enabled());
-            state.direct.apply_sound(&store);
+            state.direct.apply_sound(&defaults);
         }
         Ok(())
     })

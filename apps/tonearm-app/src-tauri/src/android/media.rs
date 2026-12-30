@@ -512,6 +512,7 @@ pub fn outputs_changed() {
             }
         }
         drop(player);
+        state.scenes.inventory();
         let _ = app.emit("android-outputs", ());
     }
 }

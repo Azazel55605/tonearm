@@ -11,6 +11,7 @@ pub mod loudness;
 pub mod palette;
 pub mod pulse;
 pub mod radio;
+pub mod scenes;
 pub mod signal_path;
 pub mod smart_fade;
 pub mod tokens;

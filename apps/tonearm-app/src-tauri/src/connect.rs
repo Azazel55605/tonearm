@@ -300,6 +300,24 @@ impl Connect {
                     .and_then(|id| tonearm_core::radio::Station::from_track(*id, 50))
                     .is_some())
     }
+    pub(super) fn passthrough(&self) -> bool {
+        self.lock()
+            .path
+            .as_ref()
+            .and_then(|p| p["stages"].as_array())
+            .is_some_and(|stages| {
+                stages
+                    .iter()
+                    .any(|st| matches!(st["output"]["encoding"].as_str(), Some("dsd" | "dop")))
+            })
+    }
+    pub(super) fn snapshot(&self) -> Snapshot {
+        let live = self.lock();
+        Snapshot {
+            position_ms: live.audible_position(),
+            ..live.snapshot.clone()
+        }
+    }
     pub fn mirroring(&self) -> bool {
         self.lock().mirror.active
     }
@@ -465,6 +483,10 @@ pub async fn connect_action(
     if is_sendspin(&id)
         && let Action::Transport { control } = &mut request.action
     {
+        state.cast_system.limit(
+            |f| matches!(f,crate::casting_system::Focus::Connect{id:target,..} if *target==id),
+            &mut control.command,
+        )?;
         control.pause_history = state.history.paused();
     }
     remote(state.server.client()?, id, Some(request)).await

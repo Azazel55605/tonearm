@@ -787,7 +787,11 @@ pub(super) async fn cast_direct(
         .filter(|i| i.device.id == id)
         .ok_or("Select this direct receiver again.")?
         .host;
-    if let Some(c) = control {
+    if let Some(mut c) = control {
+        s.cast_system.limit(
+            |f| matches!(f,crate::casting_system::Focus::Direct{device} if device.id==id),
+            &mut c.command,
+        )?;
         host.control(c).await
     } else {
         Ok(host.snapshot())
@@ -804,6 +808,10 @@ pub(super) async fn cast_shared(
         return Err("Choose a receiver on this network.".into());
     }
     let mut control = control;
+    app.state::<AppState>().cast_system.limit(
+        |f| matches!(f,crate::casting_system::Focus::Shared{id:target,..} if *target==id),
+        &mut control.command,
+    )?;
     control.pause_history = app.state::<AppState>().history.paused();
     blocking(app, move |s| {
         let json = s

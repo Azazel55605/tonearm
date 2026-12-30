@@ -38,6 +38,10 @@ impl Lighting {
         }
     }
 
+    pub fn edit(&self, change: impl FnOnce(&mut [Light])) {
+        self.hub.adjust_session(change);
+        self.changed.notify_one();
+    }
     pub fn event(&self, event: &PlayerEvent) {
         let mut cursor = self.cursor.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
@@ -89,7 +93,10 @@ pub(super) async fn lighting_save(
         if !lights.iter().all(|l| valid_target(&l.target)) {
             return Err("Choose an output or direct receiver.".into());
         }
-        let status = s.lighting.hub.save(lights)?;
+        let status = s
+            .lighting
+            .hub
+            .save_with(lights, |saved| s.scenes.light_defaults(saved))?;
         s.lighting.changed.notify_one();
         Ok(status)
     })

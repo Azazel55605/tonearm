@@ -36,6 +36,7 @@ mod playback;
 mod radio;
 #[cfg(any(test, target_os = "android"))]
 mod reconnect;
+mod scenes;
 mod sendspin;
 mod server;
 mod sleep;
@@ -44,7 +45,6 @@ mod stream_cache;
 #[cfg(any(test, target_os = "android"))]
 mod tv;
 mod visualizer;
-#[cfg(desktop)]
 mod volume;
 #[cfg(any(test, target_os = "android"))]
 mod widget_signal;
@@ -181,8 +181,8 @@ struct AppData {
     sleep: Arc<sleep::Sleep>,
     server: server::Server,
     playback: Mutex<playback::Playback>,
-    #[cfg(desktop)]
-    volume: volume::DesktopVolume,
+    volume: volume::AppVolume,
+    scenes: scenes::Scenes,
     config_dir: std::path::PathBuf,
     sound_notice: Mutex<Option<String>>,
     ambient: Mutex<()>,
@@ -260,7 +260,9 @@ async fn server_connect(
     password: String,
     check_certificate: bool,
 ) -> Result<server::ServerInfo, String> {
-    blocking(app, move |s| {
+    let state = app.state::<AppState>();
+    let _guard = scenes::leaving(&app, &state).await;
+    let result = blocking(app.clone(), move |s| {
         let info = s
             .server
             .connect(&url, &username, &password, check_certificate)?;
@@ -278,15 +280,19 @@ async fn server_connect(
         s.history.connected(&s.server);
         Ok(info)
     })
-    .await
+    .await;
+    scenes::edited(&app);
+    result
 }
 
 #[tauri::command]
 async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _guard = scenes::leaving(&app, &state).await;
     app.state::<AppState>().cast_system.clear();
     sleep::sync_stop_point(&app.state::<AppState>());
     app.state::<AppState>().direct.clear().await;
-    blocking(app, |s| {
+    let result = blocking(app.clone(), |s| {
         #[cfg(target_os = "android")]
         {
             s.tv.clear();
@@ -313,7 +319,9 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
         s.history.connected(&s.server);
         Ok(())
     })
-    .await
+    .await;
+    scenes::edited(&app);
+    result
 }
 
 #[tauri::command]
@@ -983,8 +991,7 @@ fn build_state(
     playback.load_resume(&config_dir);
     let measure_device = sound_store.normalization.enabled();
     playback.set_sound(sound_store);
-    #[cfg(desktop)]
-    let volume = volume::DesktopVolume::start(&config_dir, &playback);
+    let volume = volume::AppVolume::start(&config_dir, &playback);
     #[cfg(any(target_os = "linux", windows))]
     let (desktop, playback) = {
         let desktop = desktop_audio::DesktopAudio::load(&config_dir, output.trim());
@@ -1039,8 +1046,8 @@ fn build_state(
         lighting: lighting::Lighting::new(&config_dir),
         server,
         playback: Mutex::new(playback),
-        #[cfg(desktop)]
         volume,
+        scenes: scenes::Scenes::default(),
         sound_notice: Mutex::new(sound_notice),
         ambient: Mutex::new(()),
         config_dir,
@@ -1093,6 +1100,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         desktop_audio::watch(app.handle().clone());
         desktop::init(app.handle())?;
     }
+    scenes::start(app.handle());
     Ok(())
 }
 
@@ -1211,6 +1219,14 @@ pub fn run() {
             ambient::ambient_save,
             ambient::ambient_delete,
             ambient::ambient_track,
+            scenes::scenes_get,
+            scenes::scenes_save,
+            scenes::scenes_configure,
+            scenes::scenes_sync,
+            scenes::scenes_outputs,
+            scenes::scenes_preview,
+            scenes::scenes_run,
+            scenes::scenes_restore,
             sound::sound_get,
             sound::sound_set,
             sound::sound_export,

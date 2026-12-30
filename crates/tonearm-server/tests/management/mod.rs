@@ -613,3 +613,53 @@ async fn multidisc_move_then_manual_split_survives_rescan_and_undo() {
     let reverted = request(&s, &admin, "GET", &format!("tracks/{track_id}"), None).await;
     assert_eq!(reverted["album"]["id"], *album_id);
 }
+
+#[tokio::test]
+async fn scenes_are_private_portable_and_compare_revisions_even_on_delete() {
+    let s = Server::new().await;
+    fs::create_dir_all(&s.music).unwrap();
+    let admin = setup(&s).await;
+    let empty = json!({"revision":0,"scenes":[]});
+    assert_eq!(request(&s, &admin, "GET", "scenes", None).await, empty);
+    request(
+        &s,
+        &admin,
+        "POST",
+        "users",
+        Some(json!({"username":"other","password":"management tests","role":"user"})),
+    )
+    .await;
+    let listener = s
+        .call(
+            "POST",
+            "/api/v1/auth/login",
+            None,
+            Some(json!({"username":"other","password":"management tests"})),
+            &[],
+        )
+        .await
+        .json();
+    let user = listener["token"].as_str().unwrap();
+    let payload = json!({"revision":0,"scenes":[{"id":"desk","name":"Rain","target":"output","volume":23,"ceiling":40,"ambient":{"mode":"overlay","level":15,"mix":{"rain":36}}}]});
+    let put = async |body: Value| {
+        s.call("PUT", "/api/v1/scenes", Some(user), Some(body), &[])
+            .await
+    };
+    let saved = put(payload.clone()).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    let saved = saved.json();
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(request(&s, user, "GET", "scenes", None).await, saved);
+    assert_eq!(request(&s, &admin, "GET", "scenes", None).await, empty);
+    assert_eq!(put(payload).await.status, StatusCode::CONFLICT);
+    let mut invalid = saved.clone();
+    invalid["scenes"][0]["volume"] = json!(95);
+    assert_eq!(put(invalid).await.status, StatusCode::BAD_REQUEST);
+    let mut private = saved.clone();
+    private["scenes"][0]["outputId"] = json!("port");
+    assert!(put(private).await.status.is_client_error());
+    let deleted = put(json!({"revision":1,"scenes":[]})).await.json();
+    assert_eq!(deleted, json!({"revision":2,"scenes":[]}));
+    assert_eq!(put(saved).await.status, StatusCode::CONFLICT);
+    assert_eq!(request(&s, user, "GET", "scenes", None).await, deleted);
+}

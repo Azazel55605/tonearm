@@ -283,6 +283,23 @@ async fn winner(s: &AppState, r: &Room, snap: &Snapshot) -> ApiResult<Option<Sna
 
 pub(super) async fn host(s: &AppState, r: &Room, action: ListeningAction) -> ApiResult<()> {
     let mut snap = r.leader.read(s, r.user).await?;
+    let action = match action {
+        ListeningAction::SceneTransport {
+            session_id,
+            revision,
+            play,
+        } => {
+            if session_id != snap.session_id || revision != snap.revision {
+                return Err(changed());
+            }
+            if play {
+                ListeningAction::Play
+            } else {
+                ListeningAction::Pause
+            }
+        }
+        other => other,
+    };
     observe(s, r, &snap).await?;
     let command = match action {
         ListeningAction::Pause => {

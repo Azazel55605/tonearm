@@ -8,4 +8,7 @@
     <string name="tv_light_address">Light IP address</string>
     <string name="tv_light_name">Light name</string>
     <string name="tv_queue_name">Queue name</string>
+    <string name="scene_widget">Listening scenes</string>
+    <string name="scene_widget_description">Run up to three listening scenes from your home screen.</string>
+    <string name="scene_widget_empty">Choose shortcut scenes in Tonearm</string>
 </resources>

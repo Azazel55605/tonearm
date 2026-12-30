@@ -26,6 +26,7 @@ pub mod recap;
 mod rooms;
 pub(crate) use rooms::Rooms;
 pub mod scans;
+pub mod scenes;
 pub mod sendspin;
 pub mod users;
 
@@ -62,6 +63,7 @@ use crate::AppState;
         (name = "media", description = "Streaming and artwork"),
         (name = "providers", description = "External music and live radio"),
         (name = "scans", description = "Library scans"),
+        (name = "scenes", description = "Private listening scenes"),
         (name = "system", description = "Health"),
     )
 )]
@@ -116,6 +118,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(users::list, users::create))
         .routes(routes!(users::update, users::delete))
         .routes(routes!(users::sign_out))
+        .routes(routes!(scenes::list, scenes::save))
         .routes(routes!(sendspin::directory, sendspin::action))
         .routes(routes!(sendspin::pair))
         .routes(routes!(connect::list))

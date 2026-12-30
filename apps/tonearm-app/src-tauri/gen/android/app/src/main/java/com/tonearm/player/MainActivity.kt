@@ -22,6 +22,7 @@ class MainActivity : TauriActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     AudioBridge.attach(applicationContext)
+    if (savedInstanceState == null) SceneShortcuts.accept(intent)
     volumeControlStream = AudioManager.STREAM_MUSIC
     // Start on the default surface until the saved appearance is loaded.
     val darkSurface = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -35,6 +36,11 @@ class MainActivity : TauriActivity() {
       localNetwork.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
   }
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    SceneShortcuts.accept(intent)
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webView.settings.setSupportZoom(false)

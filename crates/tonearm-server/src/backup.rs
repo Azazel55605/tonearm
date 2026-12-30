@@ -33,7 +33,7 @@ const SIGN_INS: &[&str] = &[
 const CONTENTS: &[&str] = &[
     "Catalog and audio analysis",
     "Original library artwork",
-    "Accounts (including password hashes), playlists, history, favourites and radio",
+    "Accounts (including password hashes), playlists, history, favourites, radio and listening scenes",
     "Receiver, server and lighting settings",
     "Metadata and folder overrides, edition groups",
 ];

@@ -180,6 +180,7 @@ pub fn watch(app: tauri::AppHandle) {
                         switch(&app, &mut player, &desktop, &id);
                     }
                 }
+                state.scenes.inventory();
                 let _ = app.emit("desktop-outputs", ());
             }
             drop(desktop);

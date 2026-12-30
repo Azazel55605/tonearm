@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_background">
+
+    <TextView
+        android:id="@+id/scene_empty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="@dimen/ta_space_4"
+        android:textColor="@color/ta_text_primary"
+        android:textSize="@dimen/ta_font_size_body"
+        android:text="@string/scene_widget_empty" />
+
+    <TextView
+        android:id="@+id/scene_first"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="@dimen/ta_space_4"
+        android:textColor="@color/ta_text_primary"
+        android:textSize="@dimen/ta_font_size_body"
+        android:visibility="gone"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/scene_second"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="@dimen/ta_space_4"
+        android:textColor="@color/ta_text_primary"
+        android:textSize="@dimen/ta_font_size_body"
+        android:visibility="gone"
+        android:singleLine="true"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/scene_third"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="@dimen/ta_space_4"
+        android:textColor="@color/ta_text_primary"
+        android:textSize="@dimen/ta_font_size_body"
+        android:visibility="gone"
+        android:singleLine="true"
+        android:ellipsize="end" />
+</LinearLayout>

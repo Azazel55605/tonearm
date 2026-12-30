@@ -102,6 +102,10 @@ object AudioBridge {
 
     private external fun nativeInit(context: Context, television: Boolean)
     external fun outputsChanged()
+    external fun sceneRequested()
+    fun takeScene(): String = SceneShortcuts.take()
+    fun sceneShortcuts(json: String) = SceneShortcuts.publish(context, json)
+    fun sceneUsbReady(id: String): Boolean = UsbAudio.outputs().singleOrNull { it.id == id }?.granted == true
     external fun control(command: String, positionMs: Long = 0)
     external fun carRequest(directory: String, operation: String, data: String, ticket: Long): String
     external fun carTicket(): Long

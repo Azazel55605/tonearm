@@ -23,13 +23,13 @@ pub(super) enum Focus {
     },
 }
 #[derive(Clone)]
-enum Remote {
+pub(super) enum Remote {
     Connect(Client, String),
     Shared(Client, i64),
     Direct(Host),
 }
 impl Remote {
-    async fn request(&self, command: Option<Control>) -> Result<Snapshot, String> {
+    pub(super) async fn request(&self, command: Option<Control>) -> Result<Snapshot, String> {
         match self {
             Self::Connect(client, id) => {
                 crate::connect::remote(
@@ -77,7 +77,7 @@ fn control(command: tonearm_cast::Command) -> Control {
 
 /// Boundary actions are conditional on the observed queue. Another controller may
 /// take over between our Pause and Seek, or during a network retry.
-fn guarded(command: tonearm_cast::Command, snapshot: &Snapshot) -> Control {
+pub(super) fn guarded(command: tonearm_cast::Command, snapshot: &Snapshot) -> Control {
     Control {
         session_id: Some(snapshot.session_id.clone()),
         revision: Some(snapshot.revision),
@@ -114,7 +114,27 @@ async fn pause_for_sleep<F: Future<Output = Result<Snapshot, String>>>(
     Err("The sleep timer couldn't pause the receiver.")
 }
 
+fn cap(
+    command: &mut tonearm_cast::Command,
+    ceiling: u8,
+    current: Option<u8>,
+) -> Result<(), String> {
+    use tonearm_cast::Command;
+    let requested = match *command {
+        Command::Volume { level } => level,
+        Command::AdjustVolume { delta } => current
+            .ok_or("Check the receiver volume again.")?
+            .saturating_add_signed(delta),
+        _ => return Ok(()),
+    };
+    *command = Command::Volume {
+        level: requested.min(ceiling),
+    };
+    Ok(())
+}
+
 struct Watch {
+    ceiling: Option<u8>,
     focus: Focus,
     remote: Remote,
     latest: Arc<Mutex<Result<Snapshot, String>>>,
@@ -130,6 +150,38 @@ impl Drop for Watch {
 #[derive(Default)]
 pub(super) struct System(Mutex<Option<Watch>>);
 impl System {
+    pub fn focus(&self) -> Option<Focus> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|w| w.focus.clone())
+    }
+    pub fn ceiling(&self, focus: &Focus, level: Option<u8>) -> Result<(), String> {
+        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let watch = guard
+            .as_mut()
+            .filter(|w| &w.focus == focus)
+            .ok_or("The receiver changed.")?;
+        watch.ceiling = level;
+        Ok(())
+    }
+    pub fn limit(
+        &self,
+        applies: impl FnOnce(&Focus) -> bool,
+        command: &mut tonearm_cast::Command,
+    ) -> Result<(), String> {
+        let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(w) = guard.as_ref()
+            && let Some(max) = w.ceiling
+            && applies(&w.focus)
+        {
+            let latest = w.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            cap(command, max, latest.as_ref().ok().and_then(|s| s.volume))?;
+        }
+        Ok(())
+    }
+
     /// Controlling the receiver group from the receiving app itself is
     /// allowed. Switching to a different target releases this output.
     pub fn compatible_with(&self, group: Option<&str>) -> bool {
@@ -189,6 +241,12 @@ impl System {
             && s.state != tonearm_cast::State::Stopped
             && !matches!(&watch.remote, Remote::Connect(_,id) if !is_sendspin(id))
         {
+            let mut command = command;
+            if let Some(max) = watch.ceiling
+                && cap(&mut command, max, s.volume).is_err()
+            {
+                return;
+            }
             let _ = watch.volume.try_send(Control {
                 session_id: Some(session_id.to_owned()),
                 ..control(command)
@@ -479,6 +537,24 @@ async fn monitor(
     }
 }
 
+pub(super) async fn remote_for(
+    s: &AppState,
+    focus: &Focus,
+) -> Result<(Remote, &'static str), String> {
+    Ok(match focus {
+        Focus::Connect { id, .. } => (
+            Remote::Connect(s.server.client()?, id.clone()),
+            if is_sendspin(id) {
+                "sendspin"
+            } else {
+                "connect"
+            },
+        ),
+        Focus::Shared { id, .. } => (Remote::Shared(s.server.client()?, *id), "shared"),
+        Focus::Direct { device } => (Remote::Direct(s.direct.host(&device.id).await?), "direct"),
+    })
+}
+
 #[tauri::command]
 pub(super) async fn cast_focus(
     app: tauri::AppHandle,
@@ -498,18 +574,7 @@ pub(super) async fn cast_focus(
     };
     #[cfg(target_os = "android")]
     s.playback().cancel_resume();
-    let (remote, mode) = match &focus {
-        Focus::Connect { id, .. } => (
-            Remote::Connect(s.server.client()?, id.clone()),
-            if is_sendspin(id) {
-                "sendspin"
-            } else {
-                "connect"
-            },
-        ),
-        Focus::Shared { id, .. } => (Remote::Shared(s.server.client()?, *id), "shared"),
-        Focus::Direct { device } => (Remote::Direct(s.direct.host(&device.id).await?), "direct"),
-    };
+    let (remote, mode) = remote_for(&s, &focus).await?;
     let initial = if let Some(s) = snapshot {
         s
     } else {
@@ -531,6 +596,7 @@ pub(super) async fn cast_focus(
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(Watch {
+        ceiling: s.scenes.receiver_ceiling(&focus),
         focus,
         remote,
         latest,
@@ -658,5 +724,22 @@ mod tests {
             Ok(None)
         );
         assert_eq!(calls.get(), 1);
+    }
+}
+
+#[cfg(test)]
+mod scene_caps {
+    use tonearm_cast::Command;
+    #[test]
+    fn relative_keys_and_absolute_levels_obey_the_same_ceiling() {
+        for mut cmd in [
+            Command::Volume { level: 85 },
+            Command::AdjustVolume { delta: 5 },
+        ] {
+            super::cap(&mut cmd, 42, Some(41)).unwrap();
+            assert!(matches!(cmd, Command::Volume { level: 42 }));
+        }
+        let mut relative = Command::AdjustVolume { delta: -2 };
+        assert!(super::cap(&mut relative, 40, None).is_err());
     }
 }

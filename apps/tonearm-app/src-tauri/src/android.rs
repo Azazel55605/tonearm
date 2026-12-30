@@ -128,6 +128,56 @@ pub fn outputs_changed<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>) {
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
+#[jni_mangle("com.tonearm.player.AudioBridge")]
+pub fn scene_requested<'a>(mut unowned: EnvUnowned<'a>, _bridge: JObject<'a>) {
+    unowned
+        .with_env(|_| -> JniResult<()> {
+            if let Some(s) = state() {
+                s.scenes.refresh();
+            }
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+pub fn take_scene() -> Option<String> {
+    with_bridge(|env, bridge| {
+        let token = env
+            .call_method(bridge, jni_str!("takeScene"), jni_sig!(() -> JString), &[])?
+            .l()?;
+        string(env, token)
+    })
+    .ok()
+    .filter(|s| !s.is_empty())
+}
+
+pub fn scene_shortcuts(json: &str) {
+    let _ = with_bridge(|env, bridge| {
+        let data = env.new_string(json)?;
+        env.call_method(
+            bridge,
+            jni_str!("sceneShortcuts"),
+            jni_sig!((JString) -> void),
+            &[(&data).into()],
+        )?
+        .v()
+    });
+}
+
+pub fn usb_ready(id: &str) -> bool {
+    with_bridge(|env, bridge| {
+        let device = env.new_string(id)?;
+        env.call_method(
+            bridge,
+            jni_str!("sceneUsbReady"),
+            jni_sig!((JString) -> boolean),
+            &[(&device).into()],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
 pub struct Multicast;
 impl Multicast {
     pub fn acquire() -> std::result::Result<Self, String> {

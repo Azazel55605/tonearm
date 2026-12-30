@@ -113,10 +113,10 @@ pub fn ambient_inspect(mix: Box<Mix>) -> Result<Value, String> {
 
 /// Session-only choice. A queued ambient track or a paused player never
 /// starts a second transport. Playback owns the only overlay clock.
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Overlay {
-    mix: Option<Box<Mix>>,
-    level: u8,
+    pub mix: Option<Box<Mix>>,
+    pub level: u8,
 }
 
 impl Default for Overlay {
@@ -145,13 +145,19 @@ pub(crate) fn ambient_overlay_set(
     if let Some(value) = mix.as_deref() {
         value.validate()?;
     }
-    let mut player = state.playback();
+    Ok(apply_overlay(&mut state.playback(), Overlay { mix, level }))
+}
+
+pub(crate) fn apply_overlay(
+    player: &mut crate::playback::Playback,
+    Overlay { mix, level }: Overlay,
+) -> Overlay {
     player.send(tonearm_engine::Command::SetAmbientOverlay {
         mix: mix.clone(),
         level,
     });
     player.overlay = Overlay { mix, level };
-    Ok(player.overlay.clone())
+    player.overlay.clone()
 }
 
 /// An edit targets only the current local source. Null restores the queued mix.

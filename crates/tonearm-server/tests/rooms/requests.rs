@@ -514,3 +514,45 @@ async fn cast_follower_preloads_the_winner_instead_of_the_previous_next_track() 
     );
     assert_eq!(s.get(&leader_path, &host).await.json()["state"], "playing");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn scene_transport_guards_and_holds_the_room_queue() {
+    let (s, host, _device, target, ids) = fixture().await;
+    let path = format!("/api/v1/cast/devices/{}/session", target["device"]);
+    post(
+        &s,
+        &host,
+        &path,
+        json!({"command":{"type":"load","ids":[ids[0]],"index":0}}),
+    )
+    .await;
+    let room = post(
+        &s,
+        &host,
+        ROOMS,
+        json!({"name":"Kitchen","leader":target,"guests":false}),
+    )
+    .await;
+    let room_path = format!("{ROOMS}/{}", room["id"].as_str().unwrap());
+    let transport = |snap: &Value, play: bool| {
+        json!({
+            "type":"sceneTransport","play":play,"sessionId":snap["sessionId"],"revision":snap["revision"]
+        })
+    };
+    let snap = s.get(&path, &host).await.json();
+    let pause = transport(&snap, false);
+    let held = post(&s, &host, &room_path, pause.clone()).await;
+    assert_eq!(held["held"], true);
+    assert_eq!(held["playback"]["state"], "paused");
+    assert_eq!(
+        s.call("POST", &room_path, Some(&host), Some(pause), &[])
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    let current = s.get(&path, &host).await.json();
+    let resumed = post(&s, &host, &room_path, transport(&current, true)).await;
+    assert_eq!(resumed["held"], false);
+    assert_eq!(resumed["playback"]["state"], "playing");
+    assert_eq!(s.get(&path, &host).await.json()["queue"], snap["queue"]);
+}

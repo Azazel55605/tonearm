@@ -234,6 +234,12 @@ pub enum ListeningAction {
     Resync {
         target: Target,
     },
+    /// Guard scheduled transport against a different queue or a new leader session.
+    SceneTransport {
+        session_id: String,
+        revision: u64,
+        play: bool,
+    },
     Play,
     Pause,
     Stop,

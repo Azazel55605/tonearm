@@ -144,12 +144,27 @@ impl Hub {
     /// # Errors
     /// Invalid or duplicate entries and storage failures leave the active setup intact.
     pub fn save(&self, lights: Vec<Light>) -> Result<Status, String> {
+        self.save_with(lights, |_| Ok(()))
+    }
+
+    /// Keep a temporary effect live while saving the corresponding user defaults.
+    ///
+    /// # Errors
+    /// Invalid settings, failed edits or storage failures leave both versions intact.
+    pub fn save_with(
+        &self,
+        lights: Vec<Light>,
+        defaults: impl FnOnce(&mut [Light]) -> Result<(), String>,
+    ) -> Result<Status, String> {
         validate(&lights)?;
         let mut handle = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = self.path.parent().ok_or("Missing config directory.")?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        serde_json::to_writer(&mut tmp, &lights).map_err(|e| e.to_string())?;
+        let mut saved = lights.clone();
+        defaults(&mut saved)?;
+        validate(&saved)?;
+        serde_json::to_writer(&mut tmp, &saved).map_err(|e| e.to_string())?;
         tmp.as_file().sync_all().map_err(|e| e.to_string())?;
         tmp.persist(&self.path).map_err(|e| e.to_string())?;
         let mut state = self.status.lock().unwrap_or_else(PoisonError::into_inner);
@@ -159,6 +174,22 @@ impl Hub {
             worker.wake();
         }
         Ok(state.clone())
+    }
+
+    /// Change the running effect without storing the scene as the user's new default.
+    /// Keep discovery, addresses and assignments under the regular configuration path.
+    pub fn adjust_session(&self, change: impl FnOnce(&mut [Light])) {
+        let mut worker = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut edits = state.lights.clone();
+        change(&mut edits);
+        for (light, edit) in state.lights.iter_mut().zip(edits) {
+            light.mode = edit.mode;
+            light.brightness = edit.brightness.clamp(1, 100);
+        }
+        if let Some(worker) = worker.as_mut() {
+            worker.wake();
+        }
     }
 
     /// A target only needs a PCM analyser while a reactive light follows it.

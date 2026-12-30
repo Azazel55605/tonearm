@@ -158,7 +158,7 @@ impl Sleep {
     }
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -192,14 +192,19 @@ pub(super) fn sleep_set(
     minutes: Option<u32>,
 ) -> Result<SleepState, String> {
     let state = parse(&mode, minutes, now_ms())?;
+    install(&app, state);
+    Ok(state)
+}
+
+pub(super) fn install(app: &tauri::AppHandle, state: SleepState) {
     let s = app.state::<AppState>();
-    let wait = (state.mode == Mode::Minutes)
-        .then(|| Duration::from_secs(u64::from(minutes.unwrap_or_default()) * 60));
+    let wait = state
+        .ends_at
+        .map(|end| Duration::from_millis(end.saturating_sub(now_ms())));
     let handle = app.clone();
     s.sleep.set(state, wait, move || expire(&handle));
     sync_stop_point(&s);
-    emit(&app, state);
-    Ok(state)
+    emit(app, state);
 }
 
 /// The minutes are up: pause the receiver the app controls, or fade out here.

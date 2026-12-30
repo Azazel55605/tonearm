@@ -128,7 +128,10 @@ async fn set_sound(app: &AppHandle, output: String, sound: Sound) -> Result<(), 
         let choice: OutputSound =
             serde_json::from_value(json!(sound)).map_err(|e| e.to_string())?;
         store.outputs.insert(p.sound_id().into(), choice);
-        crate::save_json(&s.config_dir.join("sound.json"), &store)?;
+        crate::save_json(
+            &s.config_dir.join("sound.json"),
+            &s.scenes.sound_defaults(&store)?,
+        )?;
         p.set_sound(store);
         Ok(())
     })
