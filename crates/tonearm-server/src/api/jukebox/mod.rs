@@ -1,5 +1,6 @@
 //! A music card is a reference. Only a signed-in listener or a separately
 //! paired reader can resolve one. No card or automation token is a login.
+mod admin;
 mod cards;
 mod face;
 mod home;
@@ -27,13 +28,17 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub(super) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(admin::list))
+        .routes(routes!(admin::edit, admin::revoke))
+        .routes(routes!(admin::choices))
+        .routes(routes!(admin::reprint))
         .routes(routes!(output::directory))
         .routes(routes!(cards::list, cards::create))
         .routes(routes!(cards::get, cards::edit, cards::revoke))
         .routes(routes!(cards::play))
         .routes(routes!(print::render))
         .routes(routes!(pairing::list, pairing::create))
-        .routes(routes!(pairing::delete))
+        .routes(routes!(pairing::delete, pairing::edit))
         .routes(routes!(pairing::reader, pairing::scan))
         .routes(routes!(home::snapshot, home::control))
 }

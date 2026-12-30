@@ -153,6 +153,33 @@ pub async fn create(
     );
     Ok((StatusCode::CREATED, headers, Json(v)))
 }
+/// The signed-in owner can redirect the next scan. Keep the existing key and
+/// removal requirement, invalidating any edge queued for the previous output.
+#[utoipa::path(put,path="/jukebox/pairings/{id}",params(("id"=String,Path)),tag="jukebox",request_body=Value,responses((status=200,body=Value)),security(("bearer"=[]),("cookie"=[])))]
+pub async fn edit(
+    State(s): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    Json(mut policy): Json<Policy>,
+) -> ApiResult<Json<Value>> {
+    let owner = login(&p)?;
+    if !matches!(policy, Policy::Reader { .. }) {
+        return Err(bad("Only reader settings can be changed."));
+    }
+    validate(&s, &p, &mut policy).await?;
+    let pair = sqlx::query_as::<_, Pairing>(
+        "UPDATE automation_pairings SET policy=?, sequence=sequence+1
+         WHERE owner=? AND id=? AND json_extract(policy,'$.type')='reader' RETURNING *",
+    )
+    .bind(DbJson(policy))
+    .bind(owner)
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await?
+    .ok_or(ApiError::NotFound("reader"))?;
+    Ok(Json(pair.view()))
+}
+
 #[utoipa::path(delete,path="/jukebox/pairings/{id}",params(("id"=String,Path)),tag="jukebox",responses((status=204)),security(("bearer"=[]),("cookie"=[])))]
 pub async fn delete(
     State(s): State<AppState>,

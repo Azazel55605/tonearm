@@ -7,11 +7,11 @@ use super::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
-    selection: Selection,
-    label: Option<String>,
+    pub(super) selection: Selection,
+    pub(super) label: Option<String>,
     #[serde(default)]
-    shared: bool,
-    revision: Option<i64>,
+    pub(super) shared: bool,
+    pub(super) revision: Option<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -29,7 +29,7 @@ pub(super) struct Card {
 fn missing() -> ApiError {
     ApiError::NotFound("music card")
 }
-fn changed() -> ApiError {
+pub(super) fn changed() -> ApiError {
     ApiError::Conflict("The card changed. Preview it again.".into())
 }
 
@@ -96,7 +96,12 @@ pub async fn list(State(s): State<AppState>, p: Principal) -> ApiResult<Json<Val
     )))
 }
 
-async fn save(s: &AppState, user: i64, id: Option<String>, draft: Draft) -> ApiResult<Json<Value>> {
+pub(super) async fn save(
+    s: &AppState,
+    user: i64,
+    id: Option<String>,
+    draft: Draft,
+) -> ApiResult<Json<Value>> {
     let info = draft.selection.info(s, user).await?;
     let name = draft
         .label

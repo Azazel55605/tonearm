@@ -20,6 +20,7 @@ import type {
   GoveeLight,
 } from "@tonearm/design";
 import { integrationsApi } from "./integrations";
+import { musicCardsApi } from "./musicCards";
 import { managementApi, type FolderSettings } from "./management";
 /** Typed client for the Tonearm server API (`/api/v1`). The browser sends the
  * session cookie set at login, so no token handling is needed here. */
@@ -431,6 +432,7 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
   return {
     ...managementApi(request),
     ...integrationsApi(request),
+    ...musicCardsApi(request),
     providers: () => request<ProviderStatus[]>("GET", "/providers"),
     enableProvider: (id: Provider, enabled: boolean) =>
       request<undefined>("PUT", `/providers/${id}`, { enabled }),

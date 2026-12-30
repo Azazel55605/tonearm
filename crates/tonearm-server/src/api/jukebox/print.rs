@@ -306,17 +306,31 @@ pub async fn render(
     p: Principal,
     Json(job): Json<Job>,
 ) -> ApiResult<Json<Value>> {
-    let user = login(&p)?;
+    render_job(s, Access::Owner(login(&p)?), job).await
+}
+
+pub(super) enum Access {
+    Owner(i64),
+    Admin,
+}
+
+pub(super) async fn render_job(s: AppState, access: Access, job: Job) -> ApiResult<Json<Value>> {
     if !(1..=24).contains(&job.cards.len()) {
         return Err(bad("Print 1–24 cards at a time."));
     }
     let mut items = Vec::new();
     let mut total = 0;
     for id in &job.cards {
-        let card = cards::lookup(&s, user, id).await?;
-        if card.owner != user {
-            return Err(ApiError::Forbidden);
-        }
+        let card = match access {
+            Access::Owner(user) => {
+                let card = cards::lookup(&s, user, id).await?;
+                if card.owner != user {
+                    return Err(ApiError::Forbidden);
+                }
+                card
+            }
+            Access::Admin => super::admin::card(&s, id).await?,
+        };
         let info = card.info(&s).await?;
         let image = if job.artwork
             && let Some(artwork) = info.artwork_id

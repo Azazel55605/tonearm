@@ -340,6 +340,26 @@ async fn two_readers_require_removal_and_never_redirect_or_retry() {
         send(&s, &user, "GET", &queue(&second), Value::Null, 200).await["queue"],
         json!([])
     );
+    let path = format!("{PAIR}/{}", a["id"].as_str().unwrap());
+    let policy = json!({"name":"Portable","type":"reader","output":second,"pauseHistory":true});
+    send(&s, one, "PUT", &path, policy.clone(), 401).await;
+    let edited = send(&s, &user, "PUT", &path, policy.clone(), 200).await;
+    assert_eq!(edited["policy"], policy);
+    assert!(edited.get("token").is_none());
+    edge(&s, one, 3, &card["id"], 409).await;
+    assert_eq!(edge(&s, one, 4, &card["id"], 200).await["action"], "held");
+    edge(&s, one, 5, &Value::Null, 200).await;
+    assert_eq!(
+        edge(&s, one, 6, &card["id"], 200).await["action"],
+        "started"
+    );
+    assert_eq!(
+        send(&s, &user, "GET", &queue(&second), Value::Null, 200).await["queue"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(
         edge(&s, two, 1, &card["id"], 200).await["action"],
         "started"
@@ -412,6 +432,15 @@ async fn home_assistant_scopes_controls_metadata_and_scene_buttons_to_a_group() 
     assert_eq!(directory[0]["scenes"][0]["id"], "quiet");
     let ha=send(&s,&user,"POST",PAIR,json!({"type":"homeAssistant","name":"House","outputs":[{"output":output,"transport":true,"metadata":true,"scenes":["quiet"],"cards":[{"id":card["id"],"revision":1}]}]}),201).await;
     let key = ha["token"].as_str().unwrap();
+    send(
+        &s,
+        &user,
+        "PUT",
+        &format!("{PAIR}/{}", ha["id"].as_str().unwrap()),
+        json!({"type":"reader","name":"Wrong key","output":output}),
+        404,
+    )
+    .await;
     send(&s, key, "GET", READER, Value::Null, 401).await;
     send(&s, key, "GET", "connect", Value::Null, 401).await;
     let data = send(&s, key, "GET", HA, Value::Null, 200).await;
@@ -597,4 +626,147 @@ async fn connect_receives_only_its_own_synced_scene_and_stale_players_drop_out()
     let offline = send(&s, key, "GET", HA, Value::Null, 200).await;
     assert_eq!(offline["outputs"][0]["id"], data["outputs"][0]["id"]);
     assert_eq!(offline["outputs"][0]["available"], false);
+}
+#[tokio::test]
+async fn administrators_can_manage_other_cards_without_implicit_playback_grants() {
+    let (s, admin, album) = fixture().await;
+    let owner = other(&s, &admin).await;
+    let mine = send(
+        &s,
+        &owner,
+        "POST",
+        "jukebox/cards",
+        json!({"selection":album["selection"],"label":"Drive"}),
+        201,
+    )
+    .await;
+    let id = mine["id"].as_str().unwrap();
+    let user_path = format!("jukebox/cards/{id}");
+    let list = "jukebox/admin/cards";
+    let path = format!("{list}/{id}");
+    let print = "jukebox/admin/print";
+    let sheet = json!({"cards":[id],"paper":"single","format":"square"});
+    let edit = json!({"label":"Library mix","revision":1,"shared":true});
+    for (method, page, body) in [
+        ("GET", list.to_owned(), Value::Null),
+        ("GET", format!("{path}/choices?kind=album"), Value::Null),
+        ("PUT", path.clone(), edit.clone()),
+        ("DELETE", format!("{path}?revision=1"), Value::Null),
+        ("POST", print.to_owned(), sheet.clone()),
+    ] {
+        send(&s, &owner, method, &page, body, 403).await;
+    }
+    send(&s, &admin, "GET", &user_path, Value::Null, 404).await;
+    send(
+        &s,
+        &admin,
+        "POST",
+        &format!("{user_path}/play"),
+        json!({"revision":1}),
+        404,
+    )
+    .await;
+    send(&s, &admin, "POST", "jukebox/print", sheet.clone(), 404).await;
+    for query in ["OTHER", "drive", id] {
+        let page = send(
+            &s,
+            &admin,
+            "GET",
+            &format!("{list}?q={query}&offset=0"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["username"], "other");
+        assert_eq!(page["items"][0]["info"]["title"], album["info"]["title"]);
+        assert_eq!(page["items"][0]["shared"], false);
+    }
+    let proof = send(&s, &admin, "POST", print, sheet, 200).await;
+    assert!(proof["html"].as_str().unwrap().contains("Drive"));
+    assert_eq!(proof["pageWidthMm"], 88.0);
+    send(&s, &admin, "PUT", &path, edit.clone(), 204).await;
+    send(&s, &admin, "PUT", &path, edit, 409).await;
+    send(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("{path}?revision=1"),
+        Value::Null,
+        409,
+    )
+    .await;
+    let shared = send(&s, &admin, "GET", &user_path, Value::Null, 200).await;
+    assert_eq!(shared["mine"], false);
+    assert_eq!(shared["label"], "Library mix");
+    assert!(shared.get("selection").is_none());
+    send(
+        &s,
+        &admin,
+        "PUT",
+        "scenes",
+        json!({"revision":0,"scenes":[{"id":"admin","name":"Admin only","volume":20}]}),
+        200,
+    )
+    .await;
+    send(
+        &s,
+        &owner,
+        "PUT",
+        "scenes",
+        json!({"revision":0,"scenes":[{"id":"late","name":"After hours","volume":15}]}),
+        200,
+    )
+    .await;
+    let choices = |kind: &str| format!("{path}/choices?kind={kind}&q=&offset=0");
+    let scenes = send(&s, &admin, "GET", &choices("scene"), Value::Null, 200).await;
+    assert_eq!(
+        scenes["items"],
+        json!([{"selection":{"type":"scene","id":"late"},"title":"After hours"}])
+    );
+    let albums = send(&s, &admin, "GET", &choices("album"), Value::Null, 200).await;
+    assert_eq!(albums["items"][0]["selection"], mine["selection"]);
+    for kind in ["station", "playlist"] {
+        assert_eq!(
+            send(&s, &admin, "GET", &choices(kind), Value::Null, 200).await["items"],
+            json!([])
+        );
+    }
+    for (scene, status) in [("admin", 404), ("late", 204)] {
+        send(&s,&admin,"PUT",&path,json!({"label":"After hours","revision":2,"selection":{"type":"scene","id":scene},"shared":false}),status).await;
+    }
+    send(&s, &admin, "GET", &user_path, Value::Null, 404).await;
+    let changed = send(&s, &owner, "GET", &user_path, Value::Null, 200).await;
+    assert_eq!(changed["revision"], 3);
+    assert_eq!(changed["uri"], mine["uri"]);
+    assert_eq!(changed["selection"]["id"], "late");
+    send(
+        &s,
+        &owner,
+        "PUT",
+        "scenes",
+        json!({"revision":1,"scenes":[]}),
+        200,
+    )
+    .await;
+    let orphaned = send(
+        &s,
+        &admin,
+        "GET",
+        &format!("{list}?q=other"),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert!(orphaned["items"][0]["info"].is_null());
+    send(
+        &s,
+        &admin,
+        "DELETE",
+        &format!("{path}?revision=3"),
+        Value::Null,
+        204,
+    )
+    .await;
+    send(&s, &owner, "GET", &user_path, Value::Null, 404).await;
 }

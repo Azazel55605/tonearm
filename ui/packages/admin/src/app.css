@@ -1087,3 +1087,54 @@ body {
 .admin-grant-list dd {
   margin: 0;
 }
+/* Music card management and the print document, measured in physical units. */
+.admin-card-details {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.admin-card-details p {
+  margin: 0;
+}
+.admin-cards-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--ta-space-2);
+}
+.admin-music-card {
+  align-items: center;
+}
+.admin-music-card > .admin-tile__text {
+  flex: 1 1 12rem;
+}
+.admin-music-card > .admin-tile__actions {
+  align-items: center;
+}
+.admin-card-assignment {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.admin-cards-choices {
+  max-block-size: 34vh;
+  overflow-y: auto;
+}
+.admin-card-print {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: center;
+  gap: var(--ta-space-5);
+}
+.admin-card-proof {
+  position: relative;
+  inline-size: 100%;
+  overflow: hidden;
+  border-radius: var(--ta-radius-sm);
+  box-shadow: 0 var(--ta-space-1) var(--ta-space-4) var(--ta-color-shadow-soft);
+}
+.admin-card-proof iframe {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  border: 0;
+  pointer-events: none;
+}
