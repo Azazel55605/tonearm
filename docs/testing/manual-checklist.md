@@ -1467,3 +1467,31 @@ Use a low listening level on the test output. Record the OS, model, route and
 - [ ] Test a shared receiver, Connect, Sendspin and an existing room. Pause
       and resume with guest requests queued. Check the leader, followers and
       admin defaults. Remove a receiver or end the room and preview again.
+
+## Personal discovery and radio
+
+- [ ] Upgrade a populated server. Play during backfill and check waveform,
+      level and fade data remain available. Try a silent file, a CUE cut and
+      a long recording with a late change of tempo. Check Info uses the
+      whole-track measurements and labels uncertain evidence conservatively.
+- [ ] Compare two accounts and a fresh device library. Verify favourites,
+      recent skips, unheard tracks, 90-day rediscovery, folder exclusions and
+      tag fallback. Confirm device analysis starts disabled. Enable it with
+      loudness off, restart, pause the work and rescan a changed file.
+- [ ] Preview a mix with two sources, tempo bounds and rising energy. Change
+      the order and replace one track. Compare the transition markers with
+      smart fades, a same-album pair and a format change. Save the exact
+      playlist and a fresh-draw recipe. Move a folder and an album with CUE cuts.
+- [ ] Publish a private station with a playlist, mix, cover and local weekly
+      starts. Invite a second account and join mid-track on desktop and TV.
+      Compare programme position with the server, including after an idle
+      interval and a server restart. Check a programme cutoff and a zone change.
+- [ ] Enable requests. Queue a track from the invited account, try a duplicate,
+      turn requests off, and revoke access. Check that the other account
+      cannot edit the schedule, see private sources or keep following it.
+- [ ] Leave the phone locked beyond six track changes. Try a brief network
+      interruption, a sleep timer, manual pause, seek and Rejoin live. Load a
+      different queue while joining. Confirm an old station cannot reclaim it.
+- [ ] On Android TV, use the remote to open a scheduled station in Discover.
+      Confirm **Join live** gets focus. Pause, rejoin and leave. Change accounts
+      and check the former account's station no longer appears in Now Playing.

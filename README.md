@@ -394,10 +394,16 @@ for timing, invitation and API details.
 
 Open the **⋯** menu on a track, artist, album, folder or playlist and choose
 **Start radio** for a fresh mix. Choose **Save station…** to play it again
-from **You → Mixes → Your stations**. To keep an existing queue going, choose
+from **You → Discover → Your stations**. To keep an existing queue going, choose
 **Continue with similar music** in the queue. Automatic continuation is off
 by default. See the [radio guide](docs/radio.md) for the discovery slider,
 Android TV controls and receiver playback.
+
+In **You → Discover**, choose **Build a mix** to set a length, tempo range
+and energy curve. Save the tracks in order as a playlist or save a recipe to
+pick fresh tracks each time. For a shared programme, create a **Scheduled
+station** and invite other accounts on your server. Listeners can join
+mid-song on desktop, phone or Android TV. See the [Discover guide](docs/discovery.md).
 
 ## Track analysis and immersive playback
 

@@ -542,18 +542,23 @@ fields, server endpoints and recovery behavior.
 Use one **You → Discover** area for mixes, saved stations, scheduled stations
 and later the map and music universe. Keep existing [radio](radio.md) controls.
 
-- [ ] **Discovery.** Combine listening preferences with whole-track analysis
+- [x] **[Discovery backend](discovery.md).** Combine listening preferences with whole-track analysis
       of tempo, energy, rhythm, timbre and key. Explain selections, rediscover
       overlooked music and fall back to tags when analysis is unavailable.
-      Evaluate vocal and instrumentation estimates on the server.
-- [ ] **Mix builder.** Choose duration, sources, discovery balance, tempo and
+      Surface lyric and instrumental tags plus conservative texture hints.
+- [x] **[Mix builder backend](discovery.md#discovery-and-mix-builder).** Choose duration, sources, discovery balance, tempo and
       an energy curve. Preview track order and [smart fades](smart-fades.md),
       replace tracks and save the result as a playlist or reusable recipe.
-- [ ] **Personal radio.** Schedule programmes, playlists and mixes on a server
-      station with artwork, recent tracks and optional guest requests. Persist
+- [x] **[Personal radio backend](discovery.md#scheduled-radio).** Schedule programmes, playlists and mixes on a server
+      station with artwork, recent tracks and optional invited listener requests. Persist
       the schedule and playhead so listeners join mid-song at the same point,
       even after an idle period or restart. Start with private stations and
       explicit sharing. Distinguish the programme clock from receiver sync accuracy.
+- [x] **App screens.** Use [Discover](discovery.md#app-screens) on desktop,
+      phone and TV. Build mixes, edit schedules and opt into device analysis
+      on desktop and phone. Play recipes and join live stations on all three.
+- [ ] **Listening checks.** Follow the [manual checks](testing/manual-checklist.md#personal-discovery-and-radio)
+      with a populated server and two players, including background playback.
 
 ### Phase 22 — Albums and credits
 

@@ -7,7 +7,7 @@ A saved station keeps a name, a music source and a discovery setting. Each play 
 | Where | What to do |
 | --- | --- |
 | Track, artist, album, folder or playlist menu | Choose **Start radio** to replace the queue, or **Save station…** to choose a name and balance without changing playback. |
-| **You → Mixes → Your stations** | Play, rename, rebalance or delete a saved station. |
+| **You → Discover → Your stations** | Play, rename, rebalance or delete a saved station. |
 | Queue | Choose **Continue with similar music** to keep everything already queued and add music based on the last track. |
 | Active station in the queue | Move the slider toward **Familiar** or **Discovery** to change the next selection. Choose **Stop radio** to finish what is queued. The regular Stop action stops playback. |
 | **Settings → Playback → At the end of the queue** | Choose **Continue with similar music** and set the balance for new radio sessions. The default action is Stop. |
