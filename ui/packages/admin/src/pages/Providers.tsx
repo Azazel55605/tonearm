@@ -8,9 +8,10 @@ import {
   Play,
   Radio,
   Search,
+  Settings2,
   Waves,
 } from "lucide-react";
-import { Button, Glass, SelectField, TextField } from "@tonearm/design";
+import { Button, Dialog, Glass, SelectField, TextField } from "@tonearm/design";
 import {
   api,
   ApiError,
@@ -24,7 +25,7 @@ import {
   type YouTubeQuality,
 } from "../api";
 
-const names: Record<Provider, string> = {
+export const providerNames: Record<Provider, string> = {
   tunein: "TuneIn Radio",
   tidal: "TIDAL",
   ytmusic: "YouTube Music",
@@ -89,7 +90,6 @@ function message(err: unknown) {
 
 export function Providers({ userId }: { userId?: number }) {
   const [list, setList] = useState<ProviderStatus[]>([]);
-  const [open, setOpen] = useState<Provider | null>(null);
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
     setList(await api.providers());
@@ -119,16 +119,11 @@ export function Providers({ userId }: { userId?: number }) {
           {error}
         </p>
       )}
-      {list.map((source) => (
-        <ProviderPanel
-          key={source.provider}
-          userId={userId}
-          source={source}
-          refresh={refresh}
-          expanded={source.provider === open}
-          toggle={() => setOpen(open === source.provider ? null : source.provider)}
-        />
-      ))}
+      <div className="admin-provider-grid">
+        {list.map((source) => (
+          <ProviderPanel key={source.provider} userId={userId} source={source} refresh={refresh} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -137,16 +132,16 @@ interface PanelProps {
   userId: number | undefined;
   source: ProviderStatus;
   refresh: () => Promise<void>;
-  expanded: boolean;
-  toggle: () => void;
 }
 
-function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps) {
+/** One source as a card. Its account and its music open in dialogs. */
+function ProviderPanel({ source, refresh, userId }: PanelProps) {
   const id = source.provider;
   const radio = id === "tunein";
   const tidal = id === "tidal";
   /** No account, link or quality forms. */
   const about = openSources[id];
+  const [view, setView] = useState<"settings" | "browse" | null>(null);
   const [testing, setTesting] = useState<ProviderItem | null>(null);
   const [username, setUsername] = useState(source.username ?? "");
   const [busy, setBusy] = useState(false);
@@ -225,198 +220,241 @@ function ProviderPanel({ source, refresh, expanded, toggle, userId }: PanelProps
         : source.access === "catalog"
           ? "Catalogue only"
           : "Link an account to listen";
+  const running = source.enabled && source.configured;
+  const canBrowse = source.access === "catalog" || source.access === "playback";
+  const hasSettings =
+    source.linked ||
+    (tidal && !source.configured) ||
+    (running && (tidal || radio || id === "ytmusic"));
+  const summary =
+    about ??
+    (radio
+      ? "Search live stations, browse by genre or listen to your public presets."
+      : id === "ytmusic"
+        ? source.configured
+          ? "Experimental. Search, browse your library and play music with YouTube Premium or YouTube Music Premium."
+          : "Use the full or NVIDIA server image to enable YouTube Music."
+        : "Search, your collection and playlists. Full tracks need an active subscription.");
+  const problem = error && (
+    <p className="admin-error" role="alert">
+      {error}
+    </p>
+  );
   return (
-    <Glass as="section" className="admin-panel" aria-labelledby={id + "-title"}>
-      <div className="admin-cast-row">
+    <Glass as="section" className="admin-panel admin-provider" aria-labelledby={id + "-title"}>
+      <div className="admin-provider__text">
         <div className="admin-provider-title">
           <SourceIcon id={id} />
           <div>
             <h2 className="ta-title" id={id + "-title"}>
-              {names[id]}
+              {providerNames[id]}
             </h2>
             <p className="ta-secondary">
-              {source.enabled && source.configured
-                ? account
+              {running
+                ? login
+                  ? "Waiting for approval"
+                  : account
                 : source.configured
                   ? "Off"
                   : "Setup required"}
             </p>
           </div>
         </div>
-        <div className="admin-row admin-row--start">
-          {about && source.access === "playback" && (
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void change(async () => {
-                  setTesting(null);
-                  setTesting(await firstPlayable(source));
-                })
-              }
-            >
-              Test playback
-            </Button>
-          )}
-          {(source.access === "catalog" || source.access === "playback") && (
-            <Button aria-expanded={expanded} onClick={toggle}>
-              {expanded ? "Close browser" : "Browse"}
-            </Button>
-          )}
-          {(source.configured || source.enabled) && (
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void change(async () => {
-                  await api.enableProvider(id, !source.enabled);
-                  if (source.enabled) {
-                    setLogin(null);
-                    setTesting(null);
-                    if (expanded) toggle();
-                  }
-                })
-              }
-              aria-label={(source.enabled ? "Disable " : "Enable ") + names[id]}
-            >
-              {source.enabled ? "Disable" : "Enable"}
-            </Button>
-          )}
-        </div>
+        <p className="ta-secondary">{summary}</p>
+        {testing && source.enabled && (
+          <Listen key={testing.stream} item={testing} stop={() => setTesting(null)} />
+        )}
+        {testing && id === "ard" && <ArdNotice />}
+        {!view && problem}
       </div>
-
-      {about && <p className="ta-secondary">{about}</p>}
-      {id === "ard" && source.enabled && <ArdNotice />}
-      {testing && source.enabled && (
-        <Listen key={testing.stream} item={testing} stop={() => setTesting(null)} />
-      )}
-      {radio && !source.enabled && (
-        <p className="ta-secondary">
-          Search live stations, browse by genre or listen to your public presets.
-        </p>
-      )}
-      {id === "ytmusic" &&
-        (source.configured ? (
-          source.enabled ? (
-            <YouTubeSettings
-              key={[source.linked, source.quality, source.username].join("-")}
-              userId={userId}
-              source={source}
-              busy={busy}
-              change={change}
-              disconnect={disconnect}
-            />
-          ) : (
-            <p className="ta-secondary">
-              Experimental. Search, browse your library and play music with YouTube Premium or
-              YouTube Music Premium.
-            </p>
-          )
-        ) : (
-          <p className="ta-secondary">
-            Use the full or NVIDIA server image to enable YouTube Music.
-          </p>
-        ))}
-      {tidal && !source.configured && (
-        <p className="ta-secondary admin-provider-help">
-          Set <code>TONEARM_TIDAL_CLIENT_ID</code> and <code>TONEARM_TIDAL_CLIENT_SECRET</code> in
-          the server environment and restart it. Add <code>TONEARM_TIDAL_COUNTRY</code> for
-          catalogue search before linking.
-        </p>
-      )}
-      {tidal && !source.linked && (
-        <p className="admin-note">
-          Device login and full tracks require a TIDAL client with playback access and an active
-          subscription.
-        </p>
-      )}
-      {source.enabled && source.configured && radio && (
-        <form
-          className="admin-inline-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void change(() => api.providerAccount(id, { username: username.trim() }));
-          }}
-        >
-          <TextField
-            label="Public TuneIn username"
-            hint="Optional. Used to look up your saved stations."
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
+      <div className="admin-tile__actions">
+        {canBrowse && (
           <Button
-            type="submit"
-            disabled={busy || !username.trim() || username.trim() === source.username}
+            size="sm"
+            aria-label={"Browse " + providerNames[id]}
+            onClick={() => setView("browse")}
           >
-            Save profile
+            Browse
           </Button>
-          {source.linked && (
-            <Button variant="ghost" disabled={busy} onClick={disconnect}>
-              Remove profile
-            </Button>
-          )}
-        </form>
-      )}
-      {source.enabled && source.configured && tidal && (
-        <div className="admin-row admin-row--start">
-          {login ? (
-            <TidalLogin
-              login={login}
-              busy={busy}
-              onRestart={() => void change(async () => setLogin(await api.startTidal()))}
-              onCancel={() =>
-                void change(async () => {
-                  // Legacy servers rely on this page to poll. Stop polling
-                  // and let the code expire without unlinking the account.
-                  if (login.loginId) await api.cancelTidal(login.loginId);
+        )}
+        {hasSettings && (
+          <Button
+            size="sm"
+            icon={<Settings2 size={16} />}
+            aria-label={(source.linked || radio ? "Settings for " : "Set up ") + providerNames[id]}
+            onClick={() => setView("settings")}
+          >
+            {source.linked || radio ? "Settings" : "Set up"}
+          </Button>
+        )}
+        {about && source.access === "playback" && (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              void change(async () => {
+                setTesting(null);
+                setTesting(await firstPlayable(source));
+              })
+            }
+          >
+            Test playback
+          </Button>
+        )}
+        {(source.configured || source.enabled) && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() =>
+              void change(async () => {
+                await api.enableProvider(id, !source.enabled);
+                if (source.enabled) {
                   setLogin(null);
-                })
-              }
-            />
-          ) : source.linked ? (
-            <>
-              <SelectField
-                label="Preferred quality"
-                value={source.quality ?? "lossless"}
-                disabled={busy}
-                options={[
-                  { value: "high", label: "High" },
-                  { value: "lossless", label: "Lossless" },
-                  { value: "max", label: "Max" },
-                ]}
-                onChange={(e) =>
-                  void change(() =>
-                    api.providerAccount(id, { quality: e.target.value as TidalQuality }),
-                  )
+                  setTesting(null);
                 }
-              />
-              <Button variant="ghost" disabled={busy} onClick={disconnect}>
-                Unlink account
-              </Button>
-            </>
-          ) : (
-            <Button
-              disabled={busy}
-              onClick={() => void change(async () => setLogin(await api.startTidal()))}
-            >
-              Link TIDAL
-            </Button>
-          )}
-        </div>
-      )}
-      {(!source.enabled || !source.configured) && source.linked && (
-        <div>
-          <Button disabled={busy} onClick={disconnect}>
-            {radio ? "Remove profile" : "Unlink account"}
+              })
+            }
+            aria-label={(source.enabled ? "Disable " : "Enable ") + providerNames[id]}
+          >
+            {source.enabled ? "Disable" : "Enable"}
           </Button>
-        </div>
-      )}
-      {error && (
-        <p className="admin-error" role="alert">
-          {error}
-        </p>
-      )}
-      {expanded && (source.access === "playback" || source.access === "catalog") && (
-        <Browser key={[source.access, source.username, source.quality].join("-")} source={source} />
-      )}
+        )}
+      </div>
+      <Dialog
+        open={view !== null}
+        onClose={() => {
+          setView(null);
+          setError("");
+        }}
+        title={view === "browse" ? "Browse " + providerNames[id] : providerNames[id]}
+        className="ta-dialog--wide admin-dialog"
+      >
+        {view === "settings" && (
+          <div className="admin-stack">
+            {tidal && !source.configured && (
+              <p className="ta-secondary admin-provider-help">
+                Set <code>TONEARM_TIDAL_CLIENT_ID</code> and{" "}
+                <code>TONEARM_TIDAL_CLIENT_SECRET</code> in the server environment and restart it.
+                Add <code>TONEARM_TIDAL_COUNTRY</code> for catalogue search before linking.
+              </p>
+            )}
+            {tidal && !source.linked && (
+              <p className="admin-note">
+                Device login and full tracks require a TIDAL client with playback access and an
+                active subscription.
+              </p>
+            )}
+            {id === "ytmusic" && running && (
+              <YouTubeSettings
+                key={[source.linked, source.quality, source.username].join("-")}
+                userId={userId}
+                source={source}
+                busy={busy}
+                change={change}
+                disconnect={disconnect}
+              />
+            )}
+            {source.enabled && source.configured && radio && (
+              <form
+                className="admin-inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void change(() => api.providerAccount(id, { username: username.trim() }));
+                }}
+              >
+                <TextField
+                  label="Public TuneIn username"
+                  hint="Optional. Used to look up your saved stations."
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+                <Button
+                  type="submit"
+                  disabled={busy || !username.trim() || username.trim() === source.username}
+                >
+                  Save profile
+                </Button>
+                {source.linked && (
+                  <Button variant="ghost" disabled={busy} onClick={disconnect}>
+                    Remove profile
+                  </Button>
+                )}
+              </form>
+            )}
+            {source.enabled && source.configured && tidal && (
+              <div className="admin-row admin-row--start">
+                {login ? (
+                  <TidalLogin
+                    login={login}
+                    busy={busy}
+                    onRestart={() => void change(async () => setLogin(await api.startTidal()))}
+                    onCancel={() =>
+                      void change(async () => {
+                        // Legacy servers rely on this page to poll. Stop polling
+                        // and let the code expire without unlinking the account.
+                        if (login.loginId) await api.cancelTidal(login.loginId);
+                        setLogin(null);
+                      })
+                    }
+                  />
+                ) : source.linked ? (
+                  <>
+                    <SelectField
+                      label="Preferred quality"
+                      value={source.quality ?? "lossless"}
+                      disabled={busy}
+                      options={[
+                        { value: "high", label: "High" },
+                        { value: "lossless", label: "Lossless" },
+                        { value: "max", label: "Max" },
+                      ]}
+                      onChange={(e) =>
+                        void change(() =>
+                          api.providerAccount(id, { quality: e.target.value as TidalQuality }),
+                        )
+                      }
+                    />
+                    <Button variant="ghost" disabled={busy} onClick={disconnect}>
+                      Unlink account
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    disabled={busy}
+                    onClick={() => void change(async () => setLogin(await api.startTidal()))}
+                  >
+                    Link TIDAL
+                  </Button>
+                )}
+              </div>
+            )}
+            {(!source.enabled || !source.configured) && source.linked && (
+              <div>
+                <Button disabled={busy} onClick={disconnect}>
+                  {radio ? "Remove profile" : "Unlink account"}
+                </Button>
+              </div>
+            )}
+
+            {problem}
+          </div>
+        )}
+        {view === "browse" && (
+          <div className="admin-stack">
+            {id === "ard" && <ArdNotice />}
+            {canBrowse ? (
+              <Browser
+                key={[source.access, source.username, source.quality].join("-")}
+                source={source}
+              />
+            ) : (
+              <p className="ta-secondary">This source is off or needs an account.</p>
+            )}
+            {problem}
+          </div>
+        )}
+      </Dialog>
     </Glass>
   );
 }
@@ -709,7 +747,7 @@ function Browser({ source }: { source: ProviderStatus }) {
         }}
       >
         <TextField
-          label={"Search " + names[source.provider]}
+          label={"Search " + providerNames[source.provider]}
           value={term}
           onChange={(e) => setTerm(e.target.value)}
         />

@@ -3,6 +3,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { App } from "./App";
 import { api } from "./api";
 
+// jsdom has no modal dialogs.
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+};
+
 type Route = (init: RequestInit | undefined) => [number, unknown];
 
 /** Fakes the server: maps "METHOD /path" to a status and JSON body. */
@@ -92,10 +100,10 @@ describe("App", () => {
       },
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
     fireEvent.click(await screen.findByRole("button", { name: "Scan server network" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Add$/ }));
-    await screen.findByRole("button", { name: "Remove Kitchen" });
+    await screen.findByRole("button", { name: "Settings for Kitchen" });
     expect(saved[0]?.device.name).toBe("Kitchen");
     expect(screen.getByText("Saved")).toBeTruthy();
     expect(screen.getAllByText("Kitchen")).toHaveLength(2);
@@ -110,7 +118,11 @@ describe("App", () => {
     await screen.findByText("Den");
     expect(screen.getAllByText("Available").length).toBeGreaterThan(0);
     expect(saved).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Settings for Kitchen" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove Kitchen" }));
+    // Removing asks first.
+    expect(saved).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Remove receiver" }));
     await screen.findByRole("button", { name: /^Add$/ });
     expect(saved.map((s) => s.device.name)).toEqual(["Den"]);
   });
@@ -151,10 +163,16 @@ describe("App", () => {
       },
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
-    const mode = await screen.findByLabelText("TV display");
-    expect(screen.getByText(/3840 × 2160 · 60 fps · HEVC \/ HLS · NVIDIA NVENC/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
+    expect(
+      await screen.findByText(/3840 × 2160 · 60 fps · HEVC \/ HLS · NVIDIA NVENC/),
+    ).toBeTruthy();
     expect(screen.getByText("Sonos did not request the audio file.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Settings for Speaker" }));
+    expect(screen.queryByLabelText("TV display")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings for TV" }));
+    const mode = await screen.findByLabelText("TV display");
     expect(screen.queryByLabelText("Video quality")).toBeNull();
     expect(screen.queryByLabelText("Video bitrate")).toBeNull();
     expect(screen.queryByLabelText("Cover glow")).toBeNull();
@@ -259,8 +277,9 @@ describe("App", () => {
       },
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
     expect(await screen.findByText(/Level −6.02 dB, album levels, measured/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Settings for Kitchen" }));
     fireEvent.click(screen.getByRole("button", { name: "Audio settings for Kitchen" }));
     const group = await screen.findByRole("group", { name: "Audio for Kitchen" });
     const save = await within(group).findByRole("button", { name: "Save audio settings" });
@@ -311,7 +330,7 @@ describe("App", () => {
       ],
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Now streaming"));
+    fireEvent.click(await screen.findByRole("button", { name: "Now streaming" }));
     fireEvent.click(await screen.findByRole("button", { name: "Timeline" }));
     expect(await screen.findByText("Position")).toBeTruthy();
     expect(screen.getByText("0:30", { selector: "dd" })).toBeTruthy();
@@ -355,7 +374,7 @@ describe("App", () => {
       },
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
     fireEvent.click(await screen.findByRole("button", { name: "Timeline of Den" }));
     expect(await screen.findByRole("button", { name: /Playing/, hidden: true })).toBeTruthy();
     expect(screen.queryByText("Playback error")).toBeNull();
@@ -410,7 +429,8 @@ describe("App", () => {
       },
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Settings for Den" }));
     fireEvent.click(await screen.findByRole("button", { name: "Audio settings for Den" }));
     const group = within(await screen.findByRole("group", { name: "Audio for Den" }));
     const smart = await group.findByRole("checkbox", { name: /Smart fades/ });
@@ -450,7 +470,8 @@ describe("App", () => {
       }),
     );
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Settings for Den" }));
     const toggle = await screen.findByRole("button", { name: "Audio settings for Den" });
     fireEvent.click(toggle);
     fireEvent.click(toggle);
@@ -483,8 +504,8 @@ describe("App", () => {
       "POST /api/v1/cast/discover": () => [200, [receiver]],
     });
     render(<App />);
-    fireEvent.click(await screen.findByText("Cast receivers"));
-    await screen.findByRole("button", { name: "Remove My streamer" });
+    fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
+    await screen.findByRole("button", { name: "Settings for My streamer" });
     fireEvent.click(screen.getByRole("button", { name: "Scan server network" }));
     await screen.findByText("Living room TV");
     expect(screen.getByText("Saved")).toBeTruthy();
@@ -538,8 +559,34 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
-    expect(await screen.findByText("4 albums · 40 tracks")).toBeTruthy();
+    const library = within(await screen.findByRole("region", { name: "Library" }));
+    expect(library.getByText("Tracks").nextElementSibling?.textContent).toBe("40");
+    expect(library.getByText("Playing time").nextElementSibling?.textContent).toBe("2.5 h");
+    // A part that can't be read leaves the others alone.
+    const users = within(screen.getByRole("region", { name: "Users" }));
+    expect(await users.findByText(/couldn’t be loaded/)).toBeTruthy();
     expect(screen.getByText("Signed in as admin")).toBeTruthy();
+  });
+
+  it("lists what needs attention on the overview and leads to it", async () => {
+    fakeServer({
+      "GET /api/v1/setup": () => [200, { needed: false }],
+      "GET /api/v1/auth/me": () => [200, admin],
+      "GET /api/v1/library/stats": () => [
+        200,
+        { artists: 1, albums: 1, tracks: 9, durationMs: 1, sizeBytes: 1, filesWithErrors: 2 },
+      ],
+      "GET /api/v1/library/roots": () => [
+        200,
+        [{ id: 1, path: "/music", available: false, trackCount: 9, createdAt: 0, excludes: [] }],
+      ],
+      "GET /api/v1/library/moves": () => [200, { moves: [] }],
+    });
+    render(<App />);
+    const card = within(await screen.findByRole("region", { name: "Needs attention" }));
+    expect(await card.findByText("2 files couldn’t be read")).toBeTruthy();
+    fireEvent.click(card.getByRole("button", { name: "1 library folder not found" }));
+    expect(await screen.findByRole("heading", { name: "Folders & scans" })).toBeTruthy();
   });
 
   it("uses a tab bar on phones with the other pages under More", async () => {
@@ -645,7 +692,8 @@ it("saves UPnP compatibility settings and limits test playback to the selected i
     },
   });
   render(<App />);
-  fireEvent.click(await screen.findByText("Cast receivers"));
+  fireEvent.click(await screen.findByRole("button", { name: "Cast receivers" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Settings for Console" }));
   fireEvent.click(await screen.findByLabelText("TV display"));
   fireEvent.click(screen.getByRole("option", { name: "Visualizer" }));
   fireEvent.click(await screen.findByLabelText("Video quality"));

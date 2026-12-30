@@ -2,6 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Providers } from "./Providers";
 
+// jsdom has no modal dialogs.
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+};
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -56,6 +64,7 @@ describe("Server providers", () => {
       }),
     );
     render(<Providers userId={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up YouTube Music" }));
     const input = await screen.findByLabelText("YouTube Music session cookie");
     expect(input.getAttribute("type")).toBe("password");
     fireEvent.change(input, { target: { value: "my-private-value" } });
@@ -67,9 +76,10 @@ describe("Server providers", () => {
     fireEvent.click(screen.getByLabelText("YouTube Music quality"));
     fireEvent.click(screen.getByRole("option", { name: /Normal/ }));
     await waitFor(() => expect(quality).toBe("normal"));
-    fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+    fireEvent.click(screen.getByRole("button", { name: "Browse YouTube Music" }));
     fireEvent.click(await screen.findByRole("button", { name: "Playlists" }));
     await screen.findByText("Test mix");
+    fireEvent.click(screen.getByRole("button", { name: "Settings for YouTube Music" }));
     fireEvent.click(screen.getByRole("button", { name: "Unlink account" }));
     await screen.findByRole("button", { name: "Link YouTube Music" });
     expect(calls.some((url) => url.includes("tidal") || url.includes("my-private-value"))).toBe(
@@ -99,6 +109,7 @@ describe("Server providers", () => {
       }),
     );
     render(<Providers userId={42} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up YouTube Music" }));
     await screen.findByText("ytmusic-42.txt");
     expect(screen.queryByLabelText("YouTube Music session cookie")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Link and remove file" }));
@@ -155,14 +166,14 @@ describe("Server providers", () => {
     expect(screen.queryByRole("button", { name: "Enable TIDAL" })).toBeNull();
     expect(calls).toEqual(["/api/v1/providers"]);
     fireEvent.click(enable);
-    fireEvent.click(await screen.findByRole("button", { name: "Browse" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Browse TuneIn Radio" }));
     fireEvent.change(screen.getByLabelText("Search TuneIn Radio"), { target: { value: "r&b" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByRole("button", { name: "Play Test FM" }));
     expect(calls.at(-1)).toBe("/api/v1/providers/tunein/search?q=r%26b");
     const audio = screen.getByLabelText("Test FM");
     expect(audio.getAttribute("src")).toBe("/api/v1/providers/tunein/stream/s42?prefer=mp3");
-    fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(audio.hasAttribute("src")).toBe(false);
     expect(pause).toHaveBeenCalled();
     expect(load).toHaveBeenCalled();
@@ -205,6 +216,8 @@ describe("Server providers", () => {
       }),
     );
     render(<Providers />);
+    await screen.findByText("Waiting for approval");
+    fireEvent.click(await screen.findByRole("button", { name: "Set up TIDAL" }));
     const open = await screen.findByRole("link", { name: "Open TIDAL to approve" });
     expect(open.getAttribute("href")).toBe("https://link.tidal.com/ABC123");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -239,6 +252,7 @@ describe("Server providers", () => {
       }),
     );
     render(<Providers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up TIDAL" }));
     fireEvent.click(await screen.findByRole("button", { name: "Link TIDAL" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await screen.findByRole("button", { name: "Link TIDAL" });
@@ -290,13 +304,16 @@ describe("Server providers", () => {
       }),
     );
     render(<Providers />);
-    fireEvent.click(await screen.findByRole("button", { name: "Browse" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Browse TIDAL" }));
     fireEvent.change(screen.getByLabelText("Search TIDAL"), { target: { value: "test" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByText("Test song");
     expect(screen.queryByRole("button", { name: "Play Test song" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set up TIDAL" }));
     fireEvent.click(screen.getByRole("button", { name: "Link TIDAL" }));
     expect(await screen.findByText("ABC123")).toBeTruthy();
+    // Linking goes on while the source is browsed.
+    fireEvent.click(screen.getByRole("button", { name: "Browse TIDAL" }));
     fireEvent.click(await screen.findByRole("button", { name: "Tracks" }));
     await waitFor(() => expect(calls).toContain("/api/v1/providers/tidal/browse?kind=tracks"));
     expect(await screen.findByRole("button", { name: "Play Test song" })).toBeTruthy();
@@ -331,6 +348,7 @@ describe("Server providers", () => {
       }),
     );
     render(<Providers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up TIDAL" }));
     expect(await screen.findByText("Expires in 1:05")).toBeTruthy();
     // Without a complete link, the code is typed in at TIDAL's page.
     expect(screen.getByRole("link", { name: "Open link.tidal.com" }).getAttribute("href")).toBe(
@@ -339,6 +357,7 @@ describe("Server providers", () => {
     cleanup();
     expiresAt = Date.now() / 1000 - 1;
     render(<Providers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up TIDAL" }));
     const restart = await screen.findByRole("button", { name: "Get a new code" });
     expiresAt = Date.now() / 1000 + 300;
     fireEvent.click(restart);
@@ -425,8 +444,7 @@ describe("Server providers", () => {
     const [orfTest] = screen.getAllByRole("button", { name: "Test playback" });
     fireEvent.click(orfTest as HTMLElement);
     expect(await screen.findByLabelText("FM4")).toBeTruthy();
-    const browse = screen.getAllByRole("button", { name: "Browse" })[1] as HTMLElement;
-    fireEvent.click(browse);
+    fireEvent.click(screen.getByRole("button", { name: "Browse Internet Archive" }));
     fireEvent.click(await screen.findByRole("button", { name: "Audio" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open Live 1977" }));
     await screen.findByText("Scarlet");

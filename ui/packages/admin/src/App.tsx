@@ -41,7 +41,7 @@ import { Moves } from "./pages/Moves";
 import { TraceDialog, type Trace } from "./pages/TraceDialog";
 import { useMediaQuery } from "./useMediaQuery";
 
-type Page =
+export type Page =
   "receivers" | "overview" | "library" | "providers" | "scans" | "users" | "streaming" | "settings";
 
 interface PageInfo {
@@ -233,15 +233,14 @@ export function App() {
       {page === "scans" && (
         <div className="admin-stack">
           <Moves />
-          <LibraryFolders />
-          <Scans />
+          <Scans beside={<LibraryFolders />} />
         </div>
       )}
       {page === "users" && <Users me={me} />}
       {page === "streaming" && <LiveStreams />}
       {page === "receivers" && <CastDevices />}
       {page === "settings" && (
-        <div className="admin-stack">
+        <div className="admin-columns">
           <MaterialSettings />
           <Backups />
         </div>

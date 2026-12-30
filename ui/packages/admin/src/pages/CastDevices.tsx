@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Settings2 } from "lucide-react";
 import {
   Button,
+  Dialog,
   Glass,
   LightingSettings,
   ReceiverAddress,
@@ -31,6 +33,8 @@ export function CastDevices() {
   const [found, setFound] = useState<Receiver[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [opened, setOpened] = useState<number | null>(null);
+  const [removing, setRemoving] = useState(false);
   const load = useCallback(() => api.castDevices().then(setSaved), []);
   useEffect(() => {
     void load().catch((e: Error) => setError(e.message));
@@ -79,152 +83,239 @@ export function CastDevices() {
       setBusy(false);
     }
   };
+  const current = saved?.find((s) => s.id === opened);
+  const close = () => {
+    setOpened(null);
+    setRemoving(false);
+  };
+  const problem = error && (
+    <p className="admin-error" role="alert">
+      {error}
+    </p>
+  );
   return (
     <div className="admin-stack">
-      {error && (
-        <p className="admin-error" role="alert">
-          {error}
-        </p>
-      )}
+      {!current && problem}
       <TraceDialog trace={trace} onClose={() => setTrace(null)} />
-      <Glass as="section" className="admin-panel">
-        <h2 className="ta-title">Saved receivers</h2>
+      <Glass as="section" className="admin-panel" aria-labelledby="saved-receivers">
+        <h2 id="saved-receivers" className="ta-title">
+          Saved receivers
+        </h2>
         <p className="ta-secondary">
           These outputs appear in the desktop and mobile apps. Listeners can share control of a
           receiver.
         </p>
+        {!saved && !error && <p className="ta-secondary">Loading…</p>}
         {saved?.length === 0 && <p>No saved receivers.</p>}
-        {saved?.map((s) => (
-          <div className="admin-cast-saved" key={s.id}>
-            <div className="admin-cast-row">
-              <div>
-                <strong>{s.device.name}</strong>
-                <p className="ta-secondary">
-                  {protocolName(s.device.protocol)} · {s.device.address}
-                </p>
-                <ReceiverStatusBadge status={s.status} checked={s.checkedAt !== null} />
-                {s.activeAudio && (
-                  <p className="ta-secondary">Streaming · {castAudioLabel(s.activeAudio)}</p>
-                )}
-                {s.activeVideo && (
-                  <p className="ta-secondary">Streaming · {castVideoLabel(s.activeVideo)}</p>
-                )}
-                {s.playbackNote && <p className="ta-secondary">{s.playbackNote}</p>}
-              </div>
-              <div className="admin-cast-audio__actions">
-                <Button
-                  variant="ghost"
-                  aria-label={`Timeline of ${s.device.name}`}
-                  onClick={() => setTrace({ session: `rx-${s.id}`, name: s.device.name })}
-                >
-                  Timeline
-                </Button>
-                <Button
-                  aria-label={`Remove ${s.device.name}`}
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api.removeCastDevice(s.id);
-                    })
-                  }
-                >
-                  Remove
-                </Button>
-              </div>
-            </div>
-            <AudioSettings receiver={s} />
-            {s.device.protocol === "upnp" && s.display && (
-              <UpnpSettings receiver={s} settings={s.display} saved={saved} busy={busy} run={run} />
-            )}
-            {s.device.protocol === "chromecast" && !s.device.audioOnly && s.display && (
-              <DisplaySettings
-                chromecast
-                name={s.device.name}
-                settings={s.display}
-                disabled={busy}
-                save={(display) =>
-                  void run(async () => {
-                    await api.setCastDisplay(s.id, display);
-                  })
-                }
-              />
-            )}
-          </div>
-        ))}
+        {saved && saved.length > 0 && (
+          <ul className="admin-tiles" role="list">
+            {saved.map((s) => (
+              <li className="admin-tile" key={s.id}>
+                <div className="admin-tile__text">
+                  <strong>{s.device.name}</strong>
+                  <p className="ta-secondary">
+                    {protocolName(s.device.protocol)} · {s.device.address}
+                  </p>
+                  <ReceiverStatusBadge status={s.status} checked={s.checkedAt !== null} />
+                  <Playing receiver={s} />
+                </div>
+                <div className="admin-tile__actions">
+                  <Button
+                    size="sm"
+                    icon={<Settings2 size={16} />}
+                    aria-label={`Settings for ${s.device.name}`}
+                    onClick={() => {
+                      setError(null);
+                      setOpened(s.id);
+                    }}
+                  >
+                    Settings
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Timeline of ${s.device.name}`}
+                    onClick={() => setTrace({ session: `rx-${s.id}`, name: s.device.name })}
+                  >
+                    Timeline
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </Glass>
-      <SendspinSection />
-      <Glass as="section" className="admin-panel">
-        <h2 className="ta-title">Discover receivers</h2>
-        <Button
-          disabled={busy}
-          onClick={() => void run(async () => setFound(await api.scanCast()))}
-        >
-          Scan server network
-        </Button>
-        {busy && <p role="status">Contacting receivers…</p>}
-        {found?.length === 0 && <p>No receivers found.</p>}
-        {found?.map((d) => (
-          <div className="admin-cast-row" key={d.id}>
-            <div>
-              <strong>{d.name}</strong>
-              <p className="ta-secondary">
-                {protocolName(d.protocol)} · {d.address}
-              </p>
-            </div>
-            {saved?.some(
-              ({ device }) =>
-                device.protocol === d.protocol &&
-                (device.id === d.id || device.address === d.address),
-            ) ? (
-              <span className="ta-secondary">Saved</span>
-            ) : (
+      <div className="admin-columns">
+        <div className="admin-stack">
+          <SendspinSection />
+          {saved && (
+            <Glass as="section" className="admin-panel">
+              <LightingSettings
+                api={api.lighting}
+                scope="server"
+                targets={saved.map((s) => ({ value: `receiver:${s.id}`, label: s.device.name }))}
+              />
+            </Glass>
+          )}
+        </div>
+        <div className="admin-stack">
+          <Glass as="section" className="admin-panel">
+            <h2 className="ta-title">Discover receivers</h2>
+            <Button
+              disabled={busy}
+              onClick={() => void run(async () => setFound(await api.scanCast()))}
+            >
+              Scan server network
+            </Button>
+            {busy && <p role="status">Contacting receivers…</p>}
+            {found?.length === 0 && <p>No receivers found.</p>}
+            {found?.map((d) => (
+              <div className="admin-cast-row" key={d.id}>
+                <div>
+                  <strong>{d.name}</strong>
+                  <p className="ta-secondary">
+                    {protocolName(d.protocol)} · {d.address}
+                  </p>
+                </div>
+                {saved?.some(
+                  ({ device }) =>
+                    device.protocol === d.protocol &&
+                    (device.id === d.id || device.address === d.address),
+                ) ? (
+                  <span className="ta-secondary">Saved</span>
+                ) : (
+                  <Button
+                    disabled={busy || saved === null}
+                    onClick={() =>
+                      void run(async () => {
+                        await api.addCastDevice(d.protocol, d.address);
+                      })
+                    }
+                  >
+                    Add
+                  </Button>
+                )}
+              </div>
+            ))}
+            {found !== null && (
+              <details>
+                <summary>Missing a receiver?</summary>
+                <p className="ta-secondary">
+                  In the desktop or mobile app, sign in as a server admin, open Receivers, choose
+                  Scan this network, then Save to server. For server scans on Linux, Docker host
+                  networking lets discovery reach the LAN.
+                </p>
+              </details>
+            )}
+          </Glass>
+          <Glass as="section" className="admin-panel">
+            <h2 className="ta-title">Add by address</h2>
+            <ReceiverAddress
+              withName
+              disabled={busy}
+              label="Add receiver"
+              onSubmit={(protocol, address, name) =>
+                run(async () => {
+                  await api.addCastDevice(protocol, address, name);
+                })
+              }
+            />
+          </Glass>
+        </div>
+      </div>
+      <Dialog
+        open={current !== undefined}
+        onClose={close}
+        title={current?.device.name ?? "Receiver"}
+        className="ta-dialog--wide admin-dialog"
+        actions={
+          current &&
+          (removing ? (
+            <>
+              <Button disabled={busy} onClick={() => setRemoving(false)}>
+                Keep receiver
+              </Button>
               <Button
-                disabled={busy || saved === null}
+                variant="primary"
+                disabled={busy}
                 onClick={() =>
                   void run(async () => {
-                    await api.addCastDevice(d.protocol, d.address);
+                    await api.removeCastDevice(current.id);
+                    close();
                   })
                 }
               >
-                Add
+                Remove receiver
               </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="ghost"
+                aria-label={`Remove ${current.device.name}`}
+                disabled={busy}
+                onClick={() => setRemoving(true)}
+              >
+                Remove
+              </Button>
+              <Button onClick={close}>Done</Button>
+            </>
+          ))
+        }
+      >
+        {current && (
+          <div className="admin-stack admin-receiver">
+            {problem}
+            {removing && (
+              <p role="status">Listeners can’t play on this receiver until you add it again.</p>
             )}
+            <div className="admin-receiver__about">
+              <p className="ta-secondary">
+                {protocolName(current.device.protocol)} · {current.device.address}
+              </p>
+              <ReceiverStatusBadge status={current.status} checked={current.checkedAt !== null} />
+              <Playing receiver={current} />
+            </div>
+            {current.device.protocol === "upnp" && current.display && saved && (
+              <UpnpSettings
+                receiver={current}
+                settings={current.display}
+                saved={saved}
+                busy={busy}
+                run={run}
+              />
+            )}
+            {current.device.protocol === "chromecast" &&
+              !current.device.audioOnly &&
+              current.display && (
+                <DisplaySettings
+                  chromecast
+                  name={current.device.name}
+                  settings={current.display}
+                  disabled={busy}
+                  save={(display) =>
+                    void run(async () => {
+                      await api.setCastDisplay(current.id, display);
+                    })
+                  }
+                />
+              )}
+            <AudioSettings key={current.id} receiver={current} />
           </div>
-        ))}
-        {found !== null && (
-          <details>
-            <summary>Missing a receiver?</summary>
-            <p className="ta-secondary">
-              In the desktop or mobile app, sign in as a server admin, open Receivers, choose Scan
-              this network, then Save to server. For server scans on Linux, Docker host networking
-              lets discovery reach the LAN.
-            </p>
-          </details>
         )}
-      </Glass>
-      <Glass as="section" className="admin-panel">
-        <h2 className="ta-title">Add by address</h2>
-        <ReceiverAddress
-          withName
-          disabled={busy}
-          label="Add receiver"
-          onSubmit={(protocol, address, name) =>
-            run(async () => {
-              await api.addCastDevice(protocol, address, name);
-            })
-          }
-        />
-      </Glass>
-      {saved && (
-        <Glass as="section" className="admin-panel">
-          <LightingSettings
-            api={api.lighting}
-            scope="server"
-            targets={saved.map((s) => ({ value: `receiver:${s.id}`, label: s.device.name }))}
-          />
-        </Glass>
-      )}
+      </Dialog>
     </div>
+  );
+}
+
+/** What a receiver is playing, and any note about it. */
+function Playing({ receiver: s }: { receiver: SavedReceiver }) {
+  return (
+    <>
+      {s.activeAudio && <p className="ta-secondary">Streaming · {castAudioLabel(s.activeAudio)}</p>}
+      {s.activeVideo && <p className="ta-secondary">Streaming · {castVideoLabel(s.activeVideo)}</p>}
+      {s.playbackNote && <p className="ta-secondary">{s.playbackNote}</p>}
+    </>
   );
 }
 

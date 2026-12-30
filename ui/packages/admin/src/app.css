@@ -18,9 +18,19 @@ body {
 
 .admin-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--ta-space-2);
-  max-inline-size: 360px;
-  padding: var(--ta-space-6);
+  min-inline-size: 0;
+  padding: var(--ta-space-5);
+}
+.admin-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.admin-card > .admin-link {
+  align-self: end;
+  margin-block-start: var(--ta-space-2);
 }
 
 .admin-stack {
@@ -36,24 +46,123 @@ body {
   font-size: var(--ta-font-size-small);
 }
 
+/* Overview ----------------------------------------------------------------- */
 .admin-grid {
   display: grid;
   gap: var(--ta-space-4);
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
 }
-
-.admin-grid .admin-card {
-  max-inline-size: none;
+/* Four to a row: what is happening now gets half a row each, so the ten cards fill three. */
+@media (min-width: 1400px) {
+  .admin-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .admin-grid > :nth-child(-n + 2) {
+    grid-column: span 2;
+  }
 }
-
-.admin-cast-saved {
+.admin-totals {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--ta-space-3);
-  padding-block-start: var(--ta-space-4);
-  border-block-start: 1px solid var(--ta-color-line-hairline);
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: var(--ta-space-4) var(--ta-space-6);
+  margin: 0;
+  padding: var(--ta-space-5);
+}
+.admin-totals > div {
+  display: grid;
+  gap: var(--ta-space-1);
+}
+.admin-totals dd {
+  order: -1;
+  margin: 0;
+  font-family: var(--ta-font-family-display);
+  font-size: var(--ta-font-size-headline);
+  line-height: 1.2;
+}
+.admin-totals dt {
+  color: var(--ta-color-text-secondary);
+}
+.admin-card__list {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-card__list > li {
+  display: grid;
   min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+/* One row of covers, however many fit. */
+.admin-recent .ta-album-grid {
+  grid-template-rows: auto;
+  grid-auto-rows: 0;
+  row-gap: 0;
+  overflow: hidden;
+  /* Room for shadows and focus rings. */
+  margin: calc(-1 * var(--ta-space-2));
+  padding: var(--ta-space-2);
+}
+
+/* Two stacks of cards side by side when there's room, one stack otherwise. */
+.admin-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  align-items: start;
+  gap: var(--ta-space-4);
+}
+.admin-columns > .admin-stack:empty {
+  display: none;
+}
+
+.admin-panel > .ta-button {
+  justify-self: start;
+}
+
+/* Things with a name, a state and settings behind a button: receivers and providers. */
+.admin-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: var(--ta-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-tile {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+  padding: var(--ta-space-4);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-md);
+  overflow-wrap: anywhere;
+}
+.admin-tile__text {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+}
+.admin-tile p,
+.admin-receiver p {
+  margin: 0;
+}
+.admin-tile__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.admin-dialog.ta-dialog--wide.ta-dialog:not([data-variant="sheet"]) {
+  inline-size: min(calc(var(--ta-space-20) * 9), calc(100vw - 2 * var(--ta-space-4)));
+}
+.admin-receiver__about {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-1);
+  overflow-wrap: anywhere;
 }
 
 .admin-cast-audio {
@@ -131,6 +240,19 @@ body {
 /* Line the button up with the input, not the label above it. */
 .admin-inline-form > .ta-button {
   margin-block-start: calc(var(--ta-font-size-small) * 1.5 + var(--ta-space-1));
+}
+
+/* Half a page or a dialog is too narrow for the field and two buttons in a row. */
+.admin-columns .admin-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+}
+.admin-columns .admin-inline-form > .ta-field {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+.admin-columns .admin-inline-form > .ta-button {
+  margin-block-start: 0;
 }
 
 @media (max-width: 720px) {
@@ -417,6 +539,25 @@ body {
 .admin-cast-row p,
 .admin-receiver-options p {
   overflow-wrap: anywhere;
+}
+
+.admin-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+  gap: var(--ta-space-4);
+}
+/* The buttons line up along the bottom of a row of cards. */
+.admin-provider {
+  grid-template-rows: 1fr auto;
+}
+.admin-provider__text {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+}
+.admin-provider p {
+  margin: 0;
 }
 
 .admin-provider-title {
