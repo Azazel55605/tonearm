@@ -58,12 +58,9 @@ jobs:
       # Unit tests only: the golden tests need flac and ffmpeg.
       - run: cargo test -p tonearm-engine --lib --locked
 
-  deny:
-    name: Dependencies (cargo-deny)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+  security:
+    name: Dependency security
+    uses: ./.github/workflows/security.yml
 
   ui:
     name: UI (tokens, lint, typecheck, test, build)

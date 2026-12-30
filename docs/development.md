@@ -468,9 +468,18 @@ checks both TV scenes and a seek. It fails if the encoder falls back.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo deny check
+cargo deny --all-features --locked check
+pnpm audit --audit-level low
 pnpm tokens:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
+
+The [Dependency security workflow](../.github/workflows/security.yml) runs
+both dependency checks independently on pull requests, pushes to `main` and
+daily at 05:17 UTC. You can also start it from the Actions tab. Cargo-deny
+checks the workspace against RustSec and enforces [deny.toml](../deny.toml).
+The pnpm audit checks the shared lockfile, including development and optional
+dependencies, and fails on low or higher severity advisories. Neither check
+applies automatic fixes.
 
 Things that need real hardware are listed in
 [`testing/manual-checklist.md`](testing/manual-checklist.md).
