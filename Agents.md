@@ -21,6 +21,7 @@ pnpm tokens:check                        # CI: stale outputs or failed AA contra
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm --filter @tonearm/design dev        # design-language gallery
 pnpm --filter @tonearm/admin dev         # admin UI, proxies /api and /healthz to :8350
+pnpm --filter @tonearm/site dev          # website; build pre-renders to apps/site/dist
 
 # Docker
 docker build -t tonearm .                # full image (with ffmpeg)
@@ -35,6 +36,7 @@ docker build -t tonearm:slim --target slim .
 - `crates/tonearm-client`, `crates/tonearm-cast`, `crates/tonearm-server`.
 - `ui/packages/design` – `tokens.json` (source of truth), styles, components, gallery.
 - `ui/packages/admin` – server admin UI.
+- `apps/site` – the public website (pre-rendered React, deployed as static assets).
 - `fixtures/` – data shared by Rust and TypeScript tests.
 
 ## Conventions
@@ -54,8 +56,8 @@ docker build -t tonearm:slim --target slim .
 ## UI rules
 
 - All colours, sizes and motion come from tokens (`var(--ta-…)`); no raw hex in components.
-- Status colours are only for the Signal Path. The accent is for focus, selection and the one
-  primary action.
+- Status colours are only for the Signal Path; receiver availability uses the separate `receiver`
+  colours. The accent is for focus, selection and the one primary action.
 - Text on glass must pass the token contrast check; don't introduce new text/surface pairs
   without adding them to `contrast` in `tokens.json`.
 - Component CSS lives in cascade layers with `ta-` prefixed classes; app styles go outside layers.

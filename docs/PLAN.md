@@ -522,16 +522,20 @@ fields, server endpoints and recovery behavior.
 
 ### Phase 20 — Listening scenes
 
-- [ ] Save an output or room, starting volume and ceiling, EQ, crossfeed,
-      normalization, fades, [lighting](lighting.md), ambient background and timer.
-      Allow individual settings to stay unchanged. Preview unavailable components,
-      run a scene manually and restore the previous settings.
-- [ ] Add scheduled activation, Android shortcuts and widgets, then optional
-      device triggers. Reuse Phase 18's headphone policy. Sync scene definitions
-      while keeping physical output mappings local to each installation.
-- [ ] Test two devices with the same name, Bluetooth codec changes, USB permission
-      prompts, reconnects and missing receivers. Ask for a mapping when identity
-      is ambiguous. Respect volume caps and manual changes throughout.
+- [x] **Native scenes.** Save a destination, starting volume and ceiling, EQ,
+      crossfeed, normalization, fades, [lighting](lighting.md), an ambient source
+      or overlay and a timer. Preview availability, run manually and restore
+      unchanged settings. Keep server-wide sound and lighting in admin.
+- [x] **Activation and sync.** Schedule runs while the app is running, publish
+      Android shortcuts and a widget, and support optional device triggers.
+      Skip automatic runs during playback and keep Phase 18 headphone safeguards.
+      Sync private definitions with local mappings and permissions.
+- [x] **App screens.** Edit and schedule [listening scenes](listening-scenes.md)
+      on desktop and phone. Map destinations, preview changes, run scenes and
+      restore settings on desktop, phone and TV.
+- [ ] **Hardware checks.** Follow the [listening scenes checklist](testing/manual-checklist.md#listening-scenes)
+      with same-name devices, Bluetooth codec changes, USB permissions, reconnects,
+      missing receivers, volume caps and manual edits.
 
 ### Phase 21 — Personal discovery and radio
 

@@ -1432,3 +1432,38 @@ backup dataset. Keep the music mount read-only in Tonearm. Follow the
       reviewed checksum. Reattach the same music mounts, sign in and verify
       personal data, artwork, settings, revoked sessions and credentials that
       need re-entry. Repeat over a test instance and check its rollback files.
+
+## Listening scenes
+
+Use a low listening level on the test output. Record the OS, model, route and
+[scene setup](../listening-scenes.md) for each check.
+
+- [ ] Save a scene on desktop, open it on a second installation and confirm it
+      requires a local mapping. Verify another account sees none of its details.
+      Edit offline on both devices and resolve the conflict in each direction.
+- [ ] Connect two identically named devices. Only the mapped device may run
+      the scene. Deny a USB permission, then grant it from Output. Verify that
+      missing or ambiguous endpoints leave playback unchanged.
+- [ ] Unplug a mapped output, disable its trigger and reconnect it. Confirm
+      the scene stays off. Remap to a different device and verify that the
+      connection trigger needs a new opt-in.
+- [ ] Set a 40% ceiling and move the starting volume slider to its maximum.
+      Confirm both values save as 40%. Use the TV remote to preview, run and
+      restore the scene from Settings and Now Playing.
+- [ ] Switch Bluetooth codecs with a headset connected. Confirm no extra run.
+      Reconnect after a disconnect pause, then after a deliberate pause. Verify
+      the Phase 18 opt-in and timeout. Test startup with the headset connected.
+- [ ] Schedule a one-shot and a weekly scene in local time. Verify the app in
+      the desktop tray and the phone with the screen locked. Check skips during
+      local and receiver playback, then run manually during playback.
+- [ ] Launch Android shortcuts and the Listening scenes widget from a cold
+      start and a warm app. Edit, remap and delete scenes. Check stale pinned
+      shortcuts and account changes cannot trigger the old action.
+- [ ] Compare ambient source and overlay. Restore a paused queue, edit the
+      queue manually and repeat. Check the Signal Path and DSD protection.
+- [ ] Change the volume, mute, a sound setting, light brightness and timer
+      while a scene is active. Restore, restart and verify manual edits survive.
+      Check volume ceilings on desktop, the cast slider and Android volume keys.
+- [ ] Test a shared receiver, Connect, Sendspin and an existing room. Pause
+      and resume with guest requests queued. Check the leader, followers and
+      admin defaults. Remove a receiver or end the room and preview again.
