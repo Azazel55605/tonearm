@@ -10,6 +10,7 @@ import {
   Pencil,
   Play,
   Plus,
+  QrCode,
   Shuffle,
   Sparkles,
   Trash2,
@@ -133,6 +134,7 @@ export function YouScreen({
   onDiscover,
   onBuild,
   onAmbient,
+  onCards,
   playlists,
 }: {
   /** The user's name and server, or "This device". */
@@ -151,6 +153,8 @@ export function YouScreen({
   onBuild?: () => void;
   /** Opens the ambient sound mixer, which works without a server. */
   onAmbient?: () => void;
+  /** Opens music cards, which need a server account. */
+  onCards?: (() => void) | undefined;
   /** The playlist grid with New playlist. */
   playlists: ReactNode;
 }) {
@@ -185,6 +189,14 @@ export function YouScreen({
             title="Ambient sound"
             meta="Works offline"
             onOpen={onAmbient}
+          />
+        )}
+        {onCards && (
+          <ShortcutTile
+            icon={<QrCode size={20} />}
+            title="Music cards"
+            meta="Print or tap to play"
+            onOpen={onCards}
           />
         )}
       </ShortcutRow>
@@ -396,6 +408,7 @@ export function DiscoverScreen({
           api={api?.radio ?? null}
           ready={radio.ready}
           blocked={radio.blocked}
+          cards={!!discover?.cards}
           onPlay={radio.play}
         />
       )}

@@ -1548,3 +1548,31 @@ Keep online sources off for the first two checks.
       retry. Restart in offline mode and open the saved scans and PDF. Remove
       the extras while keeping the music, then remove the last saved song.
       Switch accounts and confirm cached material stays with its owner.
+
+## Home Assistant and music cards
+
+- [ ] Create album, playlist, station and scene cards. Preview each on a
+      signed-in phone. Verify that a scan prompts for an output and waits
+      for confirmation. Test cold launch, switching accounts, no Play
+      services, invalid links, revoked cards and a server outage.
+- [ ] Check the private default, opt into sharing, then remove sharing.
+      Change a selection while another phone has its preview open. Require
+      a refresh. Delete the selection, repair the mapping and use the same
+      printed code. Verify old Home Assistant card approvals stop working.
+- [ ] Print wallet, square and postcard designs on A4, Letter and single
+      sheets from desktop and Android. Measure at actual size, check marks,
+      artwork, long labels, page breaks and duplicate copies. Scan after
+      cutting. Try a missing cover, Save as PDF and cancelling print.
+- [ ] Write and read an NFC sticker. Check disabled NFC, cancellation,
+      timeout, a full or locked tag, an unrelated record and explicit
+      replacement of a Tonearm sticker. Verify contents with a second phone.
+- [ ] Pair two readers with different rooms. Hold a card across a reconnect
+      and a server restart, remove and present again. Try the same card
+      in both rooms. Disconnect a player, change a receiver group and
+      revoke a reader. Check for duplicate starts and fallback playback.
+- [ ] Pair Home Assistant to a browser player, a Connect app and a physical
+      receiver. Check supported controls, hidden metadata, a synced scene,
+      an approved card and a disabled permission. Reconnect and verify stable
+      entities. Replace and revoke credentials and restore a server backup.
+- [ ] Test Home Assistant installation from the standalone repository link
+      and upgrading an existing installation without recreating automations.

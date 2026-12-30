@@ -292,4 +292,6 @@ export interface DiscoverActions {
   version: number;
   /** The scheduled stations of a server account; left out for this device. */
   scheduled?: ReactNode;
+  /** Saved stations are on the server, where a music card can play them. */
+  cards: boolean;
 }

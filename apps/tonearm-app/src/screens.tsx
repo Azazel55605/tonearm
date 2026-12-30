@@ -215,7 +215,10 @@ export function trackRows(
 export function Connect({
   onConnected,
   onWithoutServer,
+  note,
 }: {
+  /** What is waiting for the sign-in, e.g. a scanned card. */
+  note?: string | undefined;
   onConnected: (s: ServerInfo) => void;
   /** Opens the library of music on this device instead. */
   onWithoutServer?: () => void;
@@ -255,6 +258,7 @@ export function Connect({
         <p className="ta-secondary">
           The address is shown in the server&apos;s admin page, for example nas.local:8350.
         </p>
+        {note && <p role="status">{note}</p>}
         <p className="app-tv-help">
           Use ↑ and ↓ to move. Press OK to type or select.
           {window.__tonearmTVInput && " Choose Done to save."}

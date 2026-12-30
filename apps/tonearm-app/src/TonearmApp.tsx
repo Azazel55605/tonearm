@@ -85,6 +85,12 @@ import {
   DownloadsProvider,
   DownloadsScreen,
 } from "./DownloadsUi";
+import { MusicCardsHost, CardsScreen } from "./CardsUi";
+import { CardPrintScreen } from "./PrintCards";
+import { CardReadersSection } from "./CardReaders";
+import { cardLink, useCardLink } from "./cardLink";
+import { finishCard } from "./cardPlay";
+import type { CardOutput, CardPreview, CardResult } from "./musicCards";
 import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Receivers";
 import {
   Activity,
@@ -104,6 +110,7 @@ import {
   Speaker,
   Download,
   Palette,
+  QrCode,
   AppWindow,
   ShieldCheck,
   Waves,
@@ -285,6 +292,8 @@ type Screen =
   | { kind: "builder"; scope: PlaylistScope; start: MixStart }
   | { kind: "station"; id: string; name: string }
   | { kind: "provider"; place: ProviderPlace }
+  | { kind: "cards" }
+  | { kind: "card-print"; cards: string[] }
   | { kind: "ambient"; preset?: AmbientPreset | undefined };
 
 /** Root pages that show the same page for the other library when the picker changes. */
@@ -1218,6 +1227,7 @@ function Connected({
   };
   const handleBack = useEffectEvent(goBack);
   const tvPopup = useSyncExternalStore(watchTvPopups, tvPopupOpen);
+  const [cardsOpen, setCardsOpen] = useState(false);
   const interceptBack =
     android &&
     (tvPopup ||
@@ -1230,6 +1240,7 @@ function Connected({
       !onLibrary ||
       !!tool ||
       !!query ||
+      cardsOpen ||
       inFolder);
   useEffect(() => {
     if (!interceptBack) return;
@@ -1474,6 +1485,7 @@ function Connected({
       onBuild: (mode?: FullRecipe["mode"]) => openBuilder(mode ? { recipe: { mode } } : {}),
       onRecipe: (saved) => openBuilder({ saved }),
       version: discoverVersion,
+      cards: playlistScope === "server",
       scheduled: online && playlistScope === "server" && (
         <BroadcastsSection
           blocked={joinBlocked}
@@ -1509,6 +1521,32 @@ function Connected({
         {node}
       </>
     );
+  const printCards = (cards: string[]) => push({ kind: "card-print", cards });
+  // Cards that play here always use this device's own player, whatever was selected before.
+  const playCard = async (result: CardResult, card: CardPreview, output: CardOutput | null) => {
+    const message = await finishCard(result, card, output, {
+      target: route.target,
+      attach: (target) => route.choose(target, "follow"),
+      playHere: route.leave,
+      playTracks: (tracks) => own(local.playTracks)(tracks, 0),
+      startRadio: own(local.startRadio),
+    });
+    notices?.show({ id: "card", message });
+  };
+  const withCards = (content: ReactNode) => (
+    <MusicCardsHost
+      signedIn={!!info}
+      offline={!online}
+      android={android}
+      narrow={narrow}
+      onPlay={playCard}
+      onPrint={printCards}
+      onConnect={onConnect}
+      onOpenChange={setCardsOpen}
+    >
+      {content}
+    </MusicCardsHost>
+  );
   const smartDialogs = (
     <>
       {smartEditing !== undefined && listening && (
@@ -1650,6 +1688,7 @@ function Connected({
         onDiscover={() => push({ kind: "mixes" })}
         onBuild={() => openBuilder({})}
         onAmbient={() => push({ kind: "ambient" })}
+        onCards={info && playlistScope === "server" ? () => push({ kind: "cards" }) : undefined}
         playlists={
           <PlaylistsPage
             key={playlistScope}
@@ -1660,6 +1699,10 @@ function Connected({
           />
         }
       />
+    ) : screen.kind === "cards" ? (
+      withBack(screen, <CardsScreen android={android} narrow={narrow} onPrint={printCards} />)
+    ) : screen.kind === "card-print" ? (
+      withBack(screen, <CardPrintScreen initial={screen.cards} android={android} />)
     ) : screen.kind === "favourites" ? (
       withBack(
         screen,
@@ -1896,6 +1939,26 @@ function Connected({
                   icon: <Download size={18} />,
                   keywords: "offline quality storage transcode",
                   content: <DownloadSettingsSection android={android} onManage={openDownloads} />,
+                },
+              ]
+            : []),
+          ...(info
+            ? [
+                {
+                  id: "cards",
+                  label: "Music cards",
+                  summary: "Readers that play your cards in a room",
+                  icon: <QrCode size={18} />,
+                  keywords: "qr code nfc sticker scanner reader pair print raspberry",
+                  content: (
+                    <div className="app-stacks">
+                      <CardReadersSection
+                        url={info.url}
+                        narrow={narrow}
+                        onCards={() => (narrow ? push({ kind: "cards" }) : root({ kind: "cards" }))}
+                      />
+                    </div>
+                  ),
                 },
               ]
             : []),
@@ -2162,7 +2225,7 @@ function Connected({
   if (narrow) {
     const previous = p.queue[p.index - 1];
     const next = p.queue[p.index + 1];
-    return (
+    return withCards(
       <SourceProvider value={source}>
         <OpenReader.Provider value={openReader}>
           {roomView}
@@ -2267,11 +2330,11 @@ function Connected({
             </ItemMenuHost>
           </DownloadsProvider>
         </OpenReader.Provider>
-      </SourceProvider>
+      </SourceProvider>,
     );
   }
 
-  return (
+  return withCards(
     <SourceProvider value={source}>
       <OpenReader.Provider value={openReader}>
         {roomView}
@@ -2328,6 +2391,14 @@ function Connected({
                       }
                       onSelect={() => root({ kind: "mixes" })}
                     />
+                    {info && (
+                      <NavItem
+                        icon={<QrCode size={18} />}
+                        label="Music cards"
+                        active={!nowOpen && ["cards", "card-print"].includes(screen.kind)}
+                        onSelect={() => root({ kind: "cards" })}
+                      />
+                    )}
                     <NavItem
                       icon={<ListMusic size={18} />}
                       label="Playlists"
@@ -2523,7 +2594,7 @@ function Connected({
           </ItemMenuHost>
         </DownloadsProvider>
       </OpenReader.Provider>
-    </SourceProvider>
+    </SourceProvider>,
   );
 }
 
@@ -2553,6 +2624,9 @@ export function TonearmApp() {
     );
   }, []);
 
+  useEffect(() => (android ? cardLink.start() : undefined), [android]);
+  const { pending: scanned } = useCardLink();
+
   if (error) {
     return (
       <p className="app-error" role="alert">
@@ -2569,6 +2643,7 @@ export function TonearmApp() {
           setInfo(connected);
         }}
         onWithoutServer={() => chooseDeviceOnly(true)}
+        note={scanned ? "Sign in to open the music card you scanned." : undefined}
       />
     );
   return (

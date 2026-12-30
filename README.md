@@ -379,6 +379,17 @@ A one-use code pairs it with your account. Choose the group in Tonearm
 Connect to play server library tracks. See [pairing and group controls](docs/sendspin.md)
 for the current setup, native receiver support and format requirements.
 
+### Music cards and Home Assistant
+
+[Music cards](docs/music-cards.md) link printable QR cards and
+NFC stickers to albums, playlists, saved radio stations and listening scenes.
+A room reader can start playback on one assigned output. The
+[Home Assistant integration](integrations/home-assistant/README.md) exposes
+selected players, controls and buttons. Make and print cards under
+**You → Music cards** in the app. Pair readers in **Settings → Music cards**
+and Home Assistant under **Integrations** in the server admin. The integration
+is installed manually for now.
+
 ## Shared listening
 
 Update the server and apps together. To collaborate on a server playlist,

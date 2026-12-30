@@ -1036,3 +1036,54 @@ body {
 .admin-person p {
   margin: 0;
 }
+
+/* Integrations ------------------------------------------------------------- */
+.admin-steps {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding-inline-start: var(--ta-space-5);
+}
+.admin-grants,
+.admin-grant fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.admin-grants > ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-grant {
+  padding-block: var(--ta-space-3);
+}
+.admin-grant + .admin-grant {
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.admin-grant__options {
+  display: grid;
+  gap: var(--ta-space-3);
+  margin-block-start: var(--ta-space-3);
+  padding-inline-start: var(--ta-space-8);
+}
+.admin-grant__options p {
+  margin: 0;
+}
+.admin-grant fieldset {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.admin-grant legend {
+  margin-block-end: var(--ta-space-1);
+}
+.admin-grant-list {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+}
+.admin-grant-list dd {
+  margin: 0;
+}

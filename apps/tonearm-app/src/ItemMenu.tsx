@@ -24,6 +24,7 @@ import {
   User,
   Radio as RadioIcon,
   Blend,
+  QrCode,
 } from "lucide-react";
 import {
   Dialog,
@@ -64,6 +65,8 @@ import {
 } from "./playlists";
 import type { StationSource } from "./radio";
 import type { FavouriteKind } from "./listening";
+import { useCardHost } from "./cardHost";
+import type { CardSelection } from "./musicCards";
 import { requestable } from "./roomApi";
 import {
   downloadKey,
@@ -131,6 +134,8 @@ export interface MenuHandlers {
   replayGainApplied?: (track: Track) => boolean;
   /** Opens the ambient mixer with this sound's mix, to change or save it. */
   openAmbient?: (track: Track) => void;
+  /** Makes a printable card for a server album or one of your playlists. */
+  makeCard?: ((selection: CardSelection, title: string) => void) | undefined;
   /** Starts downloading; returns why it can't, if it can't. */
   download?: (item: MenuItem, tracks: Track[]) => Promise<void> | void;
   removeDownload?: (key: string) => void;
@@ -584,6 +589,25 @@ export function menuActions(
           },
         ]
       : [];
+  const cardFor: CardSelection | null =
+    item.kind === "album" && library.kind !== "device"
+      ? { type: "album", id: item.album.id }
+      : item.kind === "playlist" && item.scope === "server" && canManage(item.playlist)
+        ? { type: "playlist", id: item.playlist.id }
+        : null;
+  const card: MenuAction[] =
+    h.makeCard && cardFor
+      ? [
+          {
+            label: "Make music card…",
+            icon: <QrCode size={16} />,
+            ...(offline || (item.kind === "playlist" && !item.editable)
+              ? { disabled: true, hint: NEEDS_SERVER }
+              : {}),
+            onSelect: () => h.makeCard?.(cardFor, title),
+          },
+        ]
+      : [];
   const favouriteTarget: [FavouriteKind, number] | null =
     item.kind === "track"
       ? ["track", item.track.id]
@@ -677,6 +701,7 @@ export function menuActions(
       ...request,
       ...favourite,
       ...addTo,
+      ...card,
       ...downloads,
       { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
     ],
@@ -885,8 +910,10 @@ export function ItemMenuHost({
   const store = useDownloadStore();
   const downloads = useDownloads();
   const showDownloads = useOpenDownloads();
+  const cards = useCardHost();
   const allHandlers: MenuHandlers = {
     ...handlers,
+    makeCard: cards?.make,
     openReader: openReader ?? undefined,
     download: (item, tracks) => {
       const { title, subtitle, artworkId, seed } = describe(item);

@@ -3849,3 +3849,490 @@ html[data-tv] .app-connect .app-form {
     grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
   }
 }
+
+/* Music cards ---------------------------------------------------------------- */
+.app-cards,
+.app-print {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-5);
+}
+.app-cards :is(p, ul),
+.app-print :is(p, ul, ol, dl),
+.app-card-body :is(p, ul),
+.app-readers :is(p, ul) {
+  margin: 0;
+}
+.app-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-cards__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--ta-space-4);
+}
+.app-card-paste {
+  display: flex;
+  flex: 0 1 26rem;
+  align-items: end;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.app-card-paste .ta-field {
+  flex: 1;
+  min-inline-size: 0;
+}
+.app-card-paste:has([aria-invalid="true"]) {
+  align-items: center;
+}
+.app-cards__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
+  gap: var(--ta-space-3);
+  padding: 0;
+  list-style: none;
+}
+.app-cards__item {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+  padding-inline-end: var(--ta-space-2);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-md);
+}
+.app-cards__item:hover {
+  border-color: var(--ta-color-line-strong);
+}
+.app-cards__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+  padding: var(--ta-space-3);
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.app-cards__open:focus-visible,
+.app-print__steps button:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: -2px;
+}
+.app-cards__text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+.app-cards__text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-cards__label {
+  font-weight: var(--ta-font-weight-medium);
+}
+.app-cards__open[data-missing] .app-card-art {
+  opacity: 0.45;
+}
+
+/* A record slipping out of its sleeve, as on the printed card. */
+.app-card-art {
+  --card-art: calc(var(--ta-space-16) - var(--ta-space-2));
+  position: relative;
+  flex: none;
+  inline-size: calc(var(--card-art) * 1.42);
+  block-size: var(--card-art);
+}
+.app-card-art .ta-artwork {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--card-art);
+  block-size: var(--card-art);
+}
+.app-card-art__record {
+  position: absolute;
+  inset-block: 4%;
+  inset-inline-end: 0;
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-pill);
+  background:
+    radial-gradient(
+      circle,
+      var(--ta-color-base-well) 0 5%,
+      var(--ta-color-text-secondary) 6% 32%,
+      transparent 33%
+    ),
+    repeating-radial-gradient(
+      circle,
+      var(--ta-color-base-plinth-raised) 0 2px,
+      var(--ta-color-line-strong) 2px 3px
+    );
+  box-shadow: 0 0 0 1px var(--ta-color-line-strong);
+  transition: translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+.app-cards__open:is(:hover, :focus-visible) .app-card-art__record {
+  translate: 8% 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-card-art__record {
+    transition: none;
+  }
+  .app-cards__open:is(:hover, :focus-visible) .app-card-art__record {
+    translate: none;
+  }
+}
+
+/* The server's print document, scaled as one picture. */
+.app-card-frame {
+  position: relative;
+  overflow: hidden;
+  inline-size: 100%;
+  transition: opacity var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.app-card-frame[data-single] {
+  border-radius: var(--ta-radius-sm);
+  box-shadow: 0 var(--ta-space-1) var(--ta-space-4) var(--ta-color-shadow-soft);
+}
+.app-card-frame[data-stale] {
+  opacity: 0.55;
+}
+.app-card-frame iframe {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+/* The sheet for one card, and the editor. */
+.app-card-sheet.ta-dialog,
+.app-card-editor.ta-dialog {
+  --card-dialog: calc(var(--ta-space-20) * 6.5);
+}
+.app-card-sheet.ta-dialog:not([data-variant="sheet"]),
+.app-card-editor.ta-dialog:not([data-variant="sheet"]) {
+  inline-size: min(var(--card-dialog), calc(100vw - 2 * var(--ta-space-4)));
+  max-inline-size: none;
+}
+.app-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-4);
+}
+.app-card-face {
+  aspect-ratio: 85.6 / 54;
+  inline-size: min(100%, 24rem);
+  justify-self: center;
+}
+.app-card-body > .ta-artwork {
+  justify-self: center;
+}
+.app-card-what {
+  display: grid;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-card-owner,
+.app-card-nfc {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-card-owner {
+  padding-block-start: var(--ta-space-4);
+  border-block-start: 1px solid var(--ta-color-line-hairline);
+}
+.app-card-plays {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-3);
+}
+.app-card-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-3);
+}
+.app-card-picker .app-picker__results {
+  block-size: min(calc(var(--ta-space-20) * 4), 40vh);
+  margin: 0;
+}
+
+/* One of several, with a line about each. */
+.app-choices {
+  display: grid;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.app-choices legend,
+.app-card-styles legend {
+  margin-block-end: var(--ta-space-2);
+  padding: 0;
+}
+.app-choices__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-block-size: var(--ta-layout-touch-target);
+  padding: var(--ta-space-1) var(--ta-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ta-radius-sm);
+  cursor: pointer;
+}
+.app-choices__row:hover:not(:has(:disabled)) {
+  background: var(--ta-color-line-hairline);
+}
+.app-choices__row:has(:checked) {
+  border-color: var(--ta-color-accent-default);
+}
+.app-choices__row:has(:disabled) {
+  opacity: 0.6;
+  cursor: default;
+}
+.app-choices__text {
+  display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-choices input,
+.app-card-style input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--ta-color-accent-default);
+}
+
+/* Printing: steps, then the sheet beside its controls. */
+.app-print__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-1) var(--ta-space-5);
+  padding: 0;
+  list-style: none;
+}
+.app-print__steps button {
+  min-block-size: var(--ta-layout-touch-target);
+  padding: 0;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: none;
+  color: var(--ta-color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.app-print__steps button:disabled {
+  color: var(--ta-color-text-disabled);
+  cursor: default;
+}
+.app-print__steps button[aria-current] {
+  border-color: var(--ta-color-accent-default);
+  color: var(--ta-color-text-max);
+}
+.app-print__cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-6);
+  max-inline-size: 52rem;
+}
+.app-print__cards > section {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-print__cards h2 {
+  margin: 0;
+}
+.app-print__rows {
+  display: grid;
+  padding: 0;
+  list-style: none;
+}
+.app-print__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-4);
+  padding-block: var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+.app-print__row .app-card-art {
+  --card-art: var(--ta-space-10);
+}
+.app-print__row .app-cards__text {
+  flex: 1 1 10rem;
+}
+.app-print__row-actions .ta-icon-button:disabled {
+  opacity: 0.35;
+}
+.app-print__row-actions,
+.app-print__copies {
+  display: flex;
+  align-items: center;
+}
+.app-print__row-actions {
+  margin-inline-start: auto;
+}
+.app-print__copies output {
+  min-inline-size: var(--ta-space-6);
+  text-align: center;
+}
+.app-print__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ta-space-5);
+}
+.app-print__preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--ta-space-3);
+  --sheet-height: 46vh;
+  max-block-size: 56vh;
+  overflow-y: auto;
+}
+/* One whole page fits; more pages scroll. */
+.app-print__preview > .app-card-frame {
+  max-inline-size: min(38rem, calc(var(--sheet-height) * var(--sheet-ratio)));
+}
+.app-print__problem {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-print__controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-5);
+  padding: var(--ta-space-5);
+}
+.app-print__field {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.app-card-styles {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-items: stretch;
+  gap: var(--ta-space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.app-card-style {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-1);
+  padding: var(--ta-space-2);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-md);
+  cursor: pointer;
+}
+.app-card-style:has(:checked) {
+  border-color: var(--ta-color-accent-default);
+}
+.app-card-style:has(:focus-visible) {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+.app-card-style input {
+  position: absolute;
+  opacity: 0;
+}
+.app-card-style .ta-secondary {
+  font-size: var(--ta-font-size-small);
+}
+.app-card-style__art {
+  display: block;
+  aspect-ratio: 85.6 / 54;
+  margin-block-end: var(--ta-space-1);
+}
+.app-card-style__art[data-format="square"] {
+  aspect-ratio: 1;
+}
+.app-card-style__art[data-format="postcard"] {
+  aspect-ratio: 148 / 100;
+}
+.app-print__facts {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-print__facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ta-space-4);
+}
+.app-print__facts dt {
+  color: var(--ta-color-text-secondary);
+}
+.app-print__facts dd {
+  margin: 0;
+}
+.app-print__done,
+.app-print__help {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-print__path {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1100px) {
+  .app-print__body {
+    grid-template-columns: minmax(0, 1.25fr) minmax(22rem, 1fr);
+  }
+  .app-print__preview {
+    --sheet-height: calc(100vh - var(--ta-layout-player-bar) - 2 * var(--ta-space-20));
+    position: sticky;
+    inset-block-start: 0;
+    max-block-size: calc(100vh - var(--ta-layout-player-bar) - var(--ta-space-20));
+  }
+}
+
+/* Paired readers. */
+.app-readers {
+  display: grid;
+  gap: var(--ta-space-4);
+  padding: var(--ta-space-5);
+}
+.app-readers h2 {
+  margin: 0;
+}
+.app-readers__list {
+  display: grid;
+  gap: var(--ta-space-3);
+  padding: 0;
+  list-style: none;
+}
+.app-readers__list > li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.app-reader-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ta-space-2);
+}
+.app-reader-copy pre {
+  margin: 0;
+  padding: var(--ta-space-3);
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

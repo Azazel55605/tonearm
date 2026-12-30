@@ -6,6 +6,7 @@ import {
   AudioWaveform,
   FolderOpen,
   Ellipsis,
+  House,
   LogOut,
   Radio,
   Settings,
@@ -35,6 +36,7 @@ import { Scans } from "./pages/Scans";
 import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 
+import { HomeAssistant } from "./pages/HomeAssistant";
 import { Backups } from "./pages/Backups";
 import { CastDevices } from "./pages/CastDevices";
 import { Moves } from "./pages/Moves";
@@ -42,7 +44,15 @@ import { TraceDialog, type Trace } from "./pages/TraceDialog";
 import { useMediaQuery } from "./useMediaQuery";
 
 export type Page =
-  "receivers" | "overview" | "library" | "providers" | "scans" | "users" | "streaming" | "settings";
+  | "integrations"
+  | "receivers"
+  | "overview"
+  | "library"
+  | "providers"
+  | "scans"
+  | "users"
+  | "streaming"
+  | "settings";
 
 interface PageInfo {
   id: Page;
@@ -58,6 +68,7 @@ const PAGES: PageInfo[] = [
   { id: "users", label: "Users", icon: <UsersIcon size={18} /> },
   { id: "streaming", label: "Now streaming", icon: <Radio size={18} /> },
   { id: "receivers", label: "Cast receivers", icon: <Cast size={18} /> },
+  { id: "integrations", label: "Integrations", icon: <House size={18} /> },
   { id: "settings", label: "Settings", icon: <Settings size={18} /> },
 ];
 
@@ -239,6 +250,7 @@ export function App() {
       {page === "users" && <Users me={me} />}
       {page === "streaming" && <LiveStreams />}
       {page === "receivers" && <CastDevices />}
+      {page === "integrations" && <HomeAssistant />}
       {page === "settings" && (
         <div className="admin-columns">
           <MaterialSettings />

@@ -1,6 +1,15 @@
 /** Settings → Playback → Listening scenes: the list, its order, and keeping it in sync. */
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Ellipsis, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Ellipsis,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  QrCode,
+} from "lucide-react";
 import {
   Button,
   Dialog,
@@ -12,6 +21,7 @@ import {
   type MenuPoint,
 } from "@tonearm/design";
 import { errorText } from "./bridge";
+import { useCardHost } from "./cardHost";
 import { useNoticeStore } from "./notices";
 import { SceneEditor, SceneSetupEditor } from "./SceneEditor";
 import {
@@ -153,6 +163,7 @@ export function SceneSettings({ narrow }: { narrow: boolean }) {
   const { view, error: unread } = useScenes();
   const presets = useEqPresets();
   const notices = useNoticeStore();
+  const cards = useCardHost();
   const [open, setOpen] = useState<Open | null>(null);
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -177,6 +188,8 @@ export function SceneSettings({ narrow }: { narrow: boolean }) {
     action.then(done, (e: unknown) => setError(errorText(e))).finally(() => setBusy(false));
   };
   const locked = busy || !!view.conflict;
+  // A card runs the scene as the server knows it.
+  const synced = view.scope !== "device" && !view.pending && !view.conflict;
   const move = (from: number, by: number) => {
     const rows = [...view.scenes];
     rows.splice(from + by, 0, ...rows.splice(from, 1));
@@ -293,6 +306,18 @@ export function SceneSettings({ narrow }: { narrow: boolean }) {
                     icon: <SlidersHorizontal size={16} />,
                     onSelect: () => setOpen({ kind: "setup", scene: menuScene }),
                   },
+                  ...(cards && synced
+                    ? [
+                        {
+                          label: "Make music card…",
+                          icon: <QrCode size={16} />,
+                          disabled: cards.offline,
+                          ...(cards.offline ? { hint: "Needs the server" } : {}),
+                          onSelect: () =>
+                            cards.make({ type: "scene", id: menuScene.id }, menuScene.name),
+                        },
+                      ]
+                    : []),
                   {
                     label: "Duplicate",
                     icon: <Copy size={16} />,

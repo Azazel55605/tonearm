@@ -221,8 +221,11 @@ export function useCastPlayer(local: Player, desktop = false) {
     for (const t of tracks) cache.current.set(t.id, t);
     void history.remember(tracks);
   };
-  const choose = async (t: Target, move = false) => {
-    if (switching.current) return;
+  const choose = async (t: Target, mode: "select" | "move" | "follow" = "select") => {
+    if (switching.current) {
+      if (mode === "follow") throw new Error("An output change is in progress.");
+      return;
+    }
     switching.current = true;
     setBusy(true);
     setError(null);
@@ -230,11 +233,19 @@ export function useCastPlayer(local: Player, desktop = false) {
     const previous = selected.current;
     try {
       let s =
-        move && t.kind === "connect"
+        mode === "move" && t.kind === "connect"
           ? await connect.move(previous?.kind === "connect" ? previous.id : null, t.id)
           : await cast.join(t);
       // Play here / Take over: an idle receiver starts this app's queue, even if paused here.
-      if (t.kind !== "connect" && !previous && local.queue.length && !s.queue.length) {
+      // Following an already-started card must never transfer our queue, even
+      // if another controller has since cleared the receiver.
+      if (
+        mode === "select" &&
+        t.kind !== "connect" &&
+        !previous &&
+        local.queue.length &&
+        !s.queue.length
+      ) {
         const tracks = await forTarget(t, local.queue);
         remember(tracks);
         s = await cast.command(
@@ -258,7 +269,7 @@ export function useCastPlayer(local: Player, desktop = false) {
       }
       await cast.focus(t, s);
       if (previous?.kind === "direct" && t.kind !== "direct") await cast.leave();
-      if (local.playing && !move) await native.command("pause");
+      if (local.playing && mode !== "move") await native.command("pause");
       selected.current = t;
       snapshotRef.current = null;
       accepted.current = 0;
@@ -323,7 +334,7 @@ export function useCastPlayer(local: Player, desktop = false) {
       details: snapshot?.connect,
       adjust,
       playHere,
-      move: (t: ConnectTarget) => choose(t, true),
+      move: (t: ConnectTarget) => choose(t, "move"),
       tracks: target ? queue : local.queue,
       index: target ? (snapshot?.index ?? 0) : local.index,
       error: connectionError,

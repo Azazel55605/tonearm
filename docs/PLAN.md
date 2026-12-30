@@ -591,17 +591,21 @@ and later the map and music universe. Keep existing [radio](radio.md) controls.
 
 ### Phase 24 — Home Assistant and music cards
 
-- [ ] Connect [Home Assistant](roadmap-options.md#home-assistant) to selected
-      players, receivers and groups. Expose available controls, playback state,
-      metadata and scene actions. Test first with a browser player or Connect app.
+- [x] **Home Assistant backend.** Pair selected players, receivers and groups.
+      Expose playback state, permitted controls, optional metadata, scenes and
+      approved music cards in the [integration](../integrations/home-assistant/README.md).
+      Test with a browser player.
+- [x] **Music cards backend.** Create, share, reassign and revoke album,
+      playlist, station and scene cards. Render printable sheets with selectable
+      sizes and styles. Support Android QR scanning, NFC stickers and a
+      [dedicated reader](../integrations/reader/reader.py) per output.
+- [x] **App and admin screens.** Implement the [card editor, print preview,
+      scan confirmation and pairing controls](music-cards.md).
+- [ ] **Device checks.** Verify [real prints, stickers, two readers, offline
+      rooms and Home Assistant controls](testing/manual-checklist.md#home-assistant-and-music-cards).
 - [ ] Target the built-in Home Assistant Marketplace. Test installation from
       a repository link and upgrades, pass Marketplace validation and Hassfest,
       publish a stable integration release and submit it for catalog review.
-- [ ] Create printable QR cards and writable NFC tags for albums, playlists,
-      stations and scenes. Support a signed-in phone first, then a paired reader
-      that picks a room. Both use the same [jukebox mapping](roadmap-options.md#music-jukebox).
-      Verify repeated scans, card reassignment and revocation, offline rooms,
-      permissions and two readers bound to different outputs.
 
 ### Phase 25 — Personal library tools
 

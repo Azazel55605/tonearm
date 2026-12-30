@@ -1,6 +1,6 @@
 /** Saved radio stations: the list under You → Discover, and saving, editing and deleting one. */
 import { useEffect, useState } from "react";
-import { Pencil, Play, Trash2 } from "lucide-react";
+import { Pencil, Play, QrCode, Trash2 } from "lucide-react";
 import {
   Button,
   DEFAULT_DISCOVERY,
@@ -11,6 +11,7 @@ import {
   discoveryText,
 } from "@tonearm/design";
 import { errorText } from "./bridge";
+import { useCardHost } from "./cardHost";
 import {
   seedText,
   type makeRadioApi,
@@ -127,8 +128,11 @@ export function StationsSection({
   api,
   ready,
   blocked = false,
+  cards = false,
   onPlay,
 }: {
+  /** These are server stations, which a music card can play. */
+  cards?: boolean;
   /** Null while the server can't be reached. */
   api: RadioApi | null;
   /** The player can take commands. */
@@ -144,6 +148,7 @@ export function StationsSection({
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = () => setTick((t) => t + 1);
+  const host = useCardHost();
   useEffect(() => {
     if (!api) return;
     let live = true;
@@ -227,6 +232,14 @@ export function StationsSection({
                     : "Source unavailable"}
                 </span>
               </span>
+              {cards && host && s.available && (
+                <IconButton
+                  label={`Make a music card for ${s.name}`}
+                  icon={<QrCode size={16} />}
+                  disabled={busy}
+                  onClick={() => host.make({ type: "station", id: s.id }, s.name)}
+                />
+              )}
               <IconButton
                 label={`Edit ${s.name}`}
                 icon={<Pencil size={16} />}

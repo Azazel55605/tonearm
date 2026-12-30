@@ -103,6 +103,14 @@ describe("casting from the regular player", () => {
     expect(cast.join).not.toHaveBeenCalled();
   });
 
+  it("never copies the local queue when following a card on a receiver that went idle", async () => {
+    vi.mocked(cast.join).mockResolvedValue({ ...snap, state: "stopped", queue: [] });
+    const { result } = renderHook(() => useCastPlayer(local()));
+    await act(() => result.current.route.choose(target, "follow"));
+    expect(result.current.route.target).toEqual(target);
+    expect(cast.command).not.toHaveBeenCalled();
+  });
+
   it("routes radio through the selected player with its queue revision", async () => {
     const source = local();
     const station = { library: "server", seed: { kind: "album", id: 2 }, discovery: 77 } as const;
