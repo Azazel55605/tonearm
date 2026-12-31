@@ -171,6 +171,32 @@ describe("PlayerBar", () => {
   });
 });
 
+describe("PlayerBar output", () => {
+  it("is an icon named after the output in use", async () => {
+    const open = vi.fn();
+    const noop = () => {};
+    render(
+      <PlayerBar
+        track={{ title: "Rooms", artist: "Ada", album: "Rooms", durationSec: 60 }}
+        playing={false}
+        position={0}
+        onSeek={noop}
+        onPlayPause={noop}
+        onPrevious={noop}
+        onNext={noop}
+        signalPath={path}
+        outputName="USB DAC"
+        onOpenOutput={open}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Output: USB DAC. Choose another" });
+    expect(button.textContent).toBe("");
+    expect(button.title).toContain("USB DAC");
+    await userEvent.click(button);
+    expect(open).toHaveBeenCalled();
+  });
+});
+
 describe("PlayerFlyout", () => {
   beforeEach(cleanup);
   const handlers = () => ({

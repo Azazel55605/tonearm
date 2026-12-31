@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Cast,
   Pause,
   PictureInPicture2,
   Play,
@@ -16,6 +17,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Speaker,
   Square,
 } from "lucide-react";
 import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../types/signalPath";
@@ -469,16 +471,13 @@ export function PlayerBar(props: PlayerBarProps) {
         {props.favourite && <FavouriteButton {...props.favourite} />}
         <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
         {props.onOpenOutput ? (
-          <button
-            type="button"
-            className="ta-player-bar__output ta-secondary"
-            onClick={props.onOpenOutput}
+          <IconButton
+            className="ta-player-bar__output-button"
+            label={`Output: ${outputName}. Choose another`}
+            icon={props.casting ? <Cast size={18} /> : <Speaker size={18} />}
             aria-haspopup="dialog"
-            aria-label={`Output: ${outputName}. Choose another`}
-            title={outputName}
-          >
-            {outputName}
-          </button>
+            onClick={props.onOpenOutput}
+          />
         ) : (
           <span className="ta-player-bar__output ta-secondary" title={outputName}>
             {outputName}
@@ -486,6 +485,7 @@ export function PlayerBar(props: PlayerBarProps) {
         )}
         {props.onOpenMini && (
           <IconButton
+            className="ta-player-bar__mini"
             label="Open mini player"
             icon={<PictureInPicture2 size={18} />}
             onClick={props.onOpenMini}

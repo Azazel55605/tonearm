@@ -753,7 +753,8 @@
 .ta-player-bar {
   container-type: inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 1.4fr) minmax(0, 1fr);
+  /* The end column always fits its buttons, so they never run into the transport. */
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 1.4fr) minmax(max-content, 1fr);
   align-items: center;
   gap: var(--ta-space-6);
   min-block-size: var(--ta-layout-player-bar);
@@ -840,7 +841,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--ta-space-4);
+  gap: var(--ta-space-1);
   min-inline-size: 0;
 }
 
@@ -851,43 +852,37 @@
   text-overflow: ellipsis;
 }
 
-button.ta-player-bar__output {
-  min-inline-size: 0;
-  padding: var(--ta-space-1) var(--ta-space-2);
-  border-radius: var(--ta-radius-sm);
-  color: inherit;
-  text-align: end;
+.ta-player-bar__end > .ta-icon-button {
+  flex: none;
 }
 
-button.ta-player-bar__output:hover {
-  background: var(--ta-color-line-hairline);
+/* Music playing on a receiver is worth noticing without opening the picker. */
+.ta-player-bar[data-casting] .ta-player-bar__output-button {
   color: var(--ta-color-text-primary);
 }
 
-/* Between the phone layout and a wide window the end column runs out of
-   room: drop the output name first, then the format text (the trace and the
-   Signal Path sheet still show it), so nothing spills over the time. */
-@container (max-width: 1120px) {
-  .ta-player-bar__output {
-    display: none;
-  }
-}
-
-@container (max-width: 960px) {
+/* Between the phone layout and a wide window, room for the title comes from the end column:
+   the format text goes first (the trace and the Signal Path sheet still show it), then the
+   mini player and the heart, which Settings and Now Playing also have. */
+@container (max-width: 1240px) {
+  .ta-player-bar__output,
   .ta-player-bar__end .ta-signal-button > .ta-data {
     display: none;
   }
-}
-
-/* While casting the output name says where the music is: it stays, truncated, and the
-   volume slider narrows instead. */
-@container (max-width: 1120px) {
-  .ta-player-bar[data-casting] .ta-player-bar__output {
-    display: block;
-    max-inline-size: calc(2 * var(--ta-space-16));
-  }
   .ta-player-bar .ta-volume .ta-slider {
     inline-size: var(--ta-space-16);
+  }
+}
+
+@container (max-width: 880px) {
+  .ta-player-bar__end > .ta-player-bar__mini {
+    display: none;
+  }
+}
+
+@container (max-width: 780px) {
+  .ta-player-bar__end > .ta-favourite {
+    display: none;
   }
 }
 
