@@ -54,6 +54,7 @@ playing only when the current and restored queues were both playing.
 Keep the trace rolling in native code while the view is closed. In Diagnostics
 show **Mark glitch**, a scrollable time view and **Preview report**. A small
 Mark action in Now Playing can capture the moment without navigating away.
+It is hidden until **Show Mark a glitch** is on in Settings → Playback.
 
 | Call | Tauri command | Behavior |
 |---|---|---|

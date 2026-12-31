@@ -402,7 +402,8 @@ On desktop and phones, open **You → Discover → Tags** to organize tracks, al
 playlists. Use **Tracks and lyrics** in Library search to combine tags and
 filters such as `genre:jazz year:1970-1980`. Timed matches let you play
 from a line. Open a track’s menu to save bookmarks and jump to chapters.
-In Now Playing, **Set A** and **Set B** loop a passage on this device.
+To loop a passage on this device, turn on **Show A–B loop** in
+**Settings → Playback**, then use **Set A** and **Set B** in Now Playing.
 
 **Playlists** supports private folders, version history and M3U, M3U8 and
 XSPF files. Restoring a version preserves sharing and saves a new revision.

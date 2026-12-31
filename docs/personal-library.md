@@ -86,7 +86,8 @@ and run an incremental scan to index existing lyric sidecars.
 
 Use the track menu for **Bookmarks and chapters** and the waveform for the
 two loop markers. Keep two actions visible on phones, **Set A** then **Set B**,
-with **Clear** available as soon as the first marker is set.
+with **Clear** available as soon as the first marker is set. They are hidden
+until **Show A–B loop** is on in Settings → Playback.
 
 | Interaction | Call and behavior |
 | --- | --- |

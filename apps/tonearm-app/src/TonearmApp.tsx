@@ -191,6 +191,7 @@ import {
 import { Diagnostics } from "./Diagnostics";
 import { QueueSessions } from "./QueueSessions";
 import { MarkGlitch } from "./Timeline";
+import { NO_EXTRAS, NowPlayingControls, type NowPlayingExtras } from "./NowPlayingControls";
 import {
   FavouriteProvider,
   FavouriteStore,
@@ -869,12 +870,19 @@ function Connected({
     };
   }, [notices]);
   // Now playing's extras. A passage repeats only in a file this device plays by itself.
-  const loop = useLoop(
+  const [extras, setExtras] = useRemembered("tonearm.nowPlayingControls", NO_EXTRAS);
+  const loopControl = useLoop(
     p.current,
     p.state !== "stopped" && !route.target && !followed && !openRoom,
     p.seekTargetMs ?? p.positionMs,
     outputName,
   );
+  const loop = extras.loop ? loopControl : undefined;
+  const chooseExtras = (next: NowPlayingExtras) => {
+    // Nothing would show or clear a loop that kept repeating.
+    if (!next.loop) loopControl?.onClear();
+    setExtras(next);
+  };
   const playFrom = useStable(usePlayFrom(p, route.target, followingLive));
   const [marksOf, setMarksOf] = useState<Track | null>(null);
   const [lyrics, setLyrics] = useState<{ id: number; value: Lyrics | null } | null>(null);
@@ -1207,7 +1215,7 @@ function Connected({
   const views = (
     <>
       <ScenesButton narrow={narrow} onEdit={editScenes} />
-      {!route.target && p.current && <MarkGlitch narrow={narrow} />}
+      {extras.glitch && !route.target && p.current && <MarkGlitch narrow={narrow} />}
       {roomAvailable && (
         <ViewActions desktop={desktop} narrow={narrow} open={() => setRoom(true)} detach={detach} />
       )}
@@ -2097,12 +2105,15 @@ function Connected({
             summary: "Crossfade, the end of the queue, listening scenes and Tonearm Connect",
             icon: <Disc3 size={18} />,
             keywords:
-              "gapless smart fade scene schedule shortcut widget queue connect player remote lights lighting Govee LAN ambient reactive",
+              "gapless a-b ab loop repeat passage marker glitch now playing smart fade scene schedule shortcut widget queue connect player remote lights lighting Govee LAN ambient reactive",
             content: (
               <div className="app-stacks">
-                <CrossfadeSection phone={android}>
-                  <QueueEndSetting signedIn={!!info} />
-                </CrossfadeSection>
+                <div className="app-stack">
+                  <CrossfadeSection phone={android}>
+                    <QueueEndSetting signedIn={!!info} />
+                  </CrossfadeSection>
+                  <NowPlayingControls value={extras} onChange={chooseExtras} />
+                </div>
                 <div className="app-stack">
                   <SceneSettings narrow={narrow} />
                   <ConnectPreferences signedIn={!!info} />
