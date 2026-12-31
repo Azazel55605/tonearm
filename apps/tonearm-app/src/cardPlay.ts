@@ -13,6 +13,8 @@ const BATCH = 200;
 export interface CardPlayer {
   /** The output this app controls now; null while it plays here. */
   target: Target | null;
+  /** An active physical scan is valid only on its original route. */
+  current?: (() => boolean) | undefined;
   /** Follows an output that's already playing. */
   attach: (target: Target) => Promise<void>;
   /** Back to playing on this device. */
@@ -52,10 +54,13 @@ async function runScene(result: Extract<CardResult, { type: "scene" }>, player: 
       "This device has a different version of the scene. Sync your scenes in Settings, then try again.",
     );
   // "Wherever music plays now" means here once this device is chosen.
-  if (player.target && scene.target === "current") await player.playHere();
+  if (player.current && scene.target !== "current" && (player.target || scene.target !== "local"))
+    throw new Error("Choose where to run this scene.");
+  if (!player.current && player.target && scene.target === "current") await player.playHere();
   const check = await scenes.preview(scene);
   if (!check.ready)
     throw new Error(check.issues.map((i) => i.message).join(" ") || "The scene can't run now.");
+  if (player.current && !player.current()) return "";
   const { warnings } = await sceneStore.run(view, scene.id);
   return outcome(`${scene.name} is on.`, warnings);
 }
@@ -67,9 +72,17 @@ export async function finishCard(
   output: CardOutput | null,
   player: CardPlayer,
 ): Promise<string> {
+  if (player.current && !player.current()) return "";
+  if (
+    player.current &&
+    player.target &&
+    player.target.kind !== "direct" &&
+    (result.type !== "started" || !isOn(player.target, result.output))
+  )
+    throw new Error("The selected player changed. Choose where to play this card.");
   switch (result.type) {
     case "started": {
-      const name = output?.name ?? "the room";
+      const name = output?.name ?? player.target?.device.name ?? "the room";
       // A scene can leave a receiver without a queue, and following an empty one would fill it.
       if (card.info.kind === "scene") return `${card.label} is on in ${name}`;
       if (!isOn(player.target, result.output)) {
@@ -84,7 +97,8 @@ export async function finishCard(
     case "tracks": {
       const tracks = await loadTracks(result.ids);
       if (!tracks.length) throw new Error("None of this card's music is available.");
-      if (player.target) await player.playHere();
+      if (player.current && !player.current()) return "";
+      if (!player.current && player.target) await player.playHere();
       player.playTracks(tracks);
       const gone = result.ids.length - tracks.length;
       return gone > 0
@@ -92,7 +106,7 @@ export async function finishCard(
         : `Playing ${card.label}`;
     }
     case "radio":
-      if (player.target) await player.playHere();
+      if (!player.current && player.target) await player.playHere();
       player.startRadio(result.station);
       return `Playing ${card.label}`;
     case "scene":

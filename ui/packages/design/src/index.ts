@@ -90,5 +90,7 @@ export * from "./listening/rules";
 export * from "./components/Favourite";
 export * from "./components/SleepTimer";
 export * from "./components/ShortcutTile";
+export * from "./components/Chip";
+export * from "./components/Loop";
 export * from "./components/RankedList";
 export * from "./components/SmartRuleEditor";

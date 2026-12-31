@@ -7,12 +7,14 @@ import {
   Download,
   Heart,
   History as HistoryIcon,
+  Inbox,
   Pencil,
   Play,
   Plus,
   QrCode,
   Shuffle,
   Sparkles,
+  Tag,
   Trash2,
   Waves,
 } from "lucide-react";
@@ -61,6 +63,8 @@ import {
   useOpenDownloads,
   type DownloadEntry,
 } from "./downloads";
+import { useKeyed, usePersonal, type PersonalApi } from "./personalTools";
+import type { PlaylistScope } from "./playlists";
 import { useLibrarySource } from "./sources";
 import type { Station } from "./radio";
 import { PicksSection, RecipesSection, type DiscoverActions } from "./Discover";
@@ -135,6 +139,9 @@ export function YouScreen({
   onBuild,
   onAmbient,
   onCards,
+  onInbox,
+  unread,
+  onTags,
   playlists,
 }: {
   /** The user's name and server, or "This device". */
@@ -155,6 +162,11 @@ export function YouScreen({
   onAmbient?: () => void;
   /** Opens music cards, which need a server account. */
   onCards?: (() => void) | undefined;
+  /** Opens New music. */
+  onInbox?: () => void;
+  /** How much of it is unread, e.g. "12 new". */
+  unread?: string | undefined;
+  onTags?: () => void;
   /** The playlist grid with New playlist. */
   playlists: ReactNode;
 }) {
@@ -183,6 +195,18 @@ export function YouScreen({
           meta={week.data ? `${listeningLength(week.data.listenedMs)} this week` : undefined}
           onOpen={onStats}
         />
+        {onInbox && (
+          <ShortcutTile
+            icon={<Inbox size={20} />}
+            title="New music"
+            meta={unread ? undefined : "What scans added"}
+            badge={unread}
+            onOpen={onInbox}
+          />
+        )}
+        {onTags && (
+          <ShortcutTile icon={<Tag size={20} />} title="Tags" meta="Yours alone" onOpen={onTags} />
+        )}
         {onAmbient && (
           <ShortcutTile
             icon={<Waves size={20} />}
@@ -282,7 +306,9 @@ function savedSummary(entry: DownloadEntry, count: number): MixSummary {
 function useMixes(api: ListeningApi | null) {
   const store = useDownloadStore();
   const marks = useDownloadMarks();
-  const remote = useLoad(api && (() => api.mixes()), [api]);
+  // A tag that was changed or merged can change what a smart playlist finds.
+  const version = usePersonal()?.version;
+  const remote = useLoad(api && (() => api.mixes()), [api, version]);
   if (api) return remote;
   const data = store
     .getSnapshot()
@@ -798,6 +824,7 @@ export function MixScreen({
 }) {
   const downloads = useDownloadStore();
   const marks = useDownloadMarks();
+  const version = usePersonal()?.version;
   const mix = useLoad<Mix>(async () => {
     if (api && !isRotating(id)) return api.mix(id);
     const entry = downloads.entry(isRotating(id) ? id : `mix:${id}`);
@@ -806,7 +833,7 @@ export function MixScreen({
     const summary = savedSummary(entry, tracks.length);
     summary.durationMs = tracks.reduce((ms, t) => ms + t.durationMs, 0);
     return { mix: summary, tracks };
-  }, [api, id, downloads, api && !isRotating(id) ? null : marks]);
+  }, [api, id, downloads, api && !isRotating(id) ? null : marks, version]);
   const store = useFavourites();
   const menu = useItemMenu();
   if (mix.error) return <Problem message={mix.error} />;
@@ -884,12 +911,15 @@ export function MixScreen({
 export function SmartEditor({
   api,
   editing,
+  scope = "server",
   codecs,
   sampleRates,
   onClose,
   onSaved,
 }: {
   api: ListeningApi;
+  /** The library the rules search, for its tags. */
+  scope?: PlaylistScope;
   /** Null for a new one. */
   editing: SmartPlaylist | null;
   codecs: string[];
@@ -897,6 +927,8 @@ export function SmartEditor({
   onClose: () => void;
   onSaved: (s: SmartPlaylist) => void;
 }) {
+  const personal = usePersonal()?.api(scope) ?? null;
+  const tags = useKeyed(personal && `tags/${scope}`, () => (personal as PersonalApi).tags());
   const [name, setName] = useState(editing?.name ?? "");
   const [nameError, setNameError] = useState<string | null>(null);
   const [rules, setRules] = useState<SmartRules>(editing?.rules ?? emptyRules());
@@ -963,6 +995,7 @@ export function SmartEditor({
           onRules={setRules}
           codecs={codecs}
           sampleRates={sampleRates}
+          tags={tags.data ?? undefined}
           count={counted?.rules === rules ? counted.count : null}
         />
         {error && <Problem message={error} />}

@@ -16,12 +16,13 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.IntentCompat
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
-/** A scan only opens a preview. Neither intents nor tag data can supply a server or an output. */
+/** Only the internal scanner and NFC dispatch can request an active-session switch. Neither intents nor tag data can supply a server or an output. */
 internal object MusicCards {
     private val reference = Regex("tonearm://card/([0-9a-f]{32})")
     private val pending = AtomicReference<JSONObject?>()
@@ -36,15 +37,15 @@ internal object MusicCards {
     /** The scanner keeps looking when it sees any other code. */
     fun isCard(raw: String) = reference.matches(raw)
 
-    private fun scanned(raw: String?) {
+    private fun scanned(raw: String?, physical: Boolean) {
         val match = raw?.let { reference.matchEntire(it) }
         if (match == null) emit("error", message = "Scan a Tonearm music card.")
-        else emit("preview", match.groupValues[1])
+        else emit(if (physical) "scan" else "preview", match.groupValues[1])
     }
 
     fun scanResult(code: Int, data: Intent?) {
         when (code) {
-            Activity.RESULT_OK -> scanned(data?.getStringExtra("card"))
+            Activity.RESULT_OK -> scanned(data?.getStringExtra("card"), true)
             Activity.RESULT_FIRST_USER -> emit("error", message = data?.getStringExtra("error")
                 ?: "Can't open the camera. You can paste a link under Music cards.")
             else -> emit("cancelled")
@@ -53,8 +54,25 @@ internal object MusicCards {
 
     fun accept(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW || intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) {
-            if (intent.data?.scheme == "tonearm") scanned(intent.dataString)
+            if (intent.data?.scheme == "tonearm") scanned(intent.dataString, isSticker(intent))
         }
+    }
+
+    private fun isSticker(intent: Intent): Boolean {
+        if (intent.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return false
+        when (intent.component?.className?.substringAfterLast('.')) {
+            "MusicTag", "LegacyMusicTag" -> Unit
+            else -> return false
+        }
+        // The NFC service supplies a cached message at discovery. Check the
+        // actual sticker URI without reopening a tag that may have moved away.
+        // Fall back to the confirmation sheet for incomplete or invalid data.
+        return runCatching {
+            val tag = IntentCompat.getParcelableExtra(intent, NfcAdapter.EXTRA_TAG, Tag::class.java)
+                ?: return false
+            val record = Ndef.get(tag)?.cachedNdefMessage?.records?.firstOrNull() ?: return false
+            record.toUri() == intent.data
+        }.getOrDefault(false)
     }
 
     fun request(screen: MainActivity?, data: String): String {

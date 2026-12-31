@@ -29,6 +29,7 @@ import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
+import { LoopButtons, type LoopControl } from "./Loop";
 import { LyricsView } from "./Lyrics";
 import {
   PositionBar,
@@ -55,6 +56,12 @@ interface Shared {
   sleepTimer?: ReactNode;
   /** Listening room and detached visualizer buttons when available. */
   viewActions?: ReactNode;
+  /** The track's menu button, beside its title. */
+  trackMenu?: ReactNode;
+  /** A and B markers; leave out where a passage can't be repeated. */
+  loop?: LoopControl | undefined;
+  /** Shown above the details, e.g. your tags and notes for the track. */
+  detailsExtra?: ReactNode;
   /** Phones: a receiver's volume button, shown beside the Signal Path. */
   volume?: ReactNode;
   /** Stops a live station; falls back to pausing. */
@@ -91,16 +98,19 @@ function Titles({
   track,
   size,
   favourite,
+  menu,
 }: {
   track: NowPlayingTrack;
   size: "lg" | "md";
   favourite?: FavouriteState | undefined;
+  menu?: ReactNode;
 }) {
   return (
     <div className="ta-np-titles" data-size={size}>
       <div className="ta-np-titles__row">
         <h1 className="ta-display">{track.title}</h1>
         {favourite && <FavouriteButton {...favourite} />}
+        {menu}
       </div>
       <p className="ta-np-titles__artist">
         {track.artist} · {track.album}
@@ -154,6 +164,11 @@ export function NowPlayingView(props: NowPlayingViewProps) {
           onClick={onClose}
         />
         <div className="ta-np-view__actions">
+          {props.loop && (
+            <Glass level="thin" className="ta-np-view__loop">
+              <LoopButtons loop={props.loop} position={position} />
+            </Glass>
+          )}
           {props.viewActions}
           {props.sleepTimer}
         </div>
@@ -171,7 +186,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
             transitionName={props.artTransitionName}
           />
         </div>
-        <Titles track={track} size="lg" favourite={props.favourite} />
+        <Titles track={track} size="lg" favourite={props.favourite} menu={props.trackMenu} />
       </div>
       <Glass level="regular" className="ta-np-view__panel">
         <Tabs
@@ -212,7 +227,14 @@ export function NowPlayingView(props: NowPlayingViewProps) {
               id: "details",
               label: "Details",
               content: (
-                <TrackDetails details={details} signalPath={signalPath} onPerson={props.onPerson} />
+                <>
+                  {props.detailsExtra}
+                  <TrackDetails
+                    details={details}
+                    signalPath={signalPath}
+                    onPerson={props.onPerson}
+                  />
+                </>
               ),
             },
             {
@@ -490,6 +512,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
             track={s.track}
             size="md"
             favourite={s.slot === 0 ? props.favourite : undefined}
+            menu={s.slot === 0 ? props.trackMenu : undefined}
           />
         )}
       </div>
@@ -574,6 +597,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           onSeek={onSeek}
           seeking={props.seeking}
           buffered={props.buffered}
+          loop={props.loop?.markers}
         />
         <Transport
           live={track.live}
@@ -591,6 +615,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         />
         <div className="ta-np-mobile__signal">
           <SignalButton path={signalPath} onOpen={() => setSheet("signal")} />
+          {props.loop && <LoopButtons loop={props.loop} position={position} />}
           {props.volume}
         </div>
         <div className="ta-np-mobile__actions">
@@ -660,17 +685,20 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         swipeToClose
       >
         {sheet === "details" && (
-          <TrackDetails
-            details={details}
-            signalPath={signalPath}
-            onPerson={
-              props.onPerson &&
-              ((credit) => {
-                setSheet(null);
-                props.onPerson?.(credit);
-              })
-            }
-          />
+          <>
+            {props.detailsExtra}
+            <TrackDetails
+              details={details}
+              signalPath={signalPath}
+              onPerson={
+                props.onPerson &&
+                ((credit) => {
+                  setSheet(null);
+                  props.onPerson?.(credit);
+                })
+              }
+            />
+          </>
         )}
       </Dialog>
       <Dialog

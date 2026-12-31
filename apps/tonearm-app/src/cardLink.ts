@@ -1,7 +1,7 @@
 /**
  * Card events from the phone: QR results, stickers and links, including the one that opened
  * the app. Started once at the app root. A card waits here until someone is signed in, and
- * nothing plays before a separate Play in the sheet it opens.
+ * an external link always opens a preview.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { errorText } from "./bridge";
@@ -38,11 +38,33 @@ export class CardLink {
     for (const listener of this.listeners) listener();
   }
 
+  private active: ((id: string, current: () => boolean) => Promise<void>) | undefined;
+  private generation = 0;
+  intercept(play: NonNullable<CardLink["active"]>) {
+    this.active = play;
+    return () => {
+      this.active = undefined;
+      this.generation++;
+    };
+  }
+
   receive = (event: CardEvent) => {
     switch (event.type) {
-      case "preview":
+      case "scan":
+      case "preview": {
+        const generation = ++this.generation;
+        if (event.type === "scan" && this.active) {
+          this.writing = null;
+          this.set({ pending: null, nfc: idle, problem: null });
+          const current = () => generation === this.generation;
+          void this.active(event.id, current).catch((e: unknown) => {
+            if (current()) this.set({ pending: event.id, problem: { message: errorText(e) } });
+          });
+          return;
+        }
         this.writing = null;
         return this.set({ pending: event.id, nfc: idle, problem: null });
+      }
       case "waiting":
         return this.set({ nfc: { kind: "waiting", id: event.id } });
       case "written":

@@ -1,5 +1,13 @@
 /** The item menu: what can be done with a track, album, artist or folder. */
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   BookOpen,
   Disc3,
@@ -25,10 +33,16 @@ import {
   Radio as RadioIcon,
   Blend,
   QrCode,
+  Bookmark,
+  FileDown,
+  FolderInput,
+  History as HistoryIcon,
+  Tag,
 } from "lucide-react";
 import {
   Dialog,
   ItemMenu,
+  MenuButton,
   TrackDetails,
   formatDuration,
   type MenuAction,
@@ -68,6 +82,10 @@ import type { FavouriteKind } from "./listening";
 import { useCardHost } from "./cardHost";
 import type { CardSelection } from "./musicCards";
 import { requestable } from "./roomApi";
+import type { TagTarget } from "./personal";
+import { scopeOf } from "./personalTools";
+import { ItemTags } from "./Tags";
+import { NotesSection } from "./Notes";
 import {
   downloadKey,
   entryDone,
@@ -143,6 +161,17 @@ export interface MenuHandlers {
   keepOffline?: (id: number) => Promise<void>;
   /** Opens the downloads activity panel. */
   showDownloads?: () => void;
+  /** Tags, bookmarks and chapters. */
+  personal?: {
+    /** False while the item's library can't be reached. */
+    ready: (scope: PlaylistScope) => boolean;
+    tag: (item: TagTarget, scope: PlaylistScope, title: string) => void;
+    marks: (track: Track) => void;
+  };
+  /** Files a playlist in one of your folders, or takes it out. */
+  movePlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  playlistHistory?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  exportPlaylist?: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
   /** Opens the playlist picker for these tracks. */
   addToPlaylist?: (tracks: Track[]) => void;
   playlistTracks?: (scope: PlaylistScope, id: string) => Promise<Track[]>;
@@ -555,6 +584,12 @@ export function menuActions(
         ...locked,
         onSelect: () => h.sharePlaylist?.(p),
       });
+    for (const [label, icon, open] of [
+      ["Move to folder…", <FolderInput key="move" size={16} />, h.movePlaylist],
+      ["Version history…", <HistoryIcon key="history" size={16} />, h.playlistHistory],
+      ["Export…", <FileDown key="export" size={16} />, h.exportPlaylist],
+    ] as const)
+      if (open) go.push({ label, icon, ...locked, onSelect: () => open(item.scope, p) });
     if (h.deletePlaylist && canManage(p))
       go.push({
         label: "Delete playlist…",
@@ -589,6 +624,33 @@ export function menuActions(
           },
         ]
       : [];
+  const tagged: [TagTarget, PlaylistScope] | null =
+    item.kind === "track"
+      ? [{ kind: "track", id: item.track.id }, scopeOf(item.track.id)]
+      : item.kind === "album"
+        ? [{ kind: "album", id: item.album.id }, scopeOf(item.album.id)]
+        : item.kind === "playlist"
+          ? [{ kind: "playlist", id: item.playlist.id }, item.scope]
+          : null;
+  const mine = h.personal;
+  const personalActions: MenuAction[] = [];
+  if (mine && tagged) {
+    const [target, scope] = tagged;
+    const away = mine.ready(scope) ? {} : { disabled: true, hint: NEEDS_SERVER };
+    personalActions.push({
+      label: "Tags…",
+      icon: <Tag size={16} />,
+      ...away,
+      onSelect: () => mine.tag(target, scope, title),
+    });
+    if (item.kind === "track")
+      personalActions.push({
+        label: "Bookmarks and chapters…",
+        icon: <Bookmark size={16} />,
+        ...away,
+        onSelect: () => mine.marks(item.track),
+      });
+  }
   const cardFor: CardSelection | null =
     item.kind === "album" && library.kind !== "device"
       ? { type: "album", id: item.album.id }
@@ -701,6 +763,7 @@ export function menuActions(
       ...request,
       ...favourite,
       ...addTo,
+      ...personalActions,
       ...card,
       ...downloads,
       { label: "Info", icon: <Info size={16} />, onSelect: showInfo },
@@ -802,6 +865,7 @@ function TrackInfo({
   const attribution = track.provider?.provider === "archive" ? sourceOf(track.id) : undefined;
   return (
     <>
+      <TrackPersonal track={track} />
       <TrackDetails
         details={{ ...trackDetails(track), ...analysisDetails(analysis) }}
         replayGainApplied={replayGainApplied}
@@ -809,6 +873,32 @@ function TrackInfo({
       />
       {attribution && <ArchiveAttribution source={attribution} />}
     </>
+  );
+}
+
+/** Your tags and notes for a library track, above its details. */
+export const TrackPersonal = memo(function TrackPersonal({ track }: { track: Track }) {
+  // Streamed and generated tracks aren't library items.
+  if (track.provider || track.ambient) return null;
+  const item = { kind: "track" as const, id: track.id };
+  return (
+    <div className="app-track-personal" key={track.id}>
+      <ItemTags item={item} scope={scopeOf(track.id)} title={track.title} />
+      <NotesSection item={item} title={track.title} />
+    </div>
+  );
+});
+
+/** Opens a track's menu, for the title in Now playing. */
+export function TrackMenuButton({ track }: { track: Track }) {
+  const menu = useItemMenu();
+  return (
+    menu && (
+      <MenuButton
+        label={`More for ${track.title}`}
+        onMenu={(at) => menu.open({ kind: "track", track }, at)}
+      />
+    )
   );
 }
 

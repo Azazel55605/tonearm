@@ -1,5 +1,13 @@
 /** You → Music cards: the list, and the dialogs any screen can open for a card. */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { Ellipsis, Pencil, Play, Plus, Printer, QrCode, ScanLine, Trash2 } from "lucide-react";
 import {
   Artwork,
@@ -11,7 +19,7 @@ import {
   TextField,
   type MenuPoint,
 } from "@tonearm/design";
-import { artUrl, errorText } from "./bridge";
+import { artUrl, errorText, history } from "./bridge";
 import { CardEditor, type EditorStart } from "./CardEditor";
 import { CardHostProvider, kindNames, useCardHost, type CardHost } from "./cardHost";
 import { cardLink, useCardLink, useCardTools } from "./cardLink";
@@ -338,6 +346,7 @@ function RevokeDialog({
 export function MusicCardsHost({
   signedIn,
   target,
+  playing,
   offline,
   android,
   narrow,
@@ -349,10 +358,16 @@ export function MusicCardsHost({
 }: {
   signedIn: boolean;
   target?: Target | null;
+  playing?: boolean;
   offline: boolean;
   android: boolean;
   narrow: boolean;
-  onPlay: (result: CardResult, card: CardPreview, output: CardOutput | null) => Promise<void>;
+  onPlay: (
+    result: CardResult,
+    card: CardPreview,
+    output: CardOutput | null,
+    current?: () => boolean,
+  ) => Promise<void>;
   onPrint: (ids: string[]) => void;
   /** Without a server: opens the Connect screen. */
   onConnect: () => void;
@@ -394,6 +409,31 @@ export function MusicCardsHost({
         : null,
     [signedIn, offline, version, open],
   );
+  // Pin a physical scan to the session at receipt. Never retry a failed switch on
+  // a different device, or start a deferred scan on sign-in or reconnect.
+  const play = useRef(onPlay);
+  useLayoutEffect(() => {
+    play.current = onPlay;
+  });
+  const active = signedIn && !offline && !!(playing || target);
+  const route = target?.kind === "direct" ? target.device.id : target?.id;
+  const kind = target?.kind;
+  useLayoutEffect(() => {
+    if (!active) return;
+    return cardLink.intercept(async (id, current) => {
+      setOpened(null);
+      const [card, privacy] = await Promise.all([musicCards.preview(id), history.get()]);
+      if (!current()) return;
+      const output =
+        kind === "connect"
+          ? { type: "connect" as const, player: String(route) }
+          : kind === "shared"
+            ? { type: "cast" as const, device: Number(route) }
+            : null;
+      const result = await musicCards.play(card, output, privacy?.paused ?? false);
+      if (current()) await play.current(result, card, null, current);
+    });
+  }, [active, route, kind]);
   // A scan replaces the card on screen.
   const shown = pending ?? opened;
   const anyOpen = !!shown || !!editing || !!revoking;

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode, type TouchEvent } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject, type TouchEvent } from "react";
 import { X } from "lucide-react";
 import { completesSwipe, finishSwipe } from "../useSwipe";
 import { cx } from "../util";
@@ -21,6 +21,35 @@ function scrolled(from: Element, dialog: Element) {
   for (let el: Element | null = from; el; el = el === dialog ? null : el.parentElement)
     if (el.scrollTop > 0) return true;
   return false;
+}
+
+/**
+ * How much of the window an on-screen keyboard covers, for an open dialog. Web views that
+ * resize with the keyboard report none.
+ */
+function useKeyboardRoom(ref: RefObject<HTMLDialogElement | null>, open: boolean) {
+  useEffect(() => {
+    const view = window.visualViewport;
+    const el = ref.current;
+    if (!open || !view || !el) return;
+    const measure = () => {
+      // Zoomed in, the visible part is smaller without a keyboard.
+      const covered = view.scale > 1.01 ? 0 : window.innerHeight - view.height - view.offsetTop;
+      if (covered > 40) {
+        el.style.setProperty("--ta-keyboard", `${Math.round(covered)}px`);
+        const field = document.activeElement;
+        if (el.contains(field)) field?.scrollIntoView?.({ block: "nearest" });
+      } else el.style.removeProperty("--ta-keyboard");
+    };
+    measure();
+    view.addEventListener("resize", measure);
+    view.addEventListener("scroll", measure);
+    return () => {
+      view.removeEventListener("resize", measure);
+      view.removeEventListener("scroll", measure);
+      el.style.removeProperty("--ta-keyboard");
+    };
+  }, [ref, open]);
 }
 
 /**
@@ -69,6 +98,7 @@ export function Dialog({
     }
     if (!open && el.open) el.close?.();
   }, [open]);
+  useKeyboardRoom(ref, open);
   return (
     <dialog
       ref={ref}

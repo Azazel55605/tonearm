@@ -5,12 +5,15 @@ export function ShortcutTile({
   icon,
   title,
   meta,
+  badge,
   onOpen,
 }: {
   icon: ReactNode;
   title: string;
   /** One short line, e.g. "128 tracks" or "2 h ago". */
   meta?: string | undefined;
+  /** A count that wants attention, in words for screen readers, e.g. "12 new". */
+  badge?: string | undefined;
   onOpen: () => void;
 }) {
   return (
@@ -20,6 +23,7 @@ export function ShortcutTile({
       </span>
       <span className="ta-shortcut__title">{title}</span>
       {meta && <span className="ta-shortcut__meta ta-secondary">{meta}</span>}
+      {badge && <span className="ta-shortcut__badge ta-data">{badge}</span>}
     </button>
   );
 }

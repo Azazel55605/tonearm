@@ -8,6 +8,11 @@ import { AlbumCredits, type PersonRef } from "./AlbumCredits";
 import { ReaderButton } from "./AlbumReader";
 import { AlbumExtras } from "./KeepMaterials";
 import { readerAlbum } from "./reader";
+import { NotesSection } from "./Notes";
+import { scopeOf, usePersonal } from "./personalTools";
+import { ItemTags } from "./Tags";
+import { filterChips, hasFilters, noFilters, type TrackFilters } from "./trackQuery";
+import { FilterSheet, TrackSearch } from "./TrackSearch";
 import { folderQueue, useItemMenu, type MenuApi } from "./ItemMenu";
 import {
   downloadKey,
@@ -45,6 +50,7 @@ import {
   Search as SearchIcon,
   SlidersHorizontal,
   X,
+  ListFilter,
   Server,
   Speaker,
   Radio,
@@ -68,6 +74,7 @@ import {
   Dialog,
   Glass,
   IconButton,
+  Segmented,
   SelectField,
   TabList,
   Tabs,
@@ -149,6 +156,8 @@ export function trackRows(
   favourites: FavouriteStore | null = null,
   /** Said after the artist, such as someone's part in the recording. */
   note?: (t: Track) => string,
+  /** A line under a row, such as the lyric a search matched. */
+  below?: (t: Track, index: number) => ReactNode,
 ) {
   return tracks.map((t, i) => (
     <TrackRow
@@ -172,6 +181,7 @@ export function trackRows(
       onPlay={() => onPlay(i)}
       favourite={favouriteOf(favourites, "track", t.id)}
       downloaded={marks?.tracks.has(t.id) ?? false}
+      below={below?.(t, i)}
       onMenu={
         menu
           ? (at) => menu.open({ kind: "track", track: t, list: tracks, index: i }, at)
@@ -366,6 +376,9 @@ export const LibraryScreen = memo(function LibraryScreen({
   notice,
   empty,
   onSearchStreaming,
+  filters,
+  onFilters,
+  onPlayFrom,
   ...play
 }: PlayProps & {
   view: LibraryView;
@@ -392,6 +405,11 @@ export const LibraryScreen = memo(function LibraryScreen({
   notice?: ReactNode;
   /** Replaces the tabs when the library has nothing to show yet. */
   empty?: ReactNode;
+  /** Filters of the track search; leave out where it can't run. */
+  filters?: TrackFilters | undefined;
+  onFilters?: ((f: TrackFilters) => void) | undefined;
+  /** Starts a found track at a line of its lyrics. */
+  onPlayFrom?: ((tracks: Track[], start: number, positionMs: number) => void) | undefined;
   /** Repeats the search in the Streaming library; files are never sent to a service. */
   onSearchStreaming?: (() => void) | undefined;
 }) {
@@ -410,7 +428,18 @@ export const LibraryScreen = memo(function LibraryScreen({
       /* Optional preference. */
     }
   };
-  const search = (
+  const [mode, setMode] = useState<"quick" | "tracks">("quick");
+  const [filtering, setFiltering] = useState(false);
+  const source = useLibrarySource();
+  const scope = source.kind === "device" ? "device" : "server";
+  // Downloads are searched on this device, which knows neither lyrics nor tags.
+  const trackSearch =
+    !!usePersonal()?.api(scope) && source.kind !== "offline" && filters && onFilters
+      ? { filters, onFilters }
+      : null;
+  const used = trackSearch ? filterChips(trackSearch.filters).length : 0;
+  const searching = !!query.trim() || used > 0;
+  const field = (
     <TextField
       label="Search the library"
       hideLabel
@@ -420,6 +449,20 @@ export const LibraryScreen = memo(function LibraryScreen({
       value={query}
       onChange={(e) => onQuery(e.target.value)}
     />
+  );
+  const search = trackSearch ? (
+    <div className="app-search-bar">
+      {field}
+      <IconButton
+        label={used ? `Filter tracks, ${used} in use` : "Filter tracks"}
+        icon={<ListFilter size={18} />}
+        aria-haspopup="dialog"
+        aria-pressed={used > 0}
+        onClick={() => setFiltering(true)}
+      />
+    </div>
+  ) : (
+    field
   );
   const tabs = [
     {
@@ -432,7 +475,7 @@ export const LibraryScreen = memo(function LibraryScreen({
           onSort={chooseSort}
           onOpen={onOpenAlbum}
           filtersOpen={!mobileTools}
-          active={view === "albums" && !query.trim()}
+          active={view === "albums" && !searching}
         />
       ),
     },
@@ -445,15 +488,43 @@ export const LibraryScreen = memo(function LibraryScreen({
       ),
     },
   ];
-  const results = query.trim() ? (
+  const results = searching ? (
     <>
-      <SearchResults
-        query={query}
-        onOpenAlbum={onOpenAlbum}
-        onOpenArtist={onOpenArtist}
-        {...play}
-      />
-      {onSearchStreaming && (
+      {trackSearch && (
+        <div className="app-search-mode">
+          <Segmented
+            label="Search in"
+            options={[
+              { value: "quick", label: "Everything" },
+              { value: "tracks", label: "Tracks and lyrics" },
+            ]}
+            // Filters only work on tracks.
+            value={used ? "tracks" : mode}
+            onChange={(m) => {
+              setMode(m);
+              if (m === "quick" && used) trackSearch.onFilters(noFilters);
+            }}
+          />
+        </div>
+      )}
+      {trackSearch && (used > 0 || mode === "tracks") ? (
+        <TrackSearch
+          scope={scope}
+          text={query}
+          filters={trackSearch.filters}
+          onFilters={trackSearch.onFilters}
+          onPlayFrom={onPlayFrom}
+          {...play}
+        />
+      ) : (
+        <SearchResults
+          query={query}
+          onOpenAlbum={onOpenAlbum}
+          onOpenArtist={onOpenArtist}
+          {...play}
+        />
+      )}
+      {onSearchStreaming && query.trim() && (
         <Button
           variant="ghost"
           icon={<Radio size={16} />}
@@ -465,9 +536,23 @@ export const LibraryScreen = memo(function LibraryScreen({
       )}
     </>
   ) : null;
+  const filterSheet = filtering && trackSearch && (
+    <FilterSheet
+      scope={scope}
+      filters={trackSearch.filters}
+      sheet={!!mobileTools}
+      onApply={(f) => {
+        trackSearch.onFilters(f);
+        if (hasFilters(f)) setMode("tracks");
+        setFiltering(false);
+      }}
+      onClose={() => setFiltering(false)}
+    />
+  );
   if (mobileTools)
     return (
       <MobileLibrary
+        dialogs={filterSheet}
         tabs={tabs}
         view={view}
         onView={onView}
@@ -583,6 +668,7 @@ export const LibraryScreen = memo(function LibraryScreen({
           tabs={tabs}
         />
       )}
+      {filterSheet}
     </>
   );
 });
@@ -607,6 +693,7 @@ function MobileLibrary({
   search,
   results,
   filters,
+  dialogs,
 }: {
   tabs: TabDefinition<LibraryView>[];
   view: LibraryView;
@@ -622,6 +709,7 @@ function MobileLibrary({
   search: ReactNode;
   results: ReactNode;
   filters: ReactNode;
+  dialogs?: ReactNode;
 }) {
   const base = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -810,6 +898,7 @@ function MobileLibrary({
       >
         <div className="app-filter-panel">{filters}</div>
       </Dialog>
+      {dialogs}
     </div>
   );
 }
@@ -1590,6 +1679,7 @@ export const AlbumScreen = memo(function AlbumScreen({
           </div>
         </div>
       </header>
+      <ItemTags item={{ kind: "album", id: a.id }} scope={scopeOf(a.id)} title={a.title} />
       {error && <Problem message={error} />}
       {!data && !error && (
         <p role="status" className="ta-secondary">
@@ -1612,6 +1702,7 @@ export const AlbumScreen = memo(function AlbumScreen({
       {library.kind !== "device" && (
         <AlbumExtras albumId={a.id} title={a.title} trackIds={tracks.map((t) => t.id)} />
       )}
+      <NotesSection item={{ kind: "album", id: a.id }} title={a.title} />
       <AlbumCredits tracks={tracks} onPerson={onPerson} />
       {library.kind === "server" && (
         <OtherEditions key={album.id} albumId={album.id} mobile={mobile} onOpen={onOpenAlbum} />

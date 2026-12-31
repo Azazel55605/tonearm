@@ -26,6 +26,7 @@ import { Artwork, generatedCover } from "./Artwork";
 import { Button, IconButton } from "./Button";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
 import { Glass } from "./Glass";
+import { LoopRange, type LoopMarkers } from "./Loop";
 import { SignalTrace } from "./SignalPath";
 import { Slider } from "./Slider";
 import { VolumeControl } from "./Volume";
@@ -176,6 +177,8 @@ export interface SeekBarProps {
   onSeek: (sec: number) => void;
   seeking?: boolean | undefined;
   buffered?: number | undefined;
+  /** The passage marked for looping. */
+  loop?: LoopMarkers | null | undefined;
 }
 
 /** Half the native thumb: the painted rail and waveform are inset by it, like the thumb's travel. */
@@ -184,7 +187,15 @@ const SEEK_INSET = 7;
 /** Dragging previews the position and seeks once, on release. The position comes from the pointer,
  * not from the native slider: capturing the pointer stops WebKitGTK's own thumb drag, and the
  * native steps are whole seconds. The range input stays for the keyboard and screen readers. */
-export function SeekBar({ position, duration, onSeek, waveform, seeking, buffered }: SeekBarProps) {
+export function SeekBar({
+  position,
+  duration,
+  onSeek,
+  waveform,
+  seeking,
+  buffered,
+  loop,
+}: SeekBarProps) {
   const pointer = useRef<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const shown = preview ?? position;
@@ -253,6 +264,7 @@ export function SeekBar({ position, duration, onSeek, waveform, seeking, buffere
             <span className="ta-seek__thumb" />
           </span>
         )}
+        {loop && <LoopRange markers={loop} duration={duration} />}
       </span>
       <span className="ta-data ta-secondary">{formatDuration(duration)}</span>
     </div>
@@ -354,6 +366,8 @@ export function PositionBar({ live, follow, ...seek }: PositionBarProps) {
 export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   waveform?: number[] | undefined;
   buffered?: number | undefined;
+  /** The passage marked for looping, drawn on the seek bar. */
+  loop?: LoopMarkers | null | undefined;
   track: NowPlayingTrack;
   /** The heart for the current track. */
   favourite?: FavouriteState | undefined;
@@ -448,6 +462,7 @@ export function PlayerBar(props: PlayerBarProps) {
           duration={track.durationSec}
           onSeek={onSeek}
           buffered={props.buffered}
+          loop={props.loop}
         />
       </div>
       <div className="ta-player-bar__end">

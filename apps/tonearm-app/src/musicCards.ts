@@ -1,4 +1,4 @@
-/** Revocable server references. Opening a scan never starts playback. */
+/** Revocable server references. External links always require confirmation. */
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { server } from "./bridge";
@@ -113,7 +113,7 @@ export const musicCards = {
 };
 
 export type CardEvent =
-  | { type: "preview" | "waiting" | "written"; id: string }
+  | { type: "scan" | "preview" | "waiting" | "written"; id: string }
   | { type: "cancelled" }
   | { type: "error"; message: string };
 const android = <T = void>(request: object) => invoke<T>("android_music_card", { request });

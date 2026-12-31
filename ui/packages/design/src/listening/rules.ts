@@ -7,6 +7,7 @@ export type RuleField =
   | "albumArtist"
   | "album"
   | "title"
+  | "tag"
   | "genre"
   | "composer"
   | "year"
@@ -81,6 +82,7 @@ export const RULE_FIELDS: { value: RuleField; label: string }[] = [
   { value: "albumArtist", label: "Album artist" },
   { value: "album", label: "Album" },
   { value: "title", label: "Title" },
+  { value: "tag", label: "Tag" },
   { value: "genre", label: "Genre" },
   { value: "composer", label: "Composer" },
   { value: "year", label: "Year" },
@@ -126,7 +128,7 @@ export function opsFor(field: RuleField): { value: RuleOp; label: string }[] {
     ? ["contains", "notContains", "is", "isNot"]
     : field === "year"
       ? ["is", "isNot", "before", "after", "between"]
-      : field === "codec"
+      : field === "codec" || field === "tag"
         ? ["is", "isNot"]
         : field === "sampleRate" || field === "bitDepth" || field === "playCount"
           ? ["is", "atLeast", "atMost"]
@@ -141,7 +143,8 @@ export function opsFor(field: RuleField): { value: RuleOp; label: string }[] {
 export function valueKind(field: RuleField, op: RuleOp): ValueKind {
   if (TEXT.includes(field)) return "text";
   if (field === "year") return op === "between" ? "years" : "year";
-  if (field === "codec" || field === "sampleRate" || field === "bitDepth") return "choice";
+  if (field === "tag" || field === "codec" || field === "sampleRate" || field === "bitDepth")
+    return "choice";
   if (field === "lossless" || field === "favourite") return "bool";
   if (field === "playCount" || field === "skips") return "count";
   return "ago";
@@ -156,6 +159,7 @@ function defaultValue(field: RuleField, op: RuleOp): RuleValue {
     case "years":
       return [1990, 1999];
     case "choice":
+      if (field === "tag") return "";
       return field === "codec" ? "flac" : field === "bitDepth" ? 24 : 96_000;
     case "bool":
       return true;
@@ -210,6 +214,8 @@ export function ruleError(rule: Rule): string | null {
     case "years":
       return Array.isArray(v) && isInt(v[0], 1000, 2999) && isInt(v[1], 1000, 2999) ? null : YEAR;
     case "choice":
+      if (rule.field === "tag")
+        return typeof v === "string" && /^[a-f0-9]{32}$/i.test(v) ? null : "Choose a tag.";
       if (rule.field === "codec")
         return typeof v === "string" && v.trim() ? null : "Choose a codec.";
       if (rule.field === "bitDepth")

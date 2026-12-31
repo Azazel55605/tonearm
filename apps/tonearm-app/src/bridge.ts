@@ -387,6 +387,11 @@ export function trackAnalysis(
   return id < 0 ? invoke<TrackAnalysis>("local_get", { path }) : server.get<TrackAnalysis>(path);
 }
 
+/** One track or album by its ID, from whichever library it belongs to. */
+export const trackById = (id: number) =>
+  id < 0 ? invoke<Track>("local_get", { path: `tracks/${id}` }) : server.get<Track>(`tracks/${id}`);
+export const albumById = (id: number) => (id < 0 ? deviceLibrary : library).album(id);
+
 /** Requests to data kept on this device, e.g. device playlists; the same paths as the server. */
 export const deviceSend = <T>(method: SendMethod, path: string, body?: unknown) =>
   invoke<T>("local_send", { method, path, body: body ?? null });

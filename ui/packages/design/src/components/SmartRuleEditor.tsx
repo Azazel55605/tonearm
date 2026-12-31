@@ -33,6 +33,8 @@ export interface SmartRuleEditorProps {
   /** Codecs and sample rates in this library, for the choice fields. */
   codecs: string[];
   sampleRates: number[];
+  /** Your tags in this library, for the Tag field. */
+  tags?: { id: string; name: string }[] | undefined;
   /** The live match line; null while it loads or the rules have a problem. */
   count: MatchCount | null;
 }
@@ -44,12 +46,14 @@ function ValueInput({
   n,
   codecs,
   sampleRates,
+  tags,
   onChange,
 }: {
   rule: Rule;
   n: number;
   codecs: string[];
   sampleRates: number[];
+  tags: { id: string; name: string }[];
   onChange: (r: Rule) => void;
 }) {
   const label = `Value for rule ${n}`;
@@ -102,6 +106,24 @@ function ValueInput({
       );
     }
     case "choice": {
+      if (rule.field === "tag") {
+        const known = tags.some((t) => t.id === v);
+        return (
+          <SelectField
+            label={label}
+            hideLabel
+            options={[
+              // Until one is chosen, or while a saved rule's tag isn't in the list.
+              ...(known
+                ? []
+                : [{ value: String(v), label: tags.length ? "Choose a tag" : "No tags yet" }]),
+              ...tags.map((t) => ({ value: t.id, label: t.name })),
+            ]}
+            value={String(v)}
+            onChange={(e) => set(e.target.value)}
+          />
+        );
+      }
       const options =
         rule.field === "codec"
           ? codecs.map((c) => ({ value: c, label: c.toUpperCase() }))
@@ -218,6 +240,7 @@ export function SmartRuleEditor(props: SmartRuleEditorProps) {
                   n={n}
                   codecs={props.codecs}
                   sampleRates={props.sampleRates}
+                  tags={props.tags ?? []}
                   onChange={(r) => setRule(i, r)}
                 />
                 <IconButton

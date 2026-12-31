@@ -4373,3 +4373,365 @@ html[data-tv] .app-connect .app-form {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Personal library: tags, notes, bookmarks, folders, versions, import, New music. */
+.app-item-tags {
+  margin-block: var(--ta-space-3);
+}
+.app-tag-sheet__body {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-3);
+  inline-size: 26rem;
+  max-inline-size: 100%;
+  /* Steady while typing narrows the list. */
+  min-block-size: 22rem;
+}
+.app-tag-sheet__body > p {
+  margin: 0;
+}
+.app-tag-sheet__body > .ta-button {
+  justify-self: start;
+  max-inline-size: 100%;
+}
+.app-tag-sheet__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-tag-sheet__list > li {
+  display: grid;
+  align-items: center;
+  min-block-size: var(--ta-layout-touch-target);
+}
+.app-tag-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--ta-space-1) var(--ta-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-tag-list__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+  min-block-size: var(--ta-layout-touch-target);
+  padding-inline: var(--ta-space-3);
+  border-radius: var(--ta-radius-md);
+  text-align: start;
+}
+.app-tag-list__row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-tag-list__row > svg {
+  color: var(--ta-color-text-secondary);
+}
+:is(
+    .app-tag-list__row,
+    .app-marks__jump,
+    .app-versions__row,
+    .app-inbox__toggle,
+    .app-playlist-folder__toggle
+  ):hover:not(:disabled) {
+  background: var(--ta-color-line-hairline);
+}
+
+.app-notes {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-3);
+  margin-block-start: var(--ta-space-6);
+}
+/* Above a track's details, which use small headings. */
+.app-track-personal {
+  margin-block-end: var(--ta-space-5);
+}
+.app-track-personal .app-notes {
+  margin-block-start: var(--ta-space-4);
+}
+.app-track-personal .app-notes .ta-title {
+  margin: 0;
+  font-size: var(--ta-font-size-body);
+}
+.app-note {
+  display: grid;
+  gap: var(--ta-space-2);
+  inline-size: 100%;
+  max-inline-size: 70ch;
+  padding-block-end: var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+.app-note__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.app-note__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-2);
+  font-size: var(--ta-font-size-small);
+}
+
+.app-marks__body {
+  display: grid;
+  gap: var(--ta-space-4);
+  inline-size: 28rem;
+  max-inline-size: 100%;
+}
+.app-marks__body > p,
+.app-marks__section > :is(p, h3) {
+  margin: 0;
+}
+.app-marks__section {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-2);
+}
+.app-marks__list {
+  display: grid;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-marks__list > li {
+  display: flex;
+  align-items: center;
+}
+.app-marks__jump {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  min-block-size: var(--ta-layout-touch-target);
+  padding-inline: var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+  text-align: start;
+}
+.app-marks__jump > :first-child {
+  flex: none;
+  min-inline-size: 5ch;
+}
+.app-marks__jump > :last-child {
+  overflow-wrap: anywhere;
+}
+.app-marks__jump[aria-current] {
+  font-weight: var(--ta-font-weight-medium);
+  background: var(--ta-color-accent-wash);
+}
+.app-marks__form {
+  display: grid;
+  gap: var(--ta-space-3);
+  inline-size: 100%;
+}
+.app-marks__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ta-space-2);
+}
+
+.app-playlist-folder {
+  margin-block-end: var(--ta-space-4);
+}
+.app-playlist-folder__head {
+  display: flex;
+  align-items: center;
+}
+.app-playlist-folder__toggle,
+.app-inbox__toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+  min-block-size: var(--ta-layout-touch-target);
+  padding-inline: var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+  text-align: start;
+}
+:is(.app-playlist-folder__toggle, .app-inbox__toggle) > svg {
+  flex: none;
+  transition: rotate var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+:is(.app-playlist-folder__toggle, .app-inbox__toggle)[aria-expanded="false"] > svg {
+  rotate: -90deg;
+}
+.app-playlist-folder__toggle {
+  flex: 0 1 auto;
+  /* The arrow lines up with the covers. */
+  margin-inline-start: calc(-1 * var(--ta-space-2));
+}
+.app-playlist-folder__rest {
+  margin-block: 0 var(--ta-space-3);
+  font-size: inherit;
+  font-weight: var(--ta-font-weight-medium);
+}
+.app-playlist-folder__name {
+  overflow: hidden;
+  font-weight: var(--ta-font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-playlist-folder > :last-child {
+  padding-block: var(--ta-space-2);
+}
+
+.app-versions__list,
+.app-versions__tracks,
+.app-import__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-versions__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--ta-space-4);
+  align-items: center;
+  inline-size: 100%;
+  min-inline-size: min(26rem, 80vw);
+  padding: var(--ta-space-2);
+  border-radius: var(--ta-radius-sm);
+  text-align: start;
+}
+.app-versions__count {
+  grid-area: 1 / 2 / span 2;
+}
+.app-versions__part {
+  margin-block-start: var(--ta-space-4);
+}
+.app-versions__tracks > li {
+  display: flex;
+  gap: var(--ta-space-3);
+  padding-block: var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+.app-versions__tracks .ta-data {
+  min-inline-size: 3ch;
+}
+.app-versions__entry {
+  display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-versions__entry > .ta-secondary {
+  font-size: var(--ta-font-size-small);
+}
+
+.app-import__body {
+  display: grid;
+  gap: var(--ta-space-4);
+  inline-size: 36rem;
+  max-inline-size: 100%;
+}
+.app-import__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ta-space-2);
+}
+.app-import__count {
+  margin-inline-end: auto;
+  align-self: center;
+}
+.app-import__row {
+  display: grid;
+  gap: var(--ta-space-1);
+  padding-block: var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+.app-import__row[data-open] {
+  box-shadow: inset 2px 0 0 var(--ta-color-accent-default);
+  padding-inline-start: var(--ta-space-3);
+}
+.app-import__file {
+  overflow-wrap: anywhere;
+}
+.app-import__choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+
+.app-search-bar {
+  display: flex;
+  flex: 1 1 18rem;
+  align-items: center;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+}
+.app-search-bar > .app-library-search {
+  flex: 1 1 14rem;
+}
+.app-search-mode {
+  display: flex;
+  margin-block: var(--ta-space-4) var(--ta-space-3);
+}
+.app-mobile .app-search-mode {
+  margin-block: 0 var(--ta-space-3);
+}
+.app-track-search {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-track-search .ta-chips {
+  align-items: center;
+}
+.app-mobile .ta-track-row__below {
+  padding-inline-start: var(--ta-space-8);
+}
+.app-lyric-hit {
+  min-inline-size: 0;
+  font-size: var(--ta-font-size-small);
+  overflow-wrap: anywhere;
+}
+.app-track-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: var(--ta-space-3) var(--ta-space-4);
+  inline-size: 34rem;
+  max-inline-size: 100%;
+}
+
+.app-inbox {
+  display: grid;
+  gap: var(--ta-space-2);
+}
+.app-inbox__head {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+}
+.app-inbox__toggle {
+  padding-block: var(--ta-space-2);
+}
+.app-inbox__title {
+  display: grid;
+}
+.app-inbox__unread {
+  color: var(--ta-color-text-primary);
+}
+.app-updates {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-updates > p {
+  margin: 0;
+}
+.app-updates__folder {
+  margin-inline-start: var(--ta-space-6);
+}

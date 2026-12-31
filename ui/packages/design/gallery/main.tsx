@@ -10,6 +10,7 @@ import {
   FolderOpen,
   HardDrive,
   Home,
+  Inbox,
   Library,
   ListMusic,
   Mic2,
@@ -83,6 +84,10 @@ import {
   ScrollRow,
   ShortcutRow,
   ShortcutTile,
+  Chip,
+  ChipRow,
+  type LoopControl,
+  type LoopMarkers,
   SmartRuleEditor,
   emptyRules,
   type SmartRules,
@@ -90,6 +95,17 @@ import {
   type SleepTimerState,
 } from "../src";
 import { coverFor, demoAlbums, demoModifiedPath, demoSessions, useDemoPlayer } from "../src/demo";
+
+/** A and B markers with local state; the app's engine repeats the passage. */
+function useLoopDemo(position: number): LoopControl {
+  const [markers, setMarkers] = useState<LoopMarkers | null>({ a: 42, b: 71 });
+  return {
+    markers,
+    onSetA: () => setMarkers({ a: position, b: null }),
+    onSetB: () => setMarkers((m) => m && { ...m, b: position }),
+    onClear: () => setMarkers(null),
+  };
+}
 
 /** The sleep timer with local state; the app's timer runs in native code. */
 function SleepDemo({ sheet = false }: { sheet?: boolean }) {
@@ -113,6 +129,7 @@ function SleepDemo({ sheet = false }: { sheet?: boolean }) {
 function YouDemo() {
   const [fav, setFav] = useState(true);
   const [name, setName] = useState("Late-night jazz");
+  const [tags, setTags] = useState(["Late night", "Vinyl rips"]);
   const [rules, setRules] = useState<SmartRules>(() => ({
     ...emptyRules(),
     rules: [
@@ -141,6 +158,12 @@ function YouDemo() {
           meta="6 h 12 min this week"
           onOpen={() => {}}
         />
+        <ShortcutTile
+          icon={<Inbox size={20} />}
+          title="New music"
+          badge="12 new"
+          onOpen={() => {}}
+        />
       </ShortcutRow>
       <ScrollRow label="Mixes">
         {["On repeat", "Rediscover", "Recently added", "Never played", "Late-night jazz"].map(
@@ -155,6 +178,24 @@ function YouDemo() {
           ),
         )}
       </ScrollRow>
+      <ChipRow label="Tags">
+        {tags.map((t) => (
+          <Chip
+            key={t}
+            removeLabel={`Remove tag ${t}`}
+            onRemove={() => setTags(tags.filter((x) => x !== t))}
+          >
+            {t}
+          </Chip>
+        ))}
+        <Chip
+          dashed
+          icon={<Plus size={14} />}
+          onSelect={() => setTags(["Late night", "Vinyl rips"])}
+        >
+          Add tag
+        </Chip>
+      </ChipRow>
       <TrackList label="Favourite tracks">
         <TrackRow
           title="Blue in green"
@@ -185,6 +226,7 @@ function YouDemo() {
           onRules={setRules}
           codecs={["flac", "alac", "mp3"]}
           sampleRates={[44_100, 48_000, 96_000, 192_000]}
+          tags={[{ id: "0".repeat(32), name: "Late night" }]}
           count={{ trackCount: 214, durationMs: 54_120_000 }}
         />
       </Glass>
@@ -215,6 +257,7 @@ function DesktopFrame() {
   const [view, setView] = useState<"library" | "nowPlaying">("library");
   const [tab, setTab] = useState<NowPlayingTab>("lyrics");
   const [signalOpen, setSignalOpen] = useState(false);
+  const loop = useLoopDemo(p.position);
   return (
     <div className="g-frame g-frame--desktop ta-art" style={artStyle(palette)}>
       <AmbientBackdrop src={p.track.artUrl} contained />
@@ -238,6 +281,7 @@ function DesktopFrame() {
         {view === "nowPlaying" ? (
           <NowPlayingView
             sleepTimer={<SleepDemo />}
+            loop={loop}
             track={p.track}
             palette={palette}
             playing={p.playing}
@@ -285,6 +329,7 @@ function DesktopFrame() {
           onPrevious={p.onPrevious}
           onNext={p.onNext}
           position={p.position}
+          loop={loop.markers}
           onSeek={p.onSeek}
           volume={p.volume}
           onVolume={p.onVolume}

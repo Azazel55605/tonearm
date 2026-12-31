@@ -166,6 +166,52 @@ describe("a scanned card", () => {
     routes["GET jukebox/outputs"] = () => outputs;
   };
 
+  it.each([false, true])("reuses a physical scan's active session (remote %s)", async (remote) => {
+    ready();
+    const path = `jukebox/cards/${id("a")}/play`;
+    const output = remote ? { type: "connect", player: "tv" } : null;
+    routes.history_get = () => ({ paused: true });
+    routes[`POST ${path}`] = () =>
+      output ? { type: "started", output } : { type: "tracks", ids: [1] };
+    const { onPlay } = host(null, {
+      playing: !remote,
+      target: remote ? { kind: "connect", id: "tv", device: { id: "tv", name: "TV" } } : null,
+    });
+    act(() => cardLink.receive({ type: "scan", id: id("a") }));
+    await waitFor(() => expect(onPlay).toHaveBeenCalledTimes(1));
+    expect(sent("POST", path)).toEqual([{ revision: 1, output, pauseHistory: true }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("reuses a controlled shared speaker, but keeps external links on preview", async () => {
+    ready();
+    const path = `jukebox/cards/${id("a")}/play`;
+    const output = { type: "cast", device: 4 };
+    routes.history_get = () => ({ paused: false });
+    routes[`POST ${path}`] = () => ({ type: "started", output });
+    const { onPlay } = host(null, {
+      target: {
+        kind: "shared",
+        id: 4,
+        device: { id: "speaker", name: "Kitchen", protocol: "upnp", address: "192.168.1.5" },
+      },
+    });
+    act(() => cardLink.receive({ type: "preview", id: id("a") }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(sent("POST", path)).toEqual([]);
+    act(() => cardLink.receive({ type: "scan", id: id("a") }));
+    await waitFor(() => expect(onPlay).toHaveBeenCalledTimes(1));
+    expect(sent("POST", path)).toEqual([{ revision: 1, output, pauseHistory: false }]);
+  });
+
+  it("keeps the picker when idle and cancels a stale scan on route change", async () => {
+    ready();
+    const { update } = host(null, { playing: true });
+    act(() => cardLink.receive({ type: "scan", id: id("a") }));
+    update({ playing: false });
+    act(() => cardLink.receive({ type: "scan", id: id("a") }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(sent("POST", `jukebox/cards/${id("a")}/play`)).toEqual([]);
+  });
   it("scans from Library and lets one phone choose any connected player without a pairing", async () => {
     const desk = { type: "connect" as const, player: "desk" };
     const tv = { type: "connect" as const, player: "tv" };
@@ -406,6 +452,32 @@ describe("what a card starts", () => {
     const ids = Array.from({ length: 450 }, (_, i) => 1000 - i);
     expect((await loadTracks(ids)).map((t) => t.id)).toEqual(ids);
     expect(asked.map((a) => a.length)).toEqual([200, 200, 50]);
+  });
+
+  it("keeps a direct cast attached and drops a stale track lookup", async () => {
+    vi.mocked(invoke).mockResolvedValue([track(1)]);
+    let live = true;
+    const p = {
+      ...player(),
+      current: () => live,
+      target: {
+        kind: "direct" as const,
+        device: {
+          id: "speaker",
+          name: "Kitchen",
+          protocol: "upnp" as const,
+          address: "192.168.1.5",
+        },
+      },
+    };
+    const scan = () => finishCard({ type: "tracks", ids: [1] }, preview(card("a")), null, p);
+    await scan();
+    const pending = scan();
+    live = false;
+    await pending;
+    expect(p.playHere).not.toHaveBeenCalled();
+    expect(p.playTracks).toHaveBeenCalledTimes(1);
+    expect(p.playTracks).toHaveBeenCalledWith([track(1)]);
   });
 
   it("plays nothing when all of its music is gone", async () => {

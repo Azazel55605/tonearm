@@ -5,12 +5,27 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeft, Download, ListMusic, Play, Plus, Shuffle, UserPlus, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  Download,
+  FileUp,
+  FolderPlus,
+  ListMusic,
+  Pencil,
+  Play,
+  Plus,
+  Shuffle,
+  Trash2,
+  UserPlus,
+  X,
+} from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -45,8 +60,12 @@ import {
   type PlaylistScope,
   type PlaylistSummary,
 } from "./playlists";
+import type { Folder } from "./personal";
+import { usePersonal, useProblem } from "./personalTools";
+import { ExportDialog, HistoryDialog, ImportDialog, MoveDialog, useFolders } from "./PlaylistTools";
 import { Head, Problem } from "./screens";
 import { NEEDS_SERVER } from "./sources";
+import { ItemTags, NameSheet } from "./Tags";
 
 const scopeLabel = { server: "Server", device: "This device" } as const;
 
@@ -82,6 +101,12 @@ export interface PlaylistActions {
   share: (playlist: PlaylistSummary) => void;
   /** Asks, then stops seeing a server playlist someone shared with you. */
   leave: (playlist: PlaylistSummary) => void;
+  /** Files a playlist in one of your folders, or takes it out. */
+  move: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  history: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  export: (scope: PlaylistScope, playlist: PlaylistSummary) => void;
+  /** Makes a playlist from an M3U, M3U8 or XSPF file. */
+  import: (scope: PlaylistScope) => void;
   /** Every playable track of a playlist, for Play, Shuffle and the queue. */
   tracks: (scope: PlaylistScope, id: string) => Promise<Track[]>;
 }
@@ -97,6 +122,8 @@ type Step =
   | { kind: "name"; scope: PlaylistScope; tracks: Track[]; left: number; suggested?: string }
   | { kind: "edit"; scope: PlaylistScope; playlist: PlaylistSummary }
   | { kind: "delete"; scope: PlaylistScope; playlist: PlaylistSummary }
+  | { kind: "move" | "history" | "export"; scope: PlaylistScope; playlist: PlaylistSummary }
+  | { kind: "import"; scope: PlaylistScope }
   | { kind: "share"; playlist: PlaylistSummary }
   | { kind: "leave"; playlist: PlaylistSummary };
 
@@ -207,6 +234,10 @@ export function PlaylistActionsHost({
       remove: (scope, playlist) => setStep({ kind: "delete", scope, playlist }),
       share: (playlist) => setStep({ kind: "share", playlist }),
       leave: (playlist) => setStep({ kind: "leave", playlist }),
+      move: (scope, playlist) => setStep({ kind: "move", scope, playlist }),
+      history: (scope, playlist) => setStep({ kind: "history", scope, playlist }),
+      export: (scope, playlist) => setStep({ kind: "export", scope, playlist }),
+      import: (scope) => setStep({ kind: "import", scope }),
       tracks: async (scope, id) => {
         if (!store) return [];
         await store.load(scope, id);
@@ -288,6 +319,41 @@ export function PlaylistActionsHost({
             : "The music stays in the library."}
         </p>
       </Dialog>
+      {step.kind === "move" && (
+        <MoveDialog scope={step.scope} playlist={step.playlist} sheet={sheet} onClose={close} />
+      )}
+      {step.kind === "export" && (
+        <ExportDialog scope={step.scope} playlist={step.playlist} sheet={sheet} onClose={close} />
+      )}
+      {step.kind === "history" && (
+        <HistoryDialog
+          scope={step.scope}
+          playlist={step.playlist}
+          sheet={sheet}
+          onClose={close}
+          onRestored={() => {
+            const { scope, playlist } = step;
+            close();
+            notices?.show({
+              id: "playlist",
+              message: `Restored the earlier version of ${playlist.name}`,
+            });
+            const restored = store?.view(scope, playlist.id).data;
+            if (restored) keepDownloaded(restored);
+          }}
+        />
+      )}
+      {step.kind === "import" && (
+        <ImportDialog
+          scope={step.scope}
+          sheet={sheet}
+          onClose={close}
+          onImported={(_, name, tracks) => {
+            close();
+            notices?.show({ id: "playlist", message: `Made ${name} with ${tracksText(tracks)}` });
+          }}
+        />
+      )}
       {step.kind === "share" && (
         <ShareDialog
           sheet={sheet}
@@ -651,15 +717,79 @@ export function PlaylistsScreen({
   const actions = usePlaylistActions();
   const menu = useItemMenu();
   const marks = useDownloadMarks();
+  const tools = usePersonal();
+  const api = tools?.api(scope) ?? null;
+  const folders = useFolders(scope);
+  const [folderStep, setFolderStep] = useState<
+    { kind: "new" } | { kind: "rename" | "delete"; folder: Folder } | null
+  >(null);
+  const problem = useProblem();
+  const canFile = editable && !!api;
   const newButton = actions && (
-    <Button
-      icon={<Plus size={16} />}
-      onClick={() => actions.create(scope)}
-      disabled={!editable}
-      title={editable ? undefined : NEEDS_SERVER}
-    >
-      New playlist
-    </Button>
+    <>
+      <Button
+        icon={<Plus size={16} />}
+        onClick={() => actions.create(scope)}
+        disabled={!editable}
+        title={editable ? undefined : NEEDS_SERVER}
+      >
+        New playlist
+      </Button>
+      {tools &&
+        (mobile ? (
+          <IconButton
+            label="Import playlist"
+            icon={<FileUp size={18} />}
+            disabled={!canFile}
+            onClick={() => actions.import(scope)}
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            icon={<FileUp size={16} />}
+            onClick={() => actions.import(scope)}
+            disabled={!canFile}
+            title={canFile ? undefined : NEEDS_SERVER}
+          >
+            Import playlist…
+          </Button>
+        ))}
+      {tools && (
+        <IconButton
+          label="New folder"
+          icon={<FolderPlus size={18} />}
+          disabled={!canFile}
+          onClick={() => setFolderStep({ kind: "new" })}
+        />
+      )}
+    </>
+  );
+  // Folders need their library; without them every playlist is in one flat list.
+  const filed = (canFile && folders.data) || [];
+  const inFolder = new Set(filed.flatMap((f) => f.playlists));
+  const loose = list?.filter((p) => !inFolder.has(p.id)) ?? [];
+  const grid = (label: string, playlists: PlaylistSummary[]) => (
+    <AlbumGrid label={label}>
+      {playlists.map((p) => (
+        <AlbumCard
+          key={p.id}
+          title={p.name}
+          artist={
+            p.role && p.role !== "owner"
+              ? `${playlistCount(p.trackCount)} · ${p.ownerName ? `Shared by ${p.ownerName}` : "Shared with you"}`
+              : `${playlistCount(p.trackCount)} · ${playlistLength(p.durationMs)}`
+          }
+          art={<PlaylistArt playlist={p} className="ta-album-card__art" />}
+          downloaded={marks.done.has(downloadKey({ kind: "playlist", playlist: p }))}
+          onOpen={() => onOpen(p)}
+          onMenu={
+            menu
+              ? (at) => menu.open({ kind: "playlist", playlist: p, scope, editable }, at)
+              : undefined
+          }
+        />
+      ))}
+    </AlbumGrid>
   );
   return (
     <>
@@ -699,30 +829,148 @@ export function PlaylistsScreen({
             <span className="ta-data">{list.length.toLocaleString()}</span>{" "}
             {list.length === 1 ? "playlist" : "playlists"}
           </p>
-          <AlbumGrid label="Playlists">
-            {list.map((p) => (
-              <AlbumCard
-                key={p.id}
-                title={p.name}
-                artist={
-                  p.role && p.role !== "owner"
-                    ? `${playlistCount(p.trackCount)} · ${p.ownerName ? `Shared by ${p.ownerName}` : "Shared with you"}`
-                    : `${playlistCount(p.trackCount)} · ${playlistLength(p.durationMs)}`
-                }
-                art={<PlaylistArt playlist={p} className="ta-album-card__art" />}
-                downloaded={marks.done.has(downloadKey({ kind: "playlist", playlist: p }))}
-                onOpen={() => onOpen(p)}
-                onMenu={
-                  menu
-                    ? (at) => menu.open({ kind: "playlist", playlist: p, scope, editable }, at)
-                    : undefined
-                }
-              />
-            ))}
-          </AlbumGrid>
         </>
       )}
+      {folders.error && canFile && <Problem message={`Couldn't load folders: ${folders.error}`} />}
+      {list &&
+        filed.map((f) => {
+          const inside = list.filter((p) => f.playlists.includes(p.id));
+          return (
+            <FolderSection
+              key={f.id}
+              folder={f}
+              count={inside.length}
+              onRename={() => setFolderStep({ kind: "rename", folder: f })}
+              onDelete={() => setFolderStep({ kind: "delete", folder: f })}
+            >
+              {grid(`Playlists in ${f.name}`, inside)}
+            </FolderSection>
+          );
+        })}
+      {loose.length > 0 && filed.length > 0 && (
+        <h2 className="app-playlist-folder__rest">Not in a folder</h2>
+      )}
+      {loose.length > 0 && grid(filed.length ? "Playlists without a folder" : "Playlists", loose)}
+      {(folderStep?.kind === "new" || folderStep?.kind === "rename") && api && (
+        <NameSheet
+          title={folderStep.kind === "new" ? "New folder" : "Rename folder"}
+          value={folderStep.kind === "rename" ? folderStep.folder.name : ""}
+          action={folderStep.kind === "new" ? "Make folder" : "Rename"}
+          onClose={() => setFolderStep(null)}
+          onSave={async (name) => {
+            await api.saveFolder(
+              name,
+              folderStep.kind === "rename" ? folderStep.folder.id : undefined,
+            );
+            tools?.changed();
+          }}
+        />
+      )}
+      <Dialog
+        open={folderStep?.kind === "delete"}
+        onClose={() => setFolderStep(null)}
+        title={
+          folderStep?.kind === "delete" ? `Delete ${folderStep.folder.name}?` : "Delete folder?"
+        }
+        actions={
+          <>
+            <Button onClick={() => setFolderStep(null)}>Keep folder</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (folderStep?.kind !== "delete" || !api) return;
+                const { folder } = folderStep;
+                setFolderStep(null);
+                api
+                  .deleteFolder(folder.id)
+                  .catch((e: unknown) => problem(`Couldn't delete ${folder.name}`, e))
+                  .finally(() => tools?.changed());
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p>Its playlists stay and move back to the main list.</p>
+      </Dialog>
     </>
+  );
+}
+
+const CLOSED_FOLDERS = "tonearm.playlists.closedFolders";
+
+function closedFolders(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(CLOSED_FOLDERS) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** One folder of playlists. Whether it's open is remembered on this device. */
+function FolderSection({
+  folder,
+  count,
+  onRename,
+  onDelete,
+  children,
+}: {
+  folder: Folder;
+  count: number;
+  onRename: () => void;
+  onDelete: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(() => !closedFolders().includes(folder.id));
+  const toggle = () => {
+    setOpen(!open);
+    const others = closedFolders().filter((f) => f !== folder.id);
+    try {
+      localStorage.setItem(CLOSED_FOLDERS, JSON.stringify(open ? [...others, folder.id] : others));
+    } catch {
+      /* Optional preference. */
+    }
+  };
+  return (
+    <section className="app-playlist-folder" aria-labelledby={`${id}-name`}>
+      <div className="app-playlist-folder__head">
+        <button
+          type="button"
+          className="app-playlist-folder__toggle"
+          aria-expanded={open}
+          aria-controls={`${id}-list`}
+          onClick={toggle}
+        >
+          <ChevronDown size={18} aria-hidden="true" />
+          <span id={`${id}-name`} className="app-playlist-folder__name">
+            {folder.name}
+          </span>
+          <span className="ta-data ta-secondary">{count.toLocaleString()}</span>
+        </button>
+        <IconButton
+          label={`Rename folder ${folder.name}`}
+          icon={<Pencil size={16} />}
+          onClick={onRename}
+        />
+        <IconButton
+          label={`Delete folder ${folder.name}`}
+          icon={<Trash2 size={16} />}
+          onClick={onDelete}
+        />
+      </div>
+      <div id={`${id}-list`} hidden={!open}>
+        {count > 0 ? (
+          children
+        ) : (
+          <p className="ta-secondary">
+            Nothing here yet. Choose Move to folder… in a playlist’s menu.
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -899,6 +1147,7 @@ export function PlaylistScreen({
           </div>
         </div>
       </header>
+      <ItemTags item={{ kind: "playlist", id: p.id }} scope={scope} title={p.name} />
       {error && <Problem message={error} />}
       {!data && !error && (
         <p role="status" className="ta-secondary">

@@ -71,7 +71,20 @@ import {
   useDeviceEmpty,
   type SourceChoice,
 } from "./SourcesUi";
-import { ItemMenuHost, trackDetails, type MenuHandlers } from "./ItemMenu";
+import {
+  ItemMenuHost,
+  TrackMenuButton,
+  TrackPersonal,
+  trackDetails,
+  type MenuHandlers,
+} from "./ItemMenu";
+import { MarksDialog, useLoop, usePlayFrom } from "./Marks";
+import { InboxScreen, LibraryUpdatesSection, unreadText, useInbox } from "./NewMusic";
+import { PersonalHost } from "./PersonalHost";
+import type { Label } from "./personal";
+import { usePersonal } from "./personalTools";
+import { TagScreen, TagsScreen } from "./Tags";
+import { noFilters, type TrackFilters } from "./trackQuery";
 import { personOf, type PersonRef } from "./AlbumCredits";
 import { AlbumReader, OpenReader } from "./AlbumReader";
 import { PersonScreen } from "./People";
@@ -98,6 +111,7 @@ import {
   ChartNoAxesColumn,
   Heart,
   History as HistoryIcon,
+  Inbox,
   Sparkles,
   UserRound,
   Cast,
@@ -113,6 +127,7 @@ import {
   QrCode,
   AppWindow,
   ShieldCheck,
+  Tag,
   Waves,
 } from "lucide-react";
 import {
@@ -288,6 +303,9 @@ type Screen =
   | { kind: "stats" }
   | { kind: "recap" }
   | { kind: "mixes" }
+  | { kind: "inbox" }
+  | { kind: "tags" }
+  | { kind: "tag"; tag: Label; scope: PlaylistScope }
   | { kind: "mix"; id: string; scope: PlaylistScope }
   | { kind: "builder"; scope: PlaylistScope; start: MixStart }
   | { kind: "station"; id: string; name: string }
@@ -297,7 +315,8 @@ type Screen =
   | { kind: "ambient"; preset?: AmbientPreset | undefined };
 
 /** Root pages that show the same page for the other library when the picker changes. */
-type RootKind = "playlists" | "you" | "favourites" | "history" | "stats" | "mixes";
+type RootKind =
+  "playlists" | "you" | "favourites" | "history" | "stats" | "mixes" | "inbox" | "tags";
 const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
   "playlists",
   "you",
@@ -305,6 +324,8 @@ const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
   "history",
   "stats",
   "mixes",
+  "inbox",
+  "tags",
 ]);
 
 /** Reads a remembered UI choice; storage can be unavailable. */
@@ -402,6 +423,9 @@ const HistoryPage = memo(HistoryScreen);
 const StatsPage = memo(StatsScreen);
 const DiscoverPage = memo(DiscoverScreen);
 const MixPage = memo(MixScreen);
+const TagsPage = memo(TagsScreen);
+const TagPage = memo(TagScreen);
+const InboxPage = memo(InboxScreen);
 const PlaylistsPage = memo(PlaylistsScreen);
 const PlaylistPage = memo(PlaylistScreen);
 const DownloadsPage = memo(DownloadsScreen);
@@ -709,6 +733,7 @@ function Connected({
   // Playlists follow the library picker: server playlists, or this device's.
   const playlistScope: PlaylistScope = !info || source.kind === "device" ? "device" : "server";
   const playlistsEditable = playlistScope === "device" || source.kind !== "offline";
+  const personal = usePersonal();
   const recentPlaylists = usePlaylists(playlistScope).list?.slice(0, 8) ?? [];
   const saveQueue = useMemo(
     () =>
@@ -785,6 +810,15 @@ function Connected({
   }[source.kind];
   const [tab, setTab] = useState<NowPlayingTab>("queue");
   const [query, setQuery] = useState("");
+  // Filters belong to the library they were made in: its tags mean nothing in another.
+  const [filtered, setFiltered] = useState<{ kind: string; filters: TrackFilters } | null>(null);
+  const filters = filtered?.kind === source.kind ? filtered.filters : noFilters;
+  const setFilters = useCallback(
+    (next: TrackFilters) =>
+      setFiltered(next === noFilters ? null : { kind: source.kind, filters: next }),
+    [source.kind],
+  );
+  const filtering = filters !== noFilters;
   const [tool, setTool] = useState<LibraryTool>(null);
   const dock = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -824,6 +858,15 @@ function Connected({
       off?.();
     };
   }, [notices]);
+  // Now playing's extras. A passage repeats only in a file this device plays by itself.
+  const loop = useLoop(
+    p.current,
+    p.state !== "stopped" && !route.target && !followed && !openRoom,
+    p.seekTargetMs ?? p.positionMs,
+    outputName,
+  );
+  const playFrom = useStable(usePlayFrom(p, route.target, followingLive));
+  const [marksOf, setMarksOf] = useState<Track | null>(null);
   const [lyrics, setLyrics] = useState<{ id: number; value: Lyrics | null } | null>(null);
   const trackId = p.current?.id;
   const streamed = p.current?.provider;
@@ -1200,7 +1243,10 @@ function Connected({
 
   const inFolder = view === "folders" && folders.at !== null;
   const selectTool = useCallback((next: LibraryTool) => {
-    if (next !== "search") setQuery("");
+    if (next !== "search") {
+      setQuery("");
+      setFiltered(null);
+    }
     setTool(next);
   }, []);
   const mobileTools = useMemo(
@@ -1217,7 +1263,7 @@ function Connected({
     else if (nowOpen) toggleNow(false);
     else if (stack.length > 1) back();
     else if (!onLibrary) root({ kind: "library" });
-    else if (tool || query) selectTool(null);
+    else if (tool || query || filtering) selectTool(null);
     else if (inFolder && folders.at) {
       changeFolder({
         ...folders,
@@ -1240,6 +1286,9 @@ function Connected({
       !onLibrary ||
       !!tool ||
       !!query ||
+      filtering ||
+      !!personal?.open ||
+      !!marksOf ||
       cardsOpen ||
       inFolder);
   useEffect(() => {
@@ -1295,6 +1344,7 @@ function Connected({
   const chooseSource = useStable((next: SourceChoice) => {
     setChoice(next);
     setQuery("");
+    setFiltered(null);
     // Pages that follow the picker stay open with the other library's data.
     setStack((st) => {
       const kind = st[0]?.kind;
@@ -1405,6 +1455,9 @@ function Connected({
       onOpenArtist={openArtist}
       query={query}
       onQuery={setQuery}
+      filters={filters}
+      onFilters={setFilters}
+      onPlayFrom={playFrom}
       mobileTools={mobileTools}
       currentId={currentId}
       onPlay={actions.playTracks}
@@ -1467,6 +1520,13 @@ function Connected({
   const openPlaylist = useStable((playlist: PlaylistSummary) =>
     push({ kind: "playlist", scope: playlistScope, playlist }),
   );
+  const inbox = useInbox(
+    playlistScope,
+    playlistScope === "device" ? deviceRevision : serverRevision,
+  );
+  const unread = unreadText(inbox.data);
+  const openTag = useStable((tag: Label) => push({ kind: "tag", tag, scope: playlistScope }));
+  const openUpdates = useStable(() => root({ kind: "settings", category: "updates" }));
   const openRecap = useStable(() => push({ kind: "recap" }));
   const openMixOf = useStable((m: { id: string }) => openMix(m.id));
   const newSmart = useStable(() => setSmartEditing(null));
@@ -1531,20 +1591,29 @@ function Connected({
       </>
     );
   const printCards = (cards: string[]) => push({ kind: "card-print", cards });
-  // Cards that play here always use this device's own player, whatever was selected before.
-  const playCard = async (result: CardResult, card: CardPreview, output: CardOutput | null) => {
+  // Only an active scan can reuse a direct cast. An explicit “here” always leaves it.
+  const playCard = async (
+    result: CardResult,
+    card: CardPreview,
+    output: CardOutput | null,
+    current?: () => boolean,
+  ) => {
+    const direct = !!current && route.target?.kind === "direct";
+    const destination = direct ? routed : local;
     const message = await finishCard(result, card, output, {
       target: route.target,
       attach: (target) => route.choose(target, "follow"),
+      current,
       playHere: route.leave,
-      playTracks: (tracks) => own(local.playTracks)(tracks, 0),
-      startRadio: own(local.startRadio),
+      playTracks: (tracks) => own(destination.playTracks)(tracks, 0),
+      startRadio: own(destination.startRadio),
     });
-    notices?.show({ id: "card", message });
+    if (!current || current()) notices?.show({ id: "card", message });
   };
   const withCards = (content: ReactNode) => (
     <MusicCardsHost
       signedIn={!!info}
+      playing={local.playing}
       target={route.target}
       offline={!online}
       android={android}
@@ -1563,6 +1632,7 @@ function Connected({
         <SmartEditor
           api={listening}
           editing={smartEditing}
+          scope={playlistScope}
           codecs={CODECS}
           sampleRates={SAMPLE_RATES}
           onClose={() => setSmartEditing(undefined)}
@@ -1699,6 +1769,9 @@ function Connected({
         onBuild={() => openBuilder({})}
         onAmbient={() => push({ kind: "ambient" })}
         onCards={info && playlistScope === "server" ? () => push({ kind: "cards" }) : undefined}
+        onInbox={() => push({ kind: "inbox" })}
+        unread={unread}
+        onTags={() => push({ kind: "tags" })}
         playlists={
           <PlaylistsPage
             key={playlistScope}
@@ -1763,6 +1836,45 @@ function Connected({
           onNewSmart={newSmart}
           radio={mixRadio}
           discover={discoverActions}
+        />,
+      )
+    ) : screen.kind === "inbox" ? (
+      withBack(
+        screen,
+        <InboxPage
+          key={playlistScope}
+          scope={playlistScope}
+          inbox={inbox}
+          picker={narrow ? null : picker}
+          onSettings={openUpdates}
+          currentId={currentId}
+          onPlay={actions.playTracks}
+          onQueue={actions.enqueue}
+        />,
+      )
+    ) : screen.kind === "tags" ? (
+      withBack(
+        screen,
+        <TagsPage
+          key={playlistScope}
+          scope={playlistScope}
+          picker={narrow ? null : picker}
+          onOpen={openTag}
+        />,
+      )
+    ) : screen.kind === "tag" ? (
+      withBack(
+        screen,
+        <TagPage
+          key={`${screen.scope}:${screen.tag.id}`}
+          scope={screen.scope}
+          tag={screen.tag}
+          currentId={currentId}
+          onPlay={actions.playTracks}
+          onQueue={actions.enqueue}
+          onAlbum={goAlbum}
+          onPlaylist={openPlaylist}
+          onGone={back}
         />,
       )
     ) : screen.kind === "builder" ? (
@@ -1937,6 +2049,19 @@ function Connected({
                     />
                   </Glass>
                 </div>
+              </div>
+            ),
+          },
+          {
+            id: "updates",
+            label: "Library updates",
+            summary: "The folders New music follows, and notifications",
+            icon: <Inbox size={18} />,
+            keywords: "new music inbox notify notification alert scan added folders",
+            content: (
+              <div className="app-stacks">
+                {info && <LibraryUpdatesSection scope="server" title="Server library" />}
+                <LibraryUpdatesSection scope="device" title="Music on this device" />
               </div>
             ),
           },
@@ -2134,6 +2259,16 @@ function Connected({
       deletePlaylist: playlistActions.remove,
       sharePlaylist: playlistActions.share,
       leavePlaylist: playlistActions.leave,
+      movePlaylist: playlistActions.move,
+      playlistHistory: playlistActions.history,
+      exportPlaylist: playlistActions.export,
+    }),
+    ...(personal && {
+      personal: {
+        ready: (scope: PlaylistScope) => personal.api(scope) !== null,
+        tag: personal.tag,
+        marks: setMarksOf,
+      },
     }),
     ...(openRoom &&
       info &&
@@ -2180,6 +2315,17 @@ function Connected({
     <>
       <Notices />
       {smartDialogs}
+      {marksOf && (
+        <MarksDialog
+          key={marksOf.id}
+          track={marksOf}
+          positionMs={marksOf.id === currentId ? Math.round(p.seekTargetMs ?? p.positionMs) : null}
+          canJump={!followingLive || marksOf.id !== currentId}
+          sheet={narrow}
+          onJump={(track, ms) => playFrom([track], 0, ms)}
+          onClose={() => setMarksOf(null)}
+        />
+      )}
       {newStation && online && (
         <ScheduleEditor
           station={null}
@@ -2232,6 +2378,9 @@ function Connected({
       />
     );
 
+  const trackMenu = p.current && <TrackMenuButton track={p.current} />;
+  const personalDetails = p.current && <TrackPersonal track={p.current} />;
+
   if (narrow) {
     const previous = p.queue[p.index - 1];
     const next = p.queue[p.index + 1];
@@ -2246,6 +2395,9 @@ function Connected({
               <div className="app-mobile-player">
                 <MobileNowPlaying
                   viewActions={views}
+                  loop={loop}
+                  trackMenu={trackMenu}
+                  detailsExtra={personalDetails}
                   follow={followed}
                   volume={volume?.kind === "receiver" && <VolumeSheetButton model={volume} />}
                   sleepTimer={sleepButton}
@@ -2376,6 +2528,13 @@ function Connected({
                   />
                   <NavSection title="You">
                     <NavItem
+                      icon={<Inbox size={18} />}
+                      label="New music"
+                      meta={unread}
+                      active={!nowOpen && screen.kind === "inbox"}
+                      onSelect={() => root({ kind: "inbox" })}
+                    />
+                    <NavItem
                       icon={<Heart size={18} />}
                       label="Favourites"
                       active={!nowOpen && screen.kind === "favourites"}
@@ -2414,6 +2573,12 @@ function Connected({
                       label="Playlists"
                       active={!nowOpen && screen.kind === "playlists"}
                       onSelect={() => root({ kind: "playlists" })}
+                    />
+                    <NavItem
+                      icon={<Tag size={18} />}
+                      label="Tags"
+                      active={!nowOpen && ["tags", "tag"].includes(screen.kind)}
+                      onSelect={() => root({ kind: "tags" })}
                     />
                   </NavSection>
                   {recentPlaylists.map((pl) => (
@@ -2490,6 +2655,7 @@ function Connected({
                   glow={materials.glow !== "off" && materials.barGlow}
                   visualizer={room ? undefined : visualizer}
                   waveform={waveform}
+                  loop={loop?.markers}
                   buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                   track={track}
                   favourite={p.current && !p.current.ambient ? currentHeart : undefined}
@@ -2526,6 +2692,9 @@ function Connected({
                 <NowPlayingView
                   follow={followed}
                   viewActions={views}
+                  loop={loop}
+                  trackMenu={trackMenu}
+                  detailsExtra={personalDetails}
                   sleepTimer={sleepButton}
                   visualizer={room ? undefined : visualizer}
                   track={track}
@@ -2768,15 +2937,17 @@ function Stores({
             <DeviceStoreProvider value={device}>
               <PlaylistProvider value={playlists}>
                 <FavouriteProvider value={favourites}>
-                  <PlaylistActionsHost sheet={sheet}>
-                    <Connected
-                      info={info}
-                      android={android}
-                      os={os}
-                      onDisconnect={disconnect}
-                      onConnect={connect}
-                    />
-                  </PlaylistActionsHost>
+                  <PersonalHost signedIn={!!info} sheet={sheet}>
+                    <PlaylistActionsHost sheet={sheet}>
+                      <Connected
+                        info={info}
+                        android={android}
+                        os={os}
+                        onDisconnect={disconnect}
+                        onConnect={connect}
+                      />
+                    </PlaylistActionsHost>
+                  </PersonalHost>
                 </FavouriteProvider>
               </PlaylistProvider>
             </DeviceStoreProvider>

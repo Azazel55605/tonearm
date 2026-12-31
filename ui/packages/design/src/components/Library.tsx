@@ -131,6 +131,8 @@ export interface TrackRowProps {
   onMenu?: ((at: MenuPoint) => void) | undefined;
   /** Downloaded to this device. */
   downloaded?: boolean;
+  /** A line under the row, e.g. the lyric a search matched. */
+  below?: ReactNode;
 }
 
 export function TrackRow({
@@ -146,6 +148,7 @@ export function TrackRow({
   trailing,
   onMenu,
   downloaded = false,
+  below,
 }: TrackRowProps) {
   const trigger = useMenuTrigger(onMenu);
   return (
@@ -175,6 +178,7 @@ export function TrackRow({
         <FavouriteButton size="sm" className="ta-track-row__favourite" {...favourite} />
       )}
       {trailing && <span className="ta-track-row__trailing">{trailing}</span>}
+      {below && <div className="ta-track-row__below">{below}</div>}
     </li>
   );
 }
