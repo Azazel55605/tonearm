@@ -2,11 +2,12 @@
 //!
 //! - Passwords: Argon2id, PHC strings.
 //! - Tokens: 32 random bytes, base64url, with a prefix saying what they are
-//!   (`tas_` session, `tak_` API token). Only their SHA-256 is stored; they are
-//!   shown once.
+//!   (`tas_` session, `tak_` API token, `tap_` player session). Only their
+//!   SHA-256 is stored.
 //! - Requests authenticate with `Authorization: Bearer <token>` or, for the
 //!   admin UI in a browser, the `tonearm_session` cookie (`HttpOnly`,
-//!   `SameSite=Strict`).
+//!   `SameSite=Strict`). The browser player uses its own path-scoped
+//!   cookie, accepted exclusively by the player router.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -29,6 +30,12 @@ use crate::error::ApiError;
 pub const SESSION_COOKIE: &str = "tonearm_session";
 const SESSION_PREFIX: &str = "tas_";
 const API_TOKEN_PREFIX: &str = "tak_";
+pub(crate) const PLAYER_PREFIX: &str = "tap_";
+
+/// Inserted only by the signed-in player router. Never fall back to the
+/// administration cookie, even if a browser sends both cookies.
+#[derive(Clone)]
+pub(crate) struct PlayerCredential(pub String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -205,7 +212,16 @@ pub async fn create_session(
     user_id: i64,
     user_agent: Option<String>,
 ) -> Result<String, ApiError> {
-    let (token, hash) = new_token(SESSION_PREFIX)?;
+    session_with_prefix(state, user_id, user_agent, SESSION_PREFIX).await
+}
+
+pub(crate) async fn session_with_prefix(
+    state: &AppState,
+    user_id: i64,
+    user_agent: Option<String>,
+    prefix: &str,
+) -> Result<String, ApiError> {
+    let (token, hash) = new_token(prefix)?;
     let now = now();
     let expires = now + i64::from(state.settings.config.auth.session_days) * 86_400;
     sqlx::query!(
@@ -302,9 +318,21 @@ fn token_from(parts: &Parts) -> Option<String> {
 /// # Errors
 /// Returns an error if the database read fails.
 pub async fn authenticate(state: &AppState, token: &str) -> Result<Option<Principal>, ApiError> {
+    authenticate_for(state, token, false).await
+}
+
+pub(crate) async fn authenticate_for(
+    state: &AppState,
+    token: &str,
+    player: bool,
+) -> Result<Option<Principal>, ApiError> {
     let hash = hash_token(token);
     let now = now();
-    if token.starts_with(SESSION_PREFIX) {
+    if token.starts_with(if player {
+        PLAYER_PREFIX
+    } else {
+        SESSION_PREFIX
+    }) {
         let row = sqlx::query!(
             r#"SELECT s.id AS "session_id!", s.last_used_at, u.id AS "user_id!", u.username, u.role
                FROM sessions s JOIN users u ON u.id = s.user_id
@@ -327,7 +355,11 @@ pub async fn authenticate(state: &AppState, token: &str) -> Result<Option<Princi
             .execute(&state.db)
             .await?;
         }
-        let role = Role::parse(&r.role)?;
+        let role = if player {
+            Role::User
+        } else {
+            Role::parse(&r.role)?
+        };
         return Ok(Some(Principal {
             user_id: r.user_id,
             username: r.username,
@@ -336,7 +368,7 @@ pub async fn authenticate(state: &AppState, token: &str) -> Result<Option<Princi
             session_id: Some(r.session_id),
         }));
     }
-    if token.starts_with(API_TOKEN_PREFIX) {
+    if !player && token.starts_with(API_TOKEN_PREFIX) {
         let row = sqlx::query!(
             r#"SELECT t.id AS "token_id!", t.scopes, t.last_used_at, u.id AS "user_id!", u.username, u.role
                FROM api_tokens t JOIN users u ON u.id = t.user_id
@@ -377,6 +409,11 @@ impl FromRequestParts<AppState> for Principal {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        if let Some(PlayerCredential(token)) = parts.extensions.get::<PlayerCredential>() {
+            return authenticate_for(state, token, true)
+                .await?
+                .ok_or(ApiError::Unauthorized);
+        }
         let token = token_from(parts).ok_or(ApiError::Unauthorized)?;
         authenticate(state, &token)
             .await?

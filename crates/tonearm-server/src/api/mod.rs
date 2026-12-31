@@ -25,6 +25,7 @@ pub mod media;
 mod mixes;
 mod people;
 pub mod playback;
+mod player;
 pub mod playlists;
 pub(crate) mod providers;
 pub mod recap;
@@ -211,7 +212,9 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
             async move { Json(doc) }
         }),
     );
-    (router, api)
+    // The first-party browser adapter uses its own cookie and explicitly
+    // selected routes. Keep it out of the bearer-token client contract.
+    (router.nest("/api/v1/player", player::routes()), api)
 }
 
 fn casting_routes() -> OpenApiRouter<AppState> {

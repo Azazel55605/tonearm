@@ -127,6 +127,12 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<Credentials>,
 ) -> ApiResult<Response> {
+    let id = verify_login(&state, body).await?;
+    login_response(&state, id, &headers, StatusCode::OK).await
+}
+
+/// Both sign-in surfaces share password verification and throttling.
+pub(super) async fn verify_login(state: &AppState, body: Credentials) -> ApiResult<i64> {
     let username = body.username.trim().to_owned();
     if !state.limiter.allowed(&username) {
         return Err(ApiError::TooManyRequests);
@@ -145,7 +151,7 @@ pub async fn login(
     let ok = verify_password_async(body.password, hash).await;
     if let (true, Some(id)) = (ok, id) {
         state.limiter.succeeded(&username);
-        login_response(&state, id, &headers, StatusCode::OK).await
+        Ok(id)
     } else {
         state.limiter.failed(&username);
         Err(ApiError::InvalidCredentials)

@@ -34,6 +34,15 @@ pub enum PlayState {
     Stopped,
 }
 
+/// Representation used for browser audio. Existing clients send no format.
+#[derive(Debug, Deserialize, Clone, Copy, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Representation {
+    Original,
+    Flac,
+    Mp3,
+}
+
 /// Sent by an app.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +59,7 @@ pub struct PlaybackReport {
     pub output: Option<String>,
     /// The overall Signal Path status the app shows.
     pub signal_path: Option<String>,
+    pub format: Option<Representation>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +73,7 @@ struct Entry {
     track_id: i64,
     position_ms: u64,
     state: PlayState,
+    format: Option<Representation>,
     output: Option<String>,
     signal_path: Option<String>,
     at: Instant,
@@ -132,7 +143,7 @@ pub struct StreamTrack {
     pub duration_sec: f64,
 }
 
-/// How the server delivers the audio. Transcoding arrives with ffmpeg support.
+/// How the server delivers the audio. A zero bitrate means unknown or variable.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(
     tag = "kind",
@@ -140,7 +151,16 @@ pub struct StreamTrack {
     rename_all_fields = "camelCase"
 )]
 pub enum Delivery {
-    Original { format: String, bitrate_kbps: i64 },
+    Original {
+        format: String,
+        bitrate_kbps: i64,
+    },
+    Transcoded {
+        from: String,
+        to: String,
+        bitrate_kbps: i64,
+        reason: String,
+    },
 }
 
 /// One listener, in the shape the design system's Now streaming view takes.
@@ -252,6 +272,7 @@ pub async fn report(
                 track_id: body.track_id,
                 position_ms: body.position_ms,
                 state: body.state,
+                format: body.format,
                 output: clip(body.output, 120),
                 signal_path: clip(body.signal_path, 20),
                 at: Instant::now(),
@@ -333,6 +354,11 @@ pub async fn list(
                 0
             }
         });
+        let conversion = match e.format {
+            Some(Representation::Flac) => Some(("FLAC", 0)),
+            Some(Representation::Mp3) => Some(("MP3", 320)),
+            _ => None,
+        };
         out.push(StreamSession {
             trace_id: e.trace_id,
             id,
@@ -359,11 +385,21 @@ pub async fn list(
             },
             position_sec,
             state: e.state,
-            delivery: Delivery::Original {
-                format,
-                bitrate_kbps,
+            delivery: match conversion {
+                Some((to, bitrate_kbps)) => Delivery::Transcoded {
+                    from: format,
+                    to: to.into(),
+                    bitrate_kbps,
+                    reason: "Browser playback format".into(),
+                },
+                None => Delivery::Original {
+                    format,
+                    bitrate_kbps,
+                },
             },
-            transport: if track.provider.is_some() {
+            transport: if conversion.is_some() {
+                "modified"
+            } else if track.provider.is_some() {
                 "stream"
             } else {
                 "bitPerfect"

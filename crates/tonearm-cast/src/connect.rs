@@ -11,6 +11,16 @@ pub fn is_sendspin(id: &str) -> bool {
     id.len() == 48 && id.starts_with("spin-")
 }
 
+/// Browser tabs fit the existing 43-character Connect wire format. A native
+/// ID is an unpadded base64url 32-byte digest and can never end with '-'.
+pub fn is_browser(id: &str) -> bool {
+    id.len() == 43 && id.starts_with("web-") && id.ends_with('-')
+}
+
+pub fn has_remote_volume(id: &str) -> bool {
+    is_sendspin(id) || is_browser(id)
+}
+
 /// Random per-process incarnation, distinct from the server's stable player ID.
 /// # Errors
 /// Returns an error if OS randomness is unavailable.
@@ -140,12 +150,12 @@ impl Request {
         self.session_id.as_ref().is_none_or(|v| v == &s.session_id)
             && self.revision.is_none_or(|v| v == s.revision)
     }
-    /// A Sendspin group has a server-side fader. Native Connect players
+    /// Sendspin groups and browser tabs expose a fader. Native Connect players
     /// retain their own output volume policy.
     pub fn valid_for(&self, id: &str) -> bool {
         use crate::Command;
         if let Action::Transport { control } = &self.action
-            && is_sendspin(id)
+            && has_remote_volume(id)
             && matches!(
                 control.command,
                 Command::Volume { level: 0..=100 }

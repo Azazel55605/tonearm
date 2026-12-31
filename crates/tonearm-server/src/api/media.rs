@@ -55,7 +55,7 @@ pub async fn stream(
     serve(std::path::Path::new(&row.path), req, &version).await
 }
 
-async fn version(path: &str) -> ApiResult<String> {
+pub(super) async fn version(path: &str) -> ApiResult<String> {
     let m = tokio::fs::metadata(path)
         .await
         .map_err(|_| ApiError::NotFound("file"))?;
@@ -78,7 +78,11 @@ async fn version(path: &str) -> ApiResult<String> {
     Ok(stamp)
 }
 
-async fn serve(path: &std::path::Path, req: Request, version: &str) -> ApiResult<Response> {
+pub(super) async fn serve(
+    path: &std::path::Path,
+    req: Request,
+    version: &str,
+) -> ApiResult<Response> {
     // ServeFile reports I/O problems as responses; its error type is Infallible.
     let Ok(res) = ServeFile::new(path).oneshot(req).await;
     let mut res = res.map(Body::new);
@@ -99,10 +103,16 @@ pub struct Quality {
     kbps: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Encoding {
+    Mp3(u16),
+    Flac,
+}
+
 #[derive(Debug)]
 struct Encoded {
     version: String,
-    kbps: u16,
+    encoding: Encoding,
     file: Arc<NamedTempFile>,
 }
 
@@ -115,11 +125,11 @@ pub(crate) struct Renditions {
 }
 
 impl Renditions {
-    async fn cached(&self, stamp: &str, kbps: u16) -> Option<Arc<NamedTempFile>> {
+    async fn cached(&self, stamp: &str, encoding: Encoding) -> Option<Arc<NamedTempFile>> {
         let mut files = self.files.lock().await;
         if let Some(i) = files
             .iter()
-            .position(|f| f.version == stamp && f.kbps == kbps)
+            .position(|f| f.version == stamp && f.encoding == encoding)
             && let Some(hit) = files.remove(i)
         {
             let file = hit.file.clone();
@@ -129,32 +139,39 @@ impl Renditions {
         None
     }
 
-    async fn get(&self, path: &str, stamp: &str, kbps: u16) -> ApiResult<Arc<NamedTempFile>> {
+    pub(super) async fn get(
+        &self,
+        path: &str,
+        stamp: &str,
+        encoding: Encoding,
+    ) -> ApiResult<Arc<NamedTempFile>> {
         // Never stall range reads on an existing stream behind a new encode.
-        if let Some(hit) = self.cached(stamp, kbps).await {
+        if let Some(hit) = self.cached(stamp, encoding).await {
             return Ok(hit);
         }
         let _guard = self.encode.lock().await;
-        if let Some(hit) = self.cached(stamp, kbps).await {
+        if let Some(hit) = self.cached(stamp, encoding).await {
             return Ok(hit);
         }
         let file = Arc::new(NamedTempFile::new()?);
         // Keep the entire file timeline. The engine already applies CUE boundaries.
         let mut cmd = tokio::process::Command::new("ffmpeg");
-        cmd.kill_on_drop(true)
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-y",
-                "-protocol_whitelist",
-                "file",
-                "-i",
-                path,
-                "-map",
-                "0:a:0",
-                "-map_metadata",
-                "-1",
+        cmd.kill_on_drop(true).args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+            path,
+            "-map",
+            "0:a:0",
+            "-map_metadata",
+            "-1",
+        ]);
+        match encoding {
+            Encoding::Mp3(kbps) => cmd.args([
                 "-ar",
                 "48000",
                 "-ac",
@@ -165,8 +182,12 @@ impl Renditions {
                 &format!("{kbps}k"),
                 "-f",
                 "mp3",
-            ])
-            .arg(file.path())
+            ]),
+            // Preserve the decoded sample rate and channel layout. Never imply
+            // that a lossy source becomes lossless by wrapping its PCM in FLAC.
+            Encoding::Flac => cmd.args(["-c:a", "flac", "-compression_level", "3", "-f", "flac"]),
+        };
+        cmd.arg(file.path())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         let status = tokio::time::timeout(Duration::from_secs(90), cmd.status())
@@ -174,7 +195,7 @@ impl Renditions {
             .map_err(|_| ApiError::BadRequest("Preparing the track took too long.".into()))?
             .map_err(|_| {
                 ApiError::BadRequest(
-                    "MP3 conversion needs FFmpeg on the server. Choose Original quality.".into(),
+                    "Audio conversion needs FFmpeg on the server. Choose Original quality.".into(),
                 )
             })?;
         if !status.success()
@@ -191,7 +212,7 @@ impl Renditions {
         }
         files.push_back(Encoded {
             version: stamp.into(),
-            kbps,
+            encoding,
             file: file.clone(),
         });
         Ok(file)
@@ -219,7 +240,10 @@ pub async fn rendition(
     }
     let row = track_row(&s, id).await?;
     let stamp = version(&row.path).await?;
-    let file = s.renditions.get(&row.path, &stamp, q.kbps).await?;
+    let file = s
+        .renditions
+        .get(&row.path, &stamp, Encoding::Mp3(q.kbps))
+        .await?;
     let mut res = serve(file.path(), req, &stamp).await?;
     res.headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"));

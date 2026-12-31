@@ -44,6 +44,7 @@ struct Pending {
 #[derive(Debug)]
 struct Player {
     owner: i64,
+    browser_session: Option<String>,
     name: String,
     shared: bool,
     seen: Instant,
@@ -112,7 +113,13 @@ impl Hub {
         players
     }
 
-    fn update(&self, key: &str, user: i64, report: Report) -> ApiResult<Option<Arc<Notify>>> {
+    fn update(
+        &self,
+        key: &str,
+        user: i64,
+        report: Report,
+        browser_session: Option<&str>,
+    ) -> ApiResult<Option<Arc<Notify>>> {
         let mut players = self.lock();
         if report.name.trim().is_empty()
             || report.name.len() > 256
@@ -129,6 +136,7 @@ impl Hub {
             }
             let p = players.entry(key.into()).or_insert_with(|| Player {
                 owner: user,
+                browser_session: browser_session.map(str::to_owned),
                 name: String::new(),
                 shared: false,
                 seen: Instant::now(),
@@ -136,7 +144,7 @@ impl Hub {
                 wake: Arc::default(),
                 pending: None,
             });
-            if p.owner != user {
+            if p.owner != user || p.browser_session.as_deref() != browser_session {
                 return Err(ApiError::Forbidden);
             }
             if p.snapshot.session_id != snapshot.session_id {
@@ -148,7 +156,7 @@ impl Hub {
             return Ok(None);
         };
         p.name = report.name;
-        p.shared = report.shared;
+        p.shared = browser_session.is_none() && report.shared;
         p.snapshot.position_ms = report.position_ms;
         p.seen = Instant::now();
         if let Some(ack) = report.ack
@@ -218,7 +226,7 @@ impl Hub {
         {
             return s.control(user, id, request, mirror);
         }
-        if !request.valid() {
+        if !request.valid_for(id) {
             return Err(ApiError::BadRequest(
                 "Choose tracks from the server library.".into(),
             ));
@@ -311,7 +319,11 @@ pub(super) async fn player_id(s: &AppState, p: &Principal) -> ApiResult<String> 
             .fetch_optional(&s.db)
             .await?
             .ok_or(ApiError::Unauthorized)?;
-    Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(hash)))
+    Ok(public_id(&hash))
+}
+
+pub(super) fn public_id(hash: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(hash))
 }
 
 #[utoipa::path(post,path="/connect/report",tag="connect",request_body=Report,responses((status=200,body=Poll)),security(("bearer"=[])))]
@@ -321,7 +333,17 @@ pub async fn report(
     Json(body): Json<Report>,
 ) -> ApiResult<Json<Poll>> {
     let id = player_id(&s, &p).await?;
-    let Some(wake) = s.connect.update(&id, p.user_id, body)? else {
+    poll(&s, p.user_id, &id, body, None).await
+}
+
+pub(super) async fn poll(
+    s: &AppState,
+    user: i64,
+    id: &str,
+    body: Report,
+    browser_session: Option<&str>,
+) -> ApiResult<Json<Poll>> {
+    let Some(wake) = s.connect.update(id, user, body, browser_session)? else {
         return Ok(Json(Poll {
             refresh: true,
             job: None,
@@ -330,7 +352,7 @@ pub async fn report(
     // A notify permit survives the race between updating state and going to sleep.
     let _ = tokio::time::timeout(Duration::from_secs(1), wake.notified()).await;
     let mut players = s.connect.lock();
-    let player = players.get_mut(&id).filter(|v| Arc::ptr_eq(&v.wake, &wake));
+    let player = players.get_mut(id).filter(|v| Arc::ptr_eq(&v.wake, &wake));
     Ok(Json(Poll {
         refresh: player.is_none(),
         job: player.and_then(Player::job),
@@ -342,6 +364,17 @@ pub async fn withdraw(State(s): State<AppState>, p: Principal) -> ApiResult<Stat
     let id = player_id(&s, &p).await?;
     remove_player(s.connect.as_ref(), &id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) fn remove_browser_tabs(hub: &Hub, session: &str) {
+    hub.lock().retain(|_, player| {
+        if player.browser_session.as_deref() == Some(session) {
+            player.wake.notify_one();
+            false
+        } else {
+            true
+        }
+    });
 }
 
 pub(super) fn remove_player(hub: &Hub, id: &str) {

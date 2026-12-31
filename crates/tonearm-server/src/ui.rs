@@ -1,4 +1,4 @@
-//! The admin UI, built from `ui/packages/admin` and embedded in the binary.
+//! The admin and player UIs, built from `ui/packages/admin` and embedded in the binary.
 //!
 //! Release builds embed `ui/packages/admin/dist`; debug builds read it from
 //! disk, so `pnpm --filter @tonearm/admin build` updates a running dev server.
@@ -44,6 +44,16 @@ pub async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("api/") {
         return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    // A deep link into the signed-in player must never boot the admin app.
+    if path == "player" || path.starts_with("player/") {
+        return file("player.html").unwrap_or_else(|| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Build the Tonearm browser player with the server UI.",
+            )
+                .into_response()
+        });
     }
     if !path.is_empty()
         && let Some(res) = file(path)

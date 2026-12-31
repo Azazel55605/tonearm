@@ -35,7 +35,7 @@ async fn post(s: &Server, token: &str, path: &str, body: Value) -> Res {
 async fn list(s: &Server, token: &str) -> Value {
     s.get("/api/v1/connect", token).await.json()
 }
-fn state(shared: bool, revision: u64) -> Value {
+pub(super) fn state(shared: bool, revision: u64) -> Value {
     let snapshot = Snapshot {
         session_id: "engine".into(),
         queue: vec![8, 9],

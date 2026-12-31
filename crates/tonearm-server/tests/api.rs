@@ -26,6 +26,8 @@ mod jukebox;
 #[path = "listening/requests.rs"]
 mod listening;
 mod management;
+#[path = "player/requests.rs"]
+mod player;
 #[path = "playlists/requests.rs"]
 mod playlists;
 #[path = "rooms/requests.rs"]

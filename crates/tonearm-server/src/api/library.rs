@@ -127,7 +127,7 @@ pub(crate) struct TrackRow {
     duration_ms: i64,
     start_ms: i64,
     end_ms: Option<i64>,
-    codec: String,
+    pub(super) codec: String,
     sample_rate: Option<i64>,
     bit_depth: Option<i64>,
     channels: Option<i64>,
