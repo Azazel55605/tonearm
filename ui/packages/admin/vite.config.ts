@@ -4,8 +4,22 @@ import react from "@vitejs/plugin-react";
 const server = process.env.TONEARM_SERVER ?? "http://localhost:8350";
 
 export default defineConfig({
-  plugins: [react()],
-  build: { outDir: "dist" },
+  plugins: [
+    react(),
+    {
+      name: "tonearm-player-routes",
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (/^\/player(?:[/?]|$)/.test(req.url ?? "")) req.url = "/player.html";
+          next();
+        });
+      },
+    },
+  ],
+  build: {
+    outDir: "dist",
+    rollupOptions: { input: { admin: "index.html", player: "player.html" } },
+  },
   // In development, forward API calls to a locally running tonearm-server.
   server: {
     proxy: {

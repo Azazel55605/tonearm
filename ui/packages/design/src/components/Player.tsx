@@ -75,6 +75,8 @@ export interface TransportProps {
   onStop?: (() => void) | undefined;
   /** While following a station live, only play and pause are left. */
   follow?: StationFollow | null | undefined;
+  /** Nothing can be controlled right now, e.g. an output that hasn't answered yet. */
+  disabled?: boolean | undefined;
 }
 
 const REPEAT_LABEL: Record<RepeatMode, string> = {
@@ -96,6 +98,7 @@ export function Transport({
   live = false,
   onStop,
   follow,
+  disabled,
 }: TransportProps) {
   const following = !!follow?.live;
   const stop = live && playing;
@@ -108,12 +111,18 @@ export function Transport({
           label={shuffle ? "Shuffle: on" : "Shuffle: off"}
           icon={<Shuffle size={small} />}
           pressed={shuffle}
+          disabled={disabled}
           onClick={onShuffle}
           className="ta-transport__mode"
         />
       )}
       {!following && (
-        <IconButton label="Previous" icon={<SkipBack size={iconSize} />} onClick={onPrevious} />
+        <IconButton
+          label="Previous"
+          icon={<SkipBack size={iconSize} />}
+          disabled={disabled}
+          onClick={onPrevious}
+        />
       )}
       <IconButton
         label={stop ? "Stop" : playing ? "Pause" : "Play"}
@@ -128,16 +137,23 @@ export function Transport({
         }
         variant="primary"
         size="lg"
+        disabled={disabled}
         onClick={stop ? (onStop ?? onPlayPause) : onPlayPause}
       />
       {!following && (
-        <IconButton label="Next" icon={<SkipForward size={iconSize} />} onClick={onNext} />
+        <IconButton
+          label="Next"
+          icon={<SkipForward size={iconSize} />}
+          disabled={disabled}
+          onClick={onNext}
+        />
       )}
       {onRepeat && !following && (
         <IconButton
           label={REPEAT_LABEL[repeat]}
           icon={repeat === "one" ? <Repeat1 size={small} /> : <Repeat size={small} />}
           pressed={repeat !== "off"}
+          disabled={disabled}
           onClick={onRepeat}
           className="ta-transport__mode"
         />
@@ -181,6 +197,7 @@ export interface SeekBarProps {
   buffered?: number | undefined;
   /** The passage marked for looping. */
   loop?: LoopMarkers | null | undefined;
+  disabled?: boolean | undefined;
 }
 
 /** Half the native thumb: the painted rail and waveform are inset by it, like the thumb's travel. */
@@ -197,6 +214,7 @@ export function SeekBar({
   seeking,
   buffered,
   loop,
+  disabled,
 }: SeekBarProps) {
   const pointer = useRef<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
@@ -216,7 +234,7 @@ export function SeekBar({
       label="Seek"
       value={shown}
       max={duration}
-      disabled={duration <= 0}
+      disabled={disabled || duration <= 0}
       onChange={(value) => {
         if (pointer.current === null) onSeek(value);
       }}
@@ -371,6 +389,8 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   /** The passage marked for looping, drawn on the seek bar. */
   loop?: LoopMarkers | null | undefined;
   track: NowPlayingTrack;
+  /** What's happening instead of plain playback, e.g. "Buffering…"; takes the artist's place. */
+  status?: string | undefined;
   /** The heart for the current track. */
   favourite?: FavouriteState | undefined;
   position: number;
@@ -450,7 +470,7 @@ export function PlayerBar(props: PlayerBarProps) {
         </span>
         <span className="ta-player-bar__titles">
           <span className="ta-player-bar__title">{track.title}</span>
-          <span className="ta-secondary">{track.artist}</span>
+          <span className="ta-secondary">{props.status ?? track.artist}</span>
         </span>
       </button>
       <div className="ta-player-bar__center">
@@ -465,6 +485,7 @@ export function PlayerBar(props: PlayerBarProps) {
           onSeek={onSeek}
           buffered={props.buffered}
           loop={props.loop}
+          disabled={props.disabled}
         />
       </div>
       <div className="ta-player-bar__end">
@@ -508,6 +529,9 @@ export function PlayerBar(props: PlayerBarProps) {
 
 export interface MiniPlayerProps {
   track: NowPlayingTrack;
+  /** What's happening instead of plain playback, e.g. "Buffering…"; takes the artist's place. */
+  status?: string | undefined;
+  disabled?: boolean | undefined;
   playing: boolean;
   position: number;
   onPlayPause: () => void;
@@ -525,6 +549,8 @@ export interface MiniPlayerProps {
 /** Mobile mini player, docked above the tab bar. Tapping the track expands Now Playing. */
 export function MiniPlayer({
   track,
+  status,
+  disabled,
   playing,
   position,
   onPlayPause,
@@ -550,7 +576,7 @@ export function MiniPlayer({
         <span className="ta-mini-player__titles">
           <span className="ta-mini-player__title">{track.title}</span>
           <span className="ta-secondary">
-            {follow?.live ? `Live · ${follow.name}` : track.artist}
+            {status ?? (follow?.live ? `Live · ${follow.name}` : track.artist)}
           </span>
         </span>
         <span className="ta-visually-hidden">Open now playing</span>
@@ -576,6 +602,7 @@ export function MiniPlayer({
           )
         }
         size="lg"
+        disabled={disabled}
         onClick={stop ? (onStop ?? onPlayPause) : onPlayPause}
       />
       {!track.live && (

@@ -235,11 +235,18 @@ export function TrackDetails({
             {f.codec} in {f.container}
           </Row>
           <Row term="Audio" data>
-            {f.bitDepth}-bit / {f.sampleRate / 1000} kHz ·{" "}
-            {f.channels === 2 ? "stereo" : `${f.channels} ch`}
+            {[
+              // Zero means the file doesn't say, as in most lossy formats.
+              [f.bitDepth && `${f.bitDepth}-bit`, f.sampleRate && `${f.sampleRate / 1000} kHz`]
+                .filter(Boolean)
+                .join(" / "),
+              f.channels && (f.channels === 2 ? "stereo" : `${f.channels} ch`),
+            ]
+              .filter(Boolean)
+              .join(" · ") || "—"}
           </Row>
           <Row term="Bitrate" data>
-            {f.bitrateKbps.toLocaleString("en")} kbps
+            {f.bitrateKbps ? `${f.bitrateKbps.toLocaleString("en")} kbps` : "—"}
           </Row>
           <Row term="Size" data>
             {formatBytes(f.sizeBytes)}

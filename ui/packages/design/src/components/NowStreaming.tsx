@@ -12,7 +12,7 @@ export function describeDelivery(s: StreamSession): string {
   const d = s.delivery;
   return d.kind === "original"
     ? `Original · ${d.format} · ${mbps(d.bitrateKbps)}`
-    : `Transcoded · ${d.from} → ${d.to} · ${mbps(d.bitrateKbps)}`;
+    : `Transcoded · ${d.from} → ${d.to} · ${d.bitrateKbps ? mbps(d.bitrateKbps) : "Variable bitrate"}`;
 }
 
 export interface StreamSessionCardProps {

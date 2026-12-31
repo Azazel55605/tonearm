@@ -50,6 +50,10 @@ export type NowPlayingTab = "lyrics" | "sound" | "queue" | "details" | "signal" 
 
 interface Shared {
   track: NowPlayingTrack;
+  /** What's happening instead of plain playback, e.g. "Buffering…"; takes the artist's place. */
+  status?: string | undefined;
+  /** Under the full Signal Path, e.g. the quality this player asks for. */
+  signalExtra?: ReactNode;
   /** The heart for the current track. */
   favourite?: FavouriteState | undefined;
   /** The sleep timer button, when the app has one. */
@@ -96,11 +100,13 @@ interface Shared {
 
 function Titles({
   track,
+  status,
   size,
   favourite,
   menu,
 }: {
   track: NowPlayingTrack;
+  status?: string | undefined;
   size: "lg" | "md";
   favourite?: FavouriteState | undefined;
   menu?: ReactNode;
@@ -113,7 +119,7 @@ function Titles({
         {menu}
       </div>
       <p className="ta-np-titles__artist">
-        {track.artist} · {track.album}
+        {status ?? [track.artist, track.album].filter(Boolean).join(" · ")}
       </p>
     </div>
   );
@@ -186,7 +192,13 @@ export function NowPlayingView(props: NowPlayingViewProps) {
             transitionName={props.artTransitionName}
           />
         </div>
-        <Titles track={track} size="lg" favourite={props.favourite} menu={props.trackMenu} />
+        <Titles
+          track={track}
+          status={props.status}
+          size="lg"
+          favourite={props.favourite}
+          menu={props.trackMenu}
+        />
       </div>
       <Glass level="regular" className="ta-np-view__panel">
         <Tabs
@@ -240,7 +252,12 @@ export function NowPlayingView(props: NowPlayingViewProps) {
             {
               id: "signal",
               label: "Signal path",
-              content: <SignalPathPanel path={signalPath} hideLabel />,
+              content: (
+                <>
+                  <SignalPathPanel path={signalPath} hideLabel />
+                  {props.signalExtra}
+                </>
+              ),
             },
             ...(hasVisualizer
               ? [
@@ -271,6 +288,10 @@ export type MobileNowPlayingProps = Shared & {
   nextTrack?: NowPlayingTrack | null | undefined;
   seeking?: boolean;
   buffered?: number | undefined;
+  /** A problem or something to do, above the controls. */
+  notice?: ReactNode;
+  /** Nothing can be controlled right now, e.g. an output that hasn't answered yet. */
+  disabled?: boolean | undefined;
   onSwipePrevious?: () => void;
   onPlayPause: () => void;
   onPrevious?: () => void;
@@ -510,6 +531,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         ) : (
           <Titles
             track={s.track}
+            status={s.slot === 0 ? props.status : undefined}
             size="md"
             favourite={s.slot === 0 ? props.favourite : undefined}
             menu={s.slot === 0 ? props.trackMenu : undefined}
@@ -587,6 +609,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         </div>
       </div>
       <Glass level="thin" className="ta-np-mobile__controls">
+        {props.notice}
         <PositionBar
           key={track.id ?? `${track.title}/${track.album}`}
           live={track.live}
@@ -598,8 +621,10 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           seeking={props.seeking}
           buffered={props.buffered}
           loop={props.loop?.markers}
+          disabled={props.disabled}
         />
         <Transport
+          disabled={props.disabled}
           live={track.live}
           follow={props.follow}
           onStop={props.onStop}
@@ -708,7 +733,12 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         variant="sheet"
         swipeToClose
       >
-        {sheet === "signal" && <SignalPathPanel path={signalPath} hideLabel />}
+        {sheet === "signal" && (
+          <>
+            <SignalPathPanel path={signalPath} hideLabel />
+            {props.signalExtra}
+          </>
+        )}
       </Dialog>
     </>
   );
