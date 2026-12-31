@@ -1623,3 +1623,35 @@ Keep online sources off for the first two checks.
       or no sources. Rescan without duplicate alerts. Decline Android
       permission, enable later, and try Windows and Linux notifications.
       Turn them off and verify the inbox still works.
+
+## Additional integrations
+
+- [ ] Upgrade a populated server. Confirm no services are linked and no
+      existing history is submitted. Check that the [integration
+      settings](../integrations.md) are separate across two signed-in users.
+- [ ] Link ListenBrainz with sharing off. Try a new account without picks
+      and one with recommendations that match MusicBrainz-tagged tracks.
+      Turn sharing on. Check one counted server song, a skip, Pause history,
+      a downloaded track, direct casting and a shared receiver with two
+      controllers. Check the credited listener and duplicate counts.
+- [ ] Opt into device listens on a phone only. Play a local file offline,
+      restart and reconnect. Repeat after changing accounts and revoking
+      sharing on desktop. Check that revoked plays stay private. Test a
+      lost connection, token rejection, retry and disconnect.
+- [ ] Enable Podcasts. Subscribe to public RSS, Atom and a private feed with
+      a rotating link. Check artwork, paging, durations, search, byte seeks,
+      TV, Android Auto and a cast receiver. Rotate the URL, refresh with the
+      network down and wait for an automatic refresh. Confirm account
+      isolation and that URLs stay out of responses, logs and screenshots.
+      Disable the provider, unsubscribe and verify access is revoked.
+- [ ] Connect Discogs in admin. Compare two editions, preview by number and
+      match one. Verify the app shows the correct track order, labels,
+      credits and linked attribution. Clear the match, reconnect and
+      disconnect. Verify a non-admin cannot change the settings or matches.
+- [ ] Try desktop presence with Discord closed, then open it during playback.
+      Check title, artist and timeline on Windows and Linux. Seek, pause,
+      switch to a podcast, enable Pause history, revoke presence and quit.
+      Verify the activity disappears. Test a rejected application ID.
+- [ ] Restore a sanitized backup on a separate server. Reconnect credentials
+      and subscriptions manually. Confirm no queued listens were sent or
+      private links restored.

@@ -633,10 +633,21 @@ and later the map and music universe. Keep existing [radio](radio.md) controls.
 
 ### Phase 26 — Additional integrations
 
-- [ ] Start with independently testable integrations. Prioritize ListenBrainz
-      listening history and discovery, podcast RSS subscriptions, Discogs
-      release information and optional Discord Rich Presence on desktop.
-      Respect paused history and explicit sharing preferences.
+- [x] **[Listening and discovery](integrations.md#listenbrainz).** Link a
+      personal ListenBrainz account. Share counted plays only by opt-in,
+      include device music by installation, respect Pause history and match
+      recommendations against the server's recordings.
+- [x] **[Podcasts](integrations.md#podcasts).** Subscribe to public and
+      private RSS or Atom feeds per account. Refresh in the background,
+      replace expired links and relay episodes through the provider queue.
+- [x] **[Release information and desktop presence](integrations.md#discogs).**
+      Support admin-confirmed Discogs editions and optional Discord Rich
+      Presence over local desktop IPC.
+- [x] **App and admin screens.** Link ListenBrainz and Discord in Settings,
+      get recommendations in Discover, manage podcasts in Streaming and match
+      Discogs editions in the [server admin](integrations.md).
+- [ ] **Account and device checks.** Verify [real services, offline consent,
+      playback and revocation](testing/manual-checklist.md#additional-integrations).
 - [ ] Evaluate Last.fm, OpenSubsonic, Jellyfin, Audiobookshelf and access to
       purchased Bandcamp music as test accounts, supported APIs and sample
       libraries become available. Keep TIDAL pending full-track access.
