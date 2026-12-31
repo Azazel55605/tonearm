@@ -24,6 +24,15 @@ export function isSendspinGroup(id: string) {
   return id.length === 48 && id.startsWith("spin-");
 }
 
+// These 43-character IDs end with a dash, which a native player's
+// base64url-encoded 32-byte identifier cannot do.
+export function isBrowserPlayer(id: string) {
+  return id.length === 43 && id.startsWith("web-") && id.endsWith("-");
+}
+export function hasConnectVolume(id: string) {
+  return isSendspinGroup(id) || isBrowserPlayer(id);
+}
+
 export const sendspin = {
   list: () => server.get<SendspinDirectory>("sendspin"),
   code: () => server.send<KioskCode>("POST", "sendspin", { type: "code" }),

@@ -39,7 +39,7 @@ import { useNoticeStore } from "./notices";
 import { Head, Problem } from "./screens";
 import { ViewTitle } from "./Views";
 import { GroupMembers, ManagePlayers } from "./Sendspin";
-import { isSendspinGroup } from "./sendspinBridge";
+import { isBrowserPlayer, isSendspinGroup } from "./sendspinBridge";
 import type { CastRoute } from "./useCastPlayer";
 import type { VolumeModel } from "./useVolume";
 
@@ -802,7 +802,9 @@ export function ConnectPlayerScreen({
         />
       )}
       {group && <GroupMembers groupId={peer.id} />}
-      {active && !group && <RemoteSound route={route} run={run} disabled={disabled} />}
+      {active && !group && !isBrowserPlayer(peer.id) && (
+        <RemoteSound route={route} run={run} disabled={disabled} />
+      )}
     </>
   );
 }

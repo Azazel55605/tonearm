@@ -16,7 +16,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{Notify, watch};
 use tonearm_cast::{
     Command, Control, Repeat, Snapshot, State,
-    connect::{Ack, Action, Poll, Queue, Report, Request, Schedule, is_sendspin, valid_tracks},
+    connect::{
+        Ack, Action, Poll, Queue, Report, Request, Schedule, has_remote_volume, is_sendspin,
+        valid_tracks,
+    },
 };
 use tonearm_client::Client;
 
@@ -482,7 +485,7 @@ pub async fn connect_action(
     }
     let state = app.state::<AppState>();
     let mut request = request;
-    if is_sendspin(&id)
+    if has_remote_volume(&id)
         && let Action::Transport { control } = &mut request.action
     {
         state.cast_system.limit(

@@ -4,6 +4,8 @@ use serde::Deserialize;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::{Emitter, Manager, State};
+#[cfg(target_os = "android")]
+use tonearm_cast::connect::has_remote_volume;
 use tonearm_cast::{Control, Host, Snapshot, connect::is_sendspin};
 use tonearm_client::Client;
 
@@ -239,7 +241,7 @@ impl System {
             && s.session_id == session_id
             && s.volume.is_some()
             && s.state != tonearm_cast::State::Stopped
-            && !matches!(&watch.remote, Remote::Connect(_,id) if !is_sendspin(id))
+            && !matches!(&watch.remote, Remote::Connect(_,id) if !has_remote_volume(id))
         {
             let mut command = command;
             if let Some(max) = watch.ceiling

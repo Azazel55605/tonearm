@@ -4,7 +4,7 @@
  * its hardware volume for local playback. Native Connect players set their
  * own level. Sendspin groups expose a server fader. See docs/sendspin.md.
  */
-import { isSendspinGroup } from "./sendspinBridge";
+import { hasConnectVolume } from "./sendspinBridge";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, VolumeButton, VolumePanel } from "@tonearm/design";
 import { inTauri, volume as desktopVolume, type DesktopVolume } from "./bridge";
@@ -199,8 +199,8 @@ export function useVolume(
       onStep: undefined,
     };
   }
-  // Only server-rendered Connect groups expose a shared volume.
-  if ((target.kind === "connect" && !isSendspinGroup(target.id)) || route.volume === null)
+  // Native players keep their own volume policy. Groups and browser tabs expose a fader.
+  if ((target.kind === "connect" && !hasConnectVolume(target.id)) || route.volume === null)
     return null;
   return {
     kind: "receiver",

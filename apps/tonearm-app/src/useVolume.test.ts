@@ -92,6 +92,19 @@ describe("useVolume", () => {
     expect(result.current?.level).toBe(30);
   });
 
+  it("offers a browser tab fader only while it reports a controllable level", () => {
+    const id = "web-" + "a".repeat(38) + "-";
+    const route = (volume: number | null) =>
+      receiver({ target: { kind: "connect", id, device: { id, name: "Web" } }, volume });
+    const { result, rerender } = renderHook(
+      (level: number | null) => useVolume(route(level), false, "Phone"),
+      { initialProps: 32 as number | null },
+    );
+    expect(result.current?.level).toBe(32);
+    rerender(null);
+    expect(result.current).toBeNull();
+  });
+
   it("drops a dragged level when the output changes", () => {
     let route = receiver();
     const { result, rerender } = renderHook(() => useVolume(route, false, "Speakers"));
