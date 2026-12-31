@@ -24,6 +24,12 @@ each user's password.
   (API token); only their SHA-256 is stored. Clients send
   `Authorization: Bearer …`; the admin UI uses an `HttpOnly`, `SameSite=Strict`
   cookie instead.
+- The [signed-in browser player](../browser-player.md) uses a separate
+  `tap_` session. Its `tonearm_player` cookie is scoped to `/api/v1/player`.
+  It grants only read and stream access, including for admin accounts.
+  Only the player adapter accepts it. The adapter ignores the admin cookie
+  and bearer tokens. Media URLs carry a public session identifier to reject
+  stale tabs after an account switch. Authentication still requires the cookie.
 - Sessions slide: each use extends them up to `session_days`. A password
   change or reset ends the user's other sessions.
 - Ten failed logins for a username within 15 minutes block it for the rest of

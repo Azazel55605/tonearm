@@ -1658,3 +1658,34 @@ Keep online sources off for the first two checks.
 - [ ] Restore a sanitized backup on a separate server. Reconnect credentials
       and subscriptions manually. Confirm no queued listens were sent or
       private links restored.
+
+## Browser player
+
+- [ ] Open `/player` and the admin dashboard in the same browser with two
+      different accounts. Check deep-link refresh, sign-out in each direction,
+      a stale second player tab, a password reset and an expired session.
+      Verify the paired kiosk and shared guest links still work independently.
+- [ ] On desktop Chrome, Firefox and Safari, Android Chrome and iOS Safari,
+      play an original file, a file needing conversion and a CUE album.
+      Seek during and after buffering, skip rapidly, pause, lock the screen
+      and resume. Test a blocked autoplay request and system-only volume.
+- [ ] Check automatic fallback and explicit quality with and without FFmpeg.
+      Compare Signal Path and admin Now streaming, including FLAC and 320 kbps
+      MP3. Verify that admin pause and stop reach the correct tab.
+- [ ] Browse nested folders, search, play an album, check artwork and lyrics.
+      Try private, viewer and editor roles, unavailable entries and concurrent
+      playlist reorders from two accounts.
+- [ ] Select an authorized Connect player, a Sendspin group, Chromecast and
+      UPnP. Check seek, available volume controls, queue changes from another
+      controller and loss of permission. Switching outputs or signing out
+      must leave existing remote playback alone.
+- [ ] Open two tabs. Rename one and control it from desktop and Android.
+      Move a paused and a playing queue, then try a fresh browser with
+      autoplay blocked. Check that the source keeps playing on failure.
+      Check phone volume buttons on a browser with adjustable volume.
+      Verify that another account cannot see the tabs. Disable control,
+      select a remote, close a tab, disconnect the network and sign out.
+      Confirm the right target disappears and old commands cannot replay.
+- [ ] Through the deployed HTTPS reverse proxy, test a large high-resolution
+      album, a slow connection and an interrupted range request. Check the
+      player cookie scope and verify that no credentials appear in media URLs.

@@ -658,10 +658,20 @@ before claiming support. Existing Govee control remains independent.
 
 ### Phase 27 — Browser player
 
-- [ ] Add a signed-in web client alongside the [paired kiosk](sendspin.md#pair-a-browser).
-      Browse and search the server library, manage playlists, play in the
-      browser and control authorized outputs. Keep administration separate.
-      Report browser playback capabilities and any server conversion in Signal Path.
+- [x] **[Browser player backend](browser-player.md).** Serve a separate
+      signed-in player at `/player` alongside admin and the [paired kiosk](sendspin.md#pair-a-browser).
+      Browse and search the server library, edit and share playlists, and
+      control authorized Connect players, Sendspin groups and shared receivers.
+- [x] **[Browser Connect targets](browser-player.md#this-tab-as-a-connect-target).**
+      Control individual tabs from other devices on the same account. Keep
+      the source playing until a playing handoff succeeds.
+- [x] **Browser audio.** Play and seek through original or converted audio,
+      respect CUE boundaries, and report browser capabilities and server
+      conversion in Signal Path and Now streaming.
+- [x] **[Player screens](browser-player.md#screens).** Sign-in, library,
+      search, playlists, queue, Now playing, output selection and Signal Path.
+- [ ] **[Browser and receiver checks](testing/manual-checklist.md#browser-player).**
+      Verify browser-specific playback, permissions and shared controls.
 
 ### Phase 28 — Soundscapes and visual experiments
 

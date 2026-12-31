@@ -403,7 +403,9 @@ and permissions. Fixtures come from `tonearm_library::testing`.
 
 ## Admin UI
 
-The release binary embeds the admin UI from `ui/packages/admin/dist`, so run
+The web build includes admin at `/`, the paired kiosk at `/kiosk` and the
+separate [browser player entry point](browser-player.md) at `/player`.
+The release binary embeds both HTML entries from `ui/packages/admin/dist`, so run
 `pnpm build` before `cargo build --release`. Debug builds read the folder from
 disk, so a rebuilt UI shows up on reload. For UI work, run the Vite dev server;
 it forwards `/api` (including the scan WebSocket) and `/healthz` to the server.
