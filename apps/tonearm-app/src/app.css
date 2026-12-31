@@ -895,6 +895,11 @@ html[data-tv] .app-connect .app-form {
   min-inline-size: min(100%, 14rem);
 }
 
+/* A view without buttons of its own leaves no gap beside the heading. */
+.app-view-tools:empty {
+  display: none;
+}
+
 .app-library-head + .app-library-tabs,
 .app-library-head + .app-results {
   margin-block-start: var(--ta-space-4);
@@ -3413,7 +3418,10 @@ html[data-tv] .app-connect .app-form {
   gap: var(--ta-space-3);
   margin-block-start: var(--ta-space-6);
 }
-.app-you-head + .app-discover__section {
+:is(
+  .app-you-head + .app-discover__section,
+  .ta-tabs__content > .app-discover__section:first-child
+) {
   margin-block-start: 0;
 }
 :is(.app-discover__section, .app-station-page, .app-mix, .app-live-queue) :is(p, h2, h3) {

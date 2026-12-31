@@ -110,6 +110,7 @@ import {
   useLibraryData,
 } from "./useLibraryData";
 import { useLibrarySource } from "./sources";
+import { ViewTitle } from "./Views";
 
 export function Problem({ message }: { message: string }) {
   const marks = useDownloadMarks();
@@ -1838,8 +1839,6 @@ export function DevicesScreen({
   format,
   compact = false,
   castRoute,
-  onConnect,
-  onReceivers,
 }: {
   /** Listening scenes, above the outputs. */
   scenes?: ReactNode;
@@ -1850,13 +1849,10 @@ export function DevicesScreen({
   format?: AudioFormat | undefined;
   compact?: boolean;
   castRoute?: CastRoute;
-  /** Opens Tonearm Connect; left out when not signed in to a server. */
-  onConnect?: (() => void) | undefined;
-  onReceivers?: () => void;
 }) {
   return (
     <>
-      <Head title="Output device" />
+      <ViewTitle title="Output device" />
       {scenes}
       <OutputList
         android={android}
@@ -1865,8 +1861,6 @@ export function DevicesScreen({
         compact={compact}
         castRoute={castRoute}
         sync={sync}
-        onConnect={onConnect}
-        onReceivers={onReceivers}
       />
     </>
   );
@@ -2215,7 +2209,6 @@ export function OutputList({
         </Dialog>
         {settings}
         {sync}
-        {links}
       </div>
     );
   }
@@ -2237,7 +2230,6 @@ export function OutputList({
           )}
           {settings}
           {sync}
-          {links}
         </div>
       </div>
     </>

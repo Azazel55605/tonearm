@@ -115,7 +115,7 @@ keyboard. Tag, folder and bookmark names take 1 to 120 characters.
 - Call `api.tags(item)` for the picker. Each tag has `id`, `name` and
   `on`. Call `api.tagItem(item, id, on)` to set its assignment explicitly.
   For quick creation, use `api.saveTag(name)` and then assign the returned ID.
-- **You → Tags** uses `api.tags()` and `api.tagged(id)`. The latter returns
+- **Discover → Tags** uses `api.tags()` and `api.tagged(id)`. The latter returns
   direct track, album and playlist IDs. Search and smart rules also include
   tracks within tagged albums and accessible tagged playlists.
 - Use `api.saveTag(name, id)`, `api.mergeTags(from, into)` or
@@ -160,9 +160,9 @@ zero. Changing the controlled player cancels pending jumps to lyric lines,
 bookmarks and chapters. Server lookup uses embedded text, indexed LRC sidecars and already
 cached lyrics in that order. Searches make no external requests.
 
-## You and Settings
+## Discover and Settings
 
-- **You → New music** uses `api.inbox(before?)`. Show the total `unread`
+- **Discover → New music** uses `api.inbox(before?)`. Show the total `unread`
   track count as a badge. The newest page contains up to 30 fifteen-minute
   groups. Use each group's `addedAt`, `trackCount` and `unread` and pass
   `next` as the older page cursor. Expand with `api.inboxTracks(group, offset)`

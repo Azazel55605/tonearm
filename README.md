@@ -154,8 +154,8 @@ receivers via mDNS. If a Google TV Streamer or another receiver advertises DIAL 
 SSDP, Tonearm can also find it by checking its Cast service on port 8009.
 Receivers already in your list appear as **Saved** in the scan results.
 You can still add a UPnP description URL or a Chromecast
-host and port (default 8009) under **Add by address**. Open **Receivers** on desktop
-or **Output → Receivers** on mobile. Anyone with streaming access can select a saved receiver
+host and port (default 8009) under **Add by address**. Open **Output → Receivers** on desktop
+or mobile. Anyone with streaming access can select a saved receiver
 to join its queue and control playback. Selecting a local output leaves the
 hosted session playing.
 
@@ -355,7 +355,7 @@ checks NVENC independently of the TV.
 Update the server and both apps, then sign in to the same server on each.
 
 1. On the device that should play, enable **Settings → Tonearm Connect → Use this device as a player**. Give it a name and choose its audio output. Leave Tonearm running.
-2. On the controller, open **Tonearm Connect** in the desktop sidebar or **Output → Tonearm Connect** on Android. Select a player and choose **Connect** to follow its queue and Signal Path. Change its output, EQ preset, bypass or crossfeed here. **Disconnect** leaves the music running.
+2. On the controller, open **Output → Tonearm Connect**. Select a player and choose **Connect** to follow its queue and Signal Path. Change its output, EQ preset, bypass or crossfeed here. **Disconnect** leaves the music running.
 3. To transfer playback, select a player and choose **Move my queue here**. Once connected, choose **Move here** to bring the queue back to your device. A paused queue stays paused. The destination opens the same track before the source pauses.
 
 Players are private to your account by default. **Share with other accounts** lets other signed-in listeners on the server see and control live playback, including the output and sound settings. The playing account records history. Saved positions and alarm management stay private.
@@ -398,7 +398,7 @@ is installed manually for now.
 
 ## Personal library tools
 
-On desktop and phones, open **You → Tags** to organize tracks, albums and
+On desktop and phones, open **You → Discover → Tags** to organize tracks, albums and
 playlists. Use **Tracks and lyrics** in Library search to combine tags and
 filters such as `genre:jazz year:1970-1980`. Timed matches let you play
 from a line. Open a track’s menu to save bookmarks and jump to chapters.
@@ -409,7 +409,7 @@ XSPF files. Restoring a version preserves sharing and saves a new revision.
 Track and album notes start private. You can publish individual reviews
 for other users of the same server.
 
-Check **You → New music** after a scan. Choose folders and opt into
+Check **You → Discover → New music** after a scan. Choose folders and opt into
 notifications in **Settings → Library updates**. Notifications run while
 Tonearm is open or playing in the background. After upgrading the server,
 run a scan to include existing LRC files in [lyric search](docs/personal-library.md#search).
@@ -461,7 +461,7 @@ in the server admin.
 - Use the expand button in **Now playing** to enter the listening room and switch between the cover and the visualizer. On Android, the button appears only in landscape. Rotating to portrait returns to the player and keeps the music playing. Use the collapse button or press Escape on desktop to exit. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback.
 - On desktop, the window button beside expand opens a separate visualizer with independent fullscreen and play/pause controls. **Settings → Keyboard shortcuts** lets you change, clear or reset shortcuts for the main window. The defaults are Space for play/pause, left/right for ten seconds back/forward, Shift with left/right for previous/next, S for shuffle, R for repeat, F for the listening room, V for the visualizer window and M for the mini player.
 - Under **Settings → Appearance**, choose Dark, Light or Follow system. **Match theme to album artwork** is off by default. When enabled it switches between the two themes according to the current cover and keeps your choice as the fallback.
-- With **Server** selected, open **You → Stats → Annual recap**. Choose a year and select a month to see its listening time. Each recap comes from that account’s counted plays, grouped by calendar year in UTC. Paused history adds no plays. Clearing history removes the source data. The server stores no separate recap.
+- With **Server** selected, open **You → History → Stats → Annual recap**. Choose a year and select a month to see its listening time. Each recap comes from that account’s counted plays, grouped by calendar year in UTC. Paused history adds no plays. Clearing history removes the source data. The server stores no separate recap.
 
 ## Offline playback
 

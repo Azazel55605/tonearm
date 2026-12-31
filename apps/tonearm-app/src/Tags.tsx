@@ -1,5 +1,5 @@
 /** Your tags: the sheet that sets them, the chips on details, and the pages under You. */
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import { ChevronRight, Merge, Pencil, Play, Plus, Shuffle, Tag, Trash2 } from "lucide-react";
 import {
   AlbumCard,
@@ -29,6 +29,7 @@ import {
 } from "./personalTools";
 import { playlistCount, usePlaylists, type PlaylistScope, type PlaylistSummary } from "./playlists";
 import { Head, Problem, trackRows } from "./screens";
+import { ViewTools } from "./Views";
 import { NEEDS_SERVER } from "./sources";
 
 const fold = (s: string) => s.trim().toLocaleLowerCase();
@@ -265,11 +266,9 @@ export function NameSheet({
 
 export function TagsScreen({
   scope,
-  picker,
   onOpen,
 }: {
   scope: PlaylistScope;
-  picker?: ReactNode;
   onOpen: (tag: Label) => void;
 }) {
   const tools = usePersonal();
@@ -282,22 +281,16 @@ export function TagsScreen({
   );
   return (
     <>
-      <div className="app-library-head app-you-head">
-        <div className="app-library-head__title">
-          <Head title="Tags" />
-          {picker}
-        </div>
-        <div className="app-library-head__tools">
-          <Button
-            icon={<Plus size={16} />}
-            disabled={!api}
-            title={api ? undefined : NEEDS_SERVER}
-            onClick={() => setMaking(true)}
-          >
-            New tag
-          </Button>
-        </div>
-      </div>
+      <ViewTools>
+        <Button
+          icon={<Plus size={16} />}
+          disabled={!api}
+          title={api ? undefined : NEEDS_SERVER}
+          onClick={() => setMaking(true)}
+        >
+          New tag
+        </Button>
+      </ViewTools>
       {!api && <p className="ta-secondary">Connect to the server to see its tags.</p>}
       {error && <Problem message={error} />}
       {data?.length === 0 && (

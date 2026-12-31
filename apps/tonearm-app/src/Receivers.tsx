@@ -22,6 +22,7 @@ import {
 import { cast, type Target } from "./castBridge";
 import { errorText, lighting } from "./bridge";
 import { Head, Problem } from "./screens";
+import { ViewTitle } from "./Views";
 import { type CastRoute } from "./useCastPlayer";
 
 export interface ReceiverEntry {
@@ -284,7 +285,7 @@ export function ReceiversScreen({
   };
   return (
     <>
-      <Head title="Receivers" />
+      <ViewTitle title="Receivers" />
       <p className="ta-secondary app-measure">
         Receivers play on their own. Choose one to play there, or to control what it&apos;s playing.
       </p>

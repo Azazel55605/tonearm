@@ -72,7 +72,13 @@ type LocalAudio = Pick<
 export function Diagnostics({
   playback,
   outputName,
-}: { playback?: LocalAudio | undefined; outputName?: string } = {}) {
+  heading = true,
+}: {
+  playback?: LocalAudio | undefined;
+  outputName?: string;
+  /** Off inside Settings, which names the category itself. */
+  heading?: boolean;
+} = {}) {
   const [info, setInfo] = useState<AppInfo | null | "loading">("loading");
   const [engine, setEngine] = useState<SignalPath | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -96,12 +102,14 @@ export function Diagnostics({
 
   return (
     <div className="diag">
-      <header className="app-head">
-        <h1 className="ta-headline">Diagnostics</h1>
-        <p className="ta-secondary">
-          What this device and webview support, and a check that the Rust side is reachable.
-        </p>
-      </header>
+      {heading && (
+        <header className="app-head">
+          <h1 className="ta-headline">Diagnostics</h1>
+          <p className="ta-secondary">
+            What this device and webview support, and a check that the Rust side is reachable.
+          </p>
+        </header>
+      )}
 
       {inTauri() && <TimelineCard />}
       {inTauri() && <LastScene />}

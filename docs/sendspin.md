@@ -41,7 +41,7 @@ the wake lock. Suspended tabs may need **Resume audio**.
 ## App controls
 
 To use an app as a player, enable **Receive synchronized audio** under
-**Synchronized audio**. On desktop open **Output device**, on phones open
+**Synchronized audio**. On desktop and phones open
 **Output → This device**, and on Android TV open **Settings**. Pick a
 48 kHz stereo output. Desktop and phone let you set the name before
 pairing. To rename a paired player, use **Tonearm Connect → Manage players**.

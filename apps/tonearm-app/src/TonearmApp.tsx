@@ -80,6 +80,7 @@ import {
 } from "./ItemMenu";
 import { MarksDialog, useLoop, usePlayFrom } from "./Marks";
 import { InboxScreen, LibraryUpdatesSection, unreadText, useInbox } from "./NewMusic";
+import { Views } from "./Views";
 import { PersonalHost } from "./PersonalHost";
 import type { Label } from "./personal";
 import { usePersonal } from "./personalTools";
@@ -108,14 +109,11 @@ import { ReceiverPage, ReceiversScreen, receiverKey, useReceivers } from "./Rece
 import {
   Activity,
   ArrowLeft,
-  ChartNoAxesColumn,
   Heart,
   History as HistoryIcon,
   Inbox,
   Sparkles,
   UserRound,
-  Cast,
-  MonitorSpeaker,
   Disc3,
   Library,
   ListMusic,
@@ -127,7 +125,6 @@ import {
   QrCode,
   AppWindow,
   ShieldCheck,
-  Tag,
   Waves,
 } from "lucide-react";
 import {
@@ -327,6 +324,19 @@ const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
   "inbox",
   "tags",
 ]);
+
+/** Screens that are views of one page: switching between them keeps the page's heading and tabs. */
+const VIEWS = {
+  output: ["devices", "receivers", "connect"],
+  history: ["history", "stats"],
+  discover: ["mixes", "inbox", "tags"],
+} as const;
+type ViewKind = (typeof VIEWS)[keyof typeof VIEWS][number];
+
+/** The page a screen belongs to, so its pane stays mounted while its view changes. */
+const pageOf = (kind: Screen["kind"]): string =>
+  Object.entries(VIEWS).find(([, kinds]) => (kinds as readonly string[]).includes(kind))?.[0] ??
+  kind;
 
 /** Reads a remembered UI choice; storage can be unavailable. */
 function remembered<T>(key: string, fallback: T): T {
@@ -977,6 +987,7 @@ function Connected({
     "receiver",
     "connect",
     "connect-player",
+    "room",
   ].includes(screen.kind);
   const receivers = useReceivers(
     route,
@@ -984,10 +995,11 @@ function Connected({
     !!info && status !== "offline",
     source.kind === "device",
   );
-  const openReceivers = () => (narrow ? push({ kind: "receivers" }) : root({ kind: "receivers" }));
-  const openConnect = info
-    ? () => (narrow ? push({ kind: "connect" }) : root({ kind: "connect" }))
-    : undefined;
+  // Another view of the open page: Back still leaves the page, not the view.
+  const showView = useCallback(
+    (kind: ViewKind) => setStack((st) => [...st.slice(0, -1), { kind }]),
+    [],
+  );
   // The output label in the player bar opens the receiver in use, if any.
   const openOutput = () => {
     const target = route.target;
@@ -1590,6 +1602,61 @@ function Connected({
         {node}
       </>
     );
+  const discoverPage = (kind: (typeof VIEWS.discover)[number], node: ReactNode) => (
+    <Views
+      key="discover"
+      title="Discover"
+      picker={narrow ? null : picker}
+      value={kind}
+      onChange={showView}
+      views={[
+        { id: "mixes", label: "Picks and mixes" },
+        {
+          id: "inbox",
+          label: inbox.data?.unread
+            ? `New music · ${inbox.data.unread.toLocaleString("en")}`
+            : "New music",
+        },
+        { id: "tags", label: "Tags" },
+      ]}
+    >
+      {node}
+    </Views>
+  );
+  const historyPage = (kind: (typeof VIEWS.history)[number], node: ReactNode) => (
+    <Views
+      key="history"
+      title="History"
+      picker={narrow ? null : picker}
+      value={kind}
+      onChange={showView}
+      views={[
+        { id: "history", label: "Plays" },
+        { id: "stats", label: "Stats" },
+      ]}
+    >
+      {node}
+    </Views>
+  );
+  // Phones reach these from the Output tab, which lists them with their state.
+  const outputPage = (kind: (typeof VIEWS.output)[number], node: ReactNode) =>
+    narrow ? (
+      node
+    ) : (
+      <Views
+        key="output"
+        title="Output"
+        value={kind}
+        onChange={showView}
+        views={[
+          { id: "devices", label: "This device" },
+          { id: "receivers", label: "Receivers" },
+          ...(info ? [{ id: "connect" as const, label: "Tonearm Connect" }] : []),
+        ]}
+      >
+        {node}
+      </Views>
+    );
   const printCards = (cards: string[]) => push({ kind: "card-print", cards });
   // Only an active scan can reuse a direct cast. An explicit “here” always leaves it.
   const playCard = async (
@@ -1702,17 +1769,18 @@ function Connected({
     ) : screen.kind === "artist" ? (
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
-      <DevicesScreen
-        scenes={!narrow && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
-        sync={info && <SyncReceiver key={info.url + info.username} />}
-        android={android}
-        dsd={dsd}
-        format={soundFormat}
-        compact={narrow}
-        castRoute={route}
-        onConnect={openConnect}
-        onReceivers={openReceivers}
-      />
+      outputPage(
+        "devices",
+        <DevicesScreen
+          scenes={!narrow && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
+          sync={info && <SyncReceiver key={info.url + info.username} />}
+          android={android}
+          dsd={dsd}
+          format={soundFormat}
+          compact={narrow}
+          castRoute={route}
+        />,
+      )
     ) : screen.kind === "outputs" ? (
       <OutputHub
         scenes={<ScenesPanel narrow={narrow} onEdit={editScenes} />}
@@ -1723,25 +1791,31 @@ function Connected({
         onReceivers={() => push({ kind: "receivers" })}
       />
     ) : screen.kind === "receivers" ? (
-      <ReceiversScreen
-        receivers={receivers}
-        canManage={info?.role === "admin"}
-        onOpen={(e) => push({ kind: "receiver", key: receiverKey(e.target) })}
-      />
+      outputPage(
+        "receivers",
+        <ReceiversScreen
+          receivers={receivers}
+          canManage={info?.role === "admin"}
+          onOpen={(e) => push({ kind: "receiver", key: receiverKey(e.target) })}
+        />,
+      )
     ) : screen.kind === "receiver" ? (
       receiverEntry(screen.key)
     ) : screen.kind === "connect" ? (
-      <ConnectScreen
-        route={route}
-        narrow={narrow}
-        onOpen={(id) => push({ kind: "connect-player", id })}
-        serverUrl={status !== "offline" ? info?.url : undefined}
-        rooms={
-          info && status !== "offline" ? (
-            <SharedListening narrow={narrow} onOpen={(r) => push({ kind: "room", id: r.id })} />
-          ) : undefined
-        }
-      />
+      outputPage(
+        "connect",
+        <ConnectScreen
+          route={route}
+          narrow={narrow}
+          onOpen={(id) => push({ kind: "connect-player", id })}
+          serverUrl={status !== "offline" ? info?.url : undefined}
+          rooms={
+            info && status !== "offline" ? (
+              <SharedListening narrow={narrow} onOpen={(r) => push({ kind: "room", id: r.id })} />
+            ) : undefined
+          }
+        />,
+      )
     ) : screen.kind === "room" ? (
       info && status !== "offline" ? (
         <RoomScreen key={screen.id} id={screen.id} narrow={narrow} onBack={back} />
@@ -1762,16 +1836,13 @@ function Connected({
         favouriteCount={favouriteStore?.count(playlistScope, "track") ?? 0}
         onFavourites={() => push({ kind: "favourites" })}
         onHistory={() => push({ kind: "history" })}
-        onStats={() => push({ kind: "stats" })}
         onMix={(m) => openMix(m.id)}
         onNewSmart={() => setSmartEditing(null)}
         onDiscover={() => push({ kind: "mixes" })}
         onBuild={() => openBuilder({})}
         onAmbient={() => push({ kind: "ambient" })}
         onCards={info && playlistScope === "server" ? () => push({ kind: "cards" }) : undefined}
-        onInbox={() => push({ kind: "inbox" })}
         unread={unread}
-        onTags={() => push({ kind: "tags" })}
         playlists={
           <PlaylistsPage
             key={playlistScope}
@@ -1801,66 +1872,72 @@ function Connected({
     ) : screen.kind === "history" ? (
       withBack(
         screen,
-        <HistoryPage
-          key={playlistScope}
-          api={listening}
-          picker={narrow ? null : picker}
-          paused={historyPaused}
-          onResume={resumeHistory}
-          onPlay={actions.playTracks}
-        />,
+        historyPage(
+          "history",
+          <HistoryPage
+            key={playlistScope}
+            api={listening}
+            paused={historyPaused}
+            onResume={resumeHistory}
+            onPlay={actions.playTracks}
+          />,
+        ),
       )
     ) : screen.kind === "stats" ? (
       withBack(
         screen,
-        <StatsPage
-          onRecap={playlistScope === "server" && status !== "offline" ? openRecap : undefined}
-          key={playlistScope}
-          api={listening}
-          picker={narrow ? null : picker}
-          onPlay={actions.playTracks}
-          onArtist={goArtist}
-          onAlbum={goAlbum}
-        />,
+        historyPage(
+          "stats",
+          <StatsPage
+            onRecap={playlistScope === "server" && status !== "offline" ? openRecap : undefined}
+            key={playlistScope}
+            api={listening}
+            onPlay={actions.playTracks}
+            onArtist={goArtist}
+            onAlbum={goAlbum}
+          />,
+        ),
       )
     ) : screen.kind === "recap" ? (
       withBack(screen, <RecapScreen />)
     ) : screen.kind === "mixes" ? (
       withBack(
         screen,
-        <DiscoverPage
-          key={playlistScope}
-          api={listening}
-          picker={narrow ? null : picker}
-          onOpen={openMixOf}
-          onNewSmart={newSmart}
-          radio={mixRadio}
-          discover={discoverActions}
-        />,
+        discoverPage(
+          "mixes",
+          <DiscoverPage
+            key={playlistScope}
+            api={listening}
+            onOpen={openMixOf}
+            onNewSmart={newSmart}
+            radio={mixRadio}
+            discover={discoverActions}
+          />,
+        ),
       )
     ) : screen.kind === "inbox" ? (
       withBack(
         screen,
-        <InboxPage
-          key={playlistScope}
-          scope={playlistScope}
-          inbox={inbox}
-          picker={narrow ? null : picker}
-          onSettings={openUpdates}
-          currentId={currentId}
-          onPlay={actions.playTracks}
-          onQueue={actions.enqueue}
-        />,
+        discoverPage(
+          "inbox",
+          <InboxPage
+            key={playlistScope}
+            scope={playlistScope}
+            inbox={inbox}
+            onSettings={openUpdates}
+            currentId={currentId}
+            onPlay={actions.playTracks}
+            onQueue={actions.enqueue}
+          />,
+        ),
       )
     ) : screen.kind === "tags" ? (
       withBack(
         screen,
-        <TagsPage
-          key={playlistScope}
-          scope={playlistScope}
-          picker={narrow ? null : picker}
-          onOpen={openTag}
-        />,
+        discoverPage(
+          "tags",
+          <TagsPage key={playlistScope} scope={playlistScope} onOpen={openTag} />,
+        ),
       )
     ) : screen.kind === "tag" ? (
       withBack(
@@ -2132,45 +2209,43 @@ function Connected({
             keywords: "history plays stats",
             content: <HistorySection />,
           },
-          ...(narrow
-            ? [
-                {
-                  id: "diagnostics",
-                  label: "Diagnostics",
-                  summary: "What this device supports and a check that the app works",
-                  icon: <Activity size={18} />,
-                  keywords: "test buffers support timeline glitch report dropout",
-                  content: (
-                    <Glass as="section" className="app-settings-more" aria-label="Diagnostics">
-                      <h2 className="ta-title">Diagnostics</h2>
-                      <p className="ta-secondary">
-                        What this device supports, audio buffers, and a check that the app works.
-                      </p>
-                      <Button
-                        icon={<Activity size={16} />}
-                        onClick={() => push({ kind: "diagnostics" })}
-                      >
-                        Open diagnostics
-                      </Button>
-                    </Glass>
-                  ),
-                },
-              ]
-            : []),
+          {
+            id: "diagnostics",
+            label: "Diagnostics",
+            summary: "What this device supports and a check that the app works",
+            icon: <Activity size={18} />,
+            keywords: "test buffers support timeline glitch report dropout",
+            // It measures the app, so it runs only while it shows.
+            content:
+              !narrow && screen.category === "diagnostics" ? (
+                <Diagnostics
+                  key={account}
+                  heading={false}
+                  playback={route.target ? undefined : local}
+                  outputName={outputName}
+                />
+              ) : (
+                <Glass as="section" className="app-settings-more" aria-label="Diagnostics">
+                  <h2 className="ta-title">Diagnostics</h2>
+                  <p className="ta-secondary">
+                    What this device supports, audio buffers, and a check that the app works.
+                  </p>
+                  <Button
+                    icon={<Activity size={16} />}
+                    onClick={() => push({ kind: "diagnostics" })}
+                  >
+                    Open diagnostics
+                  </Button>
+                </Glass>
+              ),
+          },
         ]}
       />
     ) : screen.kind === "diagnostics" ? (
       <>
-        {narrow && (
-          <Button
-            variant="ghost"
-            icon={<ArrowLeft size={16} />}
-            onClick={back}
-            className="app-back"
-          >
-            Back
-          </Button>
-        )}
+        <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={back} className="app-back">
+          Back
+        </Button>
         <Diagnostics
           key={account}
           playback={route.target ? undefined : local}
@@ -2196,7 +2271,7 @@ function Connected({
             entry.kind === "library" ? null : (
               <div
                 className="app-scroll--detail"
-                key={`${i}-${entry.kind}`}
+                key={`${i}-${pageOf(entry.kind)}`}
                 ref={i === stack.length - 1 ? detailPane : undefined}
                 inert={i !== stack.length - 1}
                 aria-hidden={i !== stack.length - 1}
@@ -2511,7 +2586,19 @@ function Connected({
                   label="Main"
                   header={<span className="app-wordmark">Tonearm</span>}
                   footer={
-                    <AccountFooter info={info} onDisconnect={onDisconnect} onConnect={onConnect} />
+                    <>
+                      <NavItem
+                        icon={<SettingsIcon size={18} />}
+                        label="Settings"
+                        active={!nowOpen && screen.kind === "settings"}
+                        onSelect={() => root({ kind: "settings" })}
+                      />
+                      <AccountFooter
+                        info={info}
+                        onDisconnect={onDisconnect}
+                        onConnect={onConnect}
+                      />
+                    </>
                   }
                 >
                   <NavItem
@@ -2526,13 +2613,24 @@ function Connected({
                     active={nowOpen}
                     onSelect={() => toggleNow(!nowOpen)}
                   />
+                  <NavItem
+                    icon={<Speaker size={18} />}
+                    label="Output"
+                    active={!nowOpen && playbackScreen}
+                    onSelect={() => root({ kind: "devices" })}
+                  />
                   <NavSection title="You">
                     <NavItem
-                      icon={<Inbox size={18} />}
-                      label="New music"
+                      icon={<Sparkles size={18} />}
+                      label="Discover"
                       meta={unread}
-                      active={!nowOpen && screen.kind === "inbox"}
-                      onSelect={() => root({ kind: "inbox" })}
+                      active={
+                        !nowOpen &&
+                        ["mixes", "mix", "builder", "station", "inbox", "tags", "tag"].includes(
+                          screen.kind,
+                        )
+                      }
+                      onSelect={() => root({ kind: "mixes" })}
                     />
                     <NavItem
                       icon={<Heart size={18} />}
@@ -2543,22 +2641,14 @@ function Connected({
                     <NavItem
                       icon={<HistoryIcon size={18} />}
                       label="History"
-                      active={!nowOpen && screen.kind === "history"}
+                      active={!nowOpen && ["history", "stats", "recap"].includes(screen.kind)}
                       onSelect={() => root({ kind: "history" })}
                     />
                     <NavItem
-                      icon={<ChartNoAxesColumn size={18} />}
-                      label="Stats"
-                      active={!nowOpen && (screen.kind === "stats" || screen.kind === "recap")}
-                      onSelect={() => root({ kind: "stats" })}
-                    />
-                    <NavItem
-                      icon={<Sparkles size={18} />}
-                      label="Discover"
-                      active={
-                        !nowOpen && ["mixes", "mix", "builder", "station"].includes(screen.kind)
-                      }
-                      onSelect={() => root({ kind: "mixes" })}
+                      icon={<Waves size={18} />}
+                      label="Ambient sound"
+                      active={!nowOpen && screen.kind === "ambient"}
+                      onSelect={() => root({ kind: "ambient" })}
                     />
                     {info && (
                       <NavItem
@@ -2573,12 +2663,6 @@ function Connected({
                       label="Playlists"
                       active={!nowOpen && screen.kind === "playlists"}
                       onSelect={() => root({ kind: "playlists" })}
-                    />
-                    <NavItem
-                      icon={<Tag size={18} />}
-                      label="Tags"
-                      active={!nowOpen && ["tags", "tag"].includes(screen.kind)}
-                      onSelect={() => root({ kind: "tags" })}
                     />
                   </NavSection>
                   {recentPlaylists.map((pl) => (
@@ -2601,53 +2685,6 @@ function Connected({
                       }
                     />
                   ))}
-                  <NavSection title="Playback">
-                    <NavItem
-                      icon={<Speaker size={18} />}
-                      label="Output device"
-                      active={!nowOpen && screen.kind === "devices"}
-                      onSelect={() => root({ kind: "devices" })}
-                    />
-                    <NavItem
-                      icon={<Cast size={18} />}
-                      label="Receivers"
-                      active={
-                        !nowOpen && (screen.kind === "receivers" || screen.kind === "receiver")
-                      }
-                      onSelect={() => root({ kind: "receivers" })}
-                    />
-                    {info && (
-                      <NavItem
-                        icon={<MonitorSpeaker size={18} />}
-                        label="Tonearm Connect"
-                        active={
-                          !nowOpen &&
-                          (screen.kind === "connect" ||
-                            screen.kind === "connect-player" ||
-                            screen.kind === "room")
-                        }
-                        onSelect={() => root({ kind: "connect" })}
-                      />
-                    )}
-                    <NavItem
-                      icon={<Waves size={18} />}
-                      label="Ambient sound"
-                      active={!nowOpen && screen.kind === "ambient"}
-                      onSelect={() => root({ kind: "ambient" })}
-                    />
-                    <NavItem
-                      icon={<Activity size={18} />}
-                      label="Diagnostics"
-                      active={!nowOpen && screen.kind === "diagnostics"}
-                      onSelect={() => root({ kind: "diagnostics" })}
-                    />
-                  </NavSection>
-                  <NavItem
-                    icon={<SettingsIcon size={18} />}
-                    label="Settings"
-                    active={!nowOpen && screen.kind === "settings"}
-                    onSelect={() => root({ kind: "settings" })}
-                  />
                 </Sidebar>
               }
               player={

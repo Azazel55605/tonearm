@@ -120,7 +120,7 @@ library through the Rust engine:
   place, scroll position included.
 - Tracks stream as the **original file** with HTTP Range requests and decode
   in the engine, so playback is bit-perfect up to the output.
-- **Output device** lists ALSA hardware devices (`hw:`, direct and exclusive),
+- **Output → This device** lists ALSA hardware devices (`hw:`, direct and exclusive),
   the system default (shared, through PipeWire or PulseAudio) and a **silent
   output** that plays at normal speed without sound. The choice is saved as
   `output.txt` next to `server.json`. Android offers its system route and
@@ -137,7 +137,7 @@ player, full-screen Now Playing).
 Outside Tauri (`pnpm --filter @tonearm/app dev` in a browser) the app shows
 the earlier sample library with simulated playback, for UI work without Rust.
 
-**Diagnostics** (in the sidebar or tab bar) shows:
+**Settings → Diagnostics** shows:
 
 - the app version, OS and architecture, reported by Rust;
 - the webview's user agent and which features the design uses it supports

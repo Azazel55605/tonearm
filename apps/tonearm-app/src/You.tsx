@@ -3,18 +3,15 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import {
   Blend,
   CalendarDays,
-  ChartNoAxesColumn,
   Download,
   Heart,
   History as HistoryIcon,
-  Inbox,
   Pencil,
   Play,
   Plus,
   QrCode,
   Shuffle,
   Sparkles,
-  Tag,
   Trash2,
   Waves,
 } from "lucide-react";
@@ -69,6 +66,7 @@ import { useLibrarySource } from "./sources";
 import type { Station } from "./radio";
 import { PicksSection, RecipesSection, type DiscoverActions } from "./Discover";
 import { StationsSection } from "./Stations";
+import { ViewTools } from "./Views";
 import { Head, Problem } from "./screens";
 import { shuffled, useItemMenu } from "./ItemMenu";
 
@@ -132,16 +130,13 @@ export function YouScreen({
   favouriteCount,
   onFavourites,
   onHistory,
-  onStats,
   onMix,
   onNewSmart,
   onDiscover,
   onBuild,
   onAmbient,
   onCards,
-  onInbox,
   unread,
-  onTags,
   playlists,
 }: {
   /** The user's name and server, or "This device". */
@@ -152,26 +147,21 @@ export function YouScreen({
   favouriteCount: number;
   onFavourites: () => void;
   onHistory: () => void;
-  onStats: () => void;
   onMix: (m: MixSummary) => void;
   onNewSmart: () => void;
-  /** Opens picks, recipes and stations. */
+  /** Opens picks, recipes, stations, new music and tags. */
   onDiscover?: () => void;
   onBuild?: () => void;
   /** Opens the ambient sound mixer, which works without a server. */
   onAmbient?: () => void;
   /** Opens music cards, which need a server account. */
   onCards?: (() => void) | undefined;
-  /** Opens New music. */
-  onInbox?: () => void;
-  /** How much of it is unread, e.g. "12 new". */
+  /** How much new music is unread, e.g. "12 new". */
   unread?: string | undefined;
-  onTags?: () => void;
   /** The playlist grid with New playlist. */
   playlists: ReactNode;
 }) {
   const last = useLoad(api && (() => api.plays(undefined, 1)), [api]);
-  const week = useLoad(api && (() => api.stats("week")), [api]);
   const lastPlay = last.data?.plays[0];
   return (
     <div className="app-you">
@@ -189,23 +179,14 @@ export function YouScreen({
           meta={lastPlay ? ago(lastPlay.startedAt) : undefined}
           onOpen={onHistory}
         />
-        <ShortcutTile
-          icon={<ChartNoAxesColumn size={20} />}
-          title="Stats"
-          meta={week.data ? `${listeningLength(week.data.listenedMs)} this week` : undefined}
-          onOpen={onStats}
-        />
-        {onInbox && (
+        {onDiscover && (
           <ShortcutTile
-            icon={<Inbox size={20} />}
-            title="New music"
-            meta={unread ? undefined : "What scans added"}
+            icon={<Sparkles size={20} />}
+            title="Discover"
+            meta={unread ? undefined : "Picks, new music and tags"}
             badge={unread}
-            onOpen={onInbox}
+            onOpen={onDiscover}
           />
-        )}
-        {onTags && (
-          <ShortcutTile icon={<Tag size={20} />} title="Tags" meta="Yours alone" onOpen={onTags} />
         )}
         {onAmbient && (
           <ShortcutTile
@@ -226,14 +207,9 @@ export function YouScreen({
       </ShortcutRow>
       <section aria-labelledby="you-mixes" className="app-you__section">
         <h2 id="you-mixes" className="ta-title">
-          Discover
+          Mixes
         </h2>
         <div className="app-discover__buttons">
-          {onDiscover && (
-            <Button icon={<Sparkles size={16} />} onClick={onDiscover}>
-              Picks and stations
-            </Button>
-          )}
           {onBuild && (
             <Button icon={<Blend size={16} />} disabled={!api} onClick={onBuild}>
               Build a mix
@@ -362,14 +338,12 @@ function MixRow({
 /** Daily picks, every mix and smart playlist, recipes and stations. */
 export function DiscoverScreen({
   api,
-  picker,
   onOpen,
   onNewSmart,
   radio,
   discover,
 }: {
   api: ListeningApi | null;
-  picker?: ReactNode;
   onOpen: (m: MixSummary) => void;
   onNewSmart: () => void;
   /** Saved stations: whether the player takes commands, and how to start one. */
@@ -379,7 +353,7 @@ export function DiscoverScreen({
   const mixes = useMixes(api);
   return (
     <>
-      <PageHead title="Discover" picker={picker}>
+      <ViewTools>
         {discover && (
           <Button
             variant="primary"
@@ -393,7 +367,7 @@ export function DiscoverScreen({
         <Button icon={<Plus size={16} />} onClick={onNewSmart} disabled={!api}>
           New smart playlist
         </Button>
-      </PageHead>
+      </ViewTools>
       {!api && discover && (
         <p className="ta-secondary">Connect to the server for your picks, recipes and stations.</p>
       )}
@@ -578,14 +552,11 @@ export function FavouritesScreen({
 
 export function HistoryScreen({
   api,
-  picker,
   paused,
   onResume,
   onPlay,
 }: {
   api: ListeningApi | null;
-  /** Server or This device; left out on phones, where the You tab has it. */
-  picker?: ReactNode;
   paused: boolean;
   onResume: () => void;
   onPlay: PlayTracks;
@@ -628,7 +599,7 @@ export function HistoryScreen({
   };
   return (
     <>
-      <PageHead title="History" picker={picker}>
+      <ViewTools>
         <Button
           icon={<Trash2 size={16} />}
           disabled={!api || plays.length === 0}
@@ -636,7 +607,7 @@ export function HistoryScreen({
         >
           Clear history…
         </Button>
-      </PageHead>
+      </ViewTools>
       {paused && (
         <p className="app-you__paused">
           History is paused on this device{" "}
@@ -713,7 +684,6 @@ const PERIODS: { value: Period; label: string }[] = [
 export function StatsScreen({
   onRecap,
   api,
-  picker,
   onPlay,
   onArtist,
   onAlbum,
@@ -721,7 +691,6 @@ export function StatsScreen({
   api: ListeningApi | null;
   /** Opens the annual recap; only the online server library has one. */
   onRecap?: (() => void) | undefined;
-  picker?: ReactNode;
   onPlay: PlayTracks;
   onArtist: (a: Artist) => void;
   onAlbum: (a: Album) => void;
@@ -731,13 +700,13 @@ export function StatsScreen({
   const s = stats.data;
   return (
     <>
-      <PageHead title="Stats" picker={picker}>
+      <ViewTools>
         {onRecap && (
           <Button icon={<CalendarDays size={16} />} onClick={onRecap}>
             Annual recap
           </Button>
         )}
-      </PageHead>
+      </ViewTools>
       <Segmented label="Period" options={PERIODS} value={period} onChange={setPeriod} />
       {stats.error && <Problem message={stats.error} />}
       {s && (

@@ -37,6 +37,7 @@ import {
 import { ago } from "./listening";
 import { useNoticeStore } from "./notices";
 import { Head, Problem } from "./screens";
+import { ViewTitle } from "./Views";
 import { GroupMembers, ManagePlayers } from "./Sendspin";
 import { isSendspinGroup } from "./sendspinBridge";
 import type { CastRoute } from "./useCastPlayer";
@@ -380,7 +381,7 @@ export function ConnectScreen({
   const resume = data?.resume;
   return (
     <>
-      <Head title="Tonearm Connect" />
+      <ViewTitle title="Tonearm Connect" />
       <p className="ta-secondary app-measure">
         Play on your other phones and computers, or control what they play. They need Tonearm
         Connect turned on in Settings.

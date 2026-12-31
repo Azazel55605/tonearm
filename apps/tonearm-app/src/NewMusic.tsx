@@ -1,5 +1,5 @@
 /** New music: what scans added, grouped by arrival, and the settings for it. */
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 import { CheckCheck, ChevronDown, Inbox as InboxIcon } from "lucide-react";
 import { Button, Checkbox, EmptyState, Glass, TrackList, trackCount } from "@tonearm/design";
 import { errorText, type Track } from "./bridge";
@@ -9,7 +9,8 @@ import { dayLabel, timeOfDay, useFavourites } from "./listening";
 import type { Digest, Inbox } from "./personal";
 import { useKeyed, usePersonal, useProblem, type PersonalApi } from "./personalTools";
 import type { PlaylistScope } from "./playlists";
-import { Head, Problem, trackRows } from "./screens";
+import { Problem, trackRows } from "./screens";
+import { ViewTools } from "./Views";
 import { NEEDS_SERVER } from "./sources";
 
 /** The newest arrivals. Read again after a scan, on coming back to the app and after a change. */
@@ -54,13 +55,11 @@ interface TrackActions {
 export function InboxScreen({
   scope,
   inbox,
-  picker,
   onSettings,
   ...play
 }: TrackActions & {
   scope: PlaylistScope;
   inbox: InboxState;
-  picker?: ReactNode;
   onSettings: () => void;
 }) {
   const tools = usePersonal();
@@ -102,21 +101,15 @@ export function InboxScreen({
   const newest = groups[0];
   return (
     <>
-      <div className="app-library-head app-you-head">
-        <div className="app-library-head__title">
-          <Head title="New music" />
-          {picker}
-        </div>
-        <div className="app-library-head__tools">
-          <Button
-            icon={<CheckCheck size={16} />}
-            disabled={!api || !data?.unread || !newest}
-            onClick={() => newest && read(newest.last)}
-          >
-            Mark all read
-          </Button>
-        </div>
-      </div>
+      <ViewTools>
+        <Button
+          icon={<CheckCheck size={16} />}
+          disabled={!api || !data?.unread || !newest}
+          onClick={() => newest && read(newest.last)}
+        >
+          Mark all read
+        </Button>
+      </ViewTools>
       {!api && <p className="ta-secondary">Connect to the server to see what’s new in it.</p>}
       {error && <Problem message={error} />}
       {inbox.loading && (
