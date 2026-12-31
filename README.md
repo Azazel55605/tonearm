@@ -383,8 +383,10 @@ for the current setup, native receiver support and format requirements.
 
 [Music cards](docs/music-cards.md) link printable QR cards and
 NFC stickers to albums, playlists, saved radio stations and listening scenes.
-On Android, tap **Scan a music card** beside Downloads in Library. Choose
-this device, a Tonearm Connect player, a group or a receiver for each scan.
+On Android, tap **Scan a music card** beside Downloads in Library or tap an
+NFC sticker. Music switches on the player you control or on this device if
+it's playing. When idle, choose this device, a Connect player, a group or a
+receiver. Pasted and externally opened links always ask for confirmation.
 Phones and tablets need no reader pairing. A dedicated USB reader plays
 automatically on the output you select in Settings. The
 [Home Assistant integration](integrations/home-assistant/README.md) exposes
@@ -393,6 +395,24 @@ selected players, controls and buttons. Make and print cards under
 **Settings → Music cards**. Server admins can manage and reprint all users'
 cards under **Music cards** and pair Home Assistant under **Integrations**. The integration
 is installed manually for now.
+
+## Personal library tools
+
+On desktop and phones, open **You → Tags** to organize tracks, albums and
+playlists. Use **Tracks and lyrics** in Library search to combine tags and
+filters such as `genre:jazz year:1970-1980`. Timed matches let you play
+from a line. Open a track’s menu to save bookmarks and jump to chapters.
+In Now Playing, **Set A** and **Set B** loop a passage on this device.
+
+**Playlists** supports private folders, version history and M3U, M3U8 and
+XSPF files. Restoring a version preserves sharing and saves a new revision.
+Track and album notes start private. You can publish individual reviews
+for other users of the same server.
+
+Check **You → New music** after a scan. Choose folders and opt into
+notifications in **Settings → Library updates**. Notifications run while
+Tonearm is open or playing in the background. After upgrading the server,
+run a scan to include existing LRC files in [lyric search](docs/personal-library.md#search).
 
 ## Shared listening
 

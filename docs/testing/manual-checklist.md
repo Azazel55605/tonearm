@@ -1553,18 +1553,21 @@ Keep online sources off for the first two checks.
 
 - [ ] On an Android phone and tablet, tap Scan beside Downloads in Library.
       Test camera permission, denial, cancel and retry, rotation, and an
-      existing wallet card. Choose two different Connect players in turn
-      without pairing. Disconnect one before confirmation and check that
-      playback never moves to a different output automatically.
+      existing wallet card. From idle, choose a Connect player without pairing.
+      Disconnect before confirmation and check that no other output starts.
 - [ ] From server admin, search by owner for another account's private card.
       Reprint it, rename it, change what plays, share and make private again.
       Verify the owner and QR stay the same. Revoke and rescan the original.
 - [ ] Change an external reader's output while a card is present. Remove it
       and scan again using the original key. Only the new room should start.
 - [ ] Create album, playlist, station and scene cards. Preview each on a
-      signed-in phone. Verify that a scan prompts for an output and waits
-      for confirmation. Test cold launch, switching accounts, no Play
-      services, invalid links, revoked cards and a server outage.
+      signed-in idle phone. Scan a QR and tap a sticker during local playback,
+      on a paused Connect player, a group, a shared speaker and a direct cast.
+      Check each replaces the current selection on the same output exactly
+      once. Pause local playback and check the picker returns. Paste and open
+      a link while playing and confirm both wait for approval. Change outputs
+      mid-scan, try cold launch, switching accounts, no Play services,
+      invalid links, revoked cards and a server outage.
 - [ ] Check the private default, opt into sharing, then remove sharing.
       Change a selection while another phone has its preview open. Require
       a refresh. Delete the selection, repair the mapping and use the same
@@ -1586,3 +1589,36 @@ Keep online sources off for the first two checks.
       entities. Replace and revoke credentials and restore a server backup.
 - [ ] Test Home Assistant installation from the standalone repository link
       and upgrading an existing installation without recreating automations.
+
+## Personal library tools
+
+- [ ] Upgrade a populated server and device catalogue. Check the baseline
+      versions, existing sharing settings and zero inbox backlog. Move a
+      shared playlist to different folders on two accounts. Remove a folder
+      and verify both still have the same music and permissions.
+- [ ] Edit simultaneously on two devices. Preview a previous order, change
+      it elsewhere and verify the stale restore is rejected. Compare editor
+      and viewer permissions. Restore a missing track, then return its file
+      and CUE sheet. Confirm the new revision, relinking and downloads.
+- [ ] Round-trip M3U, M3U8 and XSPF on desktop and Android. Check cancellation,
+      accented filenames, missing entries, duplicate filenames in separate
+      roots, CUE offsets and a large list. Review ambiguous rows manually.
+      Check exported text for absolute server paths and access tokens.
+- [ ] Create and merge tags on tracks, albums and shared playlists. Check
+      smart rules, revoking playlist access and a second account. On a
+      small phone with the keyboard open try long names, many tags, a
+      quoted search and removing chips. Match a phrase in timed and plain
+      lyrics, edit and remove a sidecar, rescan, and seek to a timed match.
+- [ ] Bookmark and seek to a CUE cut and chapters in a long file. Compare
+      streamed, downloaded and device playback. Loop with crossfade enabled.
+      Try invalid markers, pause, clearing, seeking outside the range and
+      changing tracks. Check the controls disappear on live and remote audio.
+      Start a bookmark jump on a slow receiver and switch to another player
+      already playing the same track. Its position should stay unchanged.
+- [ ] Publish and unpublish a track review and delete an album note. Check
+      private text stays private across logins and device notes stay local.
+- [ ] Add a folder of music while Tonearm runs. Check digest counts, opening
+      older groups, read progress on a second device and filtering all, one
+      or no sources. Rescan without duplicate alerts. Decline Android
+      permission, enable later, and try Windows and Linux notifications.
+      Turn them off and verify the inbox still works.

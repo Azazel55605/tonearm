@@ -609,29 +609,27 @@ and later the map and music universe. Keep existing [radio](radio.md) controls.
 
 ### Phase 25 — Personal library tools
 
-- [ ] **Playlists.** Keep revision history with author, timestamp, changes,
-      preview and restore as a new revision. Handle concurrent edits and preserve
-      unavailable entries. Import and export M3U, M3U8 and XSPF with a review
-      step for unmatched paths.
-- [ ] **Playlist folders.** Organize playlists in private folders per user.
-      Moving playlists or removing a folder preserves their contents, sharing
-      and history. Keep folders independent of the music filesystem.
-- [ ] **Bookmarks, chapters and A–B repeat.** Save named timestamps, navigate
-      chapters and loop a selected passage on seekable tracks. Show the two
-      markers and a clear action in the waveform controls. Clear on track change.
-- [ ] **Personal tags.** Reuse one private tag model and picker across tracks,
-      albums and playlists. Support quick creation, rename, merge and removal,
-      search filters and smart playlist rules. Keep file metadata unchanged.
-      Use compact chips and a searchable sheet on phones. Test with long names,
-      many tags and the keyboard open.
-- [ ] **Search.** Find tracks by lyric fragments and jump to a matched line
-      when timed lyrics exist. Support queries like `genre:jazz year:1970-1980`
-      and a compact mobile filter sheet with removable chips. Test with the
-      keyboard open on small screens.
-- [ ] **Notes and updates.** Keep track and album notes private by default.
-      Allow an individual note to become a review visible on that server and
-      let the author unpublish it. Offer notifications for all new content or
-      selected sources, with a digest for bulk additions.
+- [x] **Playlist history and exchange.** Keep author, timestamp and operation,
+      preview and restore as a new revision. Check for concurrent edits and
+      retain unavailable entries. Review M3U, M3U8 and XSPF path matches before
+      import and export relative paths.
+- [x] **Private organization.** Move visible playlists into personal folders.
+      Keep contents, permissions and history when removing a folder. Create,
+      rename, merge and remove private tags for tracks, albums and playlists.
+      Use them in search and smart rules without changing files.
+- [x] **Playback tools.** Save named bookmarks, read embedded chapters and
+      loop a passage on seekable native tracks. Clear the loop on track change.
+- [x] **Search.** Combine filters like `genre:jazz year:1970-1980` with
+      lyric fragments. Return matching lines and timestamps when available.
+- [x] **Notes and updates.** Save private track and album notes and publish or
+      unpublish individual server reviews. Group new library tracks in an
+      inbox, filter by source and opt into system notifications per installation.
+- [x] **App screens.** Wire [the personal library controls](personal-library.md)
+      into Playlists, Now Playing, Search, track and album details, You and
+      Settings. Include A and B waveform markers, clear, a shared searchable tag
+      sheet and removable filter chips.
+- [ ] **Device checks.** Test [small screens with the keyboard open, large
+      imports, loops, permissions and bulk additions](testing/manual-checklist.md#personal-library-tools).
 
 ### Phase 26 — Additional integrations
 

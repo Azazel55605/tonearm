@@ -15,8 +15,8 @@ connection, even if the music is downloaded.
 | Album, owned playlist, saved radio station and synced scene menus | **Make music card…** opens the same editor with the selection filled in. |
 | Desktop and phone **You → Music cards** | List my cards, scan or paste a code, preview, play, reassign, print several or revoke. Confirm reassignment and revocation separately. |
 | Card details | Cover, name, actual selection, sharing, **Print or export**, and **Write NFC sticker** on supported phones. |
-| Phone app root | Listen for QR results and incoming NFC or card links, including cold starts. Open a confirmation sheet. |
-| Android **Library** | Tap **Scan a music card** beside Downloads. Choose a destination on each scan without pairing the phone or tablet. |
+| Phone app root | Listen for QR results and incoming NFC or card links, including cold starts. Use the active output for physical scans. Keep incoming links on preview. |
+| Android **Library** | Tap **Scan a music card** beside Downloads. Pick a destination when idle. Phones and tablets need no pairing. |
 | **Settings → Music cards → Readers** | Pair a dedicated reader, change its current output and history settings or disconnect it. |
 | Server admin **Music cards** | Find cards by owner, name, type or code. Rename, change what plays, share, make private, reprint or revoke. |
 | Server admin **Integrations → Home Assistant** | Select outputs, controls, metadata and buttons. Issue or revoke a key. |
@@ -133,7 +133,7 @@ to fit. Keep the original HTML intact for export. Clear previews on logout.
 A card carries `tonearm://card/<32 lowercase hex digits>`. It contains no
 server URL, login, room or stream link. Pass pasted input through
 `musicCardId(value)` to accept only that URI or a plain ID. Never navigate to
-an arbitrary scan, switch accounts or start audio from a phone intent.
+an arbitrary scan, switch accounts or start audio from an external link.
 
 On Android, register `await androidMusicCards.subscribe(receive, failed)` once
 at the app root and call the returned unsubscribe function on cleanup. It drains
@@ -144,7 +144,8 @@ pending preview ID until sign-in finishes. Gate buttons on
 | Interaction | Call or event |
 | --- | --- |
 | **Scan QR** | If `scanner`, call `androidMusicCards.scan()`. Camera access is requested on tap. The scanner uses [CameraX](https://developer.android.com/media/camera/camerax/analyze) and a local QR decoder. It keeps looking when it sees a code that isn't a Tonearm card. Offer paste when unavailable. |
-| Scan, NFC read or deep link | `{type:"preview",id}` opens the preview. Require an explicit Play or Run action. |
+| In-app QR scan or NFC sticker | `{type:"scan",id}` uses the active output if one is controlled or playing. Otherwise show the picker. |
+| Deep link or pasted code | Open the preview and require a Play or Run action. External intents emit `{type:"preview",id}`. |
 | **Write NFC sticker** | If `nfc && enabled`, call `androidMusicCards.write(card.id)`. Prompt to hold a blank writable sticker near the phone on `waiting`. |
 | Existing Tonearm sticker | After a separate replacement confirmation call `write(card.id, true)` and tap again. Other NDEF data is refused. |
 | Write finished | Handle `written` with the ID, `cancelled` or `error` with a message. Cancel with `androidMusicCards.cancel()` on dismissal. The write window lasts 30 seconds. |
@@ -154,7 +155,15 @@ NFC alias on [Android 17 and later](https://developer.android.com/develop/connec
 and a separate alias on earlier versions. QR links and normal app launches
 go directly to the main activity.
 
-Load `musicCards.preview(id)` and `musicCards.outputs()` (GET
+While signed in and online, `MusicCardsHost` intercepts a physical scan when
+the app controls a Connect player, group, shared receiver or direct cast, even
+if the remote player is paused. With no remote, the local player must be
+playing. Fetch the current card revision and the history preference, then
+start on that output. Discard stale lookups on a second scan or output change.
+If playback fails, offer a preview. An idle, offline or signed-out scan waits
+for confirmation, even after connecting again.
+
+For the picker, load `musicCards.preview(id)` and `musicCards.outputs()` (GET
 `jukebox/outputs`). Offer **This device** explicitly with `null`, collapse
 the duplicate `here` entry, and disable unavailable destinations. Keep the
 returned `output` intact. It is `{type:"cast",device:number}` or
@@ -173,8 +182,9 @@ repeat taps. Treat the response as a discriminated union.
 | `radio` with `station` | Start local library radio with `startRadio`. Shared card listeners and Sendspin groups receive a fresh, finite batch instead of the private seed. |
 | `scene` with `id,definition` | Owner only. Check the current synced scene matches, preview with `scenes.preview` and use the existing guarded `scenes.run(view,id)` flow. Prompt to sync if it changed. |
 
-When handling local results, ensure the app is playing here before handing
-off to the usual actions. Do not send them to a previously selected cast.
+An explicit **This device** leaves any previous cast. An active direct cast
+uses the same track and radio results through the current cast player. A scene
+that would switch to a different target requires confirmation.
 Album and playlist cards use the current available tracks in order, up to 10,000.
 
 Remote scenes on an owned Connect app require a matching synced current/local
