@@ -187,7 +187,9 @@ pub(super) async fn review(
             }
         }
     }
-    let mut tx = db.begin().await?;
+    // Do not take a WAL snapshot until the writer is available. Hashing and
+    // file inspection above never hold the write lock.
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     if whole {
         sqlx::query("DELETE FROM move_candidates WHERE dismissed=0 AND root_id IN(SELECT root_id FROM root_status WHERE issue IS NULL) AND file_id IN (SELECT id FROM files WHERE root_id IN (SELECT root_id FROM root_status WHERE issue IS NULL))").execute(&mut *tx).await?;
     }
@@ -209,4 +211,76 @@ pub(super) async fn review(
         .flat_map(|(a, b)| [a, b])
         .filter_map(|p| Path::new(&p).parent().map(Path::to_owned))
         .collect())
+}
+/// Populate search from sidecars without hashing the audio again on upgrade
+/// or when only an LRC changed. The scanner already tracks additions/removals.
+pub(super) async fn index_lyrics(
+    db: &SqlitePool,
+    root: i64,
+    cancel: &AtomicBool,
+) -> Result<(), ApiError> {
+    let rows:Vec<(i64,String,Option<String>)>=sqlx::query_as(
+        "SELECT f.id,f.path,x.lrc_stamp FROM files f JOIN file_facts x ON x.file_id=f.id WHERE f.root_id=? AND x.has_lrc=1"
+    ).bind(root).fetch_all(db).await?;
+    for chunk in rows.chunks(128) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let files = chunk.to_vec();
+        let updates = tokio::task::spawn_blocking(move || {
+            files
+                .into_iter()
+                .filter_map(|(id, path, old)| {
+                    let (stamp, text) = sidecar(Path::new(&path), old.as_deref())?;
+                    Some((id, path, stamp, text))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if updates.is_empty() {
+            continue;
+        }
+        let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        for (id, path, stamp, text) in updates {
+            sqlx::query("UPDATE file_facts SET lrc_stamp=?,lrc_text=? WHERE file_id=? AND EXISTS(SELECT 1 FROM files WHERE id=file_id AND path=?)")
+                .bind(stamp).bind(text).bind(id).bind(path).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+fn sidecar(path: &Path, old: Option<&str>) -> Option<(String, Option<String>)> {
+    use std::io::Read;
+    let mut empty = None;
+    for ext in ["lrc", "LRC"] {
+        let file = path.with_extension(ext);
+        let Ok(meta) = file.symlink_metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let stamp = format!("{ext}:{}:{:?}", meta.len(), meta.modified().ok()?);
+        if Some(stamp.as_str()) == old {
+            return None;
+        }
+        if meta.len() > 1_048_576 {
+            empty = Some((stamp, None));
+            continue;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(file)
+            .ok()?
+            .take(1_048_576)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if !text.trim().is_empty() {
+            return Some((stamp, Some(text)));
+        }
+        empty = Some((stamp, None));
+    }
+    empty
 }

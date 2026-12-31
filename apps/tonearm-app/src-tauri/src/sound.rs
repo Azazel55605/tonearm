@@ -142,6 +142,16 @@ pub async fn sound_export(
 /// Publish a complete preset file in Downloads without replacing any previous export.
 #[cfg(any(test, not(target_os = "android")))]
 fn export_file(dir: &Path, name: &str, text: &str) -> std::io::Result<std::path::PathBuf> {
+    save_text(dir, name, text, "txt")
+}
+
+#[cfg(any(test, not(target_os = "android")))]
+pub(super) fn save_text(
+    dir: &Path,
+    name: &str,
+    text: &str,
+    extension: &str,
+) -> std::io::Result<std::path::PathBuf> {
     use std::io::Write;
     let stem: String = name
         .trim()
@@ -171,9 +181,9 @@ fn export_file(dir: &Path, name: &str, text: &str) -> std::io::Result<std::path:
     tmp.write_all(text.as_bytes())?;
     for n in 1.. {
         let path = if n == 1 {
-            dir.join(format!("{prefix}{stem}.txt"))
+            dir.join(format!("{prefix}{stem}.{extension}"))
         } else {
-            dir.join(format!("{prefix}{stem} ({n}).txt"))
+            dir.join(format!("{prefix}{stem} ({n}).{extension}"))
         };
         match tmp.persist_noclobber(&path) {
             Ok(_) => return Ok(path),

@@ -382,6 +382,13 @@ impl Scanner {
             self.publish(progress);
         }
 
+        if !self.cancel.load(Ordering::SeqCst) {
+            for (root, _, _) in &plans {
+                if scope.as_ref().is_none_or(|(id, _)| id == root) {
+                    changes::index_lyrics(&self.db, *root, &self.cancel).await?;
+                }
+            }
+        }
         progress.phase = "cleaning".into();
         self.publish(progress);
         self.clean_up().await?;
@@ -399,7 +406,7 @@ impl Scanner {
 
     /// Removes albums, artists and artwork nothing refers to any more.
     async fn clean_up(&self) -> Result<(), ApiError> {
-        let mut tx = self.db.begin().await?;
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query!("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)")
             .execute(&mut *tx)
             .await?;

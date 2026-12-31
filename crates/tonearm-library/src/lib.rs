@@ -3,6 +3,7 @@
 //! up to the caller.
 
 pub mod artwork;
+pub mod chapters;
 pub mod credits;
 pub mod cue;
 pub mod directory;

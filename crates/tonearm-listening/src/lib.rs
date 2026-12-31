@@ -10,6 +10,7 @@ pub mod discovery;
 mod favourites;
 mod mixes;
 mod model;
+pub mod personal;
 mod plays;
 pub mod radio;
 mod route;
@@ -34,6 +35,10 @@ pub const DAY_MS: i64 = 86_400_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("This playlist changed on another device. Open it again to see the changes.")]
+    Conflict,
+    #[error("You cannot make that change to this playlist.")]
+    Forbidden,
     #[error("That {0} doesn't exist.")]
     NotFound(&'static str),
     #[error("{0}")]
@@ -119,6 +124,7 @@ pub(crate) fn values<T: serde::Serialize>(
 /// One listening request, from an API route or the device bridge.
 #[derive(Debug)]
 pub enum Request {
+    Personal(personal::Action),
     Discovery(discovery::Action),
     FavouriteIds,
     Favourites(Kind),
@@ -153,6 +159,9 @@ impl Request {
     /// Changes something, so it needs a write transaction (and on the server, `stream` scope).
     #[must_use]
     pub fn writes(&self) -> bool {
+        if let Self::Personal(a) = self {
+            return a.writes();
+        }
         if let Self::Discovery(a) = self {
             return a.writes();
         }
@@ -214,6 +223,7 @@ pub async fn execute_in<C: Catalog>(
     now: i64,
 ) -> Result<Option<Value>, Error> {
     let reply = match request {
+        Request::Personal(a) => personal::run(db, scope, catalog, a, now).await?,
         Request::Discovery(action) => discovery::run(db, scope, catalog, action, now).await?,
         Request::FavouriteIds => Some(favourites::ids(db, scope).await?),
         Request::Favourites(kind) => Some(favourites::list(db, scope, catalog, kind).await?),

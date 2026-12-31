@@ -59,6 +59,7 @@ pub(crate) async fn create(
 ) -> Result<Value, Error> {
     let name = valid_name(&input.name)?;
     rules::validate(&input.rules)?;
+    rules::check_tags(db, scope.owner(), &input.rules).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM smart_playlists WHERE user_id=?")
         .bind(scope.owner())
         .fetch_one(&mut *db)
@@ -88,6 +89,7 @@ pub(crate) async fn update(
 ) -> Result<Value, Error> {
     let name = valid_name(&input.name)?;
     rules::validate(&input.rules)?;
+    rules::check_tags(db, scope.owner(), &input.rules).await?;
     row(db, scope, id).await?;
     sqlx::query(
         "UPDATE smart_playlists SET name=?, rules=?, updated_at=? WHERE id=? AND user_id=?",

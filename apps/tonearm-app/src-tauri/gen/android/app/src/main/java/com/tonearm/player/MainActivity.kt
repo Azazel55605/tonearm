@@ -19,6 +19,12 @@ class MainActivity : TauriActivity() {
     MusicCards.scanResult(it.resultCode, it.data)
   }
   fun scanMusicCard() = cardScanner.launch(android.content.Intent(this, CardScannerActivity::class.java))
+  private val playlistFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    LibraryTools.documentResult(it.resultCode, it.data)
+  }
+  private val alerts = registerForActivityResult(ActivityResultContracts.RequestPermission(), LibraryTools::permissionResult)
+  fun allowLibraryAlerts() = alerts.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+  fun choosePlaylist(intent: android.content.Intent) = playlistFile.launch(intent)
   private val bluetoothAccess = BluetoothAccess(this)
   private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     if (!granted) Toast.makeText(this, "To connect to a LAN server, allow Nearby devices in Tonearm’s app settings.", Toast.LENGTH_LONG).show()
@@ -72,6 +78,7 @@ class MainActivity : TauriActivity() {
     if (isFinishing && !isChangingConfigurations) UsbAudio.cancelPending()
     AudioBridge.detachWindow(this)
     DeviceFolders.detach(musicFolder, isFinishing)
+    if (isFinishing) LibraryTools.close()
     bluetoothAccess.detach()
     super.onDestroy()
   }

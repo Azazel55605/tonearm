@@ -52,6 +52,7 @@ pub fn request(method: &str, path: &str, body: Option<Value>) -> Result<Request,
     let body = body.unwrap_or(Value::Null);
     let id = |s: &str| s.to_owned();
     Ok(match (method, segments.as_slice()) {
+        ("POST", ["personal"]) => Request::Personal(serde_json::from_value(body)?),
         ("POST", ["discovery", "picks"]) => {
             Request::Discovery(D::Picks(serde_json::from_value(body)?))
         }
@@ -119,6 +120,13 @@ pub fn is_listening_path(path: &str) -> bool {
     let head = path.split(['/', '?']).next().unwrap_or_default();
     matches!(
         head,
-        "favourites" | "plays" | "stats" | "mixes" | "smart-playlists" | "radio" | "discovery"
+        "favourites"
+            | "plays"
+            | "stats"
+            | "mixes"
+            | "smart-playlists"
+            | "radio"
+            | "discovery"
+            | "personal"
     )
 }

@@ -14,6 +14,7 @@ pub enum Field {
     Album,
     Title,
     Genre,
+    Tag,
     Composer,
     Year,
     Codec,
@@ -85,6 +86,10 @@ pub(crate) const MAX_TRACKS: u32 = 10_000;
 /// A checked rule, ready to become SQL.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Cond {
+    Tag {
+        id: String,
+        on: bool,
+    },
     Text {
         col: &'static str,
         op: Op,
@@ -113,6 +118,7 @@ fn column(field: Field) -> &'static str {
         Field::AlbumArtist => "t.album_artist",
         Field::Album => "t.album",
         Field::Title => "t.title",
+        Field::Tag => "t.id",
         Field::Genre => "t.genre",
         Field::Composer => "t.composer",
         Field::Year => "t.year",
@@ -177,6 +183,14 @@ fn check(rule: &Rule) -> Result<Cond, Error> {
                 text: text.to_owned(),
             }
         }
+        (F::Tag, O::Is | O::IsNot) => Cond::Tag {
+            id: v
+                .as_str()
+                .filter(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                .ok_or_else(|| invalid("Choose a tag."))?
+                .to_owned(),
+            on: rule.op == O::Is,
+        },
         (F::Codec, O::Is | O::IsNot) => {
             let text = v
                 .as_str()
@@ -269,7 +283,7 @@ pub(crate) fn validate(r: &SmartRules) -> Result<Vec<Cond>, Error> {
 /// `s` has per-track `plays`, `plays30`, `plays90`, `last_played` and `skips` (90 days);
 /// `fav` lists favourite track ids.
 pub(crate) fn push_base(qb: &mut QueryBuilder<Sqlite>, owner: i64, now: i64) {
-    qb.push("WITH s0 AS (SELECT track_id, sum(counted) AS plays, sum(CASE WHEN counted=1 AND started_at>=");
+    qb.push("WITH listener(id) AS (SELECT ").push_bind(owner).push("), s0 AS (SELECT track_id, sum(counted) AS plays, sum(CASE WHEN counted=1 AND started_at>=");
     qb.push_bind(now - 30 * DAY_MS);
     qb.push(" THEN 1 ELSE 0 END) AS plays30, sum(CASE WHEN counted=1 AND started_at>=");
     qb.push_bind(now - 90 * DAY_MS);
@@ -286,6 +300,11 @@ pub(crate) fn push_base(qb: &mut QueryBuilder<Sqlite>, owner: i64, now: i64) {
 
 fn push_cond(qb: &mut QueryBuilder<Sqlite>, c: &Cond, now: i64) {
     match c {
+        Cond::Tag { id, on } => {
+            qb.push(if *on {"t.id IN ("}else{"t.id NOT IN ("})
+                .push("SELECT m.track_id FROM personal_tag_tracks m JOIN personal_tags g ON g.id=m.tag_id WHERE g.user_id=(SELECT id FROM listener) AND g.id=")
+                .push_bind(id.clone()).push(")");
+        }
         Cond::Text { col, op, text } => {
             let lowered = format!("lower(coalesce({col},''))");
             match op {
@@ -414,6 +433,19 @@ pub(crate) fn daily_seed(now: i64) -> i64 {
 /// A track in a list: id, duration and album artwork id.
 pub(crate) type Row = (i64, i64, Option<i64>);
 
+pub(crate) async fn check_tags(
+    db: &mut SqliteConnection,
+    owner: i64,
+    r: &SmartRules,
+) -> Result<(), Error> {
+    for rule in &r.rules {
+        if rule.field == Field::Tag {
+            crate::personal::require_tag(db, owner, rule.value.as_str().unwrap_or_default())
+                .await?;
+        }
+    }
+    Ok(())
+}
 pub(crate) async fn tracks(
     db: &mut SqliteConnection,
     owner: i64,
@@ -421,6 +453,7 @@ pub(crate) async fn tracks(
     now: i64,
 ) -> Result<Vec<Row>, Error> {
     let conds = validate(r)?;
+    check_tags(db, owner, r).await?;
     let mut qb = QueryBuilder::new("");
     push_base(&mut qb, owner, now);
     push_conds(&mut qb, &conds, r.r#match, now);

@@ -174,6 +174,18 @@ pub fn decode_music_card<'a>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+pub fn library_tool(action: serde_json::Value) -> std::result::Result<serde_json::Value, String> {
+    let reply: serde_json::Value = serde_json::from_str(&read_for_output(
+        jni_str!("libraryTool"),
+        &action.to_string(),
+    )?)
+    .map_err(|e| e.to_string())?;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    Ok(reply)
+}
+
 pub fn music_card(action: &str) -> std::result::Result<serde_json::Value, String> {
     serde_json::from_str(&read_for_output(jni_str!("musicCard"), action)?)
         .map_err(|e| e.to_string())

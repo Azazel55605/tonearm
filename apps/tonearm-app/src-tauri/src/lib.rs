@@ -33,6 +33,7 @@ mod lighting;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod music_cards;
+mod personal;
 mod playback;
 mod radio;
 #[cfg(any(test, target_os = "android"))]
@@ -178,6 +179,7 @@ struct AppData {
     visualizer: visualizer::State,
     favourites: favourites::Favourites,
     history: history::History,
+    alerts: personal::Alerts,
     lighting: lighting::Lighting,
     sleep: Arc<sleep::Sleep>,
     server: server::Server,
@@ -654,6 +656,32 @@ fn player_seek(state: tauri::State<'_, AppState>, ms: u64) {
     state.playback().send(tonearm_engine::Command::Seek(ms));
 }
 
+#[tauri::command]
+fn passage_get(state: tauri::State<'_, AppState>) -> Option<playback::Passage> {
+    state
+        .playback()
+        .passage
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+#[tauri::command]
+fn passage_set(
+    state: tauri::State<'_, AppState>,
+    track: i64,
+    range: Option<(u64, u64)>,
+) -> Result<(), String> {
+    if range.is_some_and(|(a, b)| b.saturating_sub(a) < 100) {
+        return Err("Choose a passage of at least 100 ms.".into());
+    }
+    state.playback().send(tonearm_engine::Command::Passage {
+        id: track.to_string(),
+        range,
+    });
+    Ok(())
+}
+
 fn start_playback(
     ui: impl Fn() -> Option<tauri::AppHandle> + Send + 'static,
     output: &str,
@@ -662,6 +690,12 @@ fn start_playback(
     android::output(output);
     playback::Playback::start(output, move |e| {
         let handle = ui();
+        if let playback::PlayerEvent::Passage(value) = &e {
+            if let Some(app) = handle {
+                let _ = app.emit("passage", value);
+            }
+            return;
+        }
         #[cfg(target_os = "android")]
         let state = android::state();
         #[cfg(not(target_os = "android"))]
@@ -1079,6 +1113,7 @@ fn build_state(
         diagnostics: diagnostics::State::default(),
         visualizer: visualizer::State::default(),
         lighting: lighting::Lighting::new(&config_dir),
+        alerts: personal::Alerts::load(&config_dir),
         server,
         playback: Mutex::new(playback),
         volume,
@@ -1091,6 +1126,7 @@ fn build_state(
     tauri::async_runtime::spawn(connect::sessions::persist(state.clone()));
     lighting::start(&state);
     tauri::async_runtime::spawn(history::upload(state.clone()));
+    tauri::async_runtime::spawn(personal::poll(state.clone()));
     Ok(state)
 }
 
@@ -1381,6 +1417,12 @@ pub fn run() {
             player_queue,
             player_command,
             player_seek,
+            personal::library_alerts,
+            personal::playlist_export,
+            #[cfg(target_os = "android")]
+            personal::playlist_open,
+            passage_get,
+            passage_set,
             player_modes,
             media_metadata
         ])

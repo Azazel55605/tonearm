@@ -146,6 +146,7 @@ pub fn routes() -> (Router<AppState>, utoipa::openapi::OpenApi) {
         .routes(routes!(library::changes))
         .routes(routes!(downloads::candidates))
         .routes(routes!(library::analysis))
+        .routes(routes!(library::chapters))
         .routes(routes!(recap::annual))
         .routes(routes!(library::list_roots, library::add_root))
         .routes(routes!(library::delete_root))
@@ -252,6 +253,7 @@ fn room_routes() -> OpenApiRouter<AppState> {
 
 fn listening_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(listening::personal))
         .routes(routes!(listening::favourite_ids))
         .routes(routes!(listening::favourites))
         .routes(routes!(

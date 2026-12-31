@@ -124,6 +124,29 @@ async fn cue_moves_check_bytes_and_offsets_preserve_references_and_survive_mount
     .await;
     let path = format!("playlists/{}", playlist["id"].as_str().unwrap());
     request(&s,&admin,"POST","plays",Some(json!({"plays":[{"id":"test","trackId":track,"startedAt":tonearm_server::db::now()*1000-61000,"playedMs":60000,"counted":true}]}))).await;
+    let personal =
+        async |action: Value| request(&s, &admin, "POST", "personal", Some(action)).await;
+    let item = json!({"kind":"track","id":track});
+    let tag = personal(json!({"type":"saveTag","name":"Cue"})).await;
+    personal(json!({"type":"tagItem","item":item,"tag":tag["id"],"on":true})).await;
+    personal(json!({"type":"saveNote","item":item,"text":"First take"})).await;
+    personal(json!({"type":"saveBookmark","track":track,"positionMs":1000,"name":"Intro"})).await;
+    let verify = async |current: &Value| {
+        let version = personal(json!({"type":"playlistVersion","playlist":playlist["id"],"version":playlist["updatedAt"]})).await;
+        assert_eq!(version["entries"][0]["trackId"], *current);
+        assert_eq!(
+            personal(json!({"type":"bookmarks","track":current})).await[0]["name"],
+            "Intro"
+        );
+        assert_eq!(
+            personal(json!({"type":"notes","item":{"kind":"track","id":current}})).await[0]["text"],
+            "First take"
+        );
+        assert_eq!(
+            personal(json!({"type":"tagged","tag":tag["id"]})).await["tracks"],
+            json!([current])
+        );
+    };
     let folder = "Kito & Rhee/Slow Signal";
     for seed in [
         json!({"kind":"folder","rootId":root,"path":folder}),
@@ -216,6 +239,7 @@ async fn cue_moves_check_bytes_and_offsets_preserve_references_and_survive_mount
     let updated = request(&s, &admin, "GET", &path, None).await;
     assert_eq!(updated["entries"][0]["track"]["id"], *track);
     assert_eq!(updated["entries"][0]["track"]["folder"]["path"], "Moved");
+    verify(&updated["entries"][0]["trackId"]).await;
     let stations = get("radio/stations").await;
     assert!(
         stations
@@ -238,6 +262,8 @@ async fn cue_moves_check_bytes_and_offsets_preserve_references_and_survive_mount
     s.scan(&admin).await;
     fs::rename(&offline, &new).unwrap();
     s.scan(&admin).await;
+    let restored = request(&s, &admin, "GET", &path, None).await;
+    verify(&restored["entries"][0]["trackId"]).await;
     let recipes = get("discovery/recipes").await;
     assert_eq!(recipes[0]["available"], true);
     assert_eq!(recipes[0]["recipe"]["sources"][0]["path"], "Moved");

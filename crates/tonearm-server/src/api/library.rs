@@ -998,3 +998,24 @@ pub async fn changes(
     }
     Ok(Json(row))
 }
+/// Embedded chapter starts relative to this track or CUE segment.
+#[utoipa::path(get,path="/tracks/{id}/chapters",tag="library",params(("id"=i64,Path)),
+    responses((status=200,description="Chapter titles and positions in milliseconds")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn chapters(
+    State(state): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    p.require(Scope::Read)?;
+    let row = track_row(&state, id).await?;
+    tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(row.path).map_err(|_| ApiError::NotFound("file"))?;
+        Ok(Json(serde_json::json!(tonearm_library::chapters::read(
+            file,
+            row.start_ms,
+            row.duration_ms
+        ))))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?
+}

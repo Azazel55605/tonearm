@@ -15,6 +15,7 @@ testing = ["dep:tempfile"]
 [dependencies]
 tonearm-core.workspace = true
 lofty.workspace = true
+symphonia.workspace = true
 image.workspace = true
 walkdir.workspace = true
 thiserror.workspace = true

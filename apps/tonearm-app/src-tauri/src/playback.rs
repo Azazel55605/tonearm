@@ -188,6 +188,8 @@ pub type QueueItem = (QueueTrack, TrackSource);
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PlayerEvent {
     #[serde(skip)]
+    Passage(Option<Passage>),
+    #[serde(skip)]
     Edited {
         kind: tonearm_engine::QueueEdit,
         revision: u64,
@@ -255,6 +257,7 @@ pub enum PlayerEvent {
 impl From<Event> for PlayerEvent {
     fn from(e: Event) -> Self {
         match e {
+            Event::Passage(range) => Self::Passage(range.map(|(id, a, b)| Passage { id, a, b })),
             Event::Edited { kind, revision } => Self::Edited { kind, revision },
             Event::Continuation(c) => Self::Continuation(c),
             Event::Diagnostic(m, v) => Self::Diagnostic {
@@ -302,6 +305,13 @@ impl From<Event> for PlayerEvent {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct Passage {
+    pub id: String,
+    pub a: u64,
+    pub b: u64,
+}
+
 struct Broadcast {
     id: String,
     ticket: u64,
@@ -310,6 +320,7 @@ struct Broadcast {
 
 /// The engine owns the decoder, queue and output session on its player thread.
 pub struct Playback {
+    pub passage: Arc<std::sync::Mutex<Option<Passage>>>,
     radio_generation: std::sync::atomic::AtomicU64,
     broadcast: Option<Broadcast>,
     player: Player,
@@ -331,8 +342,19 @@ impl Playback {
 
     pub fn start(output: &str, forward: impl Fn(PlayerEvent) + Send + 'static) -> Self {
         let (player, events) = Player::spawn(open_output(output));
-        spawn_forwarder(events, forward);
+        let passage = Arc::new(std::sync::Mutex::new(None));
+        let latest = passage.clone();
+        spawn_forwarder(events, move |event| {
+            if let PlayerEvent::Passage(value) = &event {
+                latest
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone_from(value);
+            }
+            forward(event);
+        });
         Self {
+            passage,
             radio_generation: std::sync::atomic::AtomicU64::default(),
             broadcast: None,
             player,

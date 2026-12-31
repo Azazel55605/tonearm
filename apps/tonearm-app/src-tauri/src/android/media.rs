@@ -664,6 +664,7 @@ fn update_session(s: &mut Session, event: &PlayerEvent) -> Option<Value> {
             None
         }
         PlayerEvent::Edited { .. }
+        | PlayerEvent::Passage(_)
         | PlayerEvent::Continuation(_)
         | PlayerEvent::Diagnostic { .. }
         | PlayerEvent::Fence(_)

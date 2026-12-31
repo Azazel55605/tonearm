@@ -73,6 +73,19 @@ impl Library {
         Ok(serde_json::from_str::<Preset>(&json)?.checked()?)
     }
 
+    fn chapters(&self, id: i64) -> Result<Value> {
+        let (start, duration): (i64, i64) = self.db().query_row(
+            "SELECT start,metadata->>'$.durationMs' FROM tracks WHERE id=?",
+            [key(id)?],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(json!(tonearm_library::chapters::read(
+            self.open_file(id)?,
+            start,
+            duration
+        )))
+    }
+
     pub(crate) fn get(&self, path: &str) -> Result<Value> {
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         if let Some(id) = path
@@ -137,6 +150,10 @@ impl Library {
                 [number(&q, "limit", 200)?.clamp(1, 500)]
             )?)),
             ["tracks", s] => one(&db, "track_rows", key(s.parse()?)?),
+            ["tracks", s, "chapters"] => {
+                drop(db);
+                self.chapters(s.parse()?)
+            }
             ["tracks", s, "analysis"] => analysis(&db, key(s.parse()?)?),
             ["tracks", s, "lyrics"] => {
                 let (text, source): (String, String) = db.query_row(

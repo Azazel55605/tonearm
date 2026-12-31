@@ -84,7 +84,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=12 => {}
+            2..=13 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -147,6 +147,11 @@ impl Library {
         migration.execute_batch(
             "CREATE VIEW IF NOT EXISTS discovery_exclusions AS SELECT NULL AS id WHERE 0;",
         )?;
+        if version < 13 {
+            migration.execute_batch(include_str!("personal.sql"))?;
+            migration.execute_batch(tonearm_listening::personal::SCHEMA)?;
+            migration.pragma_update(None, "user_version", 13)?;
+        }
         migration.commit()?;
         Ok(Arc::new(Self {
             directory: dir.to_owned(),

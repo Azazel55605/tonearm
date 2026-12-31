@@ -69,12 +69,14 @@ export function makePlaylistApi(send: Send) {
     get: (id: string) => send<Playlist>("GET", at(id)),
     create: (name: string, description: string, trackIds: number[]) =>
       send<Playlist>("POST", "playlists", { name, description, trackIds }),
-    update: (id: string, patch: { name?: string; description?: string }) =>
-      send<Playlist>("PATCH", at(id), patch),
-    add: (id: string, trackIds: number[]) =>
-      send<AddResult>("POST", `${at(id)}/tracks`, { trackIds }),
-    remove: (id: string, entryIds: string[]) =>
-      send<Playlist>("POST", `${at(id)}/tracks/remove`, { entryIds }),
+    update: (
+      id: string,
+      patch: { name?: string; description?: string; expectedUpdatedAt?: number },
+    ) => send<Playlist>("PATCH", at(id), patch),
+    add: (id: string, trackIds: number[], expectedUpdatedAt?: number) =>
+      send<AddResult>("POST", `${at(id)}/tracks`, { trackIds, expectedUpdatedAt }),
+    remove: (id: string, entryIds: string[], expectedUpdatedAt?: number) =>
+      send<Playlist>("POST", `${at(id)}/tracks/remove`, { entryIds, expectedUpdatedAt }),
     /** The full new order: every entry ID once. */
     reorder: (id: string, entryIds: string[], expectedUpdatedAt: number) =>
       send<Playlist>("PUT", `${at(id)}/order`, { entryIds, expectedUpdatedAt }),
@@ -296,7 +298,14 @@ export class PlaylistStore {
   }
   async update(scope: PlaylistScope, id: string, patch: { name?: string; description?: string }) {
     try {
-      return this.changed(scope, await this.api(scope).update(id, patch));
+      const expectedUpdatedAt = this.view(scope, id).data?.updatedAt;
+      return this.changed(
+        scope,
+        await this.api(scope).update(
+          id,
+          expectedUpdatedAt === undefined ? patch : { ...patch, expectedUpdatedAt },
+        ),
+      );
     } catch (e) {
       return this.afterFailure(scope, id, e);
     }
@@ -306,6 +315,7 @@ export class PlaylistStore {
       const r = await this.api(scope).add(
         id,
         tracks.map((t) => t.id),
+        this.view(scope, id).data?.updatedAt,
       );
       this.changed(scope, r.playlist);
       return r;
@@ -315,7 +325,10 @@ export class PlaylistStore {
   }
   async remove(scope: PlaylistScope, id: string, entryIds: string[]) {
     try {
-      return this.changed(scope, await this.api(scope).remove(id, entryIds));
+      return this.changed(
+        scope,
+        await this.api(scope).remove(id, entryIds, this.view(scope, id).data?.updatedAt),
+      );
     } catch (e) {
       return this.afterFailure(scope, id, e);
     }

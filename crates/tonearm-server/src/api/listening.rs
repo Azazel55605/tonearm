@@ -79,6 +79,8 @@ impl Catalog for ServerItems {
 impl From<Error> for ApiError {
     fn from(e: Error) -> Self {
         match e {
+            Error::Conflict => Self::Conflict(e.to_string()),
+            Error::Forbidden => Self::Forbidden,
             Error::NotFound(what) => Self::NotFound(what),
             Error::Invalid(message) => Self::Unprocessable(message),
             Error::Route | Error::Body(_) => Self::BadRequest(e.to_string()),
@@ -120,6 +122,16 @@ async fn call(
         Some(v) => Json(v).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
+}
+
+/// Private library tools. Mutations also require stream scope.
+#[utoipa::path(post,path="/personal",tag="listening",request_body=Value,responses((status=200,description="Personal library result"),(status=204),(status=409)),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn personal(
+    State(s): State<AppState>,
+    p: Principal,
+    input: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "POST", "personal", body(input)?).await
 }
 
 /// Every favourite id, per kind.

@@ -174,6 +174,12 @@ pub enum Command {
     Stop,
     /// Moves within the current track, in milliseconds from its start.
     Seek(u64),
+    /// Loop [A, B) in milliseconds relative to this track. A stale command cannot
+    /// start a loop on the next track.
+    Passage {
+        id: String,
+        range: Option<(u64, u64)>,
+    },
     Next,
     /// Restarts the current track, or goes to the previous one near its start.
     Previous,
@@ -264,6 +270,7 @@ pub enum QueueEdit {
 /// What the player reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    Passage(Option<(String, u64, u64)>),
     Edited {
         kind: QueueEdit,
         revision: u64,
@@ -642,6 +649,7 @@ struct Engine {
     mirror: bool,
     /// A sleep timer's stop point.
     stop_after: Option<StopPoint>,
+    passage: Option<(u64, u64)>,
     /// Holds the ramp between closing one output and opening its replacement.
     pending_sleep: Option<crate::sound::chain::SleepFade>,
     /// The live chain owns this while an output is open.
@@ -691,6 +699,7 @@ impl Engine {
             smart: None,
             mirror: false,
             stop_after: None,
+            passage: None,
             pending_sleep: None,
             pending_overlay: Overlay::default(),
             fade: None,
@@ -719,6 +728,7 @@ impl Engine {
 
     fn set_state(&mut self, s: PlaybackState) {
         if s == PlaybackState::Stopped {
+            self.clear_passage();
             self.mirror = false;
         }
         if self.state != s {
@@ -1072,6 +1082,7 @@ impl Engine {
                 self.set_state(PlaybackState::Stopped);
             }
             Command::Seek(ms) => self.seek(ms),
+            Command::Passage { id, range } => self.set_passage(id, range),
             Command::Next => self.skip_next(),
             edit @ (Command::Jump(_)
             | Command::Insert { .. }
@@ -1529,7 +1540,75 @@ impl Engine {
             .is_some_and(|t| matches!(&t.source,TrackSource::Stream(s) if s.live()))
     }
 
+    fn clear_passage(&mut self) {
+        if self.passage.take().is_some() {
+            self.emit(Event::Passage(None));
+        }
+    }
+
+    fn set_passage(&mut self, id: String, range: Option<(u64, u64)>) {
+        if self.queue.get(self.index).is_none_or(|t| t.id != id) {
+            return;
+        }
+        let Some((a, b)) = range else {
+            self.clear_passage();
+            return;
+        };
+        let Some(cur) = self.current.as_ref() else {
+            return;
+        };
+        let rate = cur.decoder.info().format.sample_rate;
+        let end = cur.decoder.end().or(cur.decoder.info().total_frames);
+        if self.mirror
+            || self.current_live()
+            || !matches!(cur.decoder, Input::File(_))
+            || b.saturating_sub(a) < 100
+            || b > u64::MAX / u64::from(rate.max(1))
+            || end.is_none_or(|limit| ms_to_frames(b, rate) > limit.saturating_sub(cur.start_frame))
+        {
+            self.emit(Event::Error {
+                index: Some(self.index),
+                message: "Choose a passage of at least 100 ms within a seekable track.".into(),
+            });
+            return;
+        }
+        let start = cur.start_frame + ms_to_frames(a, rate);
+        let cur = self.current.as_mut().expect("active decoder");
+        if let Err(e) = cur.decoder.seek(start) {
+            self.emit(Event::Error {
+                index: Some(self.index),
+                message: e.to_string(),
+            });
+            return;
+        }
+        self.flush();
+        self.passage = Some((a, b));
+        self.last_position_ms = None;
+        self.emit(Event::Passage(Some((id, a, b))));
+        self.emit(Event::Position { ms: a });
+        self.report();
+    }
+
+    // Temporarily narrow the decoder's CUE limit. Rewind before accepting
+    // another command, without flushing the output or dropping the tail at B.
+    fn passage_block(cur: &mut Current, a: u64, b: u64) -> tonearm_core::Result<Option<Block>> {
+        let rate = cur.decoder.info().format.sample_rate;
+        let end = cur.start_frame + ms_to_frames(b, rate);
+        let original = cur.decoder.end();
+        cur.decoder.set_end(Some(end));
+        let block = cur.decoder.next_block();
+        cur.decoder.set_end(original);
+        if matches!(block, Ok(Some(_))) && cur.decoder.position() >= end {
+            cur.decoder.seek(cur.start_frame + ms_to_frames(a, rate))?;
+            cur.last_buffered_ms = None;
+        }
+        block
+    }
+
     fn seek(&mut self, ms: u64) {
+        if self.passage.is_some_and(|(a, b)| !(a..b).contains(&ms)) {
+            self.clear_passage();
+        }
         if self.current_live() {
             return;
         }
@@ -1680,6 +1759,7 @@ impl Engine {
 
     /// Makes `cur` the playing track at `self.index`.
     fn became_current(&mut self, cur: Current) {
+        self.clear_passage();
         self.radio.advance();
         if let Some(sink) = &mut self.sink {
             sink.chain.clear_clip();
@@ -1966,7 +2046,7 @@ impl Engine {
     /// If this block crosses the precise fade boundary, take the already-open next track.
     /// A slow or failed prefetch leaves the ordinary gapless transition in charge.
     fn next_fade(&mut self, frames: usize) -> Option<(usize, usize, Current, FadeMix)> {
-        if self.mirror {
+        if self.mirror || self.passage.is_some() {
             return None;
         }
         let seconds = self.crossfade?;
@@ -2145,7 +2225,11 @@ impl Engine {
         }
         let cur = self.current.as_mut().expect("active decoder");
         let started = std::time::Instant::now();
-        let block = cur.decoder.next_block();
+        let block = if let Some((a, b)) = self.passage {
+            Self::passage_block(cur, a, b)
+        } else {
+            cur.decoder.next_block()
+        };
         let elapsed = started.elapsed();
         if elapsed.as_millis() >= 250 {
             let _ = self.events.send(Event::Diagnostic(
@@ -2187,7 +2271,7 @@ impl Engine {
                 let ms = self.position_ms();
                 if self
                     .last_position_ms
-                    .is_none_or(|last| ms >= last + POSITION_EVERY_MS)
+                    .is_none_or(|last| ms < last || ms >= last + POSITION_EVERY_MS)
                 {
                     self.last_position_ms = Some(ms);
                     self.emit(Event::Position { ms });
@@ -2701,6 +2785,39 @@ mod stop_tests {
         while engine.state == PlaybackState::Playing {
             engine.pump();
         }
+    }
+
+    #[test]
+    fn passage_wraps_at_exact_cue_relative_frames_and_clears_on_jump() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = crate::testing::signal(48000, 1, 16, 13);
+        let file = dir.path().join("loop.wav");
+        write_wav(&file, 48000, 16, 1, &data);
+        let mut cue = TrackSpec::file("a", &file);
+        cue.start_ms = 100;
+        cue.end_ms = Some(900);
+        let out = MemoryOutput::new();
+        let (mut player, rx) = engine(&out);
+        player.load(vec![cue, track(dir.path(), "b", "two", 100, 4800)], 0, true);
+        let set = |a, b| Command::Passage {
+            id: "a".into(),
+            range: Some((a, b)),
+        };
+        player.handle(set(200, 201));
+        player.handle(set(400, 801));
+        assert!(player.passage.is_none());
+        player.handle(set(103, 377));
+        for _ in 0..100 {
+            if out.log().int.len() >= 3 * 274 * 48 {
+                break;
+            }
+            player.pump();
+        }
+        assert_eq!(out.log().int, data[203 * 48..477 * 48].repeat(3));
+        player.handle(Command::Next);
+        player.handle(set(0, 100));
+        assert!(player.passage.is_none());
+        assert!(rx.try_iter().any(|e| e == Event::Passage(None)));
     }
 
     #[test]

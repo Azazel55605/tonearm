@@ -14,7 +14,9 @@ pub struct Create {
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Edit {
+    pub expected_updated_at: Option<i64>,
     pub name: Option<String>,
     pub description: Option<String>,
 }
@@ -23,6 +25,7 @@ pub struct Edit {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Tracks {
+    pub expected_updated_at: Option<i64>,
     pub track_ids: Vec<i64>,
 }
 
@@ -30,6 +33,7 @@ pub struct Tracks {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Entries {
+    pub expected_updated_at: Option<i64>,
     pub entry_ids: Vec<String>,
 }
 

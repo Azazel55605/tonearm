@@ -549,3 +549,5 @@ async fn sharing_respects_roles_versions_downloads_and_revocation() {
     member.call("DELETE", &remove, None, Code::NO_CONTENT).await;
     assert_eq!(member.call("GET", "", None, Code::OK).await, json!([]));
 }
+#[path = "personal.rs"]
+mod personal;

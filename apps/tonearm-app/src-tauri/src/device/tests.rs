@@ -931,3 +931,72 @@ fn album_material_and_people_follow_device_rescans() {
     assert_eq!(lib.get(&path).unwrap()["total"], 1);
     assert!(lib.material(-1, items[0]["id"].as_str().unwrap()).is_err());
 }
+#[tokio::test]
+async fn device_personal_tools_use_public_ids_and_no_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Album");
+    fs::create_dir(&root).unwrap();
+    for title in ["Red", "Blue"] {
+        write_wav(
+            &root.join(format!("{title}.wav")),
+            &FixtureTags {
+                title,
+                album: "Album",
+                artist: "Artist",
+                ..Default::default()
+            },
+            48000,
+            16,
+            48000,
+            None,
+        );
+    }
+    let lib = Library::open(&dir.path().join("catalog"), || {}).unwrap();
+    lib.index_fixture(&root);
+    let send = |body| lib.listening_request("POST", "personal", Some(body));
+    let inbox = send(json!({"type":"inbox"})).await.unwrap();
+    assert_eq!(inbox["unread"], 2);
+    assert!(inbox["sources"][0]["id"].as_i64().unwrap() < 0);
+    let tracks=send(json!({"type":"inboxTracks","first":inbox["entries"][0]["first"],"last":inbox["entries"][0]["last"]})).await.unwrap();
+    let track = &tracks["tracks"][0];
+    let id = track["id"].as_i64().unwrap();
+    assert!(id < 0);
+    assert_eq!(
+        lib.get(&format!("tracks/{id}/chapters")).unwrap(),
+        json!([])
+    );
+    let item = json!({"kind":"album","id":track["album"]["id"]});
+    let tag = send(json!({"type":"saveTag","name":"Drive"}))
+        .await
+        .unwrap();
+    send(json!({"type":"tagItem","item":item,"tag":tag["id"],"on":true}))
+        .await
+        .unwrap();
+    assert_eq!(
+        send(json!({"type":"search","query":"tag:Drive"}))
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        send(json!({"type":"saveNote","item":item,"text":"test","published":true}))
+            .await
+            .is_err()
+    );
+    let list = lib
+        .playlist_request(
+            "POST",
+            "playlists",
+            Some(json!({"name":"First","trackIds":[id]})),
+        )
+        .await
+        .unwrap();
+    let version =
+        send(json!({"type":"playlistVersion","playlist":list["id"],"version":list["updatedAt"]}))
+            .await
+            .unwrap();
+    assert_eq!(version["entries"][0]["trackId"], id);
+}

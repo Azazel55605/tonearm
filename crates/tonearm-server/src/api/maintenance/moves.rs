@@ -188,6 +188,11 @@ async fn relink(
             ).bind(format!("$[{index}]")).bind(&m.to_path).bind(offset).bind(recipe).execute(&mut *db).await?;
         }
         for query in [
+            "UPDATE playlist_archive SET file_path=?1 WHERE start_ms=?2 AND file_path=?3",
+            "UPDATE personal_notes SET item_key=json_array(?1,?2) WHERE kind='track' AND item_key=json_array(?3,?2)",
+            "UPDATE tag_items SET item_key=json_array(?1,?2) WHERE kind='track' AND item_key=json_array(?3,?2)",
+            "UPDATE bookmarks SET track_key=json_array(?1,?2) WHERE track_key=json_array(?3,?2)",
+            "UPDATE library_additions SET track_key=json_array(?1,?2) WHERE track_key=json_array(?3,?2)",
             "UPDATE favourites SET item_key=json_array(?1,?2) WHERE kind='track' AND item_key=json_array(?3,?2)",
             "UPDATE broadcast_tracks SET track_key=json_array(?1,?2) WHERE track_key=json_array(?3,?2)",
             "UPDATE plays SET track_key=json_array(?1,?2) WHERE track_key=json_array(?3,?2)",

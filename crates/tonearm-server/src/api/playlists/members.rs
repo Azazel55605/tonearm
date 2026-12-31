@@ -100,17 +100,17 @@ pub async fn share(
     .await?
     .rows_affected();
     if changed > 0 {
-        touch(&mut tx, &id).await?;
+        touch(&mut tx, &id, p.user_id).await?;
     }
     let result = members(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(Json(result))
 }
 
-async fn touch(db: &mut SqliteConnection, id: &str) -> sqlx::Result<()> {
+async fn touch(db: &mut SqliteConnection, id: &str, author: i64) -> sqlx::Result<()> {
     sqlx::query("UPDATE playlists SET updated_at=max(updated_at+1,CAST(unixepoch('subsec')*1000 AS INTEGER)) WHERE id=?")
-        .bind(id).execute(db).await?;
-    Ok(())
+        .bind(id).execute(&mut *db).await?;
+    tonearm_playlists::record_version(db, id, author, "sharing").await
 }
 
 /// The owner can remove a collaborator. A collaborator can leave.
@@ -137,7 +137,7 @@ pub async fn remove(
     {
         return Err(ApiError::NotFound("playlist member"));
     }
-    touch(&mut tx, &id).await?;
+    touch(&mut tx, &id, p.user_id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

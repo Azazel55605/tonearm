@@ -133,6 +133,7 @@ pub async fn execute<C: Catalog>(
             .fetch_one(&mut *tx)
             .await?;
             append(&mut tx, scope, &id, new.track_ids, version).await?;
+            record_version(&mut tx, &id, owner, "create").await?;
             Reply::Playlist(detail(&mut tx, scope, catalog, &id).await?)
         }
         Request::Change(id, change) => change_playlist(&mut tx, scope, catalog, id, change).await?,
@@ -166,6 +167,16 @@ async fn change_playlist<C: Catalog>(
     .ok_or(Error::NotFound)?;
     if role != "owner" && (role != "editor" || matches!(change, Change::Delete)) {
         return Err(Error::Forbidden);
+    }
+    let (operation, expected) = match &change {
+        Change::Add(v) => ("add", v.expected_updated_at),
+        Change::Remove(v) => ("remove", v.expected_updated_at),
+        Change::Reorder(v) => ("reorder", v.expected_updated_at),
+        Change::Edit(v) => ("edit", v.expected_updated_at),
+        Change::Delete => ("delete", None),
+    };
+    if expected.is_some_and(|v| old != v) {
+        return Err(Error::Conflict);
     }
     let version = next_version(db, owner).await?;
     let mut counts = None;
@@ -212,6 +223,7 @@ async fn change_playlist<C: Catalog>(
         sqlx::query!("UPDATE playlists SET updated_at=? WHERE id=?", version, id)
             .execute(&mut *db)
             .await?;
+        record_version(db, id, scope.owner(), operation).await?;
     }
     let playlist = detail(db, scope, catalog, id).await?;
     Ok(match counts {
@@ -243,15 +255,42 @@ fn valid_description(text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-async fn next_version(db: &mut SqliteConnection, owner: i64) -> Result<i64, Error> {
+/// Capture the order and metadata in the same transaction as the mutation.
+/// Archived file references are shared across versions and follow confirmed moves.
+///
+/// # Errors
+/// Returns any SQLite failure so the entire edit can be rolled back.
+pub async fn record_version(
+    db: &mut SqliteConnection,
+    id: &str,
+    author: i64,
+    operation: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO playlist_archive SELECT * FROM archive_entries WHERE playlist_id=?",
+    )
+    .bind(id)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query("INSERT INTO playlist_versions
+        SELECT id,updated_at,(SELECT name FROM personal_authors WHERE id=?),?,name,description,entries
+        FROM playlist_snapshot WHERE id=?").bind(author).bind(operation).bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// Allocate a monotonically increasing timestamp under the write lock.
+///
+/// # Errors
+/// Returns any SQLite failure.
+pub async fn next_version(db: &mut SqliteConnection, owner: i64) -> sqlx::Result<i64> {
     // Back-to-back edits in one millisecond still have distinct versions and sort in edit order.
-    Ok(sqlx::query_scalar(
+    sqlx::query_scalar(
         "SELECT max(coalesce(max(updated_at)+1,0), CAST(unixepoch('subsec')*1000 AS INTEGER))
          FROM playlists WHERE user_id=?",
     )
     .bind(owner)
     .fetch_one(db)
-    .await?)
+    .await
 }
 
 async fn append(
