@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlbumEditions } from "./Editions";
+import { DiscogsMatch } from "./Discogs";
 import { AlbumLookup } from "./OnlineMetadata";
 import { RecordingLookup } from "./Acoustid";
 import { ArrowLeft } from "lucide-react";
@@ -122,6 +123,7 @@ export function AlbumView({
               void api.album(album.id).then(setAlbum, (err: Error) => setError(err.message))
             }
           />
+          <DiscogsMatch key={`discogs-${album.id}`} albumId={album.id} title={album.title} />
           <AlbumEditions
             album={album}
             onChanged={() =>

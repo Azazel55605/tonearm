@@ -139,7 +139,7 @@ export interface EnrichmentSummary {
 }
 
 export type Provider =
-  "tunein" | "tidal" | "ytmusic" | "sunshine" | "orf" | "ard" | "archive" | "ambient";
+  "tunein" | "tidal" | "ytmusic" | "sunshine" | "orf" | "ard" | "archive" | "ambient" | "podcasts";
 export type TidalQuality = "high" | "lossless" | "max";
 export type YouTubeQuality = "normal" | "high";
 export interface ProviderStatus {
@@ -167,6 +167,7 @@ export interface ProviderItem {
   id: string;
   title: string;
   subtitle: string | null;
+  publishedAt?: number;
   durationMs: number | null;
   artwork: string | null;
   live: boolean;

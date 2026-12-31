@@ -124,6 +124,7 @@ import {
   Palette,
   QrCode,
   AppWindow,
+  Blocks,
   ShieldCheck,
   Waves,
 } from "lucide-react";
@@ -273,6 +274,8 @@ import {
 import { AmbientPanel, AmbientScreen, presetOf } from "./Ambient";
 import { AmbientNowSettings } from "./AmbientNow";
 import { ambientLayers } from "./ambientArt";
+import { IntegrationSettings } from "./IntegrationSettings";
+import { ListenBrainzPicks } from "./ListenBrainzPicks";
 import { ProviderScreen, StreamingScreen, StreamingSettings } from "./Streaming";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
@@ -1446,6 +1449,7 @@ function Connected({
   );
   const libraryEl = streaming ? (
     <StreamingPage
+      key={account}
       statuses={providers.list}
       picker={libraryPicker}
       connection={connectionPill}
@@ -1575,6 +1579,9 @@ function Connected({
       onRecipe: (saved) => openBuilder({ saved }),
       version: discoverVersion,
       cards: playlistScope === "server",
+      listenBrainz: online && playlistScope === "server" && (
+        <ListenBrainzPicks key={account} onPlay={actions.playTracks} />
+      ),
       scheduled: online && playlistScope === "server" && (
         <BroadcastsSection
           blocked={joinBlocked}
@@ -1585,7 +1592,17 @@ function Connected({
         />
       ),
     }),
-    [actions, openBuilder, openStation, discoverVersion, online, playlistScope, joinBlocked, say],
+    [
+      actions,
+      account,
+      openBuilder,
+      openStation,
+      discoverVersion,
+      online,
+      playlistScope,
+      joinBlocked,
+      say,
+    ],
   );
   const serverListening = useListeningApi("server", online);
   const serverPlaylists = usePlaylists("server").list ?? [];
@@ -2208,6 +2225,22 @@ function Connected({
                       <DesktopSettingsSection os={os} onOpenMini={() => void windows.showMini()} />
                       <ShortcutSettings bindings={bindings} change={setBindings} />
                     </div>
+                  ),
+                },
+              ]
+            : []),
+          ...(info || desktop
+            ? [
+                {
+                  id: "integrations",
+                  label: "Integrations",
+                  summary: desktop
+                    ? "ListenBrainz and Discord"
+                    : "ListenBrainz: recommendations and sharing what you play",
+                  icon: <Blocks size={18} />,
+                  keywords: "listenbrainz discord scrobble share presence podcast link token",
+                  content: (
+                    <IntegrationSettings account={online ? account : null} desktop={desktop} />
                   ),
                 },
               ]

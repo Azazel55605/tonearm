@@ -2682,6 +2682,151 @@ html[data-tv] .app-connect .app-form {
 .app-attribution {
   padding-block-start: var(--ta-space-2);
 }
+
+/* Settings → Integrations, and the forms for tokens and private links. */
+.app-integration,
+.app-podcast-manage,
+.app-podcast-problem,
+.app-secret-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--ta-space-3);
+}
+.app-integration > .app-secret-form,
+.app-podcast-manage > .app-secret-form,
+.app-secret-form > .ta-field {
+  justify-self: stretch;
+}
+.app-playback-settings > .app-secret-form {
+  gap: var(--ta-space-2);
+}
+:is(.app-integration, .app-podcast-manage, .app-podcast-problem, .app-discogs) p {
+  margin: 0;
+}
+.app-integration__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+.app-integration__problem {
+  margin: 0;
+}
+.app-integration__retry.ta-button {
+  justify-self: start;
+}
+.app-integration__facts {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  font-size: var(--ta-font-size-small);
+}
+.app-integration__facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--ta-space-4);
+}
+.app-integration__facts dt {
+  color: var(--ta-color-text-secondary);
+}
+.app-integration__facts dd {
+  margin: 0;
+}
+
+/* Streaming → Podcasts */
+.app-podcast-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ta-space-3);
+}
+.app-podcast-tools > .ta-field {
+  flex: 1 1 14rem;
+  max-inline-size: 26rem;
+}
+.app-podcasts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: var(--ta-space-2) var(--ta-space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-podcasts > li {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-inline-size: 0;
+}
+.app-podcasts__open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--ta-space-3);
+  min-inline-size: 0;
+  padding: var(--ta-space-2);
+  border: 0;
+  border-radius: var(--ta-radius-md);
+  background: none;
+  color: var(--ta-color-text-primary);
+  font: inherit;
+  text-align: start;
+}
+button.app-podcasts__open {
+  cursor: pointer;
+}
+.app-podcasts__text {
+  display: grid;
+  min-inline-size: 0;
+  font-size: var(--ta-font-size-small);
+}
+.app-podcasts__text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-podcasts__title {
+  font-size: var(--ta-font-size-body);
+}
+/* When it was refreshed matters most when that failed, so this line wraps. */
+.app-podcasts__text > :last-child {
+  white-space: normal;
+}
+.app-podcasts > li > :last-child {
+  flex: none;
+}
+
+/* Discover: what ListenBrainz already knows, for reading only. */
+.app-brainz-recent summary {
+  cursor: pointer;
+}
+.app-brainz-recent ul {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: var(--ta-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ta-font-size-small);
+}
+.app-brainz-recent li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ta-space-4);
+}
+.app-brainz-recent li > :first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.app-brainz-recent li > :last-child {
+  flex: none;
+}
+.app-discogs {
+  justify-items: start;
+}
+.app-discogs > .ta-discogs {
+  justify-self: stretch;
+}
 .app-attribution__rights {
   overflow-wrap: anywhere;
 }

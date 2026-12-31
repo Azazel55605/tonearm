@@ -2214,6 +2214,44 @@ button.ta-crumbs__item:hover {
   }
 }
 
+/* A Discogs edition, beside our own details of an album. */
+.ta-discogs__tracks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ta-discogs__tracks > li {
+  display: grid;
+  grid-template-columns: minmax(2.5rem, auto) minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+  align-items: baseline;
+  padding-block: var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+.ta-discogs__own {
+  display: block;
+  font-size: var(--ta-font-size-small);
+}
+.ta-discogs__source {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-1);
+  max-inline-size: 65ch;
+  font-size: var(--ta-font-size-small);
+}
+.ta-discogs__source p {
+  margin: 0;
+}
+.ta-discogs__link {
+  color: var(--ta-color-text-primary);
+  text-underline-offset: 0.2em;
+  text-decoration-color: var(--ta-color-line-strong);
+}
+.ta-discogs__link:hover {
+  text-decoration-color: currentcolor;
+}
+
 /* ---------- Now Playing, desktop ---------- */
 
 .ta-np-view {

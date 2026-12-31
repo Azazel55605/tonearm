@@ -378,6 +378,7 @@ export function DiscoverScreen({
           onBuild={(mode) => discover.onBuild(mode)}
         />
       )}
+      {api && discover?.listenBrainz}
       <h2 className="ta-title app-discover__title">Mixes</h2>
       {!api && !mixes.data?.length ? (
         <p className="ta-secondary">No downloaded mixes</p>

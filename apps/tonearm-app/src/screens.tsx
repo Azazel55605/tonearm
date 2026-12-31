@@ -5,6 +5,7 @@ import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
 import { OtherEditions } from "./OtherEditions";
 import { AlbumCredits, type PersonRef } from "./AlbumCredits";
+import { DiscogsEdition } from "./DiscogsEdition";
 import { ReaderButton } from "./AlbumReader";
 import { AlbumExtras } from "./KeepMaterials";
 import { readerAlbum } from "./reader";
@@ -176,7 +177,8 @@ export function trackRows(
       index={numbered(t, i)}
       title={t.title}
       artist={[t.artist.name, note?.(t)].filter(Boolean).join(" · ")}
-      durationSec={t.durationMs / 1000}
+      // Podcast feeds don't always give a length.
+      durationSec={t.provider && !t.durationMs ? null : t.durationMs / 1000}
       format={formatBadge(t.format)}
       current={t.id === currentId}
       onPlay={() => onPlay(i)}
@@ -1705,6 +1707,9 @@ export const AlbumScreen = memo(function AlbumScreen({
       )}
       <NotesSection item={{ kind: "album", id: a.id }} title={a.title} />
       <AlbumCredits tracks={tracks} onPerson={onPerson} />
+      {library.kind === "server" && (
+        <DiscogsEdition key={`discogs-${album.id}`} albumId={album.id} />
+      )}
       {library.kind === "server" && (
         <OtherEditions key={album.id} albumId={album.id} mobile={mobile} onOpen={onOpenAlbum} />
       )}

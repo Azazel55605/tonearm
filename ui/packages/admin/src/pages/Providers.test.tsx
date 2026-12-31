@@ -164,7 +164,8 @@ describe("Server providers", () => {
     render(<Providers />);
     const enable = await screen.findByRole("button", { name: "Enable TuneIn Radio" });
     expect(screen.queryByRole("button", { name: "Enable TIDAL" })).toBeNull();
-    expect(calls).toEqual(["/api/v1/providers"]);
+    // The Discogs card asks for its own status; nothing is browsed yet.
+    expect(calls.filter((c) => c !== "/api/v1/integrations")).toEqual(["/api/v1/providers"]);
     fireEvent.click(enable);
     fireEvent.click(await screen.findByRole("button", { name: "Browse TuneIn Radio" }));
     fireEvent.change(screen.getByLabelText("Search TuneIn Radio"), { target: { value: "r&b" } });

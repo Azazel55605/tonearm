@@ -30,6 +30,7 @@ export interface ProviderItem {
   subtitle: string | null;
   artworkId: number | null;
   artwork: string | null;
+  publishedAt?: number;
   durationMs: number | null;
   live: boolean;
   stream: string | null;
@@ -81,6 +82,7 @@ export const providerName: Record<AppProvider, string> = {
   ard: "ARD Sounds",
   archive: "Internet Archive",
   ambient: "Ambient sound",
+  podcasts: "Podcasts",
 };
 
 const appProviders = new Set<string>(Object.keys(providerName));
@@ -117,6 +119,7 @@ const collectionNames: Record<string, string> = {
   regions: "Regional",
   replay: "Catch-up",
   podcasts: "Podcasts",
+  subscriptions: "Subscriptions",
   programmes: "Programmes",
   broadcasters: "Broadcasters",
   audio: "Audio",
@@ -142,6 +145,7 @@ export const isBroadcaster = (p: string | undefined) => p === "orf" || p === "ar
 
 /** Replays reuse album navigation and the regular queue. */
 export function placeLabel(place: ProviderPlace) {
+  if (place.kind === "album" && place.provider === "podcasts") return "Podcast";
   if (place.kind === "album" && isBroadcaster(place.provider)) return "Programme";
   if (place.kind === "category" && place.provider === "orf") return "On demand";
   return kindName[place.kind as ProviderItemKind] ?? collectionName(place.kind);
@@ -176,6 +180,12 @@ export const providerApi = {
   statuses: () => server.get<ProviderStatus[]>("providers"),
   search: (q: string) =>
     server.get<SearchGroup[]>("providers/search?" + new URLSearchParams({ q: searchTerm(q) })),
+  /** Episodes of the podcasts this account subscribes to; asks no other service. */
+  searchPodcasts: (q: string, cursor?: string) => {
+    const params = new URLSearchParams({ q: searchTerm(q) });
+    if (cursor) params.set("cursor", cursor);
+    return server.get<ProviderPage>(`providers/podcasts/search?${params}`);
+  },
   browse: (provider: AppProvider, kind: string, id?: string, cursor?: string, format?: string) => {
     const params = new URLSearchParams({ kind });
     if (id) params.set("id", id);

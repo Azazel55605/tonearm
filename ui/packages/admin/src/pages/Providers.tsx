@@ -12,6 +12,7 @@ import {
   Waves,
 } from "lucide-react";
 import { Button, Dialog, Glass, SelectField, TextField } from "@tonearm/design";
+import { DiscogsCard } from "./Discogs";
 import {
   api,
   ApiError,
@@ -34,6 +35,7 @@ export const providerNames: Record<Provider, string> = {
   ard: "ARD Sounds",
   archive: "Internet Archive",
   ambient: "Ambient sound",
+  podcasts: "Podcasts",
 };
 
 /** Sources that need no account, with what turning them on offers. */
@@ -42,6 +44,7 @@ const openSources: Partial<Record<Provider, string>> = {
   orf: "Live radio, catch-up and podcasts from Ö1, Ö3, FM4 and the nine regional stations. No account needed.",
   ard: "30 live stations, plus shows and episodes on demand. No account needed.",
   archive: "Public recordings and live concerts, in FLAC or MP3. No account needed.",
+  podcasts: "Each listener can subscribe to public or private podcast feeds.",
   ambient: "Noise, ocean, rain and wind, made on this server for shared receivers.",
 };
 
@@ -123,6 +126,7 @@ export function Providers({ userId }: { userId?: number }) {
         {list.map((source) => (
           <ProviderPanel key={source.provider} userId={userId} source={source} refresh={refresh} />
         ))}
+        <DiscogsCard />
       </div>
     </div>
   );
@@ -212,7 +216,9 @@ function ProviderPanel({ source, refresh, userId }: PanelProps) {
   const account = about
     ? id === "ambient"
       ? "Generated audio"
-      : "Public access"
+      : id === "podcasts"
+        ? "Personal subscriptions"
+        : "Public access"
     : radio
       ? (source.username ?? "Public stations")
       : source.linked
@@ -923,6 +929,7 @@ function Attribution({ source }: { source: NonNullable<ProviderItem["source"]> }
 }
 
 function itemLabel(item: ProviderItem) {
+  if (item.provider === "podcasts") return item.kind === "album" ? "Podcast" : "Episode";
   if (item.provider === "ard" || item.provider === "orf") {
     if (item.kind === "album") return "Programme";
     if (item.kind === "track") return item.provider === "ard" ? "Episode" : "Recording";

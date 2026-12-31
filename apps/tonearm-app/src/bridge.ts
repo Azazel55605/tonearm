@@ -176,7 +176,8 @@ export interface Track {
   ambientWarning?: string | null;
 }
 
-export type AppProvider = "ytmusic" | "tunein" | "sunshine" | "orf" | "ard" | "archive" | "ambient";
+export type AppProvider =
+  "ytmusic" | "tunein" | "sunshine" | "orf" | "ard" | "archive" | "ambient" | "podcasts";
 /** Where a streamed track comes from. The strings are opaque provider IDs. */
 export interface ProviderRef {
   provider: AppProvider;

@@ -474,7 +474,12 @@ export function menuActions(
     if (h.openProvider && streamed.albumId) {
       const id = streamed.albumId;
       go.push({
-        label: isBroadcaster(streamed.provider) ? "Go to programme" : "Go to album",
+        label:
+          streamed.provider === "podcasts"
+            ? "Go to podcast"
+            : isBroadcaster(streamed.provider)
+              ? "Go to programme"
+              : "Go to album",
         icon: <Disc3 size={16} />,
         onSelect: () =>
           h.openProvider?.({ provider: streamed.provider, kind: "album", id, title: t.album.name }),

@@ -119,7 +119,8 @@ export interface TrackRowProps {
   index?: number | undefined;
   title: string;
   artist?: string | undefined;
-  durationSec: number;
+  /** Null when the length isn't known. */
+  durationSec: number | null;
   format?: string | undefined;
   /** Marks the row as the one currently playing. */
   current?: boolean;
@@ -171,7 +172,9 @@ export function TrackRow({
         <span className="ta-track-row__meta">
           {downloaded && <DownloadedMark />}
           {format && <span className="ta-data ta-tertiary ta-track-row__format">{format}</span>}
-          <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
+          {durationSec !== null && (
+            <span className="ta-data ta-secondary">{formatDuration(durationSec)}</span>
+          )}
         </span>
       </button>
       {favourite && (

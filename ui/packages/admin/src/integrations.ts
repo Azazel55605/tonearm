@@ -1,3 +1,6 @@
+import { musicIntegrations, type DiscogsCandidate, type DiscogsRelease } from "@tonearm/design";
+import type { Track } from "./api";
+
 /** Home Assistant pairings, and what they can be allowed to do. */
 
 export type OutputTarget = { type: "connect"; player: string } | { type: "cast"; device: number };
@@ -46,8 +49,18 @@ export const outputKey = (o: OutputTarget) => JSON.stringify(o);
 type Request = <T>(method: string, path: string, body?: unknown) => Promise<T>;
 
 export function integrationsApi(request: Request) {
+  const send = <T>(body: Record<string, unknown>) => request<T>("POST", "/integrations", body);
   return {
     integrations: {
+      ...musicIntegrations<Track>(send),
+      discogsLink: (token: string) => send<{ linked: true }>({ type: "discogsLink", token }),
+      discogsUnlink: () => send<{ linked: false }>({ type: "discogsUnlink" }),
+      discogsSearch: (albumId: number) =>
+        send<{ items: DiscogsCandidate[] }>({ type: "discogsSearch", albumId }),
+      discogsPreview: (releaseId: number) =>
+        send<{ release: DiscogsRelease }>({ type: "discogsPreview", releaseId }),
+      discogsMatch: (albumId: number, releaseId: number | null) =>
+        send<{ release: DiscogsRelease | null }>({ type: "discogsMatch", albumId, releaseId }),
       outputs: () => request<PairableOutput[]>("GET", "/jukebox/outputs"),
       cards: () => request<PairableCard[]>("GET", "/jukebox/cards"),
       /** Your Home Assistant pairings; card readers are managed in the app. */

@@ -871,6 +871,12 @@ body {
   align-items: center;
   gap: var(--ta-space-1) var(--ta-space-3);
 }
+.admin-discogs-item {
+  display: grid;
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
 .admin-snapshot > :last-child {
   margin-inline-start: auto;
 }

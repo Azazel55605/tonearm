@@ -12,6 +12,29 @@ function server(status: number, body?: unknown) {
 }
 
 describe("api client", () => {
+  it("keeps feed secrets in POST bodies and maps Discogs matches to editions", async () => {
+    const f = server(200, {});
+    const actions = createApi(f).integrations;
+    const url = "https://example.org/rss?key=private-link";
+    await actions.podcastAdd(url);
+    await actions.podcastReplace("show-id", url);
+    await actions.discogsMatch(12, 42);
+    await actions.discogsMatch(12, null);
+    const calls = f.mock.calls as unknown as [string, RequestInit][];
+    expect(
+      calls.map(([path, init]) => {
+        expect(path).toBe("/api/v1/integrations");
+        expect(init.method).toBe("POST");
+        return JSON.parse(String(init.body)) as unknown;
+      }),
+    ).toEqual([
+      { type: "podcastAdd", url },
+      { type: "podcastReplace", id: "show-id", url },
+      { type: "discogsMatch", albumId: 12, releaseId: 42 },
+      { type: "discogsMatch", albumId: 12, releaseId: null },
+    ]);
+  });
+
   it("sends JSON to /api/v1 with the session cookie", async () => {
     const f = server(200, { token: "tas_x", user: { id: 1, username: "a", role: "admin" } });
     await createApi(f).login("a", "secret password");

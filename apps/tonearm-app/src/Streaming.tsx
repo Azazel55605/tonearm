@@ -22,6 +22,9 @@ import { artUrl, errorText, type Track } from "./bridge";
 import { useItemMenu } from "./ItemMenu";
 import { useFavourites } from "./listening";
 import { ArchiveAttribution, CopyLink } from "./Attribution";
+import { integrations } from "./integrations";
+import { PodcastsHome } from "./Podcasts";
+import { useSnapshot } from "./useSnapshot";
 import {
   ARD_NOTICE_URL,
   collectionName,
@@ -88,6 +91,12 @@ function ArdNotice() {
   );
 }
 
+const longDate = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
 /** Pages of a place, appended with Load more. Restarts when the place changes. */
 function useProviderPages(place: ProviderPlace) {
   const key = JSON.stringify([place.provider, place.kind, place.id ?? null, place.format ?? null]);
@@ -106,7 +115,12 @@ function useProviderPages(place: ProviderPlace) {
   const at = cursor?.key === key ? cursor.value : undefined;
   useEffect(() => {
     let live = true;
-    providerApi.browse(place.provider, place.kind, place.id, at, place.format).then(
+    // The only search with pages: a listener's own podcasts.
+    const load =
+      place.provider === "podcasts" && place.kind === "search"
+        ? providerApi.searchPodcasts(place.id ?? "", at)
+        : providerApi.browse(place.provider, place.kind, place.id, at, place.format);
+    load.then(
       (page) => {
         if (!live) return;
         rememberSources(page.items);
@@ -164,16 +178,31 @@ export function ProviderItems({
   const menu = useItemMenu();
   const favourites = useFavourites();
   const songs = songsOf(items);
+  const podcasts = items[0]?.provider === "podcasts";
   const songLabel =
-    items[0]?.provider === "ard"
+    podcasts || items[0]?.provider === "ard"
       ? "Episodes"
       : items[0]?.provider === "orf"
         ? "Recordings"
         : "Songs";
   const groupLabel = (kind: string) =>
-    kind === "album" && isBroadcaster(items[0]?.provider)
-      ? "Programmes"
-      : collectionName(`${kind}s`);
+    kind === "album" && podcasts
+      ? "Podcasts"
+      : kind === "album" && isBroadcaster(items[0]?.provider)
+        ? "Programmes"
+        : collectionName(`${kind}s`);
+  // An episode's date, and outside its podcast's own page which podcast it's from.
+  const episodes = new Map(podcasts ? items.map((i) => [i.track?.id, i]) : []);
+  const episodeNote = (t: Track) => {
+    const item = episodes.get(t.id);
+    const show = item?.subtitle;
+    return [
+      item?.publishedAt ? longDate.format(item.publishedAt) : null,
+      show && show !== label && show !== t.artist.name ? show : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  };
   const unavailable = items.filter((i) => i.kind === "track" && !i.track).length;
   const stations = items.filter((i) => i.kind === "station");
   const groups = (["album", "playlist", "artist", "category"] as const)
@@ -210,14 +239,15 @@ export function ProviderItems({
                   menu,
                   null,
                   favourites,
+                  podcasts ? episodeNote : undefined,
                 )}
               </TrackList>
             )}
             {unavailable > 0 && (
               <p className="ta-tertiary app-provider-note">
                 {unavailable === 1
-                  ? "1 song isn't available to play."
-                  : `${unavailable} songs aren't available to play.`}
+                  ? `1 ${podcasts ? "episode" : "song"} isn't available to play.`
+                  : `${unavailable} ${podcasts ? "episodes" : "songs"} aren't available to play.`}
               </p>
             )}
           </>,
@@ -422,6 +452,25 @@ function StreamingSearch({
   );
 }
 
+function Podcasts({ onOpen, ...play }: PlayProps & { onOpen: OpenPlace }) {
+  const state = useSnapshot(integrations.status);
+  return (
+    <PodcastsHome
+      state={state}
+      onOpen={onOpen}
+      results={(q) => (
+        <ProviderBrowse
+          key={q}
+          place={{ provider: "podcasts", kind: "search", id: q, title: "your podcasts" }}
+          onOpen={onOpen}
+          empty={{ title: "Nothing found", body: "Try fewer words, or part of an episode’s name." }}
+          {...play}
+        />
+      )}
+    />
+  );
+}
+
 function ProviderHome({
   status,
   collection,
@@ -443,6 +492,7 @@ function ProviderHome({
     );
   // The same mixer as on This device; it plays through the server when the output needs it.
   if (provider === "ambient" && ambient) return <div className="app-provider-home">{ambient}</div>;
+  if (provider === "podcasts") return <Podcasts onOpen={onOpen} {...play} />;
   const roots = status.collections;
   if (!roots.length)
     return (
@@ -621,7 +671,14 @@ export function ProviderScreen({
   return (
     <div className="app-provider-page">
       <div className="app-library-head">
-        <Head label={`${placeLabel(place)} · ${providerName[place.provider]}`} title={place.title}>
+        <Head
+          label={
+            place.provider === "podcasts"
+              ? placeLabel(place)
+              : `${placeLabel(place)} · ${providerName[place.provider]}`
+          }
+          title={place.title}
+        >
           {place.subtitle && <p className="ta-secondary">{place.subtitle}</p>}
         </Head>
         {playable && songs.length > 0 && (
@@ -633,7 +690,7 @@ export function ProviderScreen({
             >
               Play
             </Button>
-            {place.provider !== "orf" && (
+            {place.provider !== "orf" && place.provider !== "podcasts" && (
               <Button icon={<Shuffle size={16} />} onClick={() => play.onPlay(shuffled(songs), 0)}>
                 Shuffle
               </Button>
@@ -642,6 +699,12 @@ export function ProviderScreen({
         )}
       </div>
       {place.provider === "ard" && !playable && <ArdNotice />}
+      {place.provider === "podcasts" && (
+        <p className="ta-secondary">
+          If you play an episode in a shared room, everyone there can see its title and where you
+          are in it.
+        </p>
+      )}
       {isBroadcaster(place.provider) && playable && (
         <p className="ta-secondary">
           Replays can expire. Availability depends on your server’s location.
