@@ -478,8 +478,8 @@ outline and the right arrow advanced playback by one second.
 
 ### PipeWire output
 
-- [X] Output device → "PipeWire (follows each track's sample rate)": sound
-      comes out, other apps keep sound.
+- [X] Output → This device → "PipeWire (follows each track's sample rate)":
+      sound comes out, other apps keep sound.
 - [X] Playing a 96 kHz album then a 44.1 kHz one: `pw-top` shows the graph
       switching rate, and the Signal Path's Output stage shows the graph rate
       (Unknown when it matches the track, Modified when PipeWire resamples).
@@ -490,8 +490,8 @@ outline and the right arrow advanced playback by one second.
 
 - [ ] The installer (.exe or .msi from the Release app workflow) installs and
       the app starts.
-- [ ] Output device lists each endpoint as "(exclusive)" plus "System default
-      (Windows mixer)".
+- [ ] Output → This device lists each endpoint as "(exclusive)" plus "System
+      default (Windows mixer)".
 - [ ] Exclusive: a 44.1 kHz and a 96 kHz track both play; the DAC shows the
       track's rate; the Signal Path shows Bit-perfect; other apps are silent
       meanwhile.
@@ -543,9 +543,9 @@ outline and the right arrow advanced playback by one second.
 
 ### Receivers
 
-- [X] Desktop: Output device lists only this computer's outputs, ending with a
-      Receivers row; the sidebar has Receivers under it. Phone: the Output tab
-      shows This device and Receivers.
+- [ ] Desktop: Output in the sidebar opens tabs for This device, Receivers and,
+      when signed in, Tonearm Connect. This device lists only this computer's
+      outputs. Phone: the Output tab lists the same destinations.
 - [X] Each receiver shows a status within a few seconds of opening the screen:
       Available when idle, Playing with a Tonearm session, Offline when
       unplugged, and Checking… only briefly.
@@ -1610,7 +1610,8 @@ Keep online sources off for the first two checks.
       quoted search and removing chips. Match a phrase in timed and plain
       lyrics, edit and remove a sidecar, rescan, and seek to a timed match.
 - [ ] Bookmark and seek to a CUE cut and chapters in a long file. Compare
-      streamed, downloaded and device playback. Loop with crossfade enabled.
+      streamed, downloaded and device playback. Turn on **Show A–B loop** in
+      Settings → Playback, then loop with crossfade enabled.
       Try invalid markers, pause, clearing, seeking outside the range and
       changing tracks. Check the controls disappear on live and remote audio.
       Start a bookmark jump on a slow receiver and switch to another player
