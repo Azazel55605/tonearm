@@ -17,6 +17,8 @@ use crate::{auth, config, router};
 
 #[path = "expanded_tests.rs"]
 mod expanded;
+#[path = "integrations/tests.rs"]
+mod integrations_api;
 #[path = "replay/tests.rs"]
 mod recordings;
 #[path = "ytmusic/tests.rs"]
@@ -61,6 +63,8 @@ impl Fixture {
                 .unwrap();
         });
         let providers = Arc::get_mut(&mut state.providers).unwrap();
+        providers.brainz = format!("{origin}/1");
+        providers.discogs.clone_from(&origin);
         providers.tunein.clone_from(&origin);
         providers.orf.clone_from(&origin);
         providers.ard.clone_from(&origin);
@@ -188,6 +192,9 @@ async fn service(uri: Uri, headers: HeaderMap, body: String) -> Response {
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
+    if let Some(reply) = integrations_api::reply(uri.path(), query, bearer, &body) {
+        return Json(reply).into_response();
+    }
     let reply = match uri.path() {
         "/radiothek/api/2.0/search/" => json!({"payload":[]}),
         "/search" => json!({"data":{"search":{"items":{"nodes":[]},"programSets":{"nodes":[]}}}}),

@@ -161,6 +161,7 @@ impl AppState {
 
 /// All routes: API, health, OpenAPI document and the admin UI.
 pub fn router(state: AppState) -> Router {
+    api::providers::start_integrations(&state);
     let (api, _) = api::routes();
     api.fallback(ui::serve)
         .layer(TraceLayer::new_for_http())

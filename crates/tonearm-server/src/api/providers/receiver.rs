@@ -74,6 +74,16 @@ impl Inputs {
                     128,
                 )
             }
+            Provider::Podcasts => (
+                format!("podcasts-{user}-{}", info.id),
+                match track.format.codec.as_str() {
+                    "AAC" => ".m4a",
+                    "Ogg" => ".ogg",
+                    "FLAC" => ".flac",
+                    _ => ".mp3",
+                },
+                512,
+            ),
             Provider::Archive => (
                 format!("archive-{user}-{}", info.id),
                 if track.format.codec == "FLAC" {

@@ -4,6 +4,9 @@ pub(super) mod ambient;
 mod archive;
 pub(crate) mod credentials;
 mod http;
+mod integrations;
+use integrations::podcasts;
+pub(crate) use integrations::start as start_integrations;
 pub(crate) mod library;
 mod radio;
 pub(crate) mod receiver;
@@ -31,6 +34,7 @@ use crate::{AppState, StartError};
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list))
+        .routes(routes!(integrations::handle))
         .routes(routes!(radio::now))
         .routes(routes!(ambient::mix))
         .routes(routes!(ambient::catalogue))
@@ -66,6 +70,10 @@ pub(crate) async fn resume_logins(s: &AppState) -> Result<(), sqlx::Error> {
 
 pub(crate) struct Providers {
     http: http::Http,
+    workers: std::sync::Once,
+    brainz: String,
+    discogs: String,
+    discogs_gate: Mutex<integrations::discogs::Cache>,
     tunein: String,
     archive: String,
     orf: String,
@@ -77,6 +85,9 @@ pub(crate) struct Providers {
     // Serialize link, unlink and token rotation without holding a database
     // transaction over a network call. Keep the lock table bounded.
     accounts: [Mutex<()>; 64],
+    // Network refreshes must not block a music provider renewing its login.
+    feeds: [Mutex<()>; 64],
+    listens: [Mutex<()>; 64],
     covers: [Mutex<()>; 16],
 }
 
@@ -84,6 +95,10 @@ impl Providers {
     pub(crate) fn new() -> Result<Self, StartError> {
         Ok(Self {
             http: http::Http::new()?,
+            workers: std::sync::Once::new(),
+            brainz: "https://api.listenbrainz.org/1".into(),
+            discogs: "https://api.discogs.com".into(),
+            discogs_gate: Mutex::default(),
             tunein: "https://opml.radiotime.com".into(),
             archive: "https://archive.org".into(),
             orf: "https://audioapi.orf.at".into(),
@@ -93,12 +108,22 @@ impl Providers {
             tidal: tidal::Client::from_env(),
             ytmusic: ytmusic::Client::from_env(),
             accounts: std::array::from_fn(|_| Mutex::new(())),
+            feeds: std::array::from_fn(|_| Mutex::new(())),
+            listens: std::array::from_fn(|_| Mutex::new(())),
             covers: std::array::from_fn(|_| Mutex::new(())),
         })
     }
 
     fn account(&self, user: i64) -> &Mutex<()> {
         &self.accounts[usize::from(user.to_le_bytes()[0]) % self.accounts.len()]
+    }
+
+    fn feeds(&self, user: i64) -> &Mutex<()> {
+        &self.feeds[usize::from(user.to_le_bytes()[0]) % self.feeds.len()]
+    }
+
+    fn listens(&self, user: i64) -> &Mutex<()> {
+        &self.listens[usize::from(user.to_le_bytes()[0]) % self.listens.len()]
     }
 
     fn tidal(&self) -> ApiResult<&tidal::Client> {
@@ -128,10 +153,11 @@ pub(crate) enum Provider {
     Ard,
     Archive,
     Ambient,
+    Podcasts,
 }
 
 impl Provider {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Tunein,
         Self::Tidal,
         Self::Ytmusic,
@@ -140,6 +166,7 @@ impl Provider {
         Self::Ard,
         Self::Archive,
         Self::Ambient,
+        Self::Podcasts,
     ];
 
     fn parse(name: &str) -> ApiResult<Self> {
@@ -173,6 +200,7 @@ impl Provider {
                 "artwork",
             ],
             Self::Archive => vec!["queue", "artwork", "formats", "attribution"],
+            Self::Podcasts => vec!["queue", "artwork", "subscriptions"],
             Self::Ambient => vec!["queue", "mix"],
             Self::Ytmusic => vec!["queue", "artwork", "lyrics", "trackDetails"],
             Self::Tidal => vec![],
@@ -187,6 +215,7 @@ impl Provider {
             Self::Orf => "ORF Sound",
             Self::Ard => "ARD Sounds",
             Self::Archive => "Internet Archive",
+            Self::Podcasts => "Podcasts",
             Self::Ambient => "Ambient sound",
         }
     }
@@ -200,6 +229,7 @@ impl Provider {
             Self::Orf => "orf",
             Self::Ard => "ard",
             Self::Archive => "archive",
+            Self::Podcasts => "podcasts",
             Self::Ambient => "ambient",
         }
     }
@@ -317,6 +347,7 @@ async fn status(s: &AppState, user: i64, provider: Provider) -> ApiResult<Provid
             None,
         ),
         Provider::Archive => (true, false, vec!["audio", "concerts"], None),
+        Provider::Podcasts => (true, false, vec!["subscriptions"], None),
         Provider::Ambient => (true, false, vec!["sounds"], None),
         Provider::Tunein => {
             let mut rows = vec!["trending", "music", "local", "talk", "sports"];
@@ -515,6 +546,9 @@ struct ProviderItem {
     subtitle: Option<String>,
     artwork: Option<String>,
     duration_ms: Option<u64>,
+    /// Publication time of a podcast episode, in Unix milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    published_at: Option<i64>,
     live: bool,
     /// Relative, authenticated Tonearm URL. Absent for folders and unplayable items.
     stream: Option<String>,
@@ -543,6 +577,7 @@ impl ProviderItem {
             subtitle: None,
             artwork: None,
             duration_ms: None,
+            published_at: None,
             artwork_id: None,
             track: None,
             formats: Vec::new(),
@@ -580,6 +615,7 @@ async fn find(s: &AppState, user: i64, provider: Provider, q: &str) -> ApiResult
     enabled(s, provider).await?;
     let page = match provider {
         Provider::Archive => archive::search(&s.providers, Some(q), false, None).await?,
+        Provider::Podcasts => return podcasts::page(s, user, None, Some(q)).await,
         Provider::Ambient => ambient::browse(None, Some(q))?,
         Provider::Orf | Provider::Ard => replay::search(&s.providers, provider, q).await?,
         Provider::Sunshine => radio::catalogue(provider, None, Some(q))?,
@@ -634,6 +670,7 @@ async fn search_all(
         Provider::Ard,
         Provider::Archive,
         Provider::Ambient,
+        Provider::Podcasts,
     ];
     let groups = futures_util::future::try_join_all(sources.into_iter().map(group)).await?;
     Ok(Json(groups.into_iter().flatten().collect()))
@@ -650,6 +687,18 @@ async fn search(
 ) -> ApiResult<Json<ProviderPage>> {
     p.require(Scope::Read)?;
     if let Some(cursor) = query.cursor.as_deref() {
+        if provider == Provider::Podcasts {
+            enabled(&s, provider).await?;
+            let browse = Browse {
+                kind: "search".into(),
+                id: None,
+                cursor: Some(cursor.into()),
+                format: None,
+            };
+            return podcasts::page(&s, p.user_id, Some(&browse), Some(query.term()?))
+                .await
+                .map(Json);
+        }
         if provider != Provider::Archive {
             return Err(invalid());
         }
@@ -705,6 +754,11 @@ async fn browse(
     enabled(&s, provider).await?;
     let page = match provider {
         Provider::Archive => archive::browse(&s.providers, &query).await?,
+        Provider::Podcasts => {
+            return podcasts::page(&s, p.user_id, Some(&query), None)
+                .await
+                .map(Json);
+        }
         Provider::Ambient => ambient::browse(Some(&query), None)?,
         Provider::Orf | Provider::Ard if replay::collection(&query) => {
             replay::browse(&s.providers, provider, &query).await?
@@ -754,6 +808,9 @@ async fn stream(
             .await
         }
         Provider::Archive => archive::stream(&s.providers, &id, &headers).await,
+        Provider::Podcasts => {
+            podcasts::stream(&library::Context::from(&s), p.user_id, &id, &headers).await
+        }
         Provider::Ambient => ambient::by_key(&s, p.user_id, &id, &headers).await,
         Provider::Tidal => tidal::stream(&s, p.user_id, &id, &headers).await,
         Provider::Ytmusic => {

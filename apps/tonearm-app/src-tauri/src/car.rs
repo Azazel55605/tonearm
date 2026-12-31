@@ -10,6 +10,7 @@ fn provider_name(key: &str) -> Option<&'static str> {
         "orf" => Some("ORF Sound"),
         "ard" => Some("ARD Sounds"),
         "archive" => Some("Internet Archive"),
+        "podcasts" => Some("Podcasts"),
         "ambient" => Some("Ambient sound"),
         _ => None,
     }

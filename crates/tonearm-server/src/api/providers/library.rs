@@ -64,6 +64,18 @@ fn name_id(remote: Option<&str>, fallback: i64) -> i64 {
     })
 }
 
+fn extension(codec: &str, caf: bool) -> &'static str {
+    match codec {
+        "PCM" if caf => "caf",
+        "FLAC" => "flac",
+        "PCM" => "wav",
+        "MP3" => "mp3",
+        "Ogg" => "ogg",
+        "Radio" => "radio",
+        _ => "m4a",
+    }
+}
+
 impl Row {
     fn track(self) -> Track {
         let provider = Provider::parse(&self.provider).unwrap_or(Provider::Ytmusic);
@@ -86,14 +98,7 @@ impl Row {
         let caf = layout
             .zip(generated)
             .is_some_and(|((minutes, channels), f)| !f.fits_wav_for(minutes, channels));
-        let ext = match codec.as_str() {
-            "PCM" if caf => "caf",
-            "FLAC" => "flac",
-            "PCM" => "wav",
-            "MP3" => "mp3",
-            "Radio" => "radio",
-            _ => "m4a",
-        };
+        let ext = extension(&codec, caf);
         let artist = self.artist.unwrap_or_else(|| label.to_owned());
         let artist_id = name_id(d.artist_id.as_deref(), self.id);
         Track {
@@ -284,7 +289,7 @@ impl From<&AppState> for Context {
 /// Only for IDs already admitted to a shared queue or its active media grant.
 pub(crate) async fn queue_owner(db: &SqlitePool, id: i64) -> ApiResult<i64> {
     sqlx::query_scalar("SELECT t.user_id FROM provider_tracks t JOIN providers p ON p.provider=t.provider
-        WHERE t.id=? AND p.enabled AND (t.provider IN ('tunein','sunshine','orf','ard','archive','ambient') OR EXISTS(
+        WHERE t.id=? AND p.enabled AND (t.provider IN ('tunein','sunshine','orf','ard','archive','ambient','podcasts') OR EXISTS(
            SELECT 1 FROM provider_accounts a WHERE a.provider=t.provider AND a.user_id=t.user_id AND a.credentials IS NOT NULL))")
         .bind(id)
         .fetch_optional(db)
@@ -316,6 +321,7 @@ pub(crate) async fn stream_as(
     check_enabled(&s.db, &s.providers, provider).await?;
     let mut res = match provider {
         Provider::Ytmusic => ytmusic::stream(s, user, &item.id, headers).await?,
+        Provider::Podcasts => super::podcasts::stream(s, user, &item.id, headers).await?,
         Provider::Archive => archive::stream(&s.providers, &item.id, headers).await?,
         Provider::Ambient => {
             let mix = item.ambient.as_deref().ok_or(ApiError::NotFound("mix"))?;
@@ -397,6 +403,11 @@ pub(crate) async fn artwork(
     {
         return Ok(data);
     }
+    let url = if provider == "podcasts" {
+        super::podcasts::cover(s, user, &url).await?
+    } else {
+        url
+    };
     let mut response = s.providers.http.open(&url, false, None).await?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| http::unreachable())? {

@@ -1,5 +1,6 @@
 //! Listening history on this device: counts what the engine and direct casting play,
 //! keeps server plays until the server takes them, and honours Pause history.
+pub(crate) mod device_listens;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -62,6 +63,7 @@ pub struct History {
     dir: PathBuf,
     recorder: Mutex<Recorder>,
     pending: Mutex<Vec<Pending>>,
+    device: device_listens::Outbox,
     wake: Notify,
 }
 
@@ -170,8 +172,31 @@ impl History {
                 ..Recorder::default()
             }),
             pending: Mutex::new(read(&dir.join("pending-plays.json"))),
+            device: device_listens::Outbox::load(dir),
             wake: Notify::new(),
         }
+    }
+
+    #[cfg(desktop)]
+    pub(crate) fn presence(&self) -> Option<(Remembered, u64)> {
+        let r = lock(&self.recorder);
+        let id = r.engine.track?;
+        if r.paused
+            || !r.engine.playing
+            || tonearm_core::ambient::is_local(id)
+            || tonearm_core::is_provider_id(id)
+        {
+            return None;
+        }
+        let track = r.texts.get(&id)?;
+        if track.title.trim().is_empty() || track.artist.trim().is_empty() {
+            return None;
+        }
+        let now = u64::try_from(tonearm_listening::now_ms()).ok()?;
+        Some((
+            track.clone(),
+            now.saturating_sub(r.engine.position_ms) / 1000,
+        ))
     }
 
     pub fn paused(&self) -> bool {
@@ -208,6 +233,7 @@ impl History {
                 r.engine = EngineState::default();
             }
             r.cast = Counter::default();
+            r.engine.counter = Counter::default();
             r.account = account;
         }
         self.wake.notify_one();
@@ -230,6 +256,11 @@ impl History {
         };
         let (device, server): (Vec<_>, Vec<_>) = plays.into_iter().partition(|p| p.track_id < 0);
         if !device.is_empty() {
+            if let Some(account) = account.as_deref()
+                && self.device.queue(account, &device)
+            {
+                self.wake.notify_one();
+            }
             let library = library.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = library.record_plays(device).await {
@@ -287,10 +318,14 @@ impl History {
         let Some((account, client)) = server.history_connection() else {
             return true;
         };
-        self.send_pending(&account, |batch| {
+        let sent = self.send_pending(&account, |batch| {
             let body = serde_json::json!({ "plays": batch });
             client.send_json("POST", "plays", Some(&body)).is_ok()
-        })
+        });
+        let shared = self.device.flush(&account, |body| {
+            client.send_json("POST", "integrations", Some(&body)).ok()
+        });
+        sent && shared
     }
 }
 
@@ -387,6 +422,22 @@ mod tests {
             ms += 1_000;
         }
         out
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn presence_is_hidden_for_paused_history_or_provider_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = History::load(dir.path());
+        let provider = 1_i64 << 50;
+        h.remember(vec![song(-1, 60000), song(provider, 60000)]);
+        play_through(&h, -1, 1000);
+        assert!(h.presence().is_some());
+        h.set_paused(true).unwrap();
+        assert!(h.presence().is_none());
+        h.set_paused(false).unwrap();
+        play_through(&h, provider, 1000);
+        assert!(h.presence().is_none());
     }
 
     #[test]

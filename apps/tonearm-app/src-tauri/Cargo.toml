@@ -38,7 +38,7 @@ sha2.workspace = true
 tonearm-cast.workspace = true
 tonearm-lights.workspace = true
 axum.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 futures-util.workspace = true
 tower.workspace = true
 tower-http = { workspace = true, features = ["cors", "fs"] }
@@ -47,6 +47,7 @@ tonearm-core.workspace = true
 tonearm-engine = { path = "../../../crates/tonearm-engine", features = ["pipewire"] }
 tonearm-client = { path = "../../../crates/tonearm-client" }
 tauri = { version = "2.13.0", features = [] }
+tauri-plugin-opener.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

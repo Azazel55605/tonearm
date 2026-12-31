@@ -74,6 +74,28 @@ pub struct Server {
     conn: RwLock<Option<Connection>>,
 }
 
+// App calls only manage the signed-in listener. The native recorder owns
+// device uploads and Discogs credentials are managed in the admin UI.
+fn integration_request(body: Option<&serde_json::Value>) -> bool {
+    matches!(
+        body.and_then(|v| v.get("type"))
+            .and_then(serde_json::Value::as_str),
+        Some(
+            "status"
+                | "listenBrainzLink"
+                | "listenBrainzSharing"
+                | "listenBrainzRetry"
+                | "listenBrainzUnlink"
+                | "listenBrainzDiscover"
+                | "podcastAdd"
+                | "podcastReplace"
+                | "podcastRefresh"
+                | "podcastRemove"
+                | "discogsRelease"
+        )
+    )
+}
+
 // Guest browsers use separate, limited credentials directly against the
 // server. Keep the saved login scoped to host and membership requests.
 fn sharing_request(method: &str, path: &str) -> bool {
@@ -362,6 +384,7 @@ impl Server {
                 path,
                 "providers/ambient/mix" | "sendspin" | "library/editions/compare"
             ))
+            || (method == "POST" && path == "integrations" && integration_request(body))
             || sharing_request(method, path)
             || matches!(
                 (method, path),
@@ -371,7 +394,7 @@ impl Server {
                 ) | ("PUT", "lighting")
             )
         {
-            // Provider linking and global configuration stay in server admin.
+            // Shared provider credentials and configuration stay in server admin.
             // The receiver page's light controls save the server's lights; the
             // server only accepts that from an admin.
         } else if tonearm_listening::is_listening_path(path) {
@@ -851,6 +874,26 @@ mod provider_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_integrations_keep_administration_and_device_uploads_out_of_the_bridge() {
+        for allowed in [
+            "status",
+            "podcastAdd",
+            "podcastReplace",
+            "listenBrainzSharing",
+            "discogsRelease",
+        ] {
+            assert!(super::integration_request(Some(
+                &serde_json::json!({"type":allowed})
+            )));
+        }
+        for restricted in ["discogsMatch", "discogsLink", "deviceListens"] {
+            assert!(!super::integration_request(Some(
+                &serde_json::json!({"type":restricted})
+            )));
+        }
+    }
 
     #[test]
     fn sharing_requests_only_accept_host_and_membership_paths() {

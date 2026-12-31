@@ -71,7 +71,7 @@ impl Resolve for PublicDns {
     }
 }
 
-fn allowed(url: &Url, live: bool) -> bool {
+pub(super) fn allowed(url: &Url, live: bool) -> bool {
     (url.scheme() == "https" || (live && url.scheme() == "http"))
         && url.username().is_empty()
         && url.password().is_none()
@@ -189,6 +189,9 @@ impl Http {
 /// bodies and request URLs may contain secrets and never go to logs or clients.
 pub(super) async fn document(request: RequestBuilder) -> ApiResult<(StatusCode, Value)> {
     let mut res = request.send().await.map_err(|_| unreachable())?;
+    if res.status() == StatusCode::NO_CONTENT {
+        return Ok((res.status(), Value::Null));
+    }
     if res.status() == StatusCode::TOO_MANY_REQUESTS {
         return Err(ApiError::Provider(
             "The provider is busy. Please try again later.",

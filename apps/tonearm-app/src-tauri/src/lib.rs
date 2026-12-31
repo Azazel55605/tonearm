@@ -26,10 +26,13 @@ mod desktop;
 mod desktop_audio;
 mod device;
 mod diagnostics;
+#[cfg(desktop)]
+mod discord;
 mod downloads;
 mod favourites;
 mod history;
 mod lighting;
+mod links;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod music_cards;
@@ -179,6 +182,8 @@ struct AppData {
     visualizer: visualizer::State,
     favourites: favourites::Favourites,
     history: history::History,
+    #[cfg(desktop)]
+    discord: discord::Presence,
     alerts: personal::Alerts,
     lighting: lighting::Lighting,
     sleep: Arc<sleep::Sleep>,
@@ -1103,6 +1108,8 @@ fn build_state(
         sendspin: sendspin::Receiver::load(&config_dir),
         connect: connect::Connect::new(&config_dir, &server),
         history,
+        #[cfg(desktop)]
+        discord: discord::Presence::load(&config_dir),
         sleep: Arc::default(),
         favourites: favourites::Favourites::default(),
         device,
@@ -1126,6 +1133,8 @@ fn build_state(
     tauri::async_runtime::spawn(connect::sessions::persist(state.clone()));
     lighting::start(&state);
     tauri::async_runtime::spawn(history::upload(state.clone()));
+    #[cfg(desktop)]
+    tauri::async_runtime::spawn(discord::run(state.clone()));
     tauri::async_runtime::spawn(personal::poll(state.clone()));
     Ok(state)
 }
@@ -1210,6 +1219,12 @@ fn runtime() -> (tauri::Context<tauri::Wry>, tauri::Builder<tauri::Wry>) {
         (context, builder)
     };
     let builder = builder
+        // Pages open links through `open_link`, which checks where they lead.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(setup)
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
@@ -1257,6 +1272,7 @@ pub fn run() {
     let app = builder
         .invoke_handler(tauri::generate_handler![
             app_info,
+            links::open_link,
             #[cfg(target_os = "android")]
             tv::commands::tv_watch,
             #[cfg(target_os = "android")]
@@ -1277,9 +1293,15 @@ pub fn run() {
             lighting::lighting_save,
             lighting::lighting_discover,
             favourites::media_favourites,
+            #[cfg(desktop)]
+            discord::discord_get,
+            #[cfg(desktop)]
+            discord::discord_set,
             history::history_get,
             history::history_set_paused,
             history::history_remember,
+            history::device_listens::device_listens_get,
+            history::device_listens::device_listens_set,
             sleep::sleep_get,
             sleep::sleep_set,
             ambient::ambient_get,

@@ -67,6 +67,7 @@ use crate::AppState;
         (name = "connect",description = "Native players, resume and playback schedules"),
         (name = "rooms", description = "Shared listening, requests, voting and synchronized outputs"),
         (name = "media", description = "Streaming and artwork"),
+        (name = "integrations", description = "Listening, podcasts and Discogs"),
         (name = "providers", description = "External music and live radio"),
         (name = "scans", description = "Library scans"),
         (name = "scenes", description = "Private listening scenes"),

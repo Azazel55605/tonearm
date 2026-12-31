@@ -14,7 +14,7 @@ async fn stations_are_private_live_favourites_and_quality_is_stable() {
         enable(&f, name).await;
     }
     let providers = f.admin("GET", "", Value::Null, 200).await;
-    assert_eq!(providers.as_array().unwrap().len(), 8);
+    assert_eq!(providers.as_array().unwrap().len(), 9);
     let list = f
         .admin(
             "GET",
