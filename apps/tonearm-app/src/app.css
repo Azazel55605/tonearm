@@ -1188,6 +1188,29 @@ html[data-tv] .app-connect .app-form {
   translate: 100% 0;
   pointer-events: none;
 }
+/* Android can draw a page a frame late, for example when a new cover changes its colours, and
+   whatever is underneath flashes through. So covered pages wait out of view, as the library does
+   under Now playing. They leave once the page over them has slid in, and are back in place at once
+   for a swipe. Moving them keeps their scroll position and restyles nothing inside. */
+.app-mobile__content > .app-scroll--library:has(~ .app-scroll--detail) {
+  translate: 0 -200vh;
+  transition: translate 0s linear var(--ta-motion-duration-base);
+}
+/* Not translate: that one slides, so going back would drop the page in from above. */
+.app-mobile__content > .app-scroll--detail:has(~ .app-scroll--detail) {
+  inset: -200vh 0 200vh;
+  transition: inset 0s linear var(--ta-motion-duration-base);
+}
+.app-mobile__content
+  > .app-scroll--library:has(~ .app-scroll--detail:is([data-dragging], [data-dismissed])) {
+  translate: none;
+  transition: none;
+}
+.app-mobile__content
+  > .app-scroll--detail:has(~ .app-scroll--detail:is([data-dragging], [data-dismissed])) {
+  inset: 0;
+  transition: none;
+}
 @keyframes app-browse-in {
   from {
     opacity: 0.6;
