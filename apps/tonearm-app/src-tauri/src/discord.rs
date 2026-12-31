@@ -18,6 +18,15 @@ use tokio::{
 
 const LIMIT: usize = 64 * 1024;
 const WAIT: Duration = Duration::from_secs(3);
+// Discord's public Rich Presence identifier. Keep it a string across the JS bridge.
+const TONEARM_APPLICATION_ID: &str = "1588200116530061496";
+
+fn default_application_id() -> &'static str {
+    option_env!("TONEARM_DISCORD_APPLICATION_ID")
+        .map(str::trim)
+        .filter(|id| valid(id))
+        .unwrap_or(TONEARM_APPLICATION_ID)
+}
 
 #[derive(Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -38,12 +47,11 @@ impl Presence {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if settings.application_id.is_empty() {
-            settings.application_id = option_env!("TONEARM_DISCORD_APPLICATION_ID")
-                .unwrap_or_default()
-                .into();
+        if !valid(&settings.application_id) {
+            // A missing or damaged preference must never enable sharing.
+            settings.enabled = false;
+            settings.application_id = default_application_id().into();
         }
-        settings.enabled &= valid(&settings.application_id);
         Self {
             settings: Mutex::new(settings),
             status: Mutex::new("waiting"),
@@ -66,7 +74,12 @@ impl Presence {
         } else {
             "disabled"
         };
-        json!({"enabled":s.enabled,"applicationId":s.application_id,"status":status})
+        json!({
+            "enabled": s.enabled,
+            "applicationId": s.application_id,
+            "defaultApplicationId": default_application_id(),
+            "status": status,
+        })
     }
 }
 
@@ -87,13 +100,18 @@ pub(crate) fn discord_set(
     enabled: bool,
     application_id: String,
 ) -> Result<Value, String> {
-    let application_id = application_id.trim().to_owned();
-    if (enabled || !application_id.is_empty()) && !valid(&application_id) {
+    let application_id = application_id.trim();
+    let application_id = if application_id.is_empty() {
+        default_application_id()
+    } else {
+        application_id
+    };
+    if !valid(application_id) {
         return Err("Enter the numeric Discord application ID.".into());
     }
     let next = Settings {
         enabled,
-        application_id,
+        application_id: application_id.into(),
     };
     let mut current = state
         .discord
@@ -306,10 +324,42 @@ pub(crate) async fn run(s: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_installs_have_a_ready_id_but_do_not_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Presence::load(dir.path()).snapshot();
+        assert_eq!(state["enabled"], false);
+        assert_eq!(state["status"], "disabled");
+        assert_eq!(state["applicationId"], state["defaultApplicationId"]);
+        assert_eq!(state["applicationId"], default_application_id());
+        assert!(valid(default_application_id()));
+        assert!(!dir.path().join("discord.json").exists());
+    }
+
+    #[test]
+    fn upgrades_preserve_custom_ids_and_consent_but_never_enable_a_broken_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("discord.json");
+        let custom = "12345678901234567891";
+        for enabled in [true, false] {
+            crate::save_json(&path, &json!({"enabled":enabled,"applicationId":custom})).unwrap();
+            let state = Presence::load(dir.path()).snapshot();
+            assert_eq!(state["applicationId"], custom);
+            assert_eq!(state["enabled"], enabled);
+        }
+        for invalid in ["", "oops", "99999999999999999999"] {
+            crate::save_json(&path, &json!({"enabled":true,"applicationId":invalid})).unwrap();
+            let state = Presence::load(dir.path()).snapshot();
+            assert_eq!(state["applicationId"], default_application_id());
+            assert_eq!(state["enabled"], false);
+        }
+    }
+
     #[tokio::test]
     async fn handshake_and_bounded_frames() {
         let (mut client, mut fake) = tokio::io::duplex(8192);
-        let id = "123456789012345678";
+        let id = default_application_id();
         assert!(valid(id));
         let (ok, ()) = tokio::join!(handshake(&mut client, id), async {
             assert_eq!(fake.read_u32_le().await.unwrap(), 0);

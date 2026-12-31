@@ -160,16 +160,24 @@ store. The server builds links from numeric release IDs.
 
 ## Discord Rich Presence
 
-Desktop only. This feature works with device music even when disconnected
-from a Tonearm server. A Discord desktop client and a Discord application
-ID are needed. A build may supply the public ID through
-`TONEARM_DISCORD_APPLICATION_ID` at compile time. Otherwise offer the
-numeric ID field from the [Discord developer portal](https://discord.com/developers/applications).
-Keep the ID a **string** because a JavaScript number can lose digits.
-Never ask for a Discord password, user token or application secret.
+On desktop, open Discord and turn on **Settings → Integrations → Discord →
+Show what I’m playing on Discord** in Tonearm. The app includes Tonearm’s
+public Discord application ID. You don’t need a developer account, a token
+or a Tonearm server to share music stored on your computer.
+
+**Advanced** lets you save a different application ID from the
+[Discord developer portal](https://discord.com/developers/applications).
+**Use default** restores the ID bundled with your build. Neither action
+changes whether sharing is enabled. Upgrades keep a valid saved ID and your
+sharing preference.
+
+Custom builds can set `TONEARM_DISCORD_APPLICATION_ID` at compile time.
+Keep IDs as strings throughout the bridge so JavaScript preserves every
+digit. Never bundle a client secret or bot token.
 
 - `integrations.discord()` and `integrations.setDiscord(enabled, applicationId)`
-  return `{ enabled, applicationId, status }` from `discord_get` and `discord_set`.
+  return `{ enabled, applicationId, defaultApplicationId, status }` from
+  `discord_get` and `discord_set`.
   Poll only while this panel is visible. States are `disabled`, `waiting`,
   `connecting`, `connected`, `active`, `unavailable` and `rejected`.
   The desktop retries after 15 seconds if Discord is closed.
@@ -178,6 +186,17 @@ Never ask for a Discord password, user token or application secret.
   process ID via [Discord local RPC](https://docs.discord.com/developers/topics/rpc).
   Pause, stop, Pause history and disabling clear the activity. Provider
   streams, podcasts, ambient playback and mirrored playback stay excluded.
+
+### The track is missing from my Discord profile
+
+When Tonearm says **Discord received the current track**, the desktop
+client has acknowledged the activity. Tonearm cannot check who can see it.
+In Discord, check **User Settings → Activity Sharing → Share my activity**
+and choose the audience you want. This setting also affects other apps.
+If the application is listed under **Registered Games**, check its individual
+visibility setting too. Try playing a new track and open your full profile.
+Look for Tonearm or the name of your custom application.
+See [Discord’s activity sharing guide](https://support.discord.com/hc/en-us/articles/7931156448919-Activity-Sharing-on-Discord-FAQ).
 
 ## Operations and later candidates
 

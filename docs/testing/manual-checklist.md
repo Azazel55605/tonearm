@@ -1648,7 +1648,10 @@ Keep online sources off for the first two checks.
       match one. Verify the app shows the correct track order, labels,
       credits and linked attribution. Clear the match, reconnect and
       disconnect. Verify a non-admin cannot change the settings or matches.
-- [ ] Try desktop presence with Discord closed, then open it during playback.
+- [ ] On a fresh desktop install, verify Discord sharing starts off and can
+      be enabled without entering an ID. Check a previously saved custom ID
+      after upgrading and try **Advanced → Use default** with sharing off.
+      Try desktop presence with Discord closed, then open it during playback.
       Check title, artist and timeline on Windows and Linux. Seek, pause,
       switch to a podcast, enable Pause history, revoke presence and quit.
       Verify the activity disappears. Test a rejected application ID.

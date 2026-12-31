@@ -214,17 +214,83 @@ describe("ListenBrainz settings", () => {
 });
 
 describe("Discord", () => {
-  it("works without a server and keeps every digit of the application ID", async () => {
-    native.discord_get = { enabled: false, applicationId: "", status: "disabled" };
-    native.discord_set = (a: Record<string, unknown>) => ({ ...a, status: "unavailable" });
+  const defaultApplicationId = "1588200116530061496";
+  const defaults = {
+    enabled: false,
+    applicationId: defaultApplicationId,
+    defaultApplicationId,
+    status: "disabled",
+  };
+
+  it("uses the bundled application with one opt-in and no server or developer setup", async () => {
+    native.discord_get = defaults;
+    native.discord_set = (a: Record<string, unknown>) => ({
+      ...defaults,
+      ...a,
+      status: "unavailable",
+    });
     render(<IntegrationSettings account={null} desktop />);
-    const field = await screen.findByLabelText("Discord application ID");
-    expect(box(/on Discord/).disabled).toBe(true);
-    fireEvent.change(field, { target: { value: "12345678901234567891" } });
+    const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: /on Discord/ });
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByLabelText("Discord application ID")).toBeNull();
+    expect(screen.queryByText(/developer portal/)).toBeNull();
+    expect(sent("discord_set")).toHaveLength(0);
+    fireEvent.click(toggle);
+    await screen.findByText(/Can’t reach Discord/);
+    expect(sent("discord_set")).toEqual([{ enabled: true, applicationId: defaultApplicationId }]);
+    expect(sent("status")).toHaveLength(0);
+  });
+
+  it("distinguishes Discord receiving a track from displaying it on the profile", async () => {
+    native.discord_get = {
+      ...defaults,
+      enabled: true,
+      status: "active",
+    };
+    render(<IntegrationSettings account={null} desktop />);
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Discord received the current track");
+    expect(status.textContent).toContain("Activity Sharing");
+  });
+
+  it("preserves every digit of a custom ID and can reset to the build default without sharing", async () => {
+    const build = {
+      ...defaults,
+      applicationId: "123456789012345678",
+      defaultApplicationId: "123456789012345678",
+    };
+    native.discord_get = build;
+    native.discord_set = (a: Record<string, unknown>) => ({ ...build, ...a });
+    render(<IntegrationSettings account={null} desktop />);
+    fireEvent.click(await screen.findByRole("button", { name: "Advanced" }));
+    const field = screen.getByLabelText<HTMLInputElement>("Discord application ID");
+    const custom = "12345678901234567891";
+    fireEvent.change(field, { target: { value: custom } });
+    fireEvent.click(screen.getByRole("button", { name: "Save ID" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use default" }));
+    await waitFor(() => expect(field.value).toBe(build.defaultApplicationId));
+    expect(sent("discord_set")).toEqual([
+      { enabled: false, applicationId: custom },
+      { enabled: false, applicationId: build.defaultApplicationId },
+    ]);
+  });
+
+  it("turns off sharing with the saved ID even while editing a replacement", async () => {
+    const saved = {
+      ...defaults,
+      enabled: true,
+      applicationId: "1234567890123456789",
+      status: "connected",
+    };
+    native.discord_get = saved;
+    native.discord_set = { ...saved, enabled: false, status: "disabled" };
+    render(<IntegrationSettings account={null} desktop />);
+    fireEvent.click(await screen.findByRole("button", { name: /Advanced/ }));
+    const field = screen.getByLabelText<HTMLInputElement>("Discord application ID");
+    fireEvent.change(field, { target: { value: "123" } });
     fireEvent.click(box(/on Discord/));
-    await screen.findByText(/Discord isn’t open/);
-    expect(sent("discord_set")).toEqual([{ enabled: true, applicationId: "12345678901234567891" }]);
-    expect(calls.some(([n]) => n === "status")).toBe(false);
+    await waitFor(() => expect(box(/on Discord/).checked).toBe(false));
+    expect(sent("discord_set")).toEqual([{ enabled: false, applicationId: saved.applicationId }]);
   });
 
   it("stays off phones", async () => {

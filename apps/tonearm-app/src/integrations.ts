@@ -11,6 +11,7 @@ export interface DeviceListens {
 export interface DiscordPresence {
   enabled: boolean;
   applicationId: string;
+  defaultApplicationId: string;
   status:
     "disabled" | "waiting" | "connecting" | "connected" | "active" | "unavailable" | "rejected";
 }

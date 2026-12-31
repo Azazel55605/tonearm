@@ -1,6 +1,6 @@
 /** Settings → Integrations: ListenBrainz for the signed-in account, Discord for this desktop. */
 import { useRef, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import {
   Button,
   Checkbox,
@@ -233,10 +233,11 @@ const discordText: Record<DiscordPresence["status"], string> = {
   disabled: "Off",
   waiting: "Looking for Discord…",
   connecting: "Connecting to Discord…",
-  connected: "Connected. Your music shows when something plays.",
-  active: "Showing what you’re playing",
-  unavailable: "Discord isn’t open on this computer. Tonearm keeps looking for it.",
-  rejected: "Discord didn’t accept this application ID. Check the number.",
+  connected: "Connected. Play a library track on this computer to send it to Discord.",
+  active:
+    "Discord received the current track. If it’s missing from your profile, check Activity Sharing in Discord’s settings.",
+  unavailable: "Can’t reach Discord. Open the desktop app. Tonearm will keep trying.",
+  rejected: "Discord rejected the connection. Check the application ID under Advanced.",
 };
 const validId = (id: string) => /^\d{15,20}$/.test(id);
 
@@ -244,11 +245,13 @@ const validId = (id: string) => /^\d{15,20}$/.test(id);
 function DiscordSection({ active }: { active: boolean }) {
   const openLink = useOpenLink();
   const state = useSnapshot(integrations.discord, { active, everyMs: 3000 });
+  const [advanced, setAdvanced] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const d = state.data;
   if (!d) return null;
   // Kept as text: these numbers are too long for JavaScript.
   const id = draft ?? d.applicationId;
+  const custom = d.applicationId !== d.defaultApplicationId;
   const save = (enabled: boolean, applicationId: string) =>
     void state
       .run(() => integrations.setDiscord(enabled, applicationId))
@@ -260,49 +263,69 @@ function DiscordSection({ active }: { active: boolean }) {
       </h2>
       <Checkbox
         label="Show what I’m playing on Discord"
-        hint="Shows the title, artist and time of your own music playing on this computer, through the Discord app here. It clears when you pause, stop or pause your history. Streaming services, podcasts, ambient sound and other rooms never show."
+        hint="Sends the title, artist and playback time of your own music to the Discord desktop app. It clears when you pause, stop or pause your history. Streaming services, podcasts, ambient sound and other rooms are excluded."
         checked={d.enabled}
-        disabled={state.busy || (!d.enabled && !validId(id))}
-        // Turning it off keeps the saved ID, not a half-typed one.
-        onChange={(e) => save(e.target.checked, e.target.checked ? id : d.applicationId)}
+        disabled={state.busy}
+        onChange={(e) => save(e.target.checked, d.applicationId)}
       />
-      <form
-        className="app-secret-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (validId(id)) save(d.enabled, id);
-        }}
-      >
-        <TextField
-          label="Discord application ID"
-          hint="A long number from an application you make in Discord’s developer portal. Its name shows on your profile."
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={20}
-          value={id}
-          disabled={state.busy}
-          onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
-        />
-        {draft !== null && draft !== d.applicationId && (
-          <Button type="submit" disabled={state.busy || !validId(id)}>
-            Save ID
-          </Button>
-        )}
-      </form>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="app-integration__retry"
-        icon={<ExternalLink size={16} />}
-        title={DISCORD_URL}
-        onClick={() => openLink(DISCORD_URL)}
-      >
-        Open Discord’s developer portal
-      </Button>
       {d.enabled && (
         <p role="status" className="ta-secondary">
           {discordText[d.status]}
         </p>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="app-integration__retry"
+        icon={advanced ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        aria-expanded={advanced}
+        onClick={() => {
+          setDraft(null);
+          setAdvanced(!advanced);
+        }}
+      >
+        {custom ? "Advanced · Custom application" : "Advanced"}
+      </Button>
+      {advanced && (
+        <form
+          className="app-secret-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (id !== d.applicationId && validId(id)) save(d.enabled, id);
+          }}
+        >
+          <TextField
+            label="Discord application ID"
+            hint="Tonearm includes an application ID. Change it only to display a different app name and icon."
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={20}
+            value={id}
+            disabled={state.busy}
+            onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
+          />
+          <div className="app-integration__actions">
+            {id !== d.applicationId && (
+              <Button type="submit" disabled={state.busy || !validId(id)}>
+                Save ID
+              </Button>
+            )}
+            {custom && (
+              <Button disabled={state.busy} onClick={() => save(d.enabled, d.defaultApplicationId)}>
+                Use default
+              </Button>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<ExternalLink size={16} />}
+            title={DISCORD_URL}
+            onClick={() => openLink(DISCORD_URL)}
+          >
+            Open Discord’s developer portal
+          </Button>
+        </form>
       )}
       <Problem>{state.error}</Problem>
     </Glass>
