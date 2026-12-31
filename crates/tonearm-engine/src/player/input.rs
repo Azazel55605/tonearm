@@ -113,7 +113,16 @@ impl Input {
             return Ok(());
         };
         g.negotiated = true;
-        g.info.format.channels = accepted.channels;
+        // On two speakers, render every requested channel and let the sink
+        // fold them, exactly like a server stream of the same scene. The
+        // surround render adds the room around the direct sound, which the
+        // two-speaker projection leaves out.
+        let channels = if accepted.channels == 2 {
+            u16::from(g.latest.channels())
+        } else {
+            accepted.channels
+        };
+        g.info.format.channels = channels;
         if g.original.settings.quality != Quality::Auto {
             return Ok(());
         }
@@ -132,7 +141,7 @@ impl Input {
         let convert = |n: u64| (n * u64::from(f.sample_rate)).div_ceil(u64::from(old.sample_rate));
         let mut new = Generated::new(&g.latest, f)?;
         new.original = g.original;
-        new.info.format.channels = accepted.channels;
+        new.info.format.channels = channels;
         new.negotiated = true;
         new.position = convert(g.position);
         new.end = g.end.map(convert);

@@ -51,6 +51,13 @@ speakers. The LFE channel uses a 100 Hz low-pass filter. Room reverb adds
 a separate tail. A dry, positioned sound can leave some speakers silent.
 A solo binaural beat stays stereo.
 
+On a stereo output, such as headphones or a phone's speaker, an Auto or
+surround sound renders all its channels and folds them into two. A sound
+made on the device and the same sound streamed from a server therefore
+match, including the short reflections. Signal Path shows the downmix.
+Choose Stereo as the sound's speaker layout for the direct two-channel
+mix, which is louder and drier.
+
 - **Google TV and Android** use 7.1 PCM when the route offers it, then
   5.1 PCM with rear or side surrounds. On Android TV 13 or later, if
   the HDMI chain accepts stereo PCM and advertises direct AC-3 5.1, the
@@ -65,8 +72,8 @@ A solo binaural beat stays stereo.
   surround speaker mask and checks the shared mix channel count. Verify
   the physical outputs with an isolated channel test.
 - **Virtual surround headphones** can use a virtualizer's 5.1 or 7.1
-  input. Enable virtualization there. Ordinary headphones get a stereo
-  mix with pan, distance, movement and reflections.
+  input. Enable virtualization there. Ordinary headphones get the full
+  scene folded into stereo, with pan, distance, movement and reflections.
 - **UPnP** uses the receiver's explicit WAV channel support for ambient
   playback and keeps the requested duration within one WAV. Set the
   channel ceiling in the receiver details for direct casting, or in the

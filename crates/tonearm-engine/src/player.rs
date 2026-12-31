@@ -2109,8 +2109,8 @@ impl Engine {
         }
     }
 
-    /// Unlike files we can render generated sources directly for the
-    /// available speakers, avoiding a downmix even after stereo fallback.
+    /// Unlike files we can render generated sources directly for a smaller
+    /// speaker layout. Stereo folds the full scene down, see `Input::adapt`.
     fn negotiate_ambient(&mut self) -> tonearm_core::Result<()> {
         let Some(cur) = &self.current else {
             return Ok(());
@@ -2884,6 +2884,36 @@ mod stop_tests {
         }
     }
 
+    /// The stereo a surround block should become, folded like a server stream.
+    fn folded(pcm: &[i32], format: tonearm_core::ambient::Format, channels: u16) -> Vec<i32> {
+        let from = AudioFormat {
+            sample_rate: format.sample_rate,
+            bit_depth: format.bit_depth,
+            channels,
+            encoding: tonearm_core::signal_path::SampleEncoding::PcmInt,
+        };
+        let to = AudioFormat {
+            channels: 2,
+            ..from
+        };
+        match Converter::new(from, to)
+            .unwrap()
+            .process(&Block::Int(pcm.to_vec()))
+        {
+            Block::Int(pcm) => pcm,
+            Block::Float(_) => panic!("expected integer PCM"),
+        }
+    }
+
+    /// Each quantizer adds its own dither, so allow its last steps.
+    fn ends_close_to(actual: &[i32], expected: &[i32]) -> bool {
+        actual.len() >= expected.len()
+            && actual[actual.len() - expected.len()..]
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(*b) <= 3)
+    }
+
     struct StereoOnly {
         out: MemoryOutput,
         probe: bool,
@@ -2918,7 +2948,6 @@ mod stop_tests {
         mix.settings.scene.layout = Layout::Surround51;
         let mut renderer = Renderer::new(mix, Format::HIGH).unwrap();
         let mut six = [0; BLOCK * 6];
-        let mut two = [0; BLOCK * 2];
         player.load(vec![ambient_track(&mix)], 0, true);
         player.pump();
         renderer.render_surround(0, &mut six);
@@ -2935,17 +2964,19 @@ mod stop_tests {
         }));
         for i in 1..=3 {
             player.pump();
-            renderer.render(i * BLOCK as u64, &mut two);
-            assert!(stereo.log().int.ends_with(&two));
+            renderer.render_surround(i * BLOCK as u64, &mut six);
+            assert!(ends_close_to(
+                &stereo.log().int,
+                &folded(&six, Format::HIGH, 6)
+            ));
         }
         assert_eq!(stereo.log().opened.len(), 1);
         assert_eq!(stereo.log().opened[0].channels, 2);
         let mut fallback = false;
         for event in events.try_iter() {
             if let Event::SignalPath(path) = event {
-                assert!(!path.stages.iter().any(|s| s.summary.contains("Downmixed")));
                 fallback |= path.stages.iter().any(|s| {
-                    s.status == StageStatus::Modified && s.summary.contains("stereo fallback")
+                    s.status == StageStatus::Modified && s.summary.contains("5.1 PCM to stereo")
                 });
             }
         }
@@ -2984,9 +3015,11 @@ mod stop_tests {
         renderer.render_surround(BLOCK as u64, &mut six);
         assert!(out.log().int.ends_with(&six));
         change(Layout::Stereo);
-        let mut two = [0; BLOCK * 2];
-        renderer.render(2 * BLOCK as u64, &mut two);
-        assert!(out.log().int.ends_with(&two));
+        renderer.render_71(2 * BLOCK as u64, &mut eight);
+        assert!(ends_close_to(
+            &out.log().int,
+            &folded(&eight, Format::HIGH, 8)
+        ));
         change(Layout::Auto);
         renderer.render_71(3 * BLOCK as u64, &mut eight);
         assert!(out.log().int.ends_with(&eight));
@@ -3069,6 +3102,55 @@ mod stop_tests {
     }
 
     #[test]
+    fn offline_scenes_match_the_server_stream_on_a_stereo_output() {
+        use std::io::Read;
+        use tonearm_core::ambient::{Format, Layout, Quality, Wave};
+        const FRAMES: usize = 24_000;
+        let mut sounds: Vec<_> = Mix::presets().into_iter().map(|(_, mix)| mix).collect();
+        sounds.extend(tonearm_core::ambient::catalogue::starters().map(|(_, mix)| mix));
+        sounds.extend(
+            tonearm_core::ambient::soundscapes()
+                .into_iter()
+                .map(|p| p.mix),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.wav");
+        for mut mix in sounds {
+            mix.minutes = 1;
+            mix.settings.scene.layout = Layout::Auto;
+            mix.settings.quality = Quality::Standard;
+            // The start of what the server sends for this scene.
+            let mut bytes = Vec::new();
+            Wave::with_channels(mix, Format::STANDARD, mix.channels())
+                .unwrap()
+                .take((FRAMES * 2 * 2 * usize::from(mix.channels())) as u64)
+                .read_to_end(&mut bytes)
+                .unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            let play = |track: TrackSpec| {
+                let out = MemoryOutput::new();
+                let (mut player, _events) = engine(&out);
+                player.change_output(Box::new(StereoOnly {
+                    out: out.clone(),
+                    probe: false,
+                    attempts: 0,
+                }));
+                player.load(vec![track], 0, true);
+                while out.log().int.len() < FRAMES * 2 {
+                    player.pump();
+                }
+                let mut pcm = out.log().int.clone();
+                pcm.truncate(FRAMES * 2);
+                pcm
+            };
+            let server = play(TrackSpec::file("server", &path));
+            let offline = play(ambient_track(&mix));
+            assert!(server.iter().any(|x| x.abs() > 8));
+            assert!(ends_close_to(&offline, &server), "{:?}", mix.layers());
+        }
+    }
+
+    #[test]
     fn restoring_a_surround_scene_renders_the_first_block_for_the_actual_route() {
         use tonearm_core::ambient::{BLOCK, Format, Layout, Renderer};
         let out = MemoryOutput::limited(crate::process::Capabilities {
@@ -3098,15 +3180,17 @@ mod stop_tests {
                 None,
             )
             .unwrap();
-        let mut stereo = [0; BLOCK * 2];
+        let mut six = [0; BLOCK * 6];
         let format = Format {
             sample_rate: 44_100,
             bit_depth: 16,
         };
         Renderer::new(mix, format)
             .unwrap()
-            .render(225_792, &mut stereo);
-        assert_eq!(out.log().int, stereo);
+            .render_surround(225_792, &mut six);
+        let stereo = folded(&six, format, 6);
+        assert_eq!(out.log().int.len(), stereo.len());
+        assert!(ends_close_to(&out.log().int, &stereo));
         assert_eq!(out.log().opened[0].channels, 2);
     }
 
