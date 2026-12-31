@@ -326,7 +326,7 @@ export function AmbientMixer({
     });
   };
   const save = (as: string) => {
-    if (!mix) return;
+    if (!catalogue || !mix) return;
     run(async () => {
       const list = await ambient.save({ name: as, mix });
       setCatalogue((c) => (c ? { ...c, saved: list } : c));
@@ -527,12 +527,16 @@ export function AmbientMixer({
             </Button>
             <Button
               icon={<Save size={16} />}
-              disabled={busy || !mix || !!problem || !!builtin}
+              disabled={!catalogue || busy || !mix || !!problem || !!builtin}
               onClick={() => save(trimmed)}
             >
               {saved ? "Save changes" : "Save mix"}
             </Button>
-            <Button variant="ghost" disabled={busy || !mix} onClick={() => setSaveAs(trimmed)}>
+            <Button
+              variant="ghost"
+              disabled={!catalogue || busy || !mix}
+              onClick={() => setSaveAs(trimmed)}
+            >
               Save as
             </Button>
           </div>

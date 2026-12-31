@@ -537,7 +537,11 @@ describe("ambient mixer", () => {
   it("saves, reopens without unsaved changes and confirms deletion", async () => {
     backend();
     render(<AmbientMixer initial={catalogue.builtins[0]} onPlay={vi.fn()} />);
-    const name = await screen.findByLabelText<HTMLInputElement>("Name");
+    // The name renders before the catalogue supplies preset names and layer defaults.
+    const name = screen.getByLabelText<HTMLInputElement>("Name");
+    expect(button("Save mix").hasAttribute("disabled")).toBe(true);
+    expect(button("Save as").hasAttribute("disabled")).toBe(true);
+    await waitFor(() => expect(button("Save as").hasAttribute("disabled")).toBe(false));
     expect(button("Save mix").hasAttribute("disabled")).toBe(true);
     fireEvent.click(button("Save as"));
     fireEvent.change(screen.getByLabelText("New name"), { target: { value: "Evening outdoors" } });
