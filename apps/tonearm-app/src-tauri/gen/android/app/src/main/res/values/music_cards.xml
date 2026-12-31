@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="card_scan_opening">Opening camera…</string>
-    <string name="card_scan_prompt">Center one QR code. Move closer if needed.</string>
+    <string name="card_scan_title">Scan a music card</string>
+    <string name="card_scan_back">Back</string>
+    <string name="card_scan_prompt">Put the card’s label in the middle of the record.</string>
+    <string name="card_scan_other">This code isn’t a Tonearm music card.</string>
+    <string name="card_scan_found">Card found</string>
     <string name="card_camera_denied">To scan a card, allow camera access for Tonearm in Android settings. You can also paste a link under Music cards.</string>
     <string name="card_camera_error">Can’t open the camera. Close other camera apps or paste the link under Music cards.</string>
     <bool name="legacy_music_tag">true</bool>

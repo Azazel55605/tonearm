@@ -143,7 +143,7 @@ pending preview ID until sign-in finishes. Gate buttons on
 
 | Interaction | Call or event |
 | --- | --- |
-| **Scan QR** | If `scanner`, call `androidMusicCards.scan()`. Camera access is requested on tap. The scanner uses [CameraX](https://developer.android.com/media/camera/camerax/analyze) and a local QR decoder. Offer paste when unavailable. |
+| **Scan QR** | If `scanner`, call `androidMusicCards.scan()`. Camera access is requested on tap. The scanner uses [CameraX](https://developer.android.com/media/camera/camerax/analyze) and a local QR decoder. It keeps looking when it sees a code that isn't a Tonearm card. Offer paste when unavailable. |
 | Scan, NFC read or deep link | `{type:"preview",id}` opens the preview. Require an explicit Play or Run action. |
 | **Write NFC sticker** | If `nfc && enabled`, call `androidMusicCards.write(card.id)`. Prompt to hold a blank writable sticker near the phone on `waiting`. |
 | Existing Tonearm sticker | After a separate replacement confirmation call `write(card.id, true)` and tap again. Other NDEF data is refused. |

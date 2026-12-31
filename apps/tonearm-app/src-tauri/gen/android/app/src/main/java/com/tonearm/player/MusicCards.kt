@@ -33,6 +33,9 @@ internal object MusicCards {
         AudioBridge.musicCardChanged()
     }
 
+    /** The scanner keeps looking when it sees any other code. */
+    fun isCard(raw: String) = reference.matches(raw)
+
     private fun scanned(raw: String?) {
         val match = raw?.let { reference.matchEntire(it) }
         if (match == null) emit("error", message = "Scan a Tonearm music card.")

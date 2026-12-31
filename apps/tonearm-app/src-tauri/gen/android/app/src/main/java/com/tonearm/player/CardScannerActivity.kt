@@ -1,14 +1,23 @@
 package com.tonearm.player
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Size
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -21,6 +30,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
 import java.util.concurrent.Executors
 
 /** Open only from a tap. The activity owns the camera and returns a code, never a photo. */
@@ -28,23 +38,49 @@ class CardScannerActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val decoder = MusicCardDecoder()
     private var analysis: ImageAnalysis? = null
+    private var found = false
+    private val prompt by lazy { findViewById<TextView>(R.id.card_prompt) }
+    private val finder by lazy { findViewById<CardFinderView>(R.id.card_finder) }
+    private val lookAgain = Runnable { if (!found) prompt.setText(R.string.card_scan_prompt) }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) startCamera() else fail(R.string.card_camera_denied)
     }
 
+    // Everything sits on the camera picture, so it uses the dark theme's colours in both themes.
+    override fun attachBaseContext(base: Context) {
+        val dark = Configuration(base.resources.configuration)
+        dark.uiMode = (dark.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        super.attachBaseContext(base.createConfigurationContext(dark))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        val bar = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.music_card_scanner)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.card_scanner)) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.card_controls)) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        findViewById<View>(R.id.card_cancel).setOnClickListener { finish() }
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) hintBeside()
+        findViewById<View>(R.id.card_back).setOnClickListener { finish() }
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else if (savedInstanceState == null) {
             permission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    /** Sideways there is no room under the record, so the hint moves to its left. */
+    private fun hintBeside() {
+        val screen = resources.displayMetrics
+        val gap = resources.getDimensionPixelSize(R.dimen.ta_space_3)
+        val room = screen.widthPixels / 2 - (screen.heightPixels * CardFinderView.WIDE_RADIUS).toInt()
+        prompt.maxWidth = room - 4 * gap
+        prompt.updateLayoutParams<FrameLayout.LayoutParams> {
+            gravity = Gravity.BOTTOM or Gravity.START
+            setMargins(gap, 0, 0, 2 * gap)
         }
     }
 
@@ -95,25 +131,44 @@ class CardScannerActivity : ComponentActivity() {
                     } finally {
                         frame.close()
                     }
-                    if (text != null) main.execute {
-                        if (!isDestroyed && !isFinishing) {
-                            frames.clearAnalyzer()
-                            setResult(RESULT_OK, Intent().putExtra("card", text))
-                            finish()
-                        }
-                    }
+                    if (text != null) main.execute { read(text) }
                 }
                 val camera = provider.bindToLifecycle(this, selector, preview, frames)
                 camera.cameraInfo.cameraState.observe(this) { state ->
                     if (state.error != null) fail(R.string.card_camera_error)
                     else if (state.type == CameraState.Type.OPEN) {
-                        findViewById<TextView>(R.id.card_prompt).setText(R.string.card_scan_prompt)
+                        if (!found) prompt.setText(R.string.card_scan_prompt)
+                        finder.open()
                     }
                 }
             } catch (_: Exception) {
                 fail(R.string.card_camera_error)
             }
         }, main)
+    }
+
+    private fun read(text: String) {
+        if (found || isDestroyed || isFinishing) return
+        if (!MusicCards.isCard(text)) {
+            prompt.setText(R.string.card_scan_other)
+            prompt.removeCallbacks(lookAgain)
+            prompt.postDelayed(lookAgain, 2500)
+            return
+        }
+        found = true
+        analysis?.clearAnalyzer()
+        prompt.setText(R.string.card_scan_found)
+        finder.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+            else HapticFeedbackConstants.VIRTUAL_KEY
+        )
+        finder.found {
+            // Back during the animation still cancels.
+            if (!isDestroyed && !isFinishing) {
+                setResult(RESULT_OK, Intent().putExtra("card", text))
+                finish()
+            }
+        }
     }
 
     override fun onDestroy() {
