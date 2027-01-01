@@ -44,7 +44,8 @@ export const SEED_MAX = 4_294_967_295;
 export function starterNamed(catalogue: AmbientCatalogue | null, name: string) {
   return (
     catalogue?.builtins.find((p) => p.name === name) ??
-    catalogue?.soundscapes?.find((p) => p.name === name)
+    catalogue?.soundscapes?.find((p) => p.name === name) ??
+    catalogue?.timelines?.find((p) => p.name === name)
   );
 }
 
@@ -194,13 +195,13 @@ export function levelsOf(
   return out;
 }
 
-/** The one sound a mix plays, or null when it has several, none or ones this app can't edit. */
+/** The one sound a mix plays, or null when it has several, none, changes or unknown ones. */
 export function soloSound(
   mix: AmbientMix,
   defaults?: AmbientSettings | null,
   sounds?: SoundDefinition[],
 ): string | null {
-  if (unknownLayers(mix, sounds).length) return null;
+  if (mix.timeline?.length || unknownLayers(mix, sounds).length) return null;
   const ids = Object.entries(levelsOf(mix, defaults, sounds))
     .filter(([, level]) => level > 0)
     .map(([id]) => id);
@@ -299,6 +300,7 @@ export function sameMix(
   return (
     LAYERS.every(([k]) => (a[k] ?? 0) === (b[k] ?? 0)) &&
     (a.minutes ?? DEFAULT_MINUTES) === (b.minutes ?? DEFAULT_MINUTES) &&
+    canonical(a.timeline ?? []) === canonical(b.timeline ?? []) &&
     settings(a) === settings(b)
   );
 }

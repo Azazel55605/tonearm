@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Speaker } from "lucide-react";
+import { Dialog } from "@tonearm/design";
 import { ambient, errorText, type AmbientPreset } from "../bridge";
 import { CATEGORIES, DEFAULT_MINUTES, mixOf, soundsOf } from "../ambientMix";
 import { ambientCover } from "../ambientArt";
+import { changesText } from "../ambientCues";
+import { TimelineList } from "../TimelineEditor";
 import { useTv } from "./context";
 import { tvId } from "./nav";
 import { TvError, TvRow, TvTile, useTvLoad } from "./parts";
@@ -15,12 +18,19 @@ const surroundKey = "tonearm.tv.surroundScenes";
 export function TvSoundscapes() {
   const { say, push } = useTv();
   const { data, error } = useTvLoad(ambient.get, "scenes");
+  const [opened, setOpened] = useState<AmbientPreset | null>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
+  // showModal focuses Close first. OK should play what was picked.
+  useEffect(() => {
+    if (opened) playButton.current?.focus();
+  }, [opened]);
   const [surround, setSurround] = useState(() => localStorage.getItem(surroundKey) !== "0");
   if (error) return <TvError message={error} />;
   if (!data) return null;
-  const scenes = [...(data.soundscapes ?? []), ...data.saved];
+  const scenes = [...(data.soundscapes ?? []), ...data.saved.filter((p) => !p.mix.timeline)];
+  const timelines = [...(data.timelines ?? []), ...data.saved.filter((p) => p.mix.timeline)];
   const sounds = soundsOf(data);
-  if (!scenes.length && !sounds.length) {
+  if (!scenes.length && !timelines.length && !sounds.length) {
     return <p className="tv-empty">No ambient sounds on this device.</p>;
   }
   const play = async ({ name, mix }: AmbientPreset, stereo = false) => {
@@ -69,6 +79,44 @@ export function TvSoundscapes() {
           />
         ))}
       </TvRow>
+      {timelines.length > 0 && (
+        <TvRow title="Timelines" id="tv-ambient-timelines">
+          {timelines.map((preset, i) => (
+            <TvTile
+              key={i}
+              id={tvId("ambient-timeline", i)}
+              title={preset.name}
+              subtitle={`${preset.mix.minutes ?? DEFAULT_MINUTES} min · ${changesText(preset.mix.timeline?.length ?? 0)}`}
+              cover={ambientCover(preset.mix)}
+              onSelect={() => setOpened(preset)}
+            />
+          ))}
+        </TvRow>
+      )}
+      <Dialog
+        open={!!opened}
+        onClose={() => setOpened(null)}
+        title={opened?.name ?? ""}
+        className="tv-menu"
+      >
+        {opened && (
+          <div className="tv-menu__actions">
+            <button
+              ref={playButton}
+              type="button"
+              className="tv-menu__item"
+              data-tv-default
+              onClick={() => {
+                setOpened(null);
+                play(opened).catch((e: unknown) => say(errorText(e)));
+              }}
+            >
+              Play
+            </button>
+            <TimelineList mix={opened.mix} catalogue={data} />
+          </div>
+        )}
+      </Dialog>
       {CATEGORIES.map(([key, title]) => {
         const group = sounds.filter((s) => s.category === key);
         if (!group.length) return null;

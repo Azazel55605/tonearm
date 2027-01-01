@@ -1,5 +1,6 @@
 /** Visualizer frames, as sent by the engine (`apps/tonearm-app/src-tauri/src/visualizer.rs`). */
-export type VisualizerKind = "spectrum" | "spectrogram" | "meters" | "scope" | "stereo" | "glow";
+export type VisualizerKind =
+  "spectrum" | "spectrogram" | "meters" | "scope" | "stereo" | "glow" | "spatial";
 
 export interface VisualizerMeters {
   /** dBFS per channel; −120 is silence. */
@@ -15,6 +16,8 @@ export interface VisualizerMeters {
 
 export interface VisualizerFrame {
   available: boolean;
+  /** Measured post-routing levels in dBFS, absent for stereo and unavailable audio. */
+  spatial?: { layout: "5.1" | "7.1"; speakers: string[]; rms: number[]; peak: number[] };
   /** 64 log-spaced bands from 20 Hz to 20 kHz, dB (−90 … 0). */
   spectrum?: number[];
   /** Same bands before the peak decay used for bars. */

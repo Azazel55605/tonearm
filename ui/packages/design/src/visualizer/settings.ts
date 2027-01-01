@@ -60,11 +60,62 @@ function snapshot() {
   return cached;
 }
 
+/**
+ * Styles beside the regular ones. They last until another style is picked or the app
+ * closes, and never replace the saved style, which comes back when one can't be shown.
+ */
+export type TemporaryStyle = "vinyl" | "spatial" | "aurora";
+let temporary: TemporaryStyle | null = null;
+
+/** Null goes back to the saved style. */
+export function setTemporaryStyle(style: TemporaryStyle | null) {
+  if (temporary === style) return;
+  temporary = style;
+  listeners.forEach((notify) => notify());
+}
+
+/** Gives up one style; any other choice stays. */
+export function clearTemporaryStyle(style: TemporaryStyle) {
+  if (temporary === style) setTemporaryStyle(null);
+}
+
+/** Aurora is an experiment for computers: off, and not listed, until someone turns it on. */
+const auroraKey = "tonearm.visualizer.aurora";
+export function setAuroraEnabled(on: boolean) {
+  try {
+    localStorage.setItem(auroraKey, on ? "1" : "0");
+  } catch {
+    // Without storage it stays off.
+  }
+  if (!on && temporary === "aurora") temporary = null;
+  listeners.forEach((notify) => notify());
+}
+
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  // The detached visualizer is another window with the same storage.
+  window.addEventListener("storage", notify);
+  return () => {
+    listeners.delete(notify);
+    window.removeEventListener("storage", notify);
+  };
+}
+export const useTemporaryStyle = () => useSyncExternalStore(subscribe, () => temporary);
+export const useAuroraEnabled = () =>
+  useSyncExternalStore(subscribe, () => {
+    try {
+      return localStorage.getItem(auroraKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+
 /** Changes the mode, or picks a style (which also switches to its mode), and saves it. */
 export function updateVisualizerSettings(change: {
   mode?: VisualizerMode;
   style?: VisualizerStyle;
 }) {
+  temporary = null;
   const base = readVisualizerSettings();
   const next: VisualizerSettings = { mode: change.mode ?? base.mode, styles: { ...base.styles } };
   if (change.style) {
@@ -83,10 +134,5 @@ export function updateVisualizerSettings(change: {
 }
 
 export function useVisualizerSettings(): VisualizerSettings {
-  return useSyncExternalStore((notify) => {
-    listeners.add(notify);
-    return () => {
-      listeners.delete(notify);
-    };
-  }, snapshot);
+  return useSyncExternalStore(subscribe, snapshot);
 }

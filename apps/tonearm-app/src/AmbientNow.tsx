@@ -5,7 +5,7 @@
  * receiver or another player, Play changes starts the sound again with them.
  * Nothing is saved unless you use Save as, and starter mixes never change.
  */
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ListPlus, Play, Save, Undo2 } from "lucide-react";
 import { Button, Dialog, TextField } from "@tonearm/design";
 import {
@@ -36,10 +36,12 @@ import {
 import { appliedMix, setApplied, useAmbientCatalogue, usePreview } from "./ambientHooks";
 import { HEADPHONES_NOTE, MixRow, SoundEditor } from "./AmbientControls";
 import { PositionEditor } from "./AmbientScene";
+import { TimelineList, TimelineStrip, progressText } from "./TimelineEditor";
+import { editableOf, plainOf } from "./ambientPlain";
 
-/** The recipe a track plays: kept changes first, then its own. */
+/** The recipe a track plays: kept changes first, then its own, without the weather. */
 export function playingRecipe(track: Track): AmbientMix | undefined {
-  return appliedMix(track.id) ?? track.ambient ?? track.provider?.ambient;
+  return appliedMix(track.id) ?? editableOf(track)?.mix;
 }
 
 /** Save as: a new name for the user's own mixes. Starter mixes keep theirs. */
@@ -116,6 +118,7 @@ function NowEditor({
   catalogue,
   defaults,
   local,
+  positionSec,
   onPlay,
   onOpenMixer,
   reload,
@@ -125,12 +128,13 @@ function NowEditor({
   catalogue: AmbientCatalogue;
   defaults: AmbientSettings;
   local: boolean;
+  positionSec: number;
   onPlay: (tracks: Track[], start: number) => void;
   onOpenMixer?: ((preset: AmbientPreset) => void) | undefined;
   reload: () => void;
 }) {
   const defs = catalogue.sounds;
-  const queued = track.ambient ?? track.provider?.ambient ?? recipe;
+  const queued = editableOf(track)?.mix ?? recipe;
   const [levels, setLevels] = useState(() => levelsOf(recipe, defaults, defs));
   const [remembered, setRemembered] = useState<Record<string, number>>({});
   const [settings, setSettings] = useState<AmbientSettings>(() =>
@@ -145,7 +149,11 @@ function NowEditor({
 
   const sounds = soundsOf(catalogue);
   const entries = new Map(sounds.map((s) => [s.id, s]));
-  const draft = mixOf(levels, recipe.minutes ?? DEFAULT_MINUTES, settings, defaults, defs);
+  const withTimeline = (mix: AmbientMix): AmbientMix =>
+    recipe.timeline ? { ...mix, timeline: recipe.timeline } : mix;
+  const draft = withTimeline(
+    mixOf(levels, recipe.minutes ?? DEFAULT_MINUTES, settings, defaults, defs),
+  );
   const silent = totalLevel(draft) === 0;
   const problem = settingsProblem(settings);
   const solo = soloSound(recipe, defaults, defs);
@@ -155,27 +163,23 @@ function NowEditor({
 
   // On this device every valid change is heard and kept for this playback.
   const key = local && !silent && !problem ? canonical(draft) : "";
-  const latest = useRef({ draft, send: preview.send });
-  useEffect(() => {
-    latest.current = { draft, send: preview.send };
-  });
-  // What already plays: opening the sheet or reverting changes nothing.
+  // Commit before the first click. A late mount effect must never replay
+  // an old edit over an immediate Revert when reopening the editor.
   const heard = useRef(key);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (key === heard.current) return;
     heard.current = key;
     if (!key) return;
-    const { draft: mix, send } = latest.current;
-    send(mix);
-    setApplied(track.id, mix);
-  }, [key, track.id]);
+    preview.send(draft);
+    setApplied(track.id, draft);
+  }, [draft, key, preview, track.id]);
 
   const touch = () => {
     setStatus(null);
     setError(null);
   };
   const revert = () => {
-    preview.send(null);
+    preview.revert();
     setApplied(track.id, null);
     const queuedLevels = levelsOf(queued, defaults, defs);
     const queuedSettings = complete(defaults, queued.settings, defs);
@@ -183,7 +187,9 @@ function NowEditor({
     setSettings(queuedSettings);
     setRemembered({});
     heard.current = canonical(
-      mixOf(queuedLevels, queued.minutes ?? DEFAULT_MINUTES, queuedSettings, defaults, defs),
+      withTimeline(
+        mixOf(queuedLevels, queued.minutes ?? DEFAULT_MINUTES, queuedSettings, defaults, defs),
+      ),
     );
     setStatus("Back to the sound as it was queued.");
   };
@@ -206,6 +212,23 @@ function NowEditor({
 
   return (
     <div className="app-ambient-now">
+      {draft.timeline && !editing && (
+        <div className="app-timeline-now">
+          <TimelineStrip mix={draft} positionSec={positionSec} />
+          <p className="ta-secondary">{progressText(draft, positionSec, catalogue)}</p>
+          <TimelineList mix={draft} catalogue={catalogue} positionSec={positionSec} />
+          <p className="ta-tertiary app-ambient__note">
+            The sounds below are how it starts. Open it in the mixer to edit the changes.
+          </p>
+        </div>
+      )}
+      {plainOf(track.id) && !changedFromQueue && (
+        <p className="ta-tertiary app-ambient__note">
+          {appliedMix(track.id)
+            ? "The weather was taken out of this sound."
+            : "The weather is in this sound. Changing it here plays your own mix without it."}
+        </p>
+      )}
       {entry ? (
         <>
           {editing && Object.keys(levels).length > 1 && (
@@ -346,10 +369,13 @@ function NowEditor({
 export function AmbientNowSettings({
   track,
   local,
+  positionSec = 0,
   onPlay,
   onOpenMixer,
 }: {
   track: Track;
+  /** Where it is, for a soundscape that changes as it plays. */
+  positionSec?: number;
   /** It plays on this device, so changes can be heard live. */
   local: boolean;
   onPlay: (tracks: Track[], start: number) => void;
@@ -374,6 +400,7 @@ export function AmbientNowSettings({
       catalogue={catalogue}
       defaults={catalogue.defaults}
       local={local && track.id < 0 && !!track.ambient}
+      positionSec={positionSec}
       onPlay={onPlay}
       onOpenMixer={onOpenMixer}
       reload={reload}

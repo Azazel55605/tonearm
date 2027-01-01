@@ -24,10 +24,11 @@ const sections = [
   { value: "artists", label: "Artists" },
   { value: "tracks", label: "Tracks" },
   { value: "folders", label: "Folders" },
+  { value: "explore", label: "Explore" },
 ] as const;
 type Section = (typeof sections)[number]["value"];
 
-function LibraryHead({
+export function LibraryHead({
   section,
   total,
   tools,
@@ -50,7 +51,7 @@ function LibraryHead({
             label="Library section"
             options={sections}
             value={section}
-            onChange={(page) => nav.go({ page })}
+            onChange={(page) => nav.go(page === "explore" ? { page, view: "map" } : { page })}
           />
           {tools}
         </div>

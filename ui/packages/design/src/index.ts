@@ -43,6 +43,7 @@ export * from "./components/Tabs";
 export * from "./components/Volume";
 export * from "./timeline";
 export * from "./types/credits";
+export * from "./types/exploration";
 export * from "./types/editions";
 export * from "./types/integrations";
 export * from "./types/player";
@@ -54,8 +55,17 @@ export * from "./components/ReceiverStatus";
 export * from "./types/signalPath";
 export { useReducedMotion, withViewTransition } from "./motion";
 export * from "./visualizer/types";
+export * from "./visualizer/experiments";
+export * from "./visualizer/aurora";
 export { createVisualizerHub } from "./visualizer/hub";
+export type { PlaybackClock } from "./visualizer/temporary";
+export * from "./components/ArtistMap";
+export * from "./components/SoundGraph";
+export * from "./components/OriginForm";
+export * from "./components/Explore";
 export {
+  setAuroraEnabled,
+  useAuroraEnabled,
   readVisualizerSettings,
   updateVisualizerSettings,
   useVisualizerSettings,

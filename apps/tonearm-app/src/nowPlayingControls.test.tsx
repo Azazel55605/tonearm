@@ -7,7 +7,7 @@ afterEach(cleanup);
 
 it("starts with both controls hidden and turns on one at a time", () => {
   const change = vi.fn();
-  render(<NowPlayingControls value={NO_EXTRAS} onChange={change} />);
+  render(<NowPlayingControls value={NO_EXTRAS} desktop onChange={change} />);
   const loop = screen.getByRole<HTMLInputElement>("checkbox", { name: /A–B loop/ });
   const glitch = screen.getByRole<HTMLInputElement>("checkbox", { name: /Mark a glitch/ });
   expect([loop.checked, glitch.checked]).toEqual([false, false]);

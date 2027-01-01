@@ -186,7 +186,7 @@ function SoundsGrid({
   const term = query.trim().toLowerCase();
   const scenes =
     category === "all" || category === "soundscapes"
-      ? (catalogue.soundscapes ?? []).filter(
+      ? [...(catalogue.soundscapes ?? []), ...(catalogue.timelines ?? [])].filter(
           ({ name, mix }) =>
             name.toLowerCase().includes(term) ||
             Object.keys(levelsOf(mix, defaults, defs)).some((id) => matching.has(id)),
@@ -208,7 +208,9 @@ function SoundsGrid({
       name: preset.name,
       cover: ambientCover(preset.mix),
       on: !!recipe && current?.title === preset.name && !playingId,
-      label: "Soundscape",
+      label: preset.mix.timeline
+        ? `Timeline · ${preset.mix.minutes ?? DEFAULT_MINUTES} min`
+        : "Soundscape",
       edit: () => onOpenMixer(preset),
       action: "Edit " + preset.name + " in mixer",
       play: () =>
@@ -216,7 +218,8 @@ function SoundsGrid({
           ...preset,
           mix: {
             ...preset.mix,
-            minutes: minutes ?? DEFAULT_MINUTES,
+            // A timeline's changes are set to its own length.
+            minutes: (preset.mix.timeline ? preset.mix.minutes : minutes) ?? DEFAULT_MINUTES,
             settings: { ...preset.mix.settings, quality: settings.quality },
           },
         }),

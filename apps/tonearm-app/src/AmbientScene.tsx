@@ -46,21 +46,33 @@ interface EditorProps {
 
 const rooms = { dry: "Dry", studio: "Studio", hall: "Hall", cavern: "Cavern" };
 
-export function SceneEditor({ settings, onChange }: EditorProps) {
+export function SceneEditor({
+  settings,
+  onChange,
+  cue = false,
+}: EditorProps & {
+  /** A change in a timeline: the speaker layout belongs to the start. */
+  cue?: boolean;
+}) {
   const scene = sceneOf(settings.scene);
   const moving = scene.evolution > 0 || Object.values(scene.positions).some((p) => p.motion > 0);
   const layout = speakerOptions.find((o) => o.value === scene.layout)?.label;
   const change = (patch: Partial<AmbientScene>) =>
     onChange(withScene(settings, { ...scene, ...patch }));
   return (
-    <SceneGroup label="Room and motion" detail={`${rooms[scene.room]} · ${layout}`}>
+    <SceneGroup
+      label="Room and motion"
+      detail={cue ? rooms[scene.room] : `${rooms[scene.room]} · ${layout}`}
+    >
       <div className="app-ambient__options">
-        <SelectField
-          label="Speaker layout"
-          value={scene.layout}
-          options={speakerOptions}
-          onChange={(e) => change({ layout: e.target.value as AmbientScene["layout"] })}
-        />
+        {!cue && (
+          <SelectField
+            label="Speaker layout"
+            value={scene.layout}
+            options={speakerOptions}
+            onChange={(e) => change({ layout: e.target.value as AmbientScene["layout"] })}
+          />
+        )}
         <SelectField
           label="Acoustic space"
           value={scene.room}
@@ -94,7 +106,7 @@ export function SceneEditor({ settings, onChange }: EditorProps) {
       )}
       <p className="ta-tertiary app-ambient__note">
         Evolution varies sound levels over time. Open a sound’s settings to position it or add
-        motion. Auto renders up to 7.1, within the current output’s channel limit.
+        motion.{!cue && " Auto renders up to 7.1, within the current output’s channel limit."}
       </p>
     </SceneGroup>
   );

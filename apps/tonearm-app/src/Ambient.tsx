@@ -70,7 +70,13 @@ import {
   withPosition,
   type Layer,
 } from "./ambientMix";
-import { usePreview, useInspection, type PreviewTarget } from "./ambientHooks";
+import {
+  appliedMix,
+  setApplied,
+  useInspection,
+  usePreview,
+  type PreviewTarget,
+} from "./ambientHooks";
 import {
   HEADPHONES_NOTE,
   MixRow,
@@ -81,6 +87,11 @@ import {
 import { AmbientPicker, type CategoryFilter } from "./AmbientPicker";
 import { AmbientSounds } from "./AmbientSounds";
 import { PositionEditor, SceneEditor } from "./AmbientScene";
+import { TimelineEditor } from "./TimelineEditor";
+import { WeatherPanel, useWeather } from "./AmbientWeather";
+import { changesText, cueProblems } from "./ambientCues";
+import { forgetPlain, plainOf, rememberPlain } from "./ambientPlain";
+import { destination } from "./ambientTimeline";
 import { MusicOverlay } from "./AmbientOverlay";
 import { Head } from "./screens";
 
@@ -95,7 +106,8 @@ function summary(mix: AmbientMix, catalogue: AmbientCatalogue | null): string {
     ...unknownLayers(mix, catalogue?.sounds),
   ];
   const sounds = ids.map((id) => names.get(id) ?? id).join(", ");
-  return `${sounds || "No sounds"} · ${mix.minutes ?? DEFAULT_MINUTES} min`;
+  const changes = mix.timeline?.length ? ` · ${changesText(mix.timeline.length)}` : "";
+  return `${sounds || "No sounds"} · ${mix.minutes ?? DEFAULT_MINUTES} min${changes}`;
 }
 
 export function AmbientMixer({
@@ -130,6 +142,7 @@ export function AmbientMixer({
   const [levels, setLevels] = useState<Record<string, number>>(() => levelsOf(start?.mix ?? {}));
   // A muted sound's last level, to come back to.
   const [remembered, setRemembered] = useState<Record<string, number>>({});
+  const [timeline, setTimeline] = useState(start?.mix.timeline);
   const [minutesText, setMinutesText] = useState(String(start?.mix.minutes ?? DEFAULT_MINUTES));
   // Null until the catalogue says what the defaults are, or with an older app backend.
   const [settings, setSettings] = useState<AmbientSettings | null>(null);
@@ -158,6 +171,7 @@ export function AmbientMixer({
     setName(p.name);
     setLevels(levelsOf(p.mix, c.defaults, c.sounds));
     setRemembered({});
+    setTimeline(p.mix.timeline);
     setMinutesText(String(p.mix.minutes ?? DEFAULT_MINUTES));
     if (c.defaults) setSettings(complete(c.defaults, p.mix.settings, c.sounds));
     setEditing(null);
@@ -205,12 +219,22 @@ export function AmbientMixer({
   const saved = catalogue?.saved.find((p) => p.name === trimmed);
   const builtin = starterNamed(catalogue, trimmed);
   const draft = mixOf(levels, minutes ?? DEFAULT_MINUTES, settings, defaults, defs);
+  if (timeline?.length) draft.timeline = timeline;
   const unknown = unknownLayers(draft, defs);
   const total = totalLevel(draft);
   const empty = Object.keys(levels).length === 0 && unknown.length === 0;
   const silent = total === 0;
-  const playable = !!minutes && !settingsError && !silent;
+  const cues = timeline ?? [];
+  const cueError = cueProblems(cues, minutes ?? DEFAULT_MINUTES, catalogue).some(Boolean)
+    ? "A change in the timeline needs fixing first."
+    : null;
+  const playable = !!minutes && !settingsError && !silent && !cueError;
   const mix = playable ? draft : null;
+  // The weather only ever changes a copy: the draft, and what's saved, stay as they are.
+  const weather = useWeather(mix, !!castingTo, castingTo ?? null);
+  const weathered = weather.preview;
+  const [takenOut, setTakenOut] = useState<number | null>(null);
+  const plainPlaying = playing && !castingTo && !appliedMix(playing.id) && plainOf(playing.id);
   const changed = (p: AmbientPreset | undefined) =>
     !!p && !!minutes && !sameMix(p.mix, draft, defaults, defs);
   const inspection = useInspection(mix);
@@ -224,14 +248,14 @@ export function AmbientMixer({
     ? ""
     : silent
       ? "silent"
-      : settingsError
+      : settingsError || cueError
         ? "hold"
-        : canonical(draft);
+        : canonical(weathered ?? draft);
   const sendPreview = useRef(preview.send);
-  const draftRef = useRef(draft);
+  const draftRef = useRef(weathered ?? draft);
   useEffect(() => {
     sendPreview.current = preview.send;
-    draftRef.current = draft;
+    draftRef.current = weathered ?? draft;
   });
   useEffect(() => {
     if (previewKey && previewKey !== "hold")
@@ -320,9 +344,16 @@ export function AmbientMixer({
   const play = () => {
     if (!mix) return;
     run(async () => {
-      const track = await ambient.track({ name: trimmed || "Ambient mix", mix });
+      const title = trimmed || "Ambient mix";
+      const { mix: heard, changed, note } = await weather.prepare(mix);
+      if (!weather.isCurrent(changed)) return;
+      const track = await ambient.track({ name: title, mix: heard });
+      if (!weather.isCurrent(changed)) return;
+      if (changed) rememberPlain(track.id, { name: title, mix });
+      else forgetPlain(track.id);
       preview.end();
       onPlay([track], 0);
+      if (note) setStatus(note);
     });
   };
   const save = (as: string) => {
@@ -453,6 +484,7 @@ export function AmbientMixer({
     : silent
       ? "Unmute or turn up a sound to play the mix."
       : (settingsError ??
+        cueError ??
         status ??
         (castingTo
           ? `Changes play on ${castingTo} when you press Play.`
@@ -607,6 +639,40 @@ export function AmbientMixer({
           {settings && catalogue?.soundscapes && (
             <>
               {!empty && <SceneEditor settings={settings} onChange={updateSettings} />}
+              {!empty && catalogue.timelines && (
+                <TimelineEditor
+                  start={destination(draft)}
+                  cues={cues}
+                  minutes={minutes ?? DEFAULT_MINUTES}
+                  catalogue={catalogue}
+                  narrow={narrow}
+                  onChange={(next) => {
+                    setTimeline(next.length ? next : undefined);
+                    changes();
+                  }}
+                />
+              )}
+              {!empty && (
+                <WeatherPanel
+                  weather={weather}
+                  output={castingTo ?? null}
+                  shared={!!castingTo}
+                  playable={!!mix}
+                  onTakeOut={
+                    playing && plainPlaying && takenOut !== playing.id
+                      ? () => {
+                          void ambient.preview(playing.id, plainPlaying.mix).then(
+                            () => {
+                              setApplied(playing.id, plainPlaying.mix);
+                              setTakenOut(playing.id);
+                            },
+                            (e: unknown) => setError(errorText(e)),
+                          );
+                        }
+                      : undefined
+                  }
+                />
+              )}
               <MusicOverlay
                 catalogue={catalogue}
                 mix={mix}
@@ -772,6 +838,12 @@ export function AmbientMixer({
               <>
                 <h3 className="ta-label">Starter mixes</h3>
                 {presetList(catalogue.builtins, false)}
+              </>
+            )}
+            {!!catalogue?.timelines?.length && (
+              <>
+                <h3 className="ta-label">Timelines</h3>
+                {presetList(catalogue.timelines, false)}
               </>
             )}
           </div>

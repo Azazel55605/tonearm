@@ -1,5 +1,10 @@
 import type {
   ArtistReference,
+  OriginEdit,
+  OriginLookup,
+  OriginPreview,
+  MapQuery,
+  MusicMap,
   CreditedPerson,
   PersonDetails,
   SendspinDirectory,
@@ -432,6 +437,10 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
 
   return {
     ...managementApi(request),
+    musicMap: (query: MapQuery = {}) => request<MusicMap>("POST", "/discovery/map", query),
+    lookupOrigin: (query: OriginLookup) =>
+      request<OriginPreview>("POST", "/discovery/origin/lookup", query),
+    setOrigin: (edit: OriginEdit) => request<undefined>("PUT", "/discovery/origin", edit),
     ...integrationsApi(request),
     ...musicCardsApi(request),
     providers: () => request<ProviderStatus[]>("GET", "/providers"),

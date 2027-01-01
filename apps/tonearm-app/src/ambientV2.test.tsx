@@ -991,6 +991,17 @@ describe("sound settings while playing", () => {
     expect(calls("ambient_preview").at(-1)).toEqual({ id: -3, mix: null });
   });
 
+  it("keeps the last slider movement even when the editor closes during throttling", async () => {
+    backend();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const mix = ambientTrack(-3, "Outside", { wind: 10, rain: 30 });
+    const { unmount } = render(<AmbientNowSettings track={mix} local onPlay={vi.fn()} />);
+    const slider = await screen.findByRole("slider", { name: "Wind level" });
+    for (const value of ["25", "40", "55"]) fireEvent.change(slider, { target: { value } });
+    unmount();
+    expect(calls("ambient_preview").at(-1)).toMatchObject({ id: -3, mix: { wind: 55 } });
+  });
+
   it("lists a mix's sounds and plays changes again elsewhere", async () => {
     backend();
     const onPlay = vi.fn();

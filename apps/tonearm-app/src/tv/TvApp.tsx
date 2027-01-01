@@ -12,6 +12,7 @@ import { TvCollectionPage } from "./TvCollection";
 import { TvAmbient } from "./TvAmbient";
 import { TvConnect } from "./TvConnect";
 import { TvDiscover } from "./TvDiscover";
+import { TvMusicMap, TvMusicUniverse } from "./TvExplore";
 import { TvHome } from "./TvHome";
 import { TvLibrary } from "./TvLibrary";
 import { TvNowPlaying } from "./TvNowPlaying";
@@ -224,6 +225,10 @@ export function TvApp() {
         return <TvLibrary />;
       case "discover":
         return <TvDiscover />;
+      case "map":
+        return <TvMusicMap />;
+      case "universe":
+        return <TvMusicUniverse />;
       case "streaming":
         return <TvStreaming session={session} />;
       case "ambient":

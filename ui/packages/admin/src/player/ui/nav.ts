@@ -5,6 +5,7 @@ export type Route =
   | { page: "albums" | "artists" | "tracks" | "playlists" }
   | { page: "album" | "artist"; id: number }
   | { page: "playlist"; id: string }
+  | { page: "explore"; view: "map" | "universe" }
   | { page: "folders"; root?: number; path?: string }
   | { page: "search"; q: string };
 
@@ -44,6 +45,8 @@ export function parseRoute(pathname: string, search: string): Route {
       if (!root || !/^\d+$/.test(root)) return { page: "folders" };
       return { page: "folders", root: Number(root), path: query.get("path") ?? "" };
     }
+    case "explore":
+      return { page: "explore", view: raw === "universe" ? "universe" : "map" };
     case "search":
       return { page: "search", q: query.get("q") ?? "" };
     case "playlists":
@@ -69,6 +72,8 @@ export function routeUrl(route: Route): string {
       if (route.path) query.set("path", route.path);
       return `${ROOT}/folders?${query}`;
     }
+    case "explore":
+      return `${ROOT}/explore${route.view === "map" ? "" : "/universe"}`;
     case "search":
       return `${ROOT}/search${route.q ? "?" + new URLSearchParams({ q: route.q }) : ""}`;
     default:

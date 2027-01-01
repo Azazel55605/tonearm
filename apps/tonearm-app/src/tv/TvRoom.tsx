@@ -4,7 +4,6 @@ import {
   Artwork,
   LiveBar,
   Transport,
-  Visualizer,
   artStyle,
   formatDuration,
   useArtPalette,
@@ -14,6 +13,7 @@ import { engineVisualizer, errorText, type Track } from "../bridge";
 import { useFollow } from "../tunerStore";
 import { readerAlbumOf } from "../reader";
 import { useTv } from "./context";
+import { TvVisualizer } from "./TvVisualizer";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
 import { TvReader } from "./TvReader";
@@ -129,7 +129,7 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
           />
         ) : (
           <div className="tv-room__visualizer">
-            <Visualizer source={engineVisualizer ?? null} pickers="menu" fps={30} active lowPower />
+            <TvVisualizer track={track} playing={playing} />
           </div>
         )}
       </div>

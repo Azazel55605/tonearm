@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Earth, Orbit } from "lucide-react";
 import { Dialog } from "@tonearm/design";
 import { artUrl, errorText, trackArt } from "../bridge";
 import { broadcasts, type Broadcast } from "../broadcasts";
@@ -182,6 +183,29 @@ export function TvDiscover() {
           ))}
         </TvRow>
       )}
+      <TvRow title="Explore" id="tv-discover-explore">
+        {(
+          [
+            ["map", "Music map", "Where artists come from", Earth],
+            ["universe", "Music universe", "Tracks that sound alike", Orbit],
+          ] as const
+        ).map(([name, title, detail, Icon], i) => (
+          <button
+            key={name}
+            type="button"
+            id={tvId("discover", name)}
+            className="tv-tile"
+            data-tv-default={(!starts && i === 0) || undefined}
+            onClick={() => push({ name })}
+          >
+            <span className="tv-tile__art tv-tile__art--icon">
+              <Icon aria-hidden="true" size={40} />
+            </span>
+            <span className="tv-tile__title">{title}</span>
+            <span className="tv-tile__subtitle">{detail}</span>
+          </button>
+        ))}
+      </TvRow>
       {!recipes.length && !stations.length && (
         <p className="tv-hint">
           Save mix recipes{scope === "server" ? " and scheduled stations" : ""} in Tonearm on a

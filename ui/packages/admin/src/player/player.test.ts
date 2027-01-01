@@ -118,6 +118,20 @@ describe("browser sessions", () => {
       "/api/v1/player/search?q=A%26B+%2B+C&limit=20",
       { headers: { "X-Tonearm-Player": "public-tab" } },
     ]);
+    await api.library.musicMap({ unknownOnly: true });
+    await api.library.universe({ trackId: 7 });
+    expect(send.mock.calls[2]).toMatchObject([
+      "/api/v1/player/discovery/map",
+      {
+        method: "POST",
+        headers: { "X-Tonearm-Player": "public-tab" },
+        body: '{"unknownOnly":true}',
+      },
+    ]);
+    expect(send.mock.calls[3]).toMatchObject([
+      "/api/v1/player/discovery/universe",
+      { method: "POST", headers: { "X-Tonearm-Player": "public-tab" }, body: '{"trackId":7}' },
+    ]);
     expect(api.art(2)).toBe("/api/v1/player/artwork/2?size=256&context=public-tab");
     expect(api.audio(7, "original")).toBe(
       "/api/v1/player/tracks/7/audio?format=original&context=public-tab",

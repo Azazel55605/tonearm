@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Button,
-  Checkbox,
-  Dialog,
-  Glass,
-  TextField,
-  type ArtistReference,
-  type CreditedPerson,
-} from "@tonearm/design";
+import { Button, Checkbox, Dialog, Glass, TextField, type CreditedPerson } from "@tonearm/design";
+import { Candidate } from "./Candidate";
 import { api, errorMessage, type PeoplePage, type PersonDecision, type PersonMatch } from "../api";
 
 const PAGE = 50;
@@ -29,49 +22,7 @@ const explained: Record<CreditedPerson["status"], string> = {
   missing: "MusicBrainz has no artist with this name. You can enter an ID below.",
 };
 
-const about = (a: ArtistReference) =>
-  [
-    a.disambiguation,
-    a.type,
-    a.area ?? a.country,
-    a.begin && (a.end ? `${a.begin}–${a.end}` : `since ${a.begin}`),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
 const uuid = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/i;
-
-function Candidate({
-  artist: a,
-  busy,
-  onUse,
-}: {
-  artist: ArtistReference;
-  busy: boolean;
-  onUse?: () => void;
-}) {
-  return (
-    <li className="admin-person">
-      <div>
-        <p>{a.name}</p>
-        {about(a) && <p className="ta-secondary">{about(a)}</p>}
-        <a href={a.sourceUrl} target="_blank" rel="noreferrer">
-          View {a.name} on MusicBrainz
-        </a>
-      </div>
-      {onUse && (
-        <Button
-          size="sm"
-          disabled={busy}
-          aria-label={`Use this person: ${[a.name, about(a)].filter(Boolean).join(", ")}`}
-          onClick={onUse}
-        >
-          Use this person
-        </Button>
-      )}
-    </li>
-  );
-}
 
 /** One person's match. Every decision is shared by all listeners and never changes a file. */
 function Review({ id, onChanged }: { id: string; onChanged: () => void }) {
@@ -127,6 +78,7 @@ function Review({ id, onChanged }: { id: string; onChanged: () => void }) {
               key={c.id}
               artist={c}
               busy={busy || !enabled}
+              action="Use this person"
               onUse={() => void decide({ action: "select", artistId: c.id })}
             />
           ))}

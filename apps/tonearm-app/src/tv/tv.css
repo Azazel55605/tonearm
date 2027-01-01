@@ -1398,3 +1398,60 @@ html[data-tv] .tv-reader__frame[data-tv-focus] {
 .tv-reader__label {
   font-size: var(--ta-font-size-title);
 }
+
+/* ---------- Music map and universe ---------- */
+
+.tv-explore {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--ta-space-4) var(--ta-space-6);
+  block-size: 100%;
+  box-sizing: border-box;
+}
+.tv-explore > .tv-page__title {
+  grid-column: 1 / -1;
+}
+.tv-explore__list {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-1);
+  min-block-size: 0;
+}
+.tv-explore__list > .tv-track__main {
+  block-size: 56px;
+}
+.tv-explore__picture {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+  min-block-size: 0;
+}
+.tv-explore__picture > div {
+  border-radius: var(--ta-radius-lg);
+  background: var(--ta-color-base-well);
+  overflow: hidden;
+}
+/* The list is what the remote moves through; the picture only follows. */
+.tv-explore__picture button {
+  pointer-events: none;
+}
+
+/* A soundscape's changes, to read before playing it. */
+.tv-menu .app-timeline__read {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: var(--ta-space-2) var(--ta-space-4);
+  list-style: none;
+}
+.tv-menu .app-timeline__read > li {
+  display: grid;
+  grid-template-columns: 4rem var(--ta-space-10) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.tv-menu .app-timeline__read img {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-sm);
+}

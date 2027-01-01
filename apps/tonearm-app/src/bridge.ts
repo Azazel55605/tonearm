@@ -656,8 +656,15 @@ export type AmbientSettingsDraft = Partial<
   }
 >;
 
+/** Destination reached at atSec. Omit fadeSec to interpolate from the previous cue. */
+export interface AmbientKeyframe {
+  atSec: number;
+  fadeSec?: number;
+  mix: Omit<AmbientMix, "timeline">;
+}
 /** Levels from 0 to 100 (missing is 0) and a length of 1–360 minutes (60 if missing). */
 export interface AmbientMix {
+  timeline?: AmbientKeyframe[];
   white?: number;
   pink?: number;
   brown?: number;
@@ -673,6 +680,8 @@ export interface AmbientCatalogue {
   builtins: AmbientPreset[];
   /** Combined starters. Missing on versions without scene settings. */
   soundscapes?: AmbientPreset[];
+  /** Ordinary, editable mixes with two timed changes. */
+  timelines?: AmbientPreset[];
   saved: AmbientPreset[];
   defaults: AmbientSettings;
   /** Three starting points for each layer. */
@@ -696,6 +705,7 @@ export interface AmbientInspection {
   warning: string | null;
   server: { format: Pcm; bitrateKbps: number; byteLength: number; container: "wav" | "caf" };
   receiver: Pcm;
+  changes?: number;
   activeLayers?: number;
   totalLevel?: number;
   headphonesRecommended?: boolean;

@@ -8,6 +8,7 @@ import {
   ImmersiveBackdrop,
   PositionBar,
   Transport,
+  generatedCover,
   Visualizer,
   VolumeControl,
   useReactiveGlow,
@@ -143,7 +144,7 @@ export function ListeningRoom({
       <ImmersiveBackdrop src={track.artUrl} playing={p.playing} />
       <header>
         <span className="ta-label">Listening room</span>
-        {source && (
+        {source !== undefined && (
           <IconButton
             variant="glass"
             label={show ? "Show cover" : "Show visualizer"}
@@ -167,12 +168,18 @@ export function ListeningRoom({
         />
       </header>
       <div className="app-room__stage">
-        {show && source ? (
+        {show && source !== undefined ? (
           <Visualizer
             key={track.id}
             source={source}
             pickers={narrow ? "menu" : "inline"}
             fps={narrow ? 30 : 60}
+            clock={{
+              positionMs: position * 1000,
+              durationMs: track.live ? 0 : track.durationSec * 1000,
+              playing: p.playing,
+            }}
+            cover={track.artUrl ?? generatedCover(`${track.artist} — ${track.album}`)}
           />
         ) : (
           <Artwork

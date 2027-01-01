@@ -18,6 +18,8 @@ export type TvRoute =
   | { name: "collection"; collection: TvCollection; header: TvHeader }
   /** An album, playlist, artist or category from a streaming service. */
   | { name: "provider"; place: ProviderPlace }
+  | { name: "map" }
+  | { name: "universe" }
   | { name: "now" }
   | { name: "room" };
 

@@ -4,6 +4,7 @@ const ORDER: readonly VisualizerKind[] = [
   "glow",
   "meters",
   "scope",
+  "spatial",
   "spectrogram",
   "spectrum",
   "stereo",

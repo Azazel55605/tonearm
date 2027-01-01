@@ -98,6 +98,15 @@ interface Shared {
   visualizer?: VisualizerSource | null | undefined;
 }
 
+/** What the record in the visualizer plays along with. */
+const clockOf = (track: NowPlayingTrack, position: number, playing: boolean) => ({
+  positionMs: position * 1000,
+  durationMs: track.live ? 0 : track.durationSec * 1000,
+  playing,
+});
+const coverOf = (track: NowPlayingTrack) =>
+  track.artUrl ?? generatedCover(`${track.artist} — ${track.album}`);
+
 function Titles({
   track,
   status,
@@ -269,6 +278,8 @@ export function NowPlayingView(props: NowPlayingViewProps) {
                         source={props.visualizer ?? null}
                         pickers="inline"
                         active={tab === "visualizer"}
+                        clock={clockOf(track, position, playing)}
+                        cover={coverOf(track)}
                       />
                     ),
                   },
@@ -599,6 +610,8 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
               pickers="menu"
               fps={30}
               active={showVisualizer && props.open !== false}
+              clock={clockOf(track, position, playing)}
+              cover={coverOf(track)}
             />
           </Glass>
         )}

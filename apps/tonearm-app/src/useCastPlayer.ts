@@ -1,7 +1,8 @@
 import { hasConnectVolume } from "./sendspinBridge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { castVideoLabel, castAudioLabel } from "@tonearm/design";
-import { errorText, history, library, player as native, type Track } from "./bridge";
+import { ambient, errorText, history, library, player as native, type Track } from "./bridge";
+import { plainForRoom, plainOf, rememberPlain } from "./ambientPlain";
 import { cast, type Command, type Snapshot, type Target } from "./castBridge";
 import { providerApi } from "./providers";
 import { safePath, type Player } from "./usePlayer";
@@ -39,14 +40,23 @@ function missingTrack(id: number): Track {
 /**
  * Ambient sound made on this device has a local ID that a shared queue can't
  * play. Shared receivers and other players get the same mix as a server track.
- * Direct receivers are served by this app and keep the local track.
+ * Direct receivers are served by this app and keep the local track. Without permission for
+ * shared outputs, a mix the weather changed goes there as it was made.
  */
+function needsPreparation(track: Track) {
+  return !!track.ambient || (!!track.provider?.ambient && !!plainOf(track.id));
+}
+
 export async function forTarget(t: Target, tracks: Track[]): Promise<Track[]> {
-  if (t.kind === "direct" || !tracks.some((track) => track.ambient)) return tracks;
+  if (!tracks.some(needsPreparation)) return tracks;
   return Promise.all(
     tracks.map(async (track) => {
-      if (!track.ambient) return track;
-      const mix = track.ambient;
+      if (!needsPreparation(track)) return track;
+      const plain = await plainForRoom(track.id);
+      if (t.kind === "direct") return plain ? ambient.track(plain) : track;
+      const mix = plain?.mix ?? track.ambient;
+      // An existing server snapshot needs no conversion while sharing is allowed.
+      if (!mix) return track;
       const item = await providerApi.hostMix({ name: track.title, mix }).catch((e: unknown) => {
         // Never drop sounds quietly: a server from before the new sounds can't make them.
         if (Object.keys(mix.settings?.layers ?? {}).length)
@@ -56,6 +66,8 @@ export async function forTarget(t: Target, tracks: Track[]): Promise<Track[]> {
         throw e;
       });
       if (!item.track) throw new Error("The server couldn’t make this ambient sound.");
+      const made = plainOf(track.id);
+      if (made && !plain) rememberPlain(item.track.id, made);
       return item.track;
     }),
   );
@@ -367,7 +379,7 @@ export function useCastPlayer(local: Player, desktop = false) {
     target.kind === "shared" ? "Streamed from the server" : "Streamed through this app";
   /** Runs `then` with tracks this output can play; an output change meanwhile drops it. */
   const prepared = (tracks: Track[], then: (ready: Track[]) => void) => {
-    if (!tracks.some((t) => t.ambient)) return then(tracks);
+    if (!tracks.some(needsPreparation)) return then(tracks);
     const t = target;
     void forTarget(t, tracks).then(
       (ready) => {

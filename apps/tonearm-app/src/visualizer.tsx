@@ -4,6 +4,7 @@ import { Expand, Minimize, Pause, Play } from "lucide-react";
 import {
   IconButton,
   Visualizer,
+  generatedCover,
   imposeTheme,
   initializeMaterials,
   installAppInteractions,
@@ -54,6 +55,18 @@ function DetachedVisualizer() {
         source={s.casting ? null : (engineVisualizer ?? null)}
         active={!!s.track}
         pickers="inline"
+        clock={
+          s.track
+            ? {
+                positionMs: s.positionMs,
+                durationMs: s.track.live ? 0 : s.track.durationSec * 1000,
+                playing: s.playing,
+              }
+            : undefined
+        }
+        cover={
+          s.track && (s.track.artUrl ?? generatedCover(`${s.track.artist} — ${s.track.album}`))
+        }
       />
     </main>
   );

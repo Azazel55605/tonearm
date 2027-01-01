@@ -1,5 +1,5 @@
 /** The occasional Now Playing controls, hidden until someone turns them on in Settings. */
-import { Checkbox, Glass } from "@tonearm/design";
+import { Checkbox, Glass, setAuroraEnabled, useAuroraEnabled } from "@tonearm/design";
 
 export interface NowPlayingExtras {
   /** Set A, Set B and the markers on the waveform. */
@@ -12,11 +12,15 @@ export const NO_EXTRAS: NowPlayingExtras = { loop: false, glitch: false };
 
 export function NowPlayingControls({
   value,
+  desktop,
   onChange,
 }: {
   value: NowPlayingExtras;
+  /** Computers can try the experiments. */
+  desktop: boolean;
   onChange: (next: NowPlayingExtras) => void;
 }) {
+  const aurora = useAuroraEnabled();
   return (
     <Glass as="section" className="app-playback-settings" aria-labelledby="now-playing-controls">
       <h2 id="now-playing-controls" className="ta-title">
@@ -34,6 +38,14 @@ export function NowPlayingControls({
         checked={value.glitch}
         onChange={(e) => onChange({ ...value, glitch: e.target.checked })}
       />
+      {desktop && (
+        <Checkbox
+          label="Try the Aurora visualizer"
+          hint="An experiment: adds Aurora to the visualizer styles. It draws with the graphics card and uses more power."
+          checked={aurora}
+          onChange={(e) => setAuroraEnabled(e.target.checked)}
+        />
+      )}
     </Glass>
   );
 }

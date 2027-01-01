@@ -1,21 +1,19 @@
 /** The same recipe works on a server account or in the device index.
  * All source IDs, pins and exclusions must belong to that one library.
  */
+import type {
+  MusicProfile,
+  MusicUniverse,
+  UniverseQuery,
+  OriginEdit,
+  MapQuery,
+  MusicMap,
+} from "@tonearm/design";
 import type { Track } from "./bridge";
 import { makePlaylistApi, type Send } from "./playlists";
 import type { RadioSeed } from "./radio";
 
-export interface MusicProfile {
-  bpm: number | null;
-  key: string | null;
-  /** Relative measurements on a scale from 0 to 100. */
-  energy: number;
-  rhythm: number;
-  tonal: number;
-  bass: number;
-  midrange: number;
-  brightness: number;
-}
+export type { MusicProfile, UniverseQuery, MusicUniverse } from "@tonearm/design";
 
 export interface TextureHints {
   vocals: "lyrics" | "instrumentalTag" | "unknown";
@@ -71,6 +69,10 @@ export function makeDiscoveryApi(send: Send) {
   const path = "discovery/recipes";
   const at = (id: string) => path + "/" + encodeURIComponent(id);
   return {
+    map: (query: MapQuery = {}) => send<MusicMap>("POST", "discovery/map", query),
+    universe: (query: UniverseQuery = {}) =>
+      send<MusicUniverse>("POST", "discovery/universe", query),
+    setOrigin: (edit: OriginEdit) => send<null>("PUT", "discovery/origin", edit),
     picks: (recipe: MixRecipe = {}) => send<MixPreview>("POST", "discovery/picks", recipe),
     preview: (draw: MixDraw = {}) => send<MixPreview>("POST", "discovery/preview", draw),
     list: () => send<SavedRecipe[]>("GET", path),

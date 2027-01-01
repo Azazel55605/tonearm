@@ -23,7 +23,7 @@ export function generatedCover(seed: string): string {
     const o = (0.03 + (i % 3) * 0.018).toFixed(3);
     return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#fff" stroke-opacity="${o}" stroke-width="${1 + (i % 2)}"/>`;
   }).join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 42% 34%)"/><stop offset="1" stop-color="hsl(${hue2} 38% 14%)"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/>${rings}<circle cx="${cx}" cy="${cy}" r="26" fill="hsl(${hue2} 55% 62%)" fill-opacity="0.85"/><circle cx="${cx}" cy="${cy}" r="3" fill="#141312"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 42% 34%)"/><stop offset="1" stop-color="hsl(${hue2} 38% 14%)"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/>${rings}<circle cx="${cx}" cy="${cy}" r="26" fill="hsl(${hue2} 55% 62%)" fill-opacity="0.85"/><circle cx="${cx}" cy="${cy}" r="3" fill="#141312"/></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

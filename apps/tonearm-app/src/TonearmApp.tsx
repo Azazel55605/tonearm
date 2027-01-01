@@ -273,6 +273,8 @@ import {
 } from "./providers";
 import { AmbientPanel, AmbientScreen, presetOf } from "./Ambient";
 import { AmbientNowSettings } from "./AmbientNow";
+import { editableOf } from "./ambientPlain";
+import { ExploreView, type ExploreKind } from "./ExploreView";
 import { ambientLayers } from "./ambientArt";
 import { IntegrationSettings } from "./IntegrationSettings";
 import { ListenBrainzPicks } from "./ListenBrainzPicks";
@@ -305,6 +307,7 @@ type Screen =
   | { kind: "recap" }
   | { kind: "mixes" }
   | { kind: "inbox" }
+  | { kind: "explore" }
   | { kind: "tags" }
   | { kind: "tag"; tag: Label; scope: PlaylistScope }
   | { kind: "mix"; id: string; scope: PlaylistScope }
@@ -317,7 +320,7 @@ type Screen =
 
 /** Root pages that show the same page for the other library when the picker changes. */
 type RootKind =
-  "playlists" | "you" | "favourites" | "history" | "stats" | "mixes" | "inbox" | "tags";
+  "playlists" | "you" | "favourites" | "history" | "stats" | "mixes" | "inbox" | "explore" | "tags";
 const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
   "playlists",
   "you",
@@ -326,6 +329,7 @@ const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
   "stats",
   "mixes",
   "inbox",
+  "explore",
   "tags",
 ]);
 
@@ -333,7 +337,7 @@ const FOLLOWS_SOURCE = new Set<Screen["kind"]>([
 const VIEWS = {
   output: ["devices", "receivers", "connect"],
   history: ["history", "stats"],
-  discover: ["mixes", "inbox", "tags"],
+  discover: ["mixes", "explore", "inbox", "tags"],
 } as const;
 type ViewKind = (typeof VIEWS)[keyof typeof VIEWS][number];
 
@@ -1175,6 +1179,18 @@ function Connected({
     }
   });
 
+  const openArtistById = (id: number, name: string) =>
+    void trackSource(id)
+      .artist(id)
+      .then(goArtist, (e: unknown) =>
+        notices?.show({
+          id: "artist",
+          tone: "problem",
+          message: `Couldn’t open ${name}: ${errorText(e)}`,
+        }),
+      );
+  const [exploring, setExploring] = useRemembered<ExploreKind>("explore", "map");
+
   const openPerson = useCallback((person: PersonRef) => push({ kind: "person", person }), [push]);
   const playingTrack = p.current;
   const creditPerson = playingTrack
@@ -1440,6 +1456,7 @@ function Connected({
     <AmbientNowSettings
       track={p.current}
       local={!route.target && !!p.current.ambient}
+      positionSec={p.positionMs / 1000}
       onPlay={actions.playTracks}
       onOpenMixer={(preset) => {
         toggleNow(false);
@@ -1636,6 +1653,7 @@ function Connected({
       onChange={showView}
       views={[
         { id: "mixes", label: "Picks and mixes" },
+        { id: "explore", label: "Explore" },
         {
           id: "inbox",
           label: inbox.data?.unread
@@ -1940,6 +1958,24 @@ function Connected({
           />,
         ),
       )
+    ) : screen.kind === "explore" ? (
+      withBack(
+        screen,
+        discoverPage(
+          "explore",
+          <ExploreView
+            key={playlistScope}
+            api={listening?.discovery ?? null}
+            device={playlistScope === "device"}
+            kind={exploring}
+            narrow={narrow}
+            onKind={setExploring}
+            onPlay={actions.playTracks}
+            onArtist={openArtistById}
+            onPerson={openPerson}
+          />,
+        ),
+      )
     ) : screen.kind === "inbox" ? (
       withBack(
         screen,
@@ -2129,7 +2165,7 @@ function Connected({
                   <CrossfadeSection phone={android}>
                     <QueueEndSetting signedIn={!!info} />
                   </CrossfadeSection>
-                  <NowPlayingControls value={extras} onChange={chooseExtras} />
+                  <NowPlayingControls value={extras} desktop={desktop} onChange={chooseExtras} />
                 </div>
                 <div className="app-stack">
                   <SceneSettings narrow={narrow} />
@@ -2411,7 +2447,7 @@ function Connected({
     openArtist: goArtist,
     openPerson,
     openProvider: openPlace,
-    openAmbient: (t: Track) => push({ kind: "ambient", preset: presetOf(t) }),
+    openAmbient: (t: Track) => push({ kind: "ambient", preset: editableOf(t) }),
     favourite: (kind, id) => favouriteOf(favouriteStore, kind, id),
     showFolder: (at) => {
       root({ kind: "library" });
@@ -2670,9 +2706,16 @@ function Connected({
                       meta={unread}
                       active={
                         !nowOpen &&
-                        ["mixes", "mix", "builder", "station", "inbox", "tags", "tag"].includes(
-                          screen.kind,
-                        )
+                        [
+                          "mixes",
+                          "mix",
+                          "builder",
+                          "station",
+                          "explore",
+                          "inbox",
+                          "tags",
+                          "tag",
+                        ].includes(screen.kind)
                       }
                       onSelect={() => root({ kind: "mixes" })}
                     />

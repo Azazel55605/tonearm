@@ -1,5 +1,5 @@
 /** Live preview, cost estimates and the shared catalogue for ambient sound. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ambient,
   errorText,
@@ -44,25 +44,25 @@ export function usePreview(target: PreviewTarget | null, keep = false) {
   const last = useRef(0);
   const pending = useRef<AmbientMix | null | undefined>(undefined);
   const live = useRef<number | null>(null);
-  useEffect(() => {
-    live.current = active ? id : null;
-  });
-  // A different track or output: drop anything still waiting for the old one.
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    const next = active ? id : null;
+    // Cancel pending changes on a switch. Leave them for the cleanup
+    // below on unmount so it can deliver a final slider movement.
+    if (live.current !== next) {
       clearTimeout(timer.current);
       pending.current = undefined;
-    },
-    [id],
-  );
+      last.current = 0;
+      live.current = next;
+    }
+  }, [active, id]);
   // Leaving the editor puts the queued mix back, unless changes are kept; then the last one
   // still arrives.
   const keeping = useRef(keep);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       clearTimeout(timer.current);
       if (live.current === null) return;
-      const last = keeping.current ? pending.current : null;
+      const last = keeping.current ? pending.current : (appliedMix(live.current) ?? null);
       if (last !== undefined) void ambient.preview(live.current, last).catch(() => undefined);
     },
     [],
@@ -91,7 +91,11 @@ export function usePreview(target: PreviewTarget | null, keep = false) {
     revert: () => {
       clearTimeout(timer.current);
       pending.current = undefined;
-      if (live.current !== null) void ambient.preview(live.current, null).catch(() => undefined);
+      // Changes kept on the track, e.g. without the weather, are what it played before.
+      if (live.current !== null)
+        void ambient
+          .preview(live.current, (!keep && appliedMix(live.current)) || null)
+          .catch(() => undefined);
       setOn(null);
     },
     /** Play replaces the track, so the preview simply ends. */

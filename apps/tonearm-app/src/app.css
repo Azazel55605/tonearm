@@ -4888,3 +4888,132 @@ button.app-podcasts__open {
 .app-updates__folder {
   margin-inline-start: var(--ta-space-6);
 }
+
+/* ---------- Soundscape timeline and weather ---------- */
+
+/* One cover after another, as wide as each part is long. */
+.app-timeline-strip {
+  position: relative;
+  block-size: var(--ta-space-12);
+  border-radius: var(--ta-radius-md);
+  box-shadow: inset 0 0 0 1px var(--ta-color-line-hairline);
+  overflow: hidden;
+}
+.app-timeline-strip > span {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  background-size: cover;
+  background-position: center;
+}
+.app-timeline-strip > i {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 2px;
+  background: var(--ta-color-text-primary);
+}
+.app-timeline,
+.app-timeline__read,
+.app-weather__places {
+  display: grid;
+  gap: var(--ta-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-timeline__row {
+  display: grid;
+  grid-template-columns: var(--ta-space-12) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+  padding-block: var(--ta-space-3);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
+.app-timeline__row > img {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-sm);
+}
+.app-timeline__sounds {
+  overflow-wrap: anywhere;
+}
+.app-timeline__times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 9rem));
+  grid-column: 2 / -1;
+  grid-row: 2;
+  gap: var(--ta-space-3);
+}
+.app-timeline__buttons {
+  display: flex;
+}
+.app-timeline__row > .app-error {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+.app-timeline__read > li {
+  display: grid;
+  grid-template-columns: 4rem var(--ta-space-8) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ta-space-3);
+  color: var(--ta-color-text-secondary);
+}
+.app-timeline__read > li[aria-current] {
+  color: var(--ta-color-text-primary);
+}
+.app-timeline__read img {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-sm);
+}
+.app-timeline-now {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+.app-timeline-now p {
+  margin: 0;
+}
+.app-timeline__editor {
+  display: grid;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+}
+.app-weather__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-2) var(--ta-space-3);
+}
+.app-weather__search {
+  display: flex;
+  align-items: end;
+  gap: var(--ta-space-2);
+}
+.app-weather__search > .ta-field {
+  flex: 0 1 20rem;
+}
+.app-weather__places .ta-button {
+  justify-content: start;
+  max-inline-size: 100%;
+  white-space: normal;
+  text-align: start;
+}
+.app-inline-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---------- Discover: Explore ---------- */
+
+.app-explore {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.app-explore > .ta-segmented {
+  justify-self: start;
+}

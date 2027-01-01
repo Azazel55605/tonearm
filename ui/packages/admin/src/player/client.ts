@@ -1,6 +1,15 @@
 /** Signed-in browser API. No admin client, bearer token or kiosk key is used. */
 import type { TabReport, Poll } from "./connect";
-import type { Lyrics, Protocol, ReceiverStatus, SignalPath } from "@tonearm/design";
+import type {
+  MapQuery,
+  MusicMap,
+  UniverseQuery,
+  MusicUniverse,
+  Lyrics,
+  Protocol,
+  ReceiverStatus,
+  SignalPath,
+} from "@tonearm/design";
 import type {
   Album,
   Artist,
@@ -198,6 +207,9 @@ export function playerApi(session: Session, onExpired: () => void, send: Fetch =
       ROOT + `/tracks/${id}/audio` + query({ format, context }),
     library: {
       stats: () => call<LibraryStats>("/library/stats"),
+      musicMap: (query: MapQuery = {}) => call<MusicMap>("/discovery/map", "POST", query),
+      universe: (query: UniverseQuery = {}) =>
+        call<MusicUniverse>("/discovery/universe", "POST", query),
       albums: (
         options: Paging & { artistId?: number; sort?: "title" | "artist" | "year" | "added" } = {},
       ) => call<Page<Album>>("/albums" + query(options)),

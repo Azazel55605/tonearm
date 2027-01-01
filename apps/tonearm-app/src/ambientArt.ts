@@ -554,7 +554,7 @@ export function ambientCover(mix: AmbientMix): string {
     return { defs: ids(layer.defs) + mask, draw: svg };
   });
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs>${body.map((b) => b.defs).join("")}</defs>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400"><defs>${body.map((b) => b.defs).join("")}</defs>` +
     `${body.map((b) => b.draw).join("")}</svg>`;
   const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
   if (cache.size > 200) cache.clear();

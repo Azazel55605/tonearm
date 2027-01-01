@@ -7,7 +7,13 @@
 import type { BroadcastDetail, BroadcastLive } from "../broadcasts";
 import type { MixDraw, MixPreview, MixRecipe, SavedRecipe } from "../discovery";
 import type { Scene, SceneLibrary, SceneSetup } from "../scenes";
-import type { EditionAlbum } from "@tonearm/design";
+import type {
+  EditionAlbum,
+  MapQuery,
+  MusicMap,
+  MusicUniverse,
+  UniverseQuery,
+} from "@tonearm/design";
 import { generatedCover } from "@tonearm/design";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
@@ -463,6 +469,98 @@ function demoMix(draw: MixDraw, count = 12): MixPreview {
   };
 }
 
+const origins = [
+  ["Oslo, Norway", 59.9, 10.8],
+  ["Newcastle, United Kingdom", 55, -1.6],
+  ["Vienna, Austria", 48.2, 16.4],
+  null,
+  ["Montreal, Canada", 45.5, -73.6],
+  ["Oslo, Norway", 59.9, 10.8],
+  null,
+  ["Melbourne, Australia", -37.8, 145],
+] as const;
+function demoMap(query: MapQuery): MusicMap {
+  const all = artists.map((a, i): MusicMap["items"][number] => {
+    const at = origins[i];
+    return {
+      artistId: a.id,
+      artist: a.name,
+      trackCount: a.trackCount,
+      trackId: tracks.find((t) => t.artist.id === a.id)?.id ?? 0,
+      artworkId: a.artworkId ?? null,
+      personId: null,
+      beginArea: null,
+      areaHint: null,
+      countryHint: null,
+      origin: at
+        ? { label: at[0], source: "Album booklet", latitude: at[1], longitude: at[2] }
+        : null,
+    };
+  });
+  const found = all.filter(
+    (a) =>
+      (!query.artistId || a.artistId === query.artistId) &&
+      (!query.unknownOnly || !a.origin) &&
+      `${a.artist} ${a.origin?.label ?? ""}`.toLowerCase().includes((query.q ?? "").toLowerCase()),
+  );
+  const offset = query.offset ?? 0;
+  return {
+    total: found.length,
+    unknown: found.filter((a) => !a.origin).length,
+    items: found.slice(offset, offset + (query.limit ?? 200)),
+    ...(query.artistId && {
+      trackIds: tracks.filter((t) => t.artist.id === query.artistId).map((t) => t.id),
+    }),
+  };
+}
+function demoUniverse(query: UniverseQuery): MusicUniverse {
+  const at = (n: number) => ((Math.sin(n) * 43758.5453) % 1) * 0.95;
+  const focus = query.trackId ?? null;
+  const first = focus ? tracks.findIndex((t) => t.id === focus) : 0;
+  const nodes = [...tracks.slice(first), ...tracks.slice(0, first)]
+    .slice(0, query.limit ?? 96)
+    .map((t): MusicUniverse["nodes"][number] => {
+      const [x, y, z] = [at(t.id), at(t.id * 2.3), at(t.id * 3.7)];
+      const share = (v: number) => Math.round(50 + v * 45);
+      return {
+        trackId: t.id,
+        title: t.title,
+        artistId: t.artist.id,
+        artist: t.artist.name,
+        albumId: t.album.id,
+        artworkId: t.artworkId,
+        profile: {
+          bpm: 90 + (t.id % 70),
+          key: "A minor",
+          energy: share(x),
+          rhythm: share(x),
+          tonal: share(z),
+          bass: share(-y),
+          midrange: 50,
+          brightness: share(y),
+        },
+        x,
+        y,
+        z,
+      };
+    });
+  const seen = new Set<string>();
+  const edges = nodes.flatMap((a) =>
+    nodes
+      .filter((b) => b !== a)
+      .map((b) => ({ b, d: Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) }))
+      .sort((m, n) => m.d - n.d)
+      .slice(0, 3)
+      .flatMap(({ b, d }) => {
+        const [from, to] = [Math.min(a.trackId, b.trackId), Math.max(a.trackId, b.trackId)];
+        if (seen.has(`${from}-${to}`)) return [];
+        seen.add(`${from}-${to}`);
+        return { from, to, distance: Math.round(d * 100) };
+      }),
+  );
+  return { coverage: { total: tracks.length, analysed: tracks.length - 9 }, focus, nodes, edges };
+}
+
 let followed: string | null = null;
 const demoStation: BroadcastDetail = {
   id: "house",
@@ -519,6 +617,8 @@ function sent(method: string, path: string, body: unknown): unknown {
   if (area === "discovery" && kind === "picks")
     return demoMix({ recipe: body as MixRecipe, seed: 3 }, 30);
   if (area === "discovery" && kind === "preview") return demoMix(body as MixDraw);
+  if (area === "discovery" && kind === "map") return demoMap(body as MapQuery);
+  if (area === "discovery" && kind === "universe") return demoUniverse(body as UniverseQuery);
   if (area === "discovery") {
     const found = demoRecipes.find((r) => r.id === id);
     if (method === "GET") return id ? found : demoRecipes;
@@ -890,6 +990,19 @@ export function installTvDemo() {
             soundscapes: [
               { name: "Rainy night", mix: { rain: 40, wind: 10, minutes: 60 } },
               { name: "Ocean shore", mix: { ocean: 45, minutes: 90 } },
+            ],
+            timelines: [
+              {
+                name: "A passing storm",
+                mix: {
+                  ocean: 30,
+                  minutes: 1,
+                  timeline: [
+                    { atSec: 24, fadeSec: 12, mix: { rain: 70, wind: 40 } },
+                    { atSec: 54, fadeSec: 20, mix: { ocean: 30 } },
+                  ],
+                },
+              },
             ],
             saved: [],
             layerPresets: {},

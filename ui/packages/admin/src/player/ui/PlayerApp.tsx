@@ -11,6 +11,7 @@ import {
 import {
   Album,
   CircleAlert,
+  Compass,
   Disc3,
   FolderClosed,
   Library as LibraryIcon,
@@ -64,6 +65,7 @@ import type { Command, PlayerApi, Remote, Track } from "../client";
 import type { SessionStore } from "../session";
 import { AppContext, CompactContext, CurrentContext, type AppApi, type PlaylistStep } from "./app";
 import { DataCache, errorText, isStatus } from "./data";
+import { Explore } from "./Explore";
 import { AlbumPage, Albums, ArtistPage, Artists, Folders, Search, Tracks } from "./Library";
 import { useMediaSession } from "./mediaSession";
 import { LibraryMenu, type OpenMenu } from "./Menu";
@@ -96,6 +98,8 @@ function Page({ route }: { route: Route }) {
       return <Artists />;
     case "tracks":
       return <Tracks />;
+    case "explore":
+      return <Explore view={route.view} />;
     case "folders":
       return <Folders root={route.root} path={route.path} />;
     case "album":
@@ -758,6 +762,12 @@ function Side({
         )}
         {item("Tracks", <Music size={18} />, { page: "tracks" }, page === "tracks")}
         {item("Folders", <FolderClosed size={18} />, { page: "folders" }, page === "folders")}
+        {item(
+          "Explore",
+          <Compass size={18} />,
+          { page: "explore", view: "map" },
+          page === "explore",
+        )}
         {item(
           "Playlists",
           <ListMusic size={18} />,

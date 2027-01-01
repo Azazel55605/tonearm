@@ -5,7 +5,6 @@ import {
   LiveBar,
   LyricsView,
   Transport,
-  Visualizer,
   artStyle,
   formatDuration,
   useArtPalette,
@@ -23,6 +22,7 @@ import {
 } from "../bridge";
 import { useFollow } from "../tunerStore";
 import { useTv } from "./context";
+import { TvVisualizer } from "./TvVisualizer";
 import { tvTrackArt } from "./library";
 import { TvTrace } from "./parts";
 import { TvRadioControls } from "./TvRadio";
@@ -135,7 +135,7 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
         {!isScene && panel === "lyrics" && <LyricsPanel track={track} />}
         {panel === "visualizer" && (
           <div className="tv-now__visualizer">
-            <Visualizer source={engineVisualizer ?? null} pickers="menu" fps={30} active lowPower />
+            <TvVisualizer track={track} playing={playing} />
           </div>
         )}
       </div>

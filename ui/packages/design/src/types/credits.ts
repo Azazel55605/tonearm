@@ -13,6 +13,7 @@ export interface ArtistReference {
   type: string | null;
   country: string | null;
   area: string | null;
+  beginArea?: string | null;
   disambiguation: string | null;
   begin: string | null;
   end: string | null;

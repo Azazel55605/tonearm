@@ -244,7 +244,8 @@ function segments(
     cells(alpha(c.art, 0.35 + (0.65 * k) / segs), (i) => k < (lit[i] ?? 0), [k, k + 1]);
 }
 
-const dbLabel = (db: number) => (db <= METER_FLOOR_DB ? "−∞" : db.toFixed(1).replace("-", "−"));
+export const dbLabel = (db: number) =>
+  db <= METER_FLOOR_DB ? "−∞" : db.toFixed(1).replace("-", "−");
 
 function meterBars(
   g: G,
@@ -432,6 +433,119 @@ function spectrogram(
     g.fillRect(w - dx, h - (i + 1) * height, dx, height);
   });
   g.globalAlpha = 1;
+}
+
+/** The speakers around the listener, from above, each as loud as it is long. LFE has no place
+ * of its own and sits below as a bar. */
+export function drawSpeakers(
+  g: G,
+  w: number,
+  h: number,
+  channels: readonly { name: string; azimuth: number | null; rms: number; peak: number }[],
+  c: DrawColors,
+  s: DrawState,
+) {
+  probe = g;
+  const lfe = channels.find((ch) => ch.azimuth === null);
+  const foot = lfe ? 34 : 0;
+  const cx = w / 2;
+  const cy = (h - foot) / 2;
+  // Room outside the ring for the names and levels.
+  const r = Math.max(20, Math.min(w / 2 - 44, (h - foot) / 2 - 32));
+  const inner = r * 0.24;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineCap = "round";
+  g.strokeStyle = c.line;
+  g.lineWidth = 1;
+  for (const ring of [r, (r + inner) / 2]) {
+    g.beginPath();
+    g.arc(cx, cy, ring, 0, 2 * Math.PI);
+    g.stroke();
+  }
+  // The listener, facing up.
+  g.fillStyle = alpha(c.text, 0.5);
+  g.beginPath();
+  g.moveTo(cx, cy - 8);
+  g.lineTo(cx + 6, cy + 7);
+  g.lineTo(cx, cy + 4);
+  g.lineTo(cx - 6, cy + 7);
+  g.fill();
+  for (const ch of channels) {
+    if (ch.azimuth === null) continue;
+    const a = (ch.azimuth * Math.PI) / 180;
+    const [dx, dy] = [Math.sin(a), -Math.cos(a)];
+    const line = (from: number, to: number) => {
+      g.beginPath();
+      g.moveTo(cx + dx * from, cy + dy * from);
+      g.lineTo(cx + dx * to, cy + dy * to);
+      g.stroke();
+    };
+    g.lineWidth = Math.max(6, r * 0.09);
+    g.strokeStyle = alpha(c.text, 0.07);
+    line(inner, r - 8);
+    const level = meterScale(ch.rms);
+    if (level > 0) {
+      g.strokeStyle = c.art;
+      glow(g, s, alpha(c.art, 0.6), 12);
+      line(inner, inner + (r - 8 - inner) * level);
+      g.shadowBlur = 0;
+    }
+    const peak = meterScale(ch.peak);
+    if (peak > 0) {
+      const at = inner + (r - 8 - inner) * peak;
+      g.lineWidth = 2;
+      g.strokeStyle = alpha(c.text, 0.85);
+      g.beginPath();
+      g.moveTo(cx + dx * at - dy * 7, cy + dy * at + dx * 7);
+      g.lineTo(cx + dx * at + dy * 7, cy + dy * at - dx * 7);
+      g.stroke();
+    }
+    g.font = `600 12px ${c.mono}`;
+    g.fillStyle = c.text;
+    const tx = cx + dx * (r + 24);
+    const ty = cy + dy * (r + 17);
+    g.fillText(ch.name, tx, ty - 6);
+    g.font = `10px ${c.mono}`;
+    g.fillStyle = c.muted;
+    g.fillText(dbLabel(ch.peak), tx, ty + 7);
+  }
+  if (lfe) {
+    const half = Math.min(120, w * 0.3);
+    const y = h - 12;
+    g.lineWidth = 8;
+    g.strokeStyle = alpha(c.text, 0.07);
+    g.beginPath();
+    g.moveTo(cx - half, y);
+    g.lineTo(cx + half, y);
+    g.stroke();
+    const level = meterScale(lfe.rms) * half;
+    if (level > 0) {
+      g.strokeStyle = c.art;
+      g.beginPath();
+      g.moveTo(cx - level, y);
+      g.lineTo(cx + level, y);
+      g.stroke();
+    }
+    g.font = `600 12px ${c.mono}`;
+    g.fillStyle = c.text;
+    g.textAlign = "end";
+    g.fillText("LFE", cx - half - 12, y);
+    g.textAlign = "start";
+    g.font = `10px ${c.mono}`;
+    g.fillStyle = c.muted;
+    g.fillText(dbLabel(lfe.peak), cx + half + 12, y);
+  }
+  g.textAlign = "start";
+  g.textBaseline = "alphabetic";
+  g.lineCap = "butt";
+}
+
+/** A CSS colour as red, green and blue from 0 to 1, for shaders. */
+export function unitRgb(g: G, color: string): [number, number, number] {
+  probe = g;
+  const c = rgba(color);
+  return c ? [c[0] / 255, c[1] / 255, c[2] / 255] : [0.5, 0.5, 0.5];
 }
 
 /**

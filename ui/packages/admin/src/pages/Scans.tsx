@@ -3,6 +3,7 @@ import { RefreshCw, Square } from "lucide-react";
 import { Button, Glass, Progress } from "@tonearm/design";
 import { ApiError, api, formatDate, watchScans, type ScanJob, type ScanProgress } from "../api";
 import { OnlineMetadata } from "./OnlineMetadata";
+import { ArtistOrigins } from "./ArtistOrigins";
 import { People } from "./People";
 import { scanStatusText } from "./Overview";
 
@@ -119,6 +120,7 @@ export function Scans({ beside }: { beside?: ReactNode }) {
 
       <OnlineMetadata />
       <People />
+      <ArtistOrigins />
 
       <section className="admin-stack" aria-labelledby="scan-history">
         <h2 id="scan-history" className="ta-title">
