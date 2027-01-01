@@ -981,7 +981,7 @@ See the [radio guide](../radio.md) for the controls on each platform.
 - [ ] Move a shuffled queue with repeat enabled to the phone and back, including a CUE track and duplicate entries. Check the same order, current entry and position. Try an unavailable output or missing file and check that the source keeps playing.
 - [ ] Enable the phone as an idle player. Load its first song from desktop. Verify the widget, Bluetooth media keys and lock screen. Lock the phone, let playback advance and recreate the app view. Check the queue, shuffle and repeat.
 - [X] Try a second account before and after enabling sharing. Check live control and revocation. Saved positions and alarms must stay private. Queue a device file and confirm the player disappears from Connect.
-- [C] Listen for a few seconds, pause, then quit the source. Resume on the other device before the play counts in History. Exercise Pause history, Forget and a server restart. Verify a single History entry after a full play.
+- [X] Listen for a few seconds, pause, then quit the source. Resume on the other device before the play counts in History. Exercise Pause history, Forget and a server restart. Verify a single History entry after a full play.
 - [ ] Schedule a song and a queue on named outputs. Close the controller and check the time and output. Cancel one, disconnect the output for another and try an offline player. Confirm a missed start stays silent. Check the next occurrence of a repeating alarm.
 - [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.
 - [X] With the same account on two devices and the phone idle, start music on the desktop. Within about 15 seconds the phone shows "Playing on <name>" with Control; choosing it connects. The notice doesn't return while that music keeps playing, comes back after pausing and playing again, and never appears while the phone plays or controls a player.
@@ -1685,12 +1685,12 @@ Keep online sources off for the first two checks.
 - [ ] Upgrade a populated server. Confirm no services are linked and no
       existing history is submitted. Check that the [integration
       settings](../integrations.md) are separate across two signed-in users.
-- [C] Link ListenBrainz with sharing off. Try a new account without picks
+- [X] Link ListenBrainz with sharing off. Try a new account without picks
       and one with recommendations that match MusicBrainz-tagged tracks.
       Turn sharing on. Check one counted server song, a skip, Pause history,
       a downloaded track, direct casting and a shared receiver with two
       controllers. Check the credited listener and duplicate counts.
-- [C] Opt into device listens on a phone only. Play a local file offline,
+- [X] Opt into device listens on a phone only. Play a local file offline,
       restart and reconnect. Repeat after changing accounts and revoking
       sharing on desktop. Check that revoked plays stay private. Test a
       lost connection, token rejection, retry and disconnect.
@@ -1700,11 +1700,11 @@ Keep online sources off for the first two checks.
       network down and wait for an automatic refresh. Confirm account
       isolation and that URLs stay out of responses, logs and screenshots.
       Disable the provider, unsubscribe and verify access is revoked.
-- [C] Connect Discogs in admin. Compare two editions, preview by number and
+- [X] Connect Discogs in admin. Compare two editions, preview by number and
       match one. Verify the app shows the correct track order, labels,
       credits and linked attribution. Clear the match, reconnect and
       disconnect. Verify a non-admin cannot change the settings or matches.
-- [C] On a fresh desktop install, verify Discord sharing starts off and can
+- [X] On a fresh desktop install, verify Discord sharing starts off and can
       be enabled without entering an ID. Check a previously saved custom ID
       after upgrading and try **Advanced → Use default** with sharing off.
       Try desktop presence with Discord closed, then open it during playback.
