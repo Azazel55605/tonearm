@@ -335,11 +335,12 @@ fn silence_between_events_is_not_filled_by_an_unrelated_noise_source() {
 #[test]
 fn ambient_details_are_not_masked_by_broadband_hiss() {
     // Relative first-difference power at 48 kHz. Turning down the entire
-    // scene cannot pass these limits. The forest includes bright, brief
-    // leaf contacts. Check their contrast against quiet passages below.
+    // scene cannot pass these limits. Small birds sing clear notes between
+    // 3 and 6 kHz, and the forest includes bright, brief leaf contacts. Check
+    // their contrast against quiet passages below.
     for (id, limit) in [
         ("fireplace", 0.035),
-        ("forest", 0.12),
+        ("forest", 0.35),
         ("coffeeShop", 0.025),
         ("airplane", 0.01),
         ("cabin", 0.025),
@@ -679,7 +680,8 @@ fn forest_rustles_leave_room_for_birdsong_and_insects() {
         .unwrap();
     // Default foliage sits 6–14 dB below wildlife. Deep woods deliberately
     // brings it forward, but the sparse calls should still come through.
-    assert!((0.04..0.25).contains(&balance(forest)));
+    let usual = balance(forest);
+    assert!((0.04..0.25).contains(&usual), "{usual}");
     assert!((0.3..1.5).contains(&balance(recipe("forest", &json!(deep.values)))));
 }
 
@@ -704,6 +706,59 @@ fn underwater_keeps_detail_while_depth_damps_the_highs() {
     assert!(bubbles(96) < 0.5 * bubbles(10));
     let submerged = brightness(&recipe("underwater", &json!({})));
     assert!((0.00025..0.0005).contains(&submerged));
+}
+
+#[test]
+fn birds_sing_in_turns_with_quiet_between() {
+    let birds = recipe("forest", &json!({"leaves":0, "insects":0}));
+    let mut renderer = Renderer::new(birds, Format::STANDARD).unwrap();
+    let mut pcm = [0; 2 * BLOCK];
+    let (mut silent, mut heard) = (0, 0);
+    for block in (0..11_250).step_by(3) {
+        renderer.render(block * BLOCK as u64, &mut pcm);
+        if pcm.iter().all(|&v| v == 0) {
+            silent += 1;
+        } else {
+            heard += 1;
+        }
+    }
+    // Songs come and go: neither a constant chorus nor an empty forest.
+    assert!(
+        silent > 300 && heard > 900,
+        "{silent} silent, {heard} heard"
+    );
+}
+
+#[test]
+fn crickets_keep_time_and_stay_in_place() {
+    let crickets = recipe(
+        "summerNight",
+        &json!({"cicadas":0,"breeze":0,"owls":0,"frogs":0,"crickets":70}),
+    );
+    // The balance between the ears comes from three fixed places. A chirp
+    // from a random spot would drown one side now and then.
+    let mut renderer = Renderer::new(crickets, Format::STANDARD).unwrap();
+    let mut pcm = [0; 2 * BLOCK];
+    let mut sides = [0.; 2];
+    for block in 400..3400 {
+        renderer.render(block * BLOCK as u64, &mut pcm);
+        let mut energy = [0.; 2];
+        for frame in pcm.as_chunks::<2>().0 {
+            for (e, v) in energy.iter_mut().zip(frame) {
+                *e += f64::from(*v).powi(2);
+            }
+        }
+        let [l, r] = energy;
+        // Rounding decides the balance where a chirp starts and ends.
+        if l + r > 1e6 {
+            sides[0] = f64::max(sides[0], l / r);
+            sides[1] = f64::max(sides[1], r / l);
+        }
+    }
+    assert!(
+        sides.iter().all(|&most| (1.5..40.).contains(&most)),
+        "{sides:?}"
+    );
 }
 
 #[test]
