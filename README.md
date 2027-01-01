@@ -274,7 +274,9 @@ account, receiver registration or TV installation is needed.
 - **Listening Room** shows the cover, track details and timed lyrics from
   embedded tags or a matching LRC file. Tracks without timed lyrics centre the
   cover. If analysis is ready, a waveform replaces the progress bar.
-- **Visualizer** shows the cover and a spectrum driven by the playing audio.
+- **Visualizer** shows the cover and a picture of the playing audio. **Visualizer style**
+  offers the styles of the apps: bars, curve, segments and spectrogram, meters as bars or
+  needles, the waveform and the stereo field.
 
 **Both video modes use lossy AAC stereo at 48 kHz, targeting 256 kbps.**
 Signal Path shows the active mode. The server sends seekable H.264 over
@@ -300,7 +302,9 @@ retain their rates. Try **Ultra** or **Maximum** for more detail at 1080p.
 
 These are video targets. Static scenes can use less bandwidth. **Cover glow**
 adds light in the colours of the artwork that responds to bass and volume in
-both scenes. Choose **Subtle** (default), **Lively** or **Off**. Changes
+both scenes. Choose **Subtle** (default), **Lively** or **Off**. **Ambient
+sound** keeps its cover in the chosen scene, or fills the whole TV with its
+moving picture. The picture stands still until its loop is ready. Changes
 apply on the next track and are independent of glow settings on the controller.
 
 Chromecast 4K uses 3840 × 2160 HEVC Main level 5.1. Check Google's
@@ -468,7 +472,7 @@ the app. For shared receivers, open **Cast receivers → Audio settings**
 in the server admin.
 
 - Open **⋯ → Info** on a server track or **Now playing → Details**. Audio analysis shows estimated tempo and key, integrated loudness in LUFS, true peak in dBTP, peak-to-loudness ratio (PLR) and loudness range in LU. Tempo and key use up to the first five minutes. A dash means no useful reading. The waveform replaces the seek line when ready. Device files, offline playback and unsupported formats keep the standard seek bar.
-- Use the expand button in **Now playing** to enter the listening room and switch between the cover and the visualizer. On Android, the button appears only in landscape. Rotating to portrait returns to the player and keeps the music playing. Use the collapse button or press Escape on desktop to exit. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback.
+- Use the expand button in **Now playing** to enter the listening room and switch between the cover and the visualizer. On Android, the button appears only in landscape. Rotating to portrait returns to the player and keeps the music playing. Use the collapse button or press Escape on desktop to exit. **Visualizer → Spectrum → Spectrogram** shows eight seconds of sound, with low frequencies at the bottom and new sound arriving on the right. Visualizers require local playback. While ambient sound plays, **Fill the screen** spreads its moving picture across the whole room, and the controls fade after a few seconds until you touch the screen, move the pointer or press a key. On Android this also works upright.
 - On desktop, the window button beside expand opens a separate visualizer with independent fullscreen and play/pause controls. **Settings → Keyboard shortcuts** lets you change, clear or reset shortcuts for the main window. The defaults are Space for play/pause, left/right for ten seconds back/forward, Shift with left/right for previous/next, S for shuffle, R for repeat, F for the listening room, V for the visualizer window and M for the mini player.
 - Under **Settings → Appearance**, choose Dark, Light or Follow system. **Match theme to album artwork** is off by default. When enabled it switches between the two themes according to the current cover and keeps your choice as the fallback.
 - With **Server** selected, open **You → History → Stats → Annual recap**. Choose a year and select a month to see its listening time. Each recap comes from that account’s counted plays, grouped by calendar year in UTC. Paused history adds no plays. Clearing history removes the source data. The server stores no separate recap.

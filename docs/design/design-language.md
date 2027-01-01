@@ -199,6 +199,12 @@ Path. A summary line totals streams, transcodes and bandwidth.
   list moves it away with `translate`: WebKitGTK restyles every row when an
   ancestor's opacity, visibility, display or `inert` changes, or when `:has()`
   depends on it.
+- Leaving: dialogs, sheets and notices that close fade out instead of vanishing
+  (`Leaving` in the design package). Leaving is quicker than arriving: 140 ms,
+  240 ms for sheets. Going back on a phone slides the page away to the right.
+- Slow movement and colour changes run in `steps()`: a drift of 38 s looks the
+  same at a few updates per second, and a phone then draws a fraction of the
+  frames. A colour that many elements inherit restyles all of them at each step.
 - The immersive background drifts on 38 s and 52 s cycles, only while
   music plays.
 - A Signal Path stage that changes status pulses twice, so a change (for

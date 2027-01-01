@@ -166,7 +166,60 @@ a time, and nothing loops unless music plays.
 - [x] **Draw the devices.** Simple line drawings for speakers, TVs and headphones in Output and Receivers. The active one gets a quiet glow while music plays.
   **Done:** The drawing is guessed from the device’s name.
 
-## Not reviewed
+## Second pass
 
-The equaliser and card editor dialogs, the separate visualizer window, the Listening Room, a paired kiosk,
-a joined guest room, the mini player while playing, and the light theme on phone and admin.
+The parts the first pass left out: the equaliser and card editor dialogs, the separate visualizer window,
+the Listening Room, a paired kiosk, a joined guest room, the mini player while playing, and the light theme
+on phone and admin. Checked in Chromium, and the two desktop windows also in WebKitGTK. The kiosk and the
+guest room ran on sample replies instead of real playback. Nothing here was tested on a phone, TV or tablet.
+
+- [x] **S1 · Long names pushed the mini player’s buttons out of its window.** Pin, Close and Open Tonearm
+  were cut off or gone. **Done:** titles and the output’s name shorten instead.
+- [x] **S2 · The same in the visualizer window.** Pause and Fullscreen went missing.
+  **Done:** fixed the same way.
+- [x] **S3 · Visualizer bars could vanish.** A white cover gave near-white bars on the light theme; a black
+  one does the same on the dark theme. **Done:** the cover’s colour moves towards the text colour until it
+  has a contrast of 3 with the page.
+- [x] **S4 · The visualizer window was blank with nothing playing.** **Done:** it says so, and what to do.
+- [x] **S5 · Long titles pushed the kiosk’s view buttons off the screen.** **Done:** titles shorten to three
+  lines, fewer on small screens. The status also has more room on a phone.
+- [x] **S6 · The parametric EQ table was cramped.** Every type read “P…” and the Gain and Q boxes touched.
+  **Done:** columns share the width by need.
+- [x] **S7 · The graphic EQ’s values ran together on a phone.** **Done:** whole numbers drop the “.0”.
+- [x] **S8 · Make music card opened on an empty list.** **Done:** it starts with the newest albums.
+- [x] **S9 · The Listening Room scrolled on a short window.** Only the cover’s glow was spilling over.
+  **Done:** it scrolls only where the controls may not fit.
+
+No problems found in the guest room, or in the light theme on phone and admin.
+
+## Third pass: smoothness
+
+Performance in the engines the apps really use, and how screens, dialogs and notices come and go. Measured on
+an Android phone with a 120 Hz screen, in Chrome with the production build of the phone interface, and in
+WebKitGTK for the Linux app. The installed Android app, a TV and a Chromecast were not measured.
+
+Frames drawn on the phone in 1.5 seconds with music playing, and style work after starting a track:
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| Album page, frames drawn | 182 | 13 |
+| Now Playing, frames drawn | 182 | 81 |
+| Style work after starting a track, ms | 529 | 215 |
+
+The background drift was slowed once more after this run, and the transitions and the ambient screen below
+came later; none of these have been measured on the phone. Scrolling the library held about 121 frames per
+second before any change. WebKitGTK used 7 to 15 % of one processor core before and after, and about 19 %
+with an ambient picture across the whole window.
+
+- [x] **M1 · Small movements kept the phone drawing at full speed.** The playing row’s level meter and the
+  drifting background drew every frame. **Done:** both move in steps.
+- [x] **M2 · A track change restyled the whole page for every frame.** Up to 1,152 elements inherit the
+  cover’s colours. **Done:** the colours change in six steps.
+- [x] **M3 · Closing was abrupt.** Dialogs, sheets, notices and the Listening Room vanished in one frame.
+  **Done:** they fade out, and the page behind a dialog dims gradually when it opens.
+- [x] **M4 · Back removed the page at once on a phone.** **Done:** it slides away, as with a swipe.
+- [x] **M5 · Tabs always arrived from the same side.** **Done:** they come from the side they’re on, and
+  Library arrives like the others.
+- [x] **M6 · Menus lost their opening animation.** A newer animation had the same name. **Done:** renamed.
+- [x] **M7 · Play, pause and folded details switched in one frame.** **Done:** the icon grows in, and details
+  unfold where the engine supports it.
