@@ -58,7 +58,7 @@ surround sound renders all its channels and folds them into two. A sound
 made on the device and the same sound streamed from a server therefore
 match, including the short reflections. Signal Path shows the downmix.
 Choose Stereo as the sound's speaker layout for the direct two-channel
-mix, which is louder and drier.
+mix, which is drier. Both play at about the same loudness.
 
 - **Google TV and Android** use 7.1 PCM when the route offers it, then
   5.1 PCM with rear or side surrounds. On Android TV 13 or later, if

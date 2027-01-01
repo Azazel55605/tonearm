@@ -17,6 +17,10 @@ describes the optional `settings.scene`, preset list and music overlay calls.
 2. **Below the layers**, add “New variation” to pick a different seed. This
    changes the timing and noise patterns without changing the controls.
    Store the seed with the mix so the same variation plays again.
+   A sound without a chosen variation starts differently on each play. The
+   app gives it a seed from 1 to 16, which stays with the queued track, so
+   casting and seeking keep the same timing. Saving resets it to 0. Seeds
+   above 16 are chosen and never change.
 3. **Next to length**, add Quality, initially Auto. Show sample rate and
    bit depth only for Custom. Show the inspection warning below Quality
    before starting playback, particularly on Android. Use Signal Path for
@@ -122,9 +126,15 @@ setLevels(previous => ({ ...previous, rain: previous.rain || preset.mix.rain || 
 ## Control ranges
 
 All numeric controls take whole numbers. Levels and amounts use 0–100.
-At least one level must be positive. The generator scales totals above 100
-proportionally. Length is 1–360 minutes. Seed is 0–4,294,967,295. Zero is
-a repeatable variation. Read initial values from `defaults`.
+At least one level must be positive. Each sound has a fixed gain that
+brings its starting settings to about -23 LUFS. Combined levels add by
+power: when the sum of squared levels passes that of one sound at 100, the
+generator turns the whole mix down to match. Rare peaks above three
+quarters of full scale are rounded off. Playback fades in over 1.5 seconds
+and out over the last 6. A sound behind music has no fade at the end.
+
+Length is 1–360 minutes. Seed is 0–4,294,967,295. Zero is a repeatable
+variation. Read initial values from `defaults`.
 
 | Group | Controls and units |
 | --- | --- |
