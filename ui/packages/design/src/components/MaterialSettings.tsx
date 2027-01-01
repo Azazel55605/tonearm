@@ -5,6 +5,7 @@ import {
   type GlowLevel,
   type Theme,
 } from "../materials";
+import { Advanced } from "./Advanced";
 import { Artwork } from "./Artwork";
 import { Checkbox, SelectField } from "./Form";
 import { Glass } from "./Glass";
@@ -69,8 +70,8 @@ export function MaterialSettings({
     "DeviceOrientationEvent" in window &&
     !!window.matchMedia?.("(pointer: coarse)").matches;
   return (
-    <Glass as="section" className="ta-material-settings" aria-label="Advanced materials">
-      <h2 className="ta-title">Advanced materials</h2>
+    <Glass as="section" className="ta-material-settings" aria-label="Theme and surfaces">
+      <h2 className="ta-title">Theme and surfaces</h2>
       <div className="ta-material-settings__groups">
         <div>
           <div
@@ -130,7 +131,7 @@ export function MaterialSettings({
             />
           )}
         </div>
-        <div>
+        <Advanced>
           <Checkbox
             label="Glass surfaces"
             checked={glass}
@@ -167,7 +168,7 @@ export function MaterialSettings({
               onChange={(e) => updateMaterials({ motionTilt: e.currentTarget.checked })}
             />
           )}
-        </div>
+        </Advanced>
       </div>
     </Glass>
   );

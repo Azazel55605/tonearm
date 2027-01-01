@@ -1,5 +1,6 @@
 export { installAppInteractions } from "./appInteractions";
 export * from "./art/palette";
+export * from "./components/Advanced";
 export * from "./components/Ambient";
 export * from "./components/AppShell";
 export * from "./components/Artwork";
@@ -113,3 +114,4 @@ export * from "./components/Chip";
 export * from "./components/Loop";
 export * from "./components/RankedList";
 export * from "./components/SmartRuleEditor";
+export * from "./settingsSearch";

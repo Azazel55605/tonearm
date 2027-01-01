@@ -2203,6 +2203,79 @@ button.ta-crumbs__item:hover {
   gap: var(--ta-space-2);
 }
 
+/* A setting the search led to: a ring that fades, so the eye finds it. */
+[data-found] {
+  border-radius: var(--ta-radius-sm);
+  animation: ta-found calc(4 * var(--ta-motion-duration-slow)) var(--ta-motion-easing-standard);
+}
+@keyframes ta-found {
+  0%,
+  40% {
+    outline: 2px solid var(--ta-color-accent-default);
+    outline-offset: var(--ta-space-1);
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: var(--ta-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-found] {
+    animation-timing-function: steps(1, end);
+  }
+}
+
+/* Rarely used options at the end of a settings card. */
+.ta-advanced {
+  justify-self: stretch;
+  min-inline-size: 0;
+}
+
+.ta-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  min-block-size: var(--ta-layout-touch-target);
+  border-radius: var(--ta-radius-sm);
+  color: var(--ta-color-text-secondary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.ta-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ta-advanced > summary:hover {
+  color: var(--ta-color-text-primary);
+}
+
+.ta-advanced > summary:focus-visible {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+
+.ta-advanced > summary > svg {
+  flex: none;
+  transition: rotate var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+
+.ta-advanced[open] > summary > svg {
+  rotate: 90deg;
+}
+
+.ta-advanced__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--ta-space-4);
+  padding-block-start: var(--ta-space-2);
+}
+
+.ta-advanced__body > :is(.ta-field, .ta-material-settings__range) {
+  justify-self: stretch;
+}
+
 .ta-queue__history summary {
   cursor: pointer;
   padding-block: var(--ta-space-1);

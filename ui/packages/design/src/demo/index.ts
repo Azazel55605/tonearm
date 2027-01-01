@@ -49,7 +49,7 @@ export const demoAlbums: DemoAlbum[] = [
   {
     title: "Field Recordings II",
     artist: "Marta Vell",
-    badge: "DSD64",
+    badge: "24/48",
     year: 2022,
     genre: "Field recording",
     tracks: [
