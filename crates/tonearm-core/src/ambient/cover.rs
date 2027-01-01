@@ -264,11 +264,18 @@ impl Bounds {
     }
 }
 
-const FULL: [f64; 4] = [0.0, 0.0, 400.0, 400.0];
+/// Scenes are as tall as a cover, and as wide as their screen needs.
+const SIDE: f64 = 400.0;
 
 /// Rounded to one decimal, as JavaScript's `Number(v.toFixed(1))`.
 fn tenths(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+/// How many shapes a picture `wide` times a cover's width holds.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn scaled(count: f64, wide: f64) -> u32 {
+    (count * wide).round() as u32
 }
 
 /// Shapes drawn at the sound's strength.
@@ -305,7 +312,14 @@ fn drift(o: &str, shapes: &str, b: &Bounds, (dx, dy): (f64, f64), seconds: f64) 
 /// Each sound's own pattern, in a lighter shade of its colour, stronger when it's louder.
 // Short geometry names match the app's `ambientArt.ts`, to keep the two in step.
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)]
-fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
+fn motif(id: &str, weight: f64, i: usize, across: f64) -> Vec<Layer> {
+    let wide = across / SIDE;
+    let stretch = if wide > 1.0 {
+        format!(r#" transform="scale({wide} 1)""#)
+    } else {
+        String::new()
+    };
+    let whole = [0.0, 0.0, across, SIDE];
     let [h, sat, l] = hsl(id).map(f32::from);
     let ink = css(
         rgb([h, (sat + 10.0).min(100.0), (l + 24.0).min(92.0)]).map(f64::from),
@@ -327,8 +341,8 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                     r#"<filter id="m{i}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="{frequency}" numOctaves="2" seed="{}"/><feColorMatrix values="0 0 0 0 {r:.3} 0 0 0 0 {g:.3} 0 0 0 0 {b:.3} 0 0 0 {slope} {offset}"/></filter>"#,
                     7 + i
                 ),
-                svg: format!(r#"<rect width="400" height="400" filter="url(#m{i})"/>"#),
-                area: FULL,
+                svg: format!(r#"<rect width="{across}" height="400" filter="url(#m{i})"/>"#),
+                area: whole,
                 motions: vec![Motion::new(
                     Property::Opacity,
                     vec![strong, soft, strong],
@@ -356,7 +370,7 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                 let start = -20.0 - w;
                 let mut d = format!("M{start} {y}");
                 let mut x = start;
-                while x < 420.0 {
+                while x < across + 20.0 {
                     let _ = write!(d, " q{} {} {} 0 t{} 0", w / 4.0, -a, w / 2.0, w / 2.0);
                     x += w;
                 }
@@ -390,8 +404,8 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
             let mut b = Bounds::new();
             let mut drops = String::new();
             // As JavaScript rounds the half up.
-            for _ in 0..(count * 3).div_ceil(2) {
-                let x = rain.next() * (440.0 + 420.0 * slant) - 20.0;
+            for _ in 0..scaled(f64::from(count) * 1.5, wide) {
+                let x = rain.next() * (across + 40.0 + 420.0 * slant) - 20.0;
                 let y = rain.next() * 420.0 - 20.0;
                 let len = if slant == 0.0 { 30.0 } else { 14.0 } + rain.next() * 22.0;
                 let width = 1.5 + rain.next() * 1.5;
@@ -414,9 +428,10 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                 out.push(shown(
                     o,
                     &format!(
-                        r#"<path d="M236 30 L196 150 L228 150 L182 280" fill="none" stroke="{ink}" stroke-width="5" stroke-linejoin="round"/>"#
+                        r#"<path d="M{} 30 l-40 120 l32 0 l-46 130" fill="none" stroke="{ink}" stroke-width="5" stroke-linejoin="round"/>"#,
+                        236.0 + (across - SIDE) / 2.0
                     ),
-                    [172.0, 20.0, 74.0, 270.0],
+                    [172.0 + (across - SIDE) / 2.0, 20.0, 74.0, 270.0],
                     vec![flash],
                 ));
             }
@@ -436,9 +451,9 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                 out.push(shown(
                     o,
                     &format!(
-                        r#"<path d="M-10 360 L90 250 L150 300 L240 190 L330 290 L410 240" fill="none" stroke="{ink}" stroke-width="3" stroke-opacity="0.6" stroke-linejoin="round"/>"#
+                        r#"<path{stretch} d="M-10 360 L90 250 L150 300 L240 190 L330 290 L410 240" fill="none" stroke="{ink}" stroke-width="3" stroke-opacity="0.6" stroke-linejoin="round"/>"#
                     ),
-                    FULL,
+                    whole,
                     Vec::new(),
                 ));
             }
@@ -448,7 +463,7 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                 let mut stripes = String::new();
                 // Each line's gusts start at a different place, so the gaps don't line up.
                 let mut x = -14.0 - PERIOD - ((k * 97) % 270) as f64;
-                while x < 424.0 {
+                while x < across + 24.0 {
                     let _ = write!(
                         stripes,
                         r#"<rect x="{x}" y="0" width="140" height="400"/><rect x="{}" y="0" width="60" height="400"/>"#,
@@ -462,14 +477,14 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                         0.5 + (k % 3) as f64 * 0.15
                     ),
                     defs: String::new(),
-                    area: [-14.0 - 2.0 * PERIOD, 0.0, 438.0 + 2.0 * PERIOD, 400.0],
+                    area: [-14.0 - 2.0 * PERIOD, 0.0, across + 38.0 + 2.0 * PERIOD, 400.0],
                     motions: vec![Motion::new(
                         Property::X,
                         vec![0.0, PERIOD],
                         6.0 + kf * 1.3,
                     )],
                     mask: Some(format!(
-                        r##"<path d="{d}" fill="none" stroke="#fff" stroke-width="{}" stroke-linecap="round"/>"##,
+                        r##"<path{stretch} d="{d}" fill="none" stroke="#fff" stroke-width="{}" stroke-linecap="round"/>"##,
                         3 - (k % 2)
                     )),
                 });
@@ -483,8 +498,8 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
             // Embers and bubbles rise, snow falls, lights and stars twinkle.
             let mut b = Bounds::new();
             let mut dots = String::new();
-            for k in 0..count {
-                let x = next.next() * 400.0;
+            for k in 0..scaled(f64::from(count), wide) {
+                let x = next.next() * across;
                 let y = next.next() * 400.0;
                 let r = size * (0.5 + next.next());
                 let op = 0.4 + next.next() * 0.55;
@@ -519,16 +534,28 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
             match movement {
                 Move::Up => out.push(drift(o, &dots, &b, (0.0, -400.0), 9.0)),
                 Move::Down => out.push(drift(o, &dots, &b, (-80.0, 400.0), 7.0)),
-                Move::Twinkle if !dots.is_empty() => out.push(shown(o, &dots, FULL, Vec::new())),
+                Move::Twinkle if !dots.is_empty() => out.push(shown(o, &dots, whole, Vec::new())),
                 Move::Twinkle => {}
             }
         }
         Pattern::Rings { centres, spin } => {
             // Ripples spread from each centre; a turning record or fan spins its grooves.
             let gap = if spin { 16.0 } else { 26.0 };
-            for &[cx, cy] in centres {
+            // Across a whole screen, ripples go on to its edges.
+            let ripples = if wide > 1.0 {
+                scaled((across / 2.0 + 60.0) / gap + 0.5, 1.0)
+            } else {
+                7
+            };
+            let fade = if spin {
+                0.07
+            } else {
+                0.49 / f64::from(ripples)
+            };
+            for &[x, cy] in centres {
+                let cx = x + (across - SIDE) / 2.0;
                 let mut rings = String::new();
-                for k in 1..=(if spin { 10 } else { 7 }) {
+                for k in 1..=(if spin { 10 } else { ripples }) {
                     let kf = f64::from(k);
                     let r = 24.0 + kf * gap;
                     let dashes = if spin {
@@ -539,7 +566,7 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                     let ring = format!(
                         r#"<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{ink}" stroke-width="{}" stroke-opacity="{:.2}"{dashes}/>"#,
                         if spin { 1.5 } else { 2.5 },
-                        0.75 - kf * 0.07
+                        0.75 - kf * fade
                     );
                     if spin {
                         rings.push_str(&ring);
@@ -590,11 +617,12 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                 out.push(shown(
                     o,
                     &format!(
-                        r#"<line x1="{}" y1="{y:.1}" x2="420" y2="{y:.1}" stroke="{ink}" stroke-width="{width:.1}" stroke-opacity="{opacity:.2}" stroke-linecap="round" stroke-dasharray="{dash}" stroke-dashoffset="{}"/>"#,
+                        r#"<line x1="{}" y1="{y:.1}" x2="{}" y2="{y:.1}" stroke="{ink}" stroke-width="{width:.1}" stroke-opacity="{opacity:.2}" stroke-linecap="round" stroke-dasharray="{dash}" stroke-dashoffset="{}"/>"#,
                         -20.0 - run,
+                        across + 20.0,
                         -run
                     ),
-                    [-24.0 - run, (y - 4.0).floor(), 448.0 + run, 8.0],
+                    [-24.0 - run, (y - 4.0).floor(), across + 48.0 + run, 8.0],
                     vec![Motion::new(Property::X, vec![0.0, run], seconds)],
                 ));
             }
@@ -602,7 +630,7 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
         Pattern::Stems => {
             // Tree trunks with a few leaves; the trunks sway from their base.
             let mut leaves = String::new();
-            for k in 0..9_u32 {
+            for k in 0..scaled(9.0, wide) {
                 let x = 24.0 + f64::from(k) * 44.0 + next.next() * 16.0;
                 let top = 60.0 + next.next() * 140.0;
                 let bend = (next.next() - 0.5) * 30.0;
@@ -637,7 +665,7 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
                     10.0 + next.next() * 14.0
                 );
             }
-            out.push(shown(o, &leaves, FULL, Vec::new()));
+            out.push(shown(o, &leaves, whole, Vec::new()));
         }
     }
     out
@@ -646,6 +674,18 @@ fn motif(id: &str, weight: f64, i: usize) -> Vec<Layer> {
 /// The cover's layers, bottom first: the mix's colours, each sound's pattern and the label.
 #[must_use]
 pub fn layers(mix: &Mix) -> Vec<Layer> {
+    draw(mix, SIDE, false)
+}
+
+/// The same picture drawn `width` units wide and 400 tall to fill a screen, without the
+/// record's label.
+#[must_use]
+pub fn scene(mix: &Mix, width: f64) -> Vec<Layer> {
+    draw(mix, width, true)
+}
+
+fn draw(mix: &Mix, width: f64, scene: bool) -> Vec<Layer> {
+    let wide = width / SIDE;
     let weights: Vec<(&str, f64)> = weights(mix)
         .into_iter()
         .map(|(id, w)| (id, f64::from(w)))
@@ -662,26 +702,28 @@ pub fn layers(mix: &Mix) -> Vec<Layer> {
     }
     let single = weights.len() == 1;
     let mut out = vec![Layer::still(
-        r#"<rect width="400" height="400" fill="url(#g)"/>"#.into(),
+        format!(r#"<rect width="{width}" height="400" fill="url(#g)"/>"#),
         format!(
-            r#"<linearGradient id="g" x1="0" y1="0" x2="400" y2="400" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient>"#,
+            r#"<linearGradient id="g" x1="0" y1="0" x2="{width}" y2="400" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient>"#,
             css(mean, 0.62),
             css(mean, 0.2)
         ),
-        FULL,
+        [0.0, 0.0, width, SIDE],
     )];
     // The loudest sound is drawn last, on top. Each colour's light drifts around its place.
     for (i, &(id, weight)) in weights.iter().enumerate().rev() {
-        let [x, y] = if single {
+        let [sx, y] = if single {
             [200.0, 200.0]
         } else {
             spot(id).map(f64::from)
         };
-        let r = if single {
+        let x = (sx * wide).round();
+        let r = (if single {
             300.0
         } else {
-            (150.0 + 230.0 * weight).round()
-        };
+            150.0 + 230.0 * weight
+        } * wide.sqrt())
+        .round();
         let colour = css(tint(id).map(f64::from), 1.0);
         let fi = i as f64;
         out.push(Layer {
@@ -705,7 +747,10 @@ pub fn layers(mix: &Mix) -> Vec<Layer> {
         });
     }
     for (i, &(id, weight)) in weights.iter().enumerate().rev() {
-        out.extend(motif(id, weight, i));
+        out.extend(motif(id, weight, i, width));
+    }
+    if scene {
+        return out;
     }
     let top = weights
         .first()
@@ -765,6 +810,26 @@ mod tests {
                     assert!(m.values.len() > 1 && m.seconds > 0.0, "{}", sound.id);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_scene_fills_its_width_and_leaves_out_the_label() {
+        for sound in [
+            "rain",
+            "fireplace",
+            "binaural",
+            "mountain",
+            "forest",
+            "train",
+            "pink",
+        ] {
+            let mix = mix(&[(sound, 60)]);
+            let scene = scene(&mix, 711.0);
+            assert_eq!(scene[0].area, [0.0, 0.0, 711.0, 400.0], "{sound}");
+            assert!(scene.iter().all(|l| !l.svg.contains("#141312")), "{sound}");
+            let reach = scene[2..].iter().map(|l| l.area[0] + l.area[2]);
+            assert!(reach.fold(0.0, f64::max) > 640.0, "{sound}");
         }
     }
 

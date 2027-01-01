@@ -191,7 +191,7 @@ async fn real_hls_with_aligned_audio_seeks_and_both_scenes() {
 fn subtitles_cannot_inject_commands_or_dialogue() {
     let mut scene = scene();
     scene.title = "Music\nDialogue: {\\p1}\\N".into();
-    let assets = scene.render(Display::default(), 4500).unwrap();
+    let assets = scene.render(Display::default(), 4500, None).unwrap();
     let text = std::fs::read_to_string(assets.path().join("room.ass")).unwrap();
     assert!(!text.contains("Music\n"));
     assert!(!text.contains(r"Dialogue: {\p1}"));
@@ -841,4 +841,121 @@ async fn ambient_cover_moves_on_the_tv_once_its_loop_is_ready() {
     // A later batch picks the loop up.
     let moving = change(stream.segment(BATCH_SIZE * 2 + 1).await.unwrap());
     assert!(moving > still * 4 + 2000, "still {still}, moving {moving}");
+}
+
+/// A beat with bass, tones that move and different sides.
+const BEAT: &str = "aevalsrc='0.55*sin(2*PI*55*t)*exp(-6*mod(t,0.5))+0.18*sin(2*PI*220*t)+0.1*sin(2*PI*(900+300*sin(t))*t)|0.5*sin(2*PI*55*t)*exp(-6*mod(t,0.5))+0.15*sin(2*PI*331*t)+0.1*(random(0)-0.5)*exp(-18*mod(t+0.25,0.5))':s=48000:d=40";
+
+fn gray(dir: &TempDir, data: &[u8], filter: &str) -> Vec<u8> {
+    let file = dir.path().join("segment.ts");
+    std::fs::write(&file, data).unwrap();
+    extract(&file, &["-vf", filter, "-f", "rawvideo"])
+}
+
+fn difference(a: &[u8], b: &[u8]) -> f64 {
+    let sum: u32 = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| u32::from(a.abs_diff(*b)))
+        .sum();
+    f64::from(sum) / f64::from(u32::try_from(a.len()).unwrap())
+}
+
+#[tokio::test]
+async fn every_visualizer_style_moves_and_continues_across_batches() {
+    const PANEL: usize = 144 * 92;
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = generated_source(&dir, BEAT);
+    track.description.duration_ms = 40_000;
+    for style in [
+        Style::Curve,
+        Style::Segments,
+        Style::Spectrogram,
+        Style::MeterBars,
+        Style::Needles,
+        Style::Waveform,
+        Style::Stereo,
+    ] {
+        let settings = Display {
+            mode: VideoMode::Visualizer,
+            visualizer: style,
+            encoder: Encoder::Software,
+            ..Display::default()
+        };
+        let stream = Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT, None)
+            .await
+            .unwrap();
+        let filter = "crop=576:368:590:116,scale=144:92,format=gray";
+        let before = stream.segment(BATCH_SIZE - 1).await.unwrap();
+        let after = stream.segment(BATCH_SIZE).await.unwrap();
+        assert_eq!(probe(&after)[0]["nb_read_packets"], "96", "{style:?}");
+        let before = gray(&dir, &before, filter);
+        let after = gray(&dir, &after, filter);
+        let before = before.as_chunks::<PANEL>().0;
+        let after = after.as_chunks::<PANEL>().0;
+        assert_eq!((before.len(), after.len()), (96, 96), "{style:?}");
+        let moved = difference(&after[0], &after[8]);
+        assert!(moved > 0.15, "{style:?} stands still: {moved}");
+        // The step between batches is no larger than any other.
+        let steps = after.windows(2).map(|f| difference(&f[0], &f[1]));
+        let largest = steps.fold(0.0, f64::max);
+        let seam = difference(&before[95], &after[0]);
+        assert!(seam <= largest * 1.3 + 0.5, "{style:?}: {seam} {largest}");
+    }
+}
+
+#[tokio::test]
+async fn ambient_sound_can_fill_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = tonearm_core::ambient::Mix {
+        ocean: 80,
+        minutes: 2,
+        ..Default::default()
+    };
+    let mut track = generated_source(&dir, "anullsrc=d=1");
+    track.ambient = Some(Arc::new(mix.clone()));
+    track.description.duration_ms = mix.duration_ms();
+    let settings = Display {
+        mode: VideoMode::Visualizer,
+        visualizer: Style::Needles,
+        ambient: AmbientView::Screen,
+        encoder: Encoder::Software,
+        ..Display::default()
+    };
+    let stream = Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT, None)
+        .await
+        .unwrap();
+    assert_eq!(stream.mode(), VideoMode::ListeningRoom);
+    let started = std::time::Instant::now();
+    let cover = stream.cover.as_ref().unwrap();
+    while cover.ready().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(120), "no loop");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let data = stream.segment(BATCH_SIZE * 2).await.unwrap();
+    assert_eq!(probe(&data)[0]["nb_read_packets"], "96");
+    let frames = gray(&dir, &data, "scale=160:90,format=gray");
+    let frames = frames.as_chunks::<{ 160 * 90 }>().0;
+    assert!(difference(&frames[0], &frames[95]) > 0.3, "it stands still");
+    // No dark room, card or cover edges: the picture reaches every side.
+    let bright = |x: usize, y: usize| frames[95][y * 160 + x];
+    for (x, y) in [(2, 45), (157, 45), (80, 2), (80, 87)] {
+        assert!(bright(x, y) > 24, "dark at {x},{y}: {}", bright(x, y));
+    }
+}
+
+#[test]
+fn saved_displays_without_the_new_choices_keep_their_look() {
+    let saved: Display =
+        serde_json::from_str(r#"{"mode":"visualizer","quality":"1080p30","encoder":"auto"}"#)
+            .unwrap();
+    assert_eq!(saved.visualizer, Style::Bars);
+    assert_eq!(saved.ambient, AmbientView::Cover);
+    let text = serde_json::to_string(&Display {
+        visualizer: Style::MeterBars,
+        ambient: AmbientView::Screen,
+        ..saved
+    })
+    .unwrap();
+    assert!(text.contains(r#""visualizer":"meterBars","ambient":"screen""#));
 }

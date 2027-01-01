@@ -231,6 +231,25 @@ describe("App", () => {
         chromecast4k: "dash",
       }),
     );
+    expect(screen.queryByLabelText("Visualizer style")).toBeNull();
+    fireEvent.click(mode);
+    fireEvent.click(screen.getByRole("option", { name: "Visualizer" }));
+    const style = await screen.findByLabelText("Visualizer style");
+    expect(style.textContent).toContain("Spectrum · Bars");
+    fireEvent.click(style);
+    expect(screen.getAllByRole("option")).toHaveLength(8);
+    fireEvent.click(screen.getByRole("option", { name: "Meters · Needles" }));
+    await waitFor(() => expect(style.textContent).toContain("Meters · Needles"));
+    fireEvent.click(screen.getByLabelText("Ambient sound"));
+    fireEvent.click(screen.getByRole("option", { name: "Fill the screen" }));
+    await waitFor(() =>
+      expect(display).toMatchObject({
+        mode: "visualizer",
+        visualizer: "needles",
+        ambient: "screen",
+        glow: "lively",
+      }),
+    );
   });
 
   it("edits a speaker's loudness normalization apart from the status poll and saves it whole", async () => {

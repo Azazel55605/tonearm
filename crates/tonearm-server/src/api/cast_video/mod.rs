@@ -5,6 +5,7 @@ mod dash;
 pub(super) mod dlna;
 mod encoder;
 mod moving_cover;
+mod panel;
 mod scene;
 
 use std::fmt::Write as _;
@@ -34,6 +35,10 @@ pub struct Display {
     pub encoder: Encoder,
     pub bitrate: Bitrate,
     pub glow: Glow,
+    /// What the visualizer draws.
+    pub visualizer: Style,
+    /// How ambient sound looks.
+    pub ambient: AmbientView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chromecast_4k: Option<Cast4k>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +131,32 @@ pub enum Glow {
     #[default]
     Subtle,
     Lively,
+}
+
+/// The apps' visualizer styles.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = CastVisualizerStyle)]
+pub enum Style {
+    #[default]
+    Bars,
+    Curve,
+    Segments,
+    Spectrogram,
+    MeterBars,
+    Needles,
+    Waveform,
+    Stereo,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AmbientView {
+    /// Its cover, in the chosen video mode.
+    #[default]
+    Cover,
+    /// Its picture across the whole screen, whichever video mode is chosen.
+    Screen,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -263,6 +294,8 @@ struct Stream {
     assets: Arc<scene::Assets>,
     // Ambient sound's moving cover, overlaid once it is ready.
     cover: Option<Arc<moving_cover::Pending>>,
+    /// Whether a batch already showed the moving picture across the screen.
+    moved: std::sync::atomic::AtomicBool,
     presentation: Option<dash::Presentation>,
 }
 
@@ -302,12 +335,28 @@ impl Stream {
         if auto_uhd && hardware.is_empty() {
             settings.quality = Quality::FullHd60;
         }
-        let assets = tokio::task::spawn_blocking(move || scene.render(settings, duration_ms))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
+        let screen = track
+            .ambient
+            .clone()
+            .filter(|_| settings.ambient == AmbientView::Screen);
+        if screen.is_some() {
+            // The picture is all there is: no halo, lyrics or visualizer.
+            settings.mode = VideoMode::ListeningRoom;
+            settings.glow = Glow::Off;
+        }
+        let picture = screen.clone();
+        let assets = tokio::task::spawn_blocking(move || {
+            scene.render(settings, duration_ms, picture.as_deref())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
         let cover = track.ambient.as_ref().map(|mix| {
-            let (_, _, size, radius) = assets.cover_area(settings.quality.dimensions().0);
+            let width = settings.quality.dimensions().0;
+            if screen.is_some() {
+                return moving_cover::prepare_screen(mix, width);
+            }
+            let (_, _, size, radius) = assets.cover_area(width);
             moving_cover::prepare(mix, size, radius)
         });
         let mut stream = Self {
@@ -317,6 +366,7 @@ impl Stream {
             duration_ms,
             assets: Arc::new(assets),
             cover,
+            moved: false.into(),
             input: if let Some(mix) = &track.ambient {
                 Input::Ambient(mix.clone())
             } else {
@@ -503,6 +553,7 @@ impl Video for Stream {
             backend: self.backend.clone(),
             assets: self.assets.clone(),
             cover: self.cover.clone(),
+            moved: false.into(),
             batches: Mutex::default(),
             presentation: None,
         }))

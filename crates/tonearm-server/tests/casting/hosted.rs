@@ -539,7 +539,7 @@ async fn saved_cast_tv_plays_video_then_switches_to_audio_and_revokes_old_segmen
     );
     let display = format!("{devices}/{target}/display");
     let session = format!("{devices}/{target}/session");
-    let settings = json!({"mode":"listeningRoom","quality":"720p30","encoder":"software","bitrate":"standard","glow":"lively"});
+    let settings = json!({"mode":"listeningRoom","quality":"720p30","encoder":"software","bitrate":"standard","glow":"lively","visualizer":"needles","ambient":"screen"});
     assert_eq!(
         s.call("PUT", &display, Some(token), Some(settings.clone()), &[])
             .await

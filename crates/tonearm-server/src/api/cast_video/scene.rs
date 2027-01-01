@@ -14,12 +14,22 @@ use tonearm_core::tokens::{
     COLOR_ACCENT_DEFAULT, COLOR_BASE_PLINTH_DEEP, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, Rgba,
 };
 
-use super::{super::dto::LyricLine, Display, Glow};
+use super::{super::dto::LyricLine, Display, Glow, Style, panel};
+
+/// How long an ambient picture shows its name.
+const CAPTION_MS: u64 = 9000;
+
+const ASS_HEADER: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\
+            [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: Default,DejaVu Sans,24,&H00FFFFFF,&H00FFFFFF,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\
+            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
 
 #[derive(Debug)]
 pub(super) struct Assets {
     dir: TempDir,
     split: bool,
+    /// Ambient sound fills the screen instead of a cover.
+    pub(super) screen: bool,
 }
 
 impl Assets {
@@ -52,7 +62,13 @@ pub(super) struct Scene {
 }
 
 impl Scene {
-    pub(super) fn render(mut self, display: Display, duration: u64) -> io::Result<Assets> {
+    /// Paints the scene, or only `screen`'s picture when ambient sound fills it.
+    pub(super) fn render(
+        mut self,
+        display: Display,
+        duration: u64,
+        screen: Option<&tonearm_core::ambient::Mix>,
+    ) -> io::Result<Assets> {
         self.lines
             .retain(|l| l.time_ms.is_some_and(|t| t < duration) && !l.text.trim().is_empty());
         self.lines.sort_by_key(|l| l.time_ms);
@@ -66,22 +82,47 @@ impl Scene {
         let assets = Assets {
             dir: tempfile::tempdir()?,
             split: visualizer || !self.lines.is_empty(),
+            screen: screen.is_some(),
         };
+        if let Some(mix) = screen {
+            let (w, h, _) = display.quality.dimensions();
+            let picture = super::moving_cover::Cover::screen(mix, w)
+                .ok_or_else(|| io::Error::other("The ambient picture could not be drawn."))?
+                .still();
+            let picture = if picture.width() == w {
+                picture
+            } else {
+                imageops::resize(&picture, w, h, FilterType::Triangle)
+            };
+            ppm(&assets.path().join("room.ppm"), &picture)?;
+            std::fs::write(assets.path().join("room.ass"), self.caption(duration))?;
+            return Ok(assets);
+        }
         background(&assets, art.as_ref(), display)?;
         std::fs::write(
             assets.path().join("room.ass"),
-            self.subtitles(duration, visualizer),
+            self.subtitles(duration, visualizer.then_some(display.visualizer)),
         )?;
         Ok(assets)
     }
 
-    fn subtitles(&self, duration: u64, visualizer: bool) -> String {
-        let mut ass = String::from(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\nWrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\
-            [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-            Style: Default,DejaVu Sans,24,&H00FFFFFF,&H00FFFFFF,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\
-            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    /// The sound's name over its picture, which has the screen to itself after a while.
+    fn caption(&self, duration: u64) -> String {
+        let mut ass = String::from(ASS_HEADER);
+        let primary = color(COLOR_TEXT_PRIMARY);
+        let title = fit(&self.title, 1060, 40);
+        event(
+            &mut ass,
+            0,
+            duration.min(CAPTION_MS),
+            &format!(r"{{\an1\pos(72,656)\b1\bord0\shad2\4a&H60&\fad(800,1600){primary}}}{title}"),
         );
+        ass
+    }
+
+    fn subtitles(&self, duration: u64, style: Option<Style>) -> String {
+        let visualizer = style.is_some();
+        let mut ass = String::from(ASS_HEADER);
         let primary = color(COLOR_TEXT_PRIMARY);
         let secondary = color(COLOR_TEXT_SECONDARY);
         let mode = if visualizer {
@@ -122,6 +163,18 @@ impl Scene {
         );
         if !visualizer {
             self.lyrics(&mut ass, duration);
+        }
+        for (x, y, align, text) in style.map(panel::labels).unwrap_or_default() {
+            let [left, top, ..] = panel::AREA.map(|v| f32::from(u16::try_from(v).unwrap_or(0)));
+            let (x, y) = (left + x, top + y);
+            event(
+                &mut ass,
+                0,
+                duration,
+                &format!(
+                    r"{{\an{align}\pos({x:.0},{y:.0})\fnDejaVu Sans Mono\fs16{secondary}}}{text}"
+                ),
+            );
         }
         timeline(&mut ass, duration, &self.waveform);
         ass

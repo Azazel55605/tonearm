@@ -356,8 +356,43 @@ function DisplaySettings({
           ]}
           onChange={(e) => save({ ...settings, mode: e.target.value as CastDisplay["mode"] })}
         />
+        {settings.mode === "visualizer" && (
+          <SelectField
+            label="Visualizer style"
+            value={settings.visualizer ?? "bars"}
+            disabled={disabled}
+            options={[
+              { value: "bars", label: "Spectrum · Bars" },
+              { value: "curve", label: "Spectrum · Curve" },
+              { value: "segments", label: "Spectrum · Segments" },
+              { value: "spectrogram", label: "Spectrum · Spectrogram" },
+              { value: "meterBars", label: "Meters · Bars" },
+              { value: "needles", label: "Meters · Needles" },
+              { value: "waveform", label: "Scope · Waveform" },
+              { value: "stereo", label: "Scope · Stereo field" },
+            ]}
+            onChange={(e) =>
+              save({
+                ...settings,
+                visualizer: e.target.value as NonNullable<CastDisplay["visualizer"]>,
+              })
+            }
+          />
+        )}
         {video && (
           <>
+            <SelectField
+              label="Ambient sound"
+              value={settings.ambient ?? "cover"}
+              disabled={disabled}
+              options={[
+                { value: "cover", label: "Show its cover" },
+                { value: "screen", label: "Fill the screen" },
+              ]}
+              onChange={(e) =>
+                save({ ...settings, ambient: e.target.value === "screen" ? "screen" : "cover" })
+              }
+            />
             <SelectField
               label="Video quality"
               value={settings.quality}
@@ -442,7 +477,7 @@ function DisplaySettings({
             : "4K at 60 fps needs a compatible TV and a fast CPU. ")}
         {video
           ? "The server renders the video with lossy AAC stereo audio at 48 kHz. If video can’t start, playback switches to audio only."
-          : "Choose a video mode to show artwork and synced lyrics or a live spectrum on your TV."}
+          : "Choose a video mode to show artwork and synced lyrics or a visualizer on your TV."}
       </p>
     </div>
   );

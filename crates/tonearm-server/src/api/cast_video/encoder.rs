@@ -182,10 +182,26 @@ fn glow_filter(stream: &Stream, frames: u64, lead: u64, out: &str) -> String {
 // round its corners as the still's.
 fn moving_cover(stream: &Stream, input: usize, start: u64, frames: u64) -> String {
     use super::moving_cover::{LOOP_FPS, LOOP_FRAMES};
-    let (w, _, fps) = stream.settings.quality.dimensions();
+    let (w, h, fps) = stream.settings.quality.dimensions();
     let (x, y, size, _) = stream.assets.cover_area(w);
     let first = start * u64::from(LOOP_FPS) / 1000 % LOOP_FRAMES;
     let count = (frames * u64::from(LOOP_FPS)).div_ceil(u64::from(fps)) + 1;
+    if stream.assets.screen {
+        // The picture starts to move without a jump: the still one fades into it.
+        let fade = if stream
+            .moved
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            ""
+        } else {
+            ",format=yuva420p,fade=t=in:d=2:alpha=1"
+        };
+        return format!(
+            "[{input}:v]trim=start_frame={first}:end_frame={},setpts=N/{LOOP_FPS}/TB,scale={w}:{h}{fade}[moving];\
+            [under][moving]overlay=0:0:eof_action=repeat[base];",
+            first + count
+        );
+    }
     let corners = input + 1;
     format!(
         "[{input}:v]trim=start_frame={first}:end_frame={},setpts=N/{LOOP_FPS}/TB,scale={size}:{size},format=yuva444p[moving];\
@@ -238,7 +254,15 @@ fn filters(
     } else if glow {
         graph.push_str(&glow_filter(stream, frames, lead, under));
     }
-    if stream.settings.mode == VideoMode::Visualizer {
+    if painted(stream).is_some() {
+        let inputs = 2 + usize::from(glow) + if moving { 2 } else { 0 };
+        let [x, y, width, height] = super::panel::AREA.map(|v| v * w / 1280);
+        let _ = write!(
+            graph,
+            "[audio];[{inputs}:v]scale={width}:{height}:out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=N[panel];\
+            [base][panel]overlay={x}:{y}:eof_action=repeat"
+        );
+    } else if stream.settings.mode == VideoMode::Visualizer {
         // Paint the gaps and reflection at four pixels per band. Only
         // widen the 72 bars once their alpha is ready, keeping the full
         // vertical resolution without processing 4K-wide RGBA surfaces.
@@ -276,8 +300,58 @@ fn filters(
     graph
 }
 
+/// The style painted in `panel`, when the visualizer shows one.
+fn painted(stream: &Stream) -> Option<super::Style> {
+    let style = stream.settings.visualizer;
+    (stream.settings.mode == VideoMode::Visualizer && style != super::Style::Bars).then_some(style)
+}
+
+/// Adds the painted visualizer as the last input. The task serves its one reader.
+async fn panel_input(
+    cmd: &mut Command,
+    stream: &Stream,
+    start: u64,
+    length: u64,
+) -> io::Result<Option<tokio::task::JoinHandle<()>>> {
+    let Some(style) = painted(stream) else {
+        return Ok(None);
+    };
+    let (screen, _, fps) = stream.settings.quality.dimensions();
+    let (width, height) = super::panel::size(screen);
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    cmd.args(["-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
+        .arg(format!("{width}x{height}"))
+        .args(["-framerate", &fps.to_string(), "-i"])
+        .arg(format!("tcp://{}", listener.local_addr()?));
+    let span = super::panel::Span {
+        start_ms: start,
+        frames: (length * u64::from(fps)).div_ceil(1000),
+        fps,
+        screen,
+    };
+    let input = stream.input.clone();
+    Ok(Some(tokio::spawn(async move {
+        let Ok((socket, _)) = listener.accept().await else {
+            return;
+        };
+        drop(listener);
+        let Ok(mut socket) = socket.into_std() else {
+            return;
+        };
+        // It ends when the encoder has every frame, or closes its side.
+        let painted = tokio::task::spawn_blocking(move || {
+            socket.set_nonblocking(false)?;
+            super::panel::run(&input, style, &span, &mut socket)
+        });
+        if let Ok(Err(error)) = painted.await {
+            tracing::debug!(%error, "Visualizer painting stopped");
+        }
+    })))
+}
+
 #[derive(Debug)]
 pub(super) struct Batch {
+    painter: Option<tokio::task::JoinHandle<()>>,
     first: u64,
     next: u64,
     dash: bool,
@@ -290,6 +364,10 @@ impl Drop for Batch {
     fn drop(&mut self) {
         // Aborting drops the kill_on_drop child, even on a cancelled request.
         self.worker.abort();
+        // Until the encoder connects; after that the closed socket ends it.
+        if let Some(painter) = &self.painter {
+            painter.abort();
+        }
     }
 }
 
@@ -404,6 +482,7 @@ impl Batch {
         );
         let framerate = fps.to_string();
         let moving = video_inputs(&mut cmd, stream, &framerate);
+        let painter = panel_input(&mut cmd, stream, start, length).await?;
         cmd.arg("-filter_complex")
             .arg(filters(stream, start, length, preroll, backend, moving))
             .args(["-map", "[video]", "-map", "[audio]"]);
@@ -460,6 +539,7 @@ impl Batch {
         // Reap the process when a batch finishes, even if the TV is paused.
         let worker = tokio::spawn(async move { child.wait().await });
         Ok(Self {
+            painter,
             first,
             next: first,
             dash,
@@ -502,10 +582,10 @@ fn video_inputs(cmd: &mut Command, stream: &Stream, framerate: &str) -> bool {
     // Until the moving cover is ready, a batch shows the still one.
     let cover = stream.cover.as_ref().and_then(|c| c.ready());
     if let Some(cover) = cover {
-        cmd.args(["-stream_loop", "-1", "-i"])
-            .arg(cover.path())
-            .arg("-i")
-            .arg(cover.corners());
+        cmd.args(["-stream_loop", "-1", "-i"]).arg(cover.path());
+        if !stream.assets.screen {
+            cmd.arg("-i").arg(cover.corners());
+        }
     }
     cover.is_some()
 }
