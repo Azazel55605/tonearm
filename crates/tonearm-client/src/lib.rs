@@ -16,6 +16,7 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 mod provider;
+pub mod release;
 pub mod weather;
 pub use provider::ProviderStream;
 
