@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 # Fixture generators for other crates' tests.
-testing = ["dep:tempfile"]
+testing = []
 
 [dependencies]
 tonearm-core.workspace = true
@@ -21,7 +21,6 @@ walkdir.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 sha2.workspace = true
-tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

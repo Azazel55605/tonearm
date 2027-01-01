@@ -260,10 +260,6 @@ pub(super) fn mini_show(app: tauri::AppHandle) -> Result<(), String> {
     show_mini(&app).map_err(err)
 }
 #[tauri::command]
-pub(super) fn mini_toggle(app: tauri::AppHandle) -> Result<(), String> {
-    toggle(&app).map_err(err)
-}
-#[tauri::command]
 pub(super) fn mini_hide(app: tauri::AppHandle) -> Result<(), String> {
     mini(&app).and_then(|w| w.hide()).map_err(err)?;
     shown(&app, false);
