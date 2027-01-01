@@ -222,27 +222,6 @@ body {
   margin: 0;
   color: var(--ta-color-text-secondary);
 }
-/* A setting the search led to: a ring that fades, so the eye finds it. */
-.app-settings [data-found] {
-  border-radius: var(--ta-radius-sm);
-  animation: app-found calc(4 * var(--ta-motion-duration-slow)) var(--ta-motion-easing-standard);
-}
-@keyframes app-found {
-  0%,
-  40% {
-    outline: 2px solid var(--ta-color-accent-default);
-    outline-offset: var(--ta-space-1);
-  }
-  100% {
-    outline: 2px solid transparent;
-    outline-offset: var(--ta-space-1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-settings [data-found] {
-    animation-timing-function: steps(1, end);
-  }
-}
 /* Medium windows: the category list goes above the pane as a wrapping row. */
 @media (max-width: 1080px) {
   .app-settings:not(.app-settings--narrow) .app-settings__body {
@@ -1814,6 +1793,60 @@ html[data-tv] .app-connect .app-form {
 
 .app-dl-settings > .ta-field {
   justify-self: stretch;
+}
+
+/* First start and versions ------------------------------------------------- */
+.app-welcome__choices,
+.app-setup__step {
+  display: grid;
+  gap: var(--ta-space-3);
+}
+
+.app-welcome__choices .app-device {
+  min-block-size: 64px;
+  border: 1px solid var(--ta-color-line-hairline);
+}
+
+.app-setup__step > * {
+  margin: 0;
+}
+
+.app-setup__step > .ta-button {
+  justify-self: start;
+}
+
+.app-setup__outputs {
+  max-block-size: 40vh;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.app-setup__folders {
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.app-setup__play {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ta-space-2);
+}
+
+.app-versions {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--ta-space-1) var(--ta-space-4);
+  margin: 0;
+}
+
+.app-versions dt {
+  color: var(--ta-color-text-secondary);
+}
+
+.app-versions dd {
+  margin: 0;
 }
 
 /* Library sources and connection ------------------------------------------- */

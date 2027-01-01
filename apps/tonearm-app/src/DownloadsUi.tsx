@@ -22,6 +22,7 @@ import {
   IconButton,
   Progress,
   SelectField,
+  Advanced,
 } from "@tonearm/design";
 import { artUrl, library, type Track } from "./bridge";
 import {
@@ -643,32 +644,34 @@ function StreamingSettings({ android }: { android: boolean }) {
           onChange={(e) => store.setSettings({ mobileQuality: e.target.value as AudioQuality })}
         />
       )}
-      <SelectField
-        label="Streaming cache"
-        hint={`${formatSize(cacheUsed)} used. Older streams are removed first. Downloads stay on this device.`}
-        value={String(settings.cacheBytes ?? GB)}
-        options={[
-          { value: "0", label: "Off" },
-          { value: "250000000", label: "250 MB" },
-          { value: "500000000", label: "500 MB" },
-          ...storageLimits.slice(1, 7),
-        ]}
-        onChange={(e) => store.setSettings({ cacheBytes: Number(e.target.value) })}
-      />
-      <Checkbox
-        label="Prefetch the following track"
-        hint={
-          android
-            ? "On Wi-Fi, cache one more track after the next song."
-            : "Cache one more track after the next song."
-        }
-        disabled={settings.cacheBytes === 0}
-        checked={settings.cacheBytes !== 0 && (settings.prefetch ?? true)}
-        onChange={(e) => store.setSettings({ prefetch: e.target.checked })}
-      />
-      <Button size="sm" variant="ghost" disabled={!cacheUsed} onClick={() => setClearing(true)}>
-        Clear streaming cache…
-      </Button>
+      <Advanced>
+        <SelectField
+          label="Streaming cache"
+          hint={`${formatSize(cacheUsed)} used. Older streams are removed first. Downloads stay on this device.`}
+          value={String(settings.cacheBytes ?? GB)}
+          options={[
+            { value: "0", label: "Off" },
+            { value: "250000000", label: "250 MB" },
+            { value: "500000000", label: "500 MB" },
+            ...storageLimits.slice(1, 7),
+          ]}
+          onChange={(e) => store.setSettings({ cacheBytes: Number(e.target.value) })}
+        />
+        <Checkbox
+          label="Prefetch the following track"
+          hint={
+            android
+              ? "On Wi-Fi, cache one more track after the next song."
+              : "Cache one more track after the next song."
+          }
+          disabled={settings.cacheBytes === 0}
+          checked={settings.cacheBytes !== 0 && (settings.prefetch ?? true)}
+          onChange={(e) => store.setSettings({ prefetch: e.target.checked })}
+        />
+        <Button size="sm" variant="ghost" disabled={!cacheUsed} onClick={() => setClearing(true)}>
+          Clear streaming cache…
+        </Button>
+      </Advanced>
       <Dialog
         open={clearing}
         onClose={() => setClearing(false)}

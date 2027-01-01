@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, SearchX } from "lucide-react";
-import { Button, TextField } from "@tonearm/design";
+import { alike, Button, foldText as fold, reveal, TextField } from "@tonearm/design";
 
 export interface SettingsCategory {
   id: string;
@@ -32,12 +32,6 @@ const ITEM = [
 ].join(", ");
 
 const text = (el: Element | null | undefined) => el?.textContent?.trim() ?? "";
-const fold = (s: string) =>
-  s
-    .toLocaleLowerCase()
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "");
-
 function labelOf(el: HTMLElement) {
   return (
     el.dataset.setting ??
@@ -60,9 +54,23 @@ export function findSettings(
 ): SettingsMatch[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const exact = search(
+    root,
+    categories,
+    words.map((w) => [w]),
+  );
+  // Other names for the same thing help only when the words themselves find nothing.
+  return exact.length ? exact : search(root, categories, words.map(alike));
+}
+
+function search(
+  root: HTMLElement,
+  categories: readonly Pick<SettingsCategory, "id" | "label" | "keywords">[],
+  words: readonly (readonly string[])[],
+): SettingsMatch[] {
   const matches = (...parts: string[]) => {
     const haystack = fold(parts.join(" "));
-    return words.every((w) => haystack.includes(w));
+    return words.every((any) => any.some((w) => haystack.includes(w)));
   };
   const found: SettingsMatch[] = [];
   for (const category of categories) {
@@ -96,18 +104,6 @@ export function findSettings(
     }
   }
   return found;
-}
-
-/** Scrolls a setting into view, opens what hides it, puts the cursor on it and marks it. */
-function reveal(el: HTMLElement) {
-  el.closest("details")?.setAttribute("open", "");
-  el.scrollIntoView({ block: "center", behavior: "instant" });
-  el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
-  el.removeAttribute("data-found");
-  // Restart the mark's animation when the same setting is found twice.
-  void el.offsetWidth;
-  el.setAttribute("data-found", "");
-  el.addEventListener("animationend", () => el.removeAttribute("data-found"), { once: true });
 }
 
 /**

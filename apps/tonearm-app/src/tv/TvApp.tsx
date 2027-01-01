@@ -27,6 +27,7 @@ import { TvSettings } from "./TvSettings";
 import { TvStrip } from "./TvStrip";
 import { TvProviderPage, TvStreaming } from "./TvStreaming";
 import "./tv.css";
+import { useUpdateNews, useVersions } from "../versions";
 
 const sections: { id: TvSection; Icon: typeof Home }[] = [
   { id: "home", Icon: Home },
@@ -136,6 +137,9 @@ export function TvApp() {
   }, [message]);
 
   useSceneNotices(setMessage);
+  const { mismatch } = useVersions(!!session && !session.offlineMode);
+  const [news, setNews] = useState<string | null>(null);
+  useUpdateNews(setNews);
   // Keep the rejoin window current even when the listener is browsing.
   const { station } = useTuner();
   const currentId = playback?.current?.id;
@@ -328,6 +332,11 @@ export function TvApp() {
         <main className="tv-main app-scroll" key={stack.length + route.name}>
           {session?.offlineMode && !fullScreen && route.name === "home" && (
             <TvNotice>Offline mode is on. Play downloads or music stored on this TV.</TvNotice>
+          )}
+          {!fullScreen && route.name === "home" && (mismatch || news) && (
+            <TvNotice>
+              {mismatch ?? `Tonearm ${news} is available. See Settings → New versions.`}
+            </TvNotice>
           )}
           {problem && <TvNotice>Playback isn’t available: {problem}</TvNotice>}
           <ErrorBoundary resetKey={route} fallback={(retry) => <TvFailure onRetry={retry} />}>

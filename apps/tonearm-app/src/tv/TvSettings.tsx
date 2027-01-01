@@ -37,6 +37,7 @@ import { useTv } from "./context";
 import { useTvLoad } from "./parts";
 import { TvDeviceFolders } from "./TvDeviceFolders";
 import { TvScenes } from "./TvScenes";
+import { updateText, useUpdates, useVersions } from "../versions";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
@@ -662,6 +663,10 @@ export function TvSettings({
   changingMode?: boolean;
 }) {
   const { data: info } = useTvLoad(() => appInfo(), "info");
+  const online = !!session && !session.offlineMode;
+  const { server: serverVersion, mismatch } = useVersions(online);
+  const news = useUpdates();
+  const found = news.error ?? updateText(news.updates, news.busy);
   return (
     <div className="tv-page tv-scroll tv-settings">
       <h1 className="tv-page__title">Settings</h1>
@@ -705,6 +710,7 @@ export function TvSettings({
             <li>{session.url}</li>
             <li>Signed in as {session.username}</li>
             {!session.checkCertificate && <li>Certificate not checked</li>}
+            {serverVersion && <li>Version {serverVersion}</li>}
           </ul>
         ) : (
           <p className="tv-hint">Playing music stored on this TV.</p>
@@ -714,6 +720,25 @@ export function TvSettings({
             {session ? "Sign out" : "Connect to a server"}
           </button>
         </div>
+      </Section>
+      <Section id="tv-updates" title="New versions">
+        <div className="tv-choices">
+          <Choice
+            id="tv-update-news"
+            kind="switch"
+            label="Tell me about new versions"
+            detail="Asks GitHub once a day which version is the newest. Nothing about you or your music is sent."
+            selected={!!news.updates?.enabled}
+            disabled={!news.updates || news.busy}
+            onSelect={() => void news.toggle(!news.updates?.enabled)}
+          />
+        </div>
+        {mismatch && <p className="tv-hint">{mismatch}</p>}
+        {found && (
+          <p className="tv-hint" role="status">
+            {found}
+          </p>
+        )}
       </Section>
       {info && (
         <p className="tv-hint tv-settings__about">

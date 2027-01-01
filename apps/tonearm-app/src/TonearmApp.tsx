@@ -114,6 +114,7 @@ import {
   Heart,
   History as HistoryIcon,
   Inbox,
+  Info,
   Sparkles,
   UserRound,
   Disc3,
@@ -282,6 +283,8 @@ import { ExploreView, type ExploreKind } from "./ExploreView";
 import { ambientLayers } from "./ambientArt";
 import { IntegrationSettings } from "./IntegrationSettings";
 import { ListenBrainzPicks } from "./ListenBrainzPicks";
+import { AboutSection, VersionNotices } from "./About";
+import { readSetup, saveSetup, SetupGuide, Welcome } from "./Setup";
 import { ProviderScreen, StreamingScreen, StreamingSettings } from "./Streaming";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
@@ -673,10 +676,15 @@ function Connected({
   os,
   onDisconnect,
   onConnect,
+  setup,
+  onSetup,
 }: {
   info: ServerInfo | null;
   android: boolean;
   os: string;
+  /** The setup guide is open. */
+  setup: boolean;
+  onSetup: (open: boolean) => void;
   onDisconnect: () => void;
   /** Without a server: opens the Connect screen. */
   onConnect: () => void;
@@ -1433,6 +1441,11 @@ function Connected({
     [push],
   );
   const openSettings = useStable(() => root({ kind: "settings" }));
+  const openAbout = useStable(() => {
+    if (narrow) setStack([{ kind: "settings" }, { kind: "settings", category: "about" }]);
+    else setStack([{ kind: "settings", category: "about" }]);
+    setNowOpen(false);
+  });
   const disconnect = useStable(onDisconnect);
   const libraryPicker = useMemo(
     () =>
@@ -2376,6 +2389,14 @@ function Connected({
                 </Glass>
               ),
           },
+          {
+            id: "about",
+            label: "About",
+            summary: "Versions, news about updates and the setup guide",
+            icon: <Info size={18} />,
+            keywords: "new release upgrade tutorial welcome help",
+            content: <AboutSection onSetup={() => onSetup(true)} />,
+          },
         ]}
       />
     ) : screen.kind === "diagnostics" ? (
@@ -2528,6 +2549,17 @@ function Connected({
   const toasts = (
     <>
       <Notices />
+      <VersionNotices onDetails={openAbout} />
+      {setup && (
+        <SetupGuide
+          device={!info}
+          narrow={narrow}
+          onOutput={() => setOutputVersion((v) => v + 1)}
+          onShuffle={shuffleLibrary}
+          onAmbient={() => root({ kind: "ambient" })}
+          onClose={() => onSetup(false)}
+        />
+      )}
       {smartDialogs}
       {marksOf && (
         <MarksDialog
@@ -2975,6 +3007,13 @@ export function TonearmApp() {
   const [android, setAndroid] = useState(false);
   const [os, setOs] = useState("");
   const [deviceOnly, setDeviceOnly] = useState(() => remembered(DEVICE_ONLY, false));
+  const [setup, setSetup] = useState(readSetup);
+  const changeSetup = (next: typeof setup) => {
+    setSetup(next);
+    saveSetup(next);
+  };
+  // Within the welcome: the sign-in was chosen.
+  const [signingIn, setSigningIn] = useState(false);
   const chooseDeviceOnly = (on: boolean) => {
     setDeviceOnly(on);
     remember(DEVICE_ONLY, on);
@@ -3004,14 +3043,35 @@ export function TonearmApp() {
     );
   }
   if (info === undefined) return null;
+  const welcome = setup === "welcome";
+  // A scanned music card needs the sign-in right away.
+  if (info === null && !deviceOnly && welcome && !signingIn && !scanned)
+    return (
+      <Welcome
+        onServer={() => setSigningIn(true)}
+        onDevice={() => {
+          changeSetup("guide");
+          chooseDeviceOnly(true);
+        }}
+        onSkip={() => {
+          changeSetup("done");
+          chooseDeviceOnly(true);
+        }}
+      />
+    );
   if (info === null && !deviceOnly)
     return (
       <Connect
         onConnected={(connected) => {
+          if (welcome) changeSetup("guide");
           chooseDeviceOnly(false);
           setInfo(connected);
         }}
-        onWithoutServer={() => chooseDeviceOnly(true)}
+        onBack={welcome && signingIn ? () => setSigningIn(false) : undefined}
+        onWithoutServer={() => {
+          if (welcome) changeSetup("guide");
+          chooseDeviceOnly(true);
+        }}
         note={scanned ? "Sign in to open the music card you scanned." : undefined}
       />
     );
@@ -3025,6 +3085,8 @@ export function TonearmApp() {
         void server.disconnect().finally(() => setInfo(null));
       }}
       connect={() => chooseDeviceOnly(false)}
+      setup={setup === "guide"}
+      onSetup={(open) => changeSetup(open ? "guide" : "done")}
     />
   );
 }
@@ -3036,6 +3098,8 @@ function Stores({
   os,
   disconnect,
   connect,
+  setup,
+  onSetup,
 }: {
   info: ServerInfo | null;
   android: boolean;
@@ -3043,6 +3107,8 @@ function Stores({
   os: string;
   disconnect: () => void;
   connect: () => void;
+  setup: boolean;
+  onSetup: (open: boolean) => void;
 }) {
   const [store] = useState(
     () => new DownloadStore(info ? JSON.stringify([info.url, info.username]) : ""),
@@ -3139,6 +3205,8 @@ function Stores({
                         os={os}
                         onDisconnect={disconnect}
                         onConnect={connect}
+                        setup={setup}
+                        onSetup={onSetup}
                       />
                     </PlaylistActionsHost>
                   </PersonalHost>

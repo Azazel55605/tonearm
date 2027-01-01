@@ -24,7 +24,7 @@ export function coverTheme(color: string | undefined, fallback: Theme): Theme {
 }
 
 /**
- * The theme on screen: the Theme setting in Advanced materials, or with "Match theme to album
+ * The theme on screen: the Theme setting in Appearance, or with "Match theme to album
  * artwork" light or dark for the current cover (`cover` is undefined while it loads, null
  * without one). Shown through the materials, so only they write `data-theme`; also sets the
  * Android system bars, and is sent to the companion windows.

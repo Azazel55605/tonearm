@@ -16,7 +16,10 @@ fn allowed(url: &str) -> Option<url::Url> {
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none();
-    (plain && url.host_str().is_some_and(|h| HOSTS.contains(&h))).then_some(url)
+    // On GitHub only this project's releases.
+    let release = url.as_str().starts_with(tonearm_client::release::RELEASES);
+    let known = url.host_str().is_some_and(|h| HOSTS.contains(&h));
+    (plain && (known || release)).then_some(url)
 }
 
 #[tauri::command]
@@ -39,6 +42,7 @@ mod tests {
             "https://www.discogs.com/release/249504",
             "https://open-meteo.com/",
             "https://www.geonames.org/",
+            "https://github.com/Azazel55605/tonearm/releases/tag/v0.2.0",
         ] {
             assert_eq!(allowed(url).unwrap().as_str(), url);
         }
@@ -47,6 +51,8 @@ mod tests {
             "https://listenbrainz.org.example.org/",
             "https://someone@discord.com/",
             "https://discord.com:8443/",
+            "https://github.com/someone/else/releases/",
+            "https://github.com/Azazel55605/tonearm/releases/../../../someone",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "",

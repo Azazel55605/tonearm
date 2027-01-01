@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Checkbox, Glass, SelectField } from "@tonearm/design";
-import { Settings, type SettingsCategory } from "./Settings";
+import { findSettings, Settings, type SettingsCategory } from "./Settings";
 
 afterEach(cleanup);
 // jsdom has no layout.
@@ -56,6 +56,25 @@ describe("Settings", () => {
     rerender(<Settings categories={categories} category="privacy" onCategory={() => undefined} />);
     expect(shown(screen.getByLabelText(/Pause history/))).toBe(true);
     expect(shown(screen.getByLabelText("At the end of the queue"))).toBe(false);
+  });
+
+  it("finds a setting by another name for it, when its own words find nothing", () => {
+    render(<Settings categories={categories} onCategory={() => undefined} />);
+    const search = screen.getByRole("searchbox", { name: "Search settings" });
+    fireEvent.change(search, { target: { value: "nonsense" } });
+    expect(screen.getByText(/No settings match/)).toBeTruthy();
+    const root = document.createElement("div");
+    root.innerHTML = `<div data-settings-category="a"><section><h2 class="ta-title">Look</h2>
+      <div class="ta-field"><span class="ta-field__label">Theme</span></div>
+      <div class="ta-field"><span class="ta-field__label">Storage limit</span></div>
+      <div class="ta-field"><span class="ta-field__label">Night shift</span></div></section></div>`;
+    const find = (query: string) =>
+      findSettings(root, [{ id: "a", label: "A" }], query).map((m) => m.label);
+    expect(find("dark")).toEqual(["Theme", "Night shift"]);
+    expect(find("disk")).toEqual(["Storage limit"]);
+    // Its own word wins over other names.
+    expect(find("night")).toEqual(["Night shift"]);
+    expect(find("dark disk")).toEqual([]);
   });
 
   it("finds settings in every category by label, hint, card or keyword", () => {

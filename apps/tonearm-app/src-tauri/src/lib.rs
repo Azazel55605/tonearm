@@ -49,6 +49,7 @@ mod sound;
 mod stream_cache;
 #[cfg(any(test, target_os = "android"))]
 mod tv;
+mod updates;
 mod visualizer;
 mod volume;
 mod weather;
@@ -1277,6 +1278,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             links::open_link,
+            updates::updates_get,
+            updates::updates_set,
+            updates::server_version,
             #[cfg(target_os = "android")]
             tv::commands::tv_watch,
             #[cfg(target_os = "android")]

@@ -38,6 +38,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ArrowLeft,
   ChevronRight,
   Download,
   FolderOpen,
@@ -257,8 +258,11 @@ export function trackRows(
 export function Connect({
   onConnected,
   onWithoutServer,
+  onBack,
   note,
 }: {
+  /** Returns to the first question of the setup. */
+  onBack?: (() => void) | undefined;
   /** What is waiting for the sign-in, e.g. a scanned card. */
   note?: string | undefined;
   onConnected: (s: ServerInfo) => void;
@@ -293,6 +297,16 @@ export function Connect({
         className="app-connect__card"
         aria-labelledby="connect-title"
       >
+        {onBack && (
+          <Button
+            variant="ghost"
+            icon={<ArrowLeft size={16} />}
+            onClick={onBack}
+            className="app-back"
+          >
+            Back
+          </Button>
+        )}
         <span className="app-wordmark">Tonearm</span>
         <h1 id="connect-title" className="ta-title">
           Connect to your server

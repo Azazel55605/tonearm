@@ -265,6 +265,17 @@ impl Server {
         self.read().map(|c| c.info())
     }
 
+    /// The connected server's version, or none without a server.
+    pub fn version(&self) -> Result<Option<String>, String> {
+        let Some(client) = self.read().map(|c| c.client.clone()) else {
+            return Ok(None);
+        };
+        client
+            .health()
+            .map(|health| Some(health.version))
+            .map_err(|e| e.to_string())
+    }
+
     /// Checks the address, signs in and saves the session.
     pub fn connect(
         &self,

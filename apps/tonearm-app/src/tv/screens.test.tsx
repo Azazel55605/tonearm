@@ -414,6 +414,7 @@ describe("TV offline mode", () => {
     const account = JSON.stringify([session.url, session.username]);
     let rejectSave = true;
     invoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
+      if (cmd === "updates_get") return { enabled: false, available: null };
       if (cmd === "server_status") return session;
       if (cmd === "downloads_action" && rejectSave) throw new Error("Cannot save downloads");
       if (cmd === "local_state") return { folders: [], scan: null, catalogRevision: 0 };
@@ -487,6 +488,7 @@ describe("TV offline mode", () => {
 describe("TV device folders", () => {
   it("offers a local-only setup and remembers the selection on restart", async () => {
     invoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
+      if (cmd === "updates_get") return { enabled: false, available: null };
       if (cmd === "server_status") return null;
       if (cmd === "local_state") return { folders: [], scan: null, catalogRevision: 0 };
       if (cmd === "local_get")

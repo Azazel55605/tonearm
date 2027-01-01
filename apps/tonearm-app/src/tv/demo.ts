@@ -564,6 +564,13 @@ function demoUniverse(query: UniverseQuery): MusicUniverse {
   return { coverage: { total: tracks.length, analysed: tracks.length - 9 }, focus, nodes, edges };
 }
 
+const updates = {
+  enabled: false,
+  current: "0.1.0",
+  available: null,
+  url: "https://github.com/Azazel55605/tonearm/releases/",
+  checked: false,
+};
 let followed: string | null = null;
 const demoStation: BroadcastDetail = {
   id: "house",
@@ -852,6 +859,13 @@ export function installTvDemo() {
         case "broadcast_leave":
           followed = null;
           void emit("broadcast-changed");
+          return null;
+        case "server_version":
+          return "0.1.0";
+        case "updates_get":
+          return updates;
+        case "updates_set":
+          updates.enabled = args.enabled as boolean;
           return null;
         case "app_info":
           return {
