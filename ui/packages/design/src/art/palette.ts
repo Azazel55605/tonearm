@@ -142,6 +142,39 @@ export function artStyle(palette: ArtPalette | null): CSSProperties {
   } as CSSProperties;
 }
 
+const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const toSrgb = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+
+/** The luminance a cover's light stays below in the dark theme and above in the light one. With
+ * the shares `ta-art-light` is used at, text on it keeps a contrast of 4.5 for any cover. */
+const DARK_MOST = 0.14;
+const LIGHT_LEAST = 0.19;
+
+/** The same hue, no brighter (`dark`) or darker (`light`) than text on top of it can take. */
+export function calmColour(colour: string, theme: "dark" | "light"): string {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) =>
+    toLinear(parseInt(colour.slice(i, i + 2), 16) / 255),
+  );
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const dim = theme === "dark" ? Math.min(1, DARK_MOST / Math.max(luminance, 1e-6)) : 1;
+  const lift =
+    theme === "light" && luminance < LIGHT_LEAST ? (LIGHT_LEAST - luminance) / (1 - luminance) : 0;
+  return hex(
+    [r, g, b].map((v) => Math.round(255 * toSrgb(v * dim + (1 - v) * lift))) as unknown as Rgb,
+  );
+}
+
+/** For elements with the `ta-art-light` class: a cover's colours as light behind text. */
+export function artLightStyle(palette: ArtPalette | null): CSSProperties {
+  if (!palette) return {};
+  return {
+    "--art-dark-dominant": calmColour(palette.dominant, "dark"),
+    "--art-dark-vibrant": calmColour(palette.vibrant, "dark"),
+    "--art-light-dominant": calmColour(palette.dominant, "light"),
+    "--art-light-vibrant": calmColour(palette.vibrant, "light"),
+  } as CSSProperties;
+}
+
 /** Applies a palette to the whole document (apps have one current track). */
 export function useDocumentArtPalette(palette: ArtPalette | null) {
   useEffect(() => {

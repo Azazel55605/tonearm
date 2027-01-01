@@ -44,6 +44,16 @@
   );
 }
 
+/* A cover's light behind text (`artLightStyle`): the same colours, kept calm enough for the theme. */
+.ta-art-light {
+  --ta-art-dominant: var(--art-dark-dominant, var(--ta-color-base-plinth));
+  --ta-art-vibrant: var(--art-dark-vibrant, var(--ta-color-base-plinth));
+}
+:root[data-theme="light"] .ta-art-light {
+  --ta-art-dominant: var(--art-light-dominant, var(--ta-color-base-plinth));
+  --ta-art-vibrant: var(--art-light-vibrant, var(--ta-color-base-plinth));
+}
+
 /* Fine grain: one overlay above the whole window, not a layer inside each
    surface. Layers inside an element with a backdrop-filter stop the blur in
    WebKitGTK, and one small tile is far cheaper than an image per surface.

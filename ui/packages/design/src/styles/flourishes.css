@@ -1,0 +1,406 @@
+/* Quiet extras: each plays once, rests without music and has a still version. */
+
+/* A record at rest --------------------------------------------------------- */
+.ta-turntable {
+  container-type: inline-size;
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1;
+}
+.ta-turntable__record {
+  position: absolute;
+  inset: 5% 9% 5% 1%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: max(1px, 0.4cqi) solid var(--ta-color-line-strong);
+  background:
+    repeating-radial-gradient(
+      circle closest-side,
+      transparent 0 0.7cqi,
+      var(--ta-color-line-hairline) 0.9cqi,
+      transparent 1.2cqi
+    ),
+    conic-gradient(
+      from 25deg,
+      transparent 0deg,
+      var(--ta-color-line-strong) 35deg,
+      transparent 65deg 155deg,
+      var(--ta-color-line-strong) 205deg,
+      transparent 245deg
+    ),
+    var(--ta-color-base-plinth-deep);
+  box-shadow: 0 4cqi 7cqi var(--ta-color-shadow-strong);
+}
+.ta-turntable__label {
+  display: grid;
+  place-items: center;
+  inline-size: 35%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--ta-color-accent-default);
+  color: var(--ta-color-accent-on);
+  box-shadow: 0 0 0 1.8cqi var(--ta-color-base-plinth);
+}
+/* The spindle. */
+.ta-turntable__label:empty::before {
+  content: "";
+  inline-size: 12%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--ta-color-base-plinth-deep);
+}
+.ta-turntable__label svg {
+  inline-size: 42%;
+  block-size: 42%;
+  stroke-width: 1.4;
+}
+.ta-turntable__arm {
+  position: absolute;
+  inset-block-start: 11%;
+  inset-inline-end: 5%;
+  inline-size: 1.8%;
+  block-size: 56%;
+  border-radius: var(--ta-radius-pill);
+  background: linear-gradient(
+    90deg,
+    var(--ta-color-text-tertiary),
+    var(--ta-color-text-max),
+    var(--ta-color-text-disabled)
+  );
+  transform: rotate(-3deg);
+  transform-origin: 50% 0;
+  transition: transform var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
+}
+.ta-turntable[data-arm="down"] .ta-turntable__arm {
+  transform: rotate(21deg);
+}
+/* The arm comes down from its rest even when the record appears together with the music. */
+@starting-style {
+  .ta-turntable[data-arm="down"] .ta-turntable__arm {
+    transform: rotate(-3deg);
+  }
+}
+.ta-turntable__arm::before,
+.ta-turntable__arm::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  border: 1px solid var(--ta-color-line-strong);
+}
+.ta-turntable__arm::before {
+  inset-block-start: -4cqi;
+  inline-size: 9cqi;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    var(--ta-color-base-plinth-deep) 14%,
+    var(--ta-color-text-disabled) 18% 48%,
+    var(--ta-color-base-plinth) 52%
+  );
+}
+.ta-turntable__arm::after {
+  inset-block-end: -4cqi;
+  inline-size: 5cqi;
+  block-size: 10cqi;
+  border-radius: max(2px, 1cqi);
+  background: linear-gradient(
+    var(--ta-color-base-plinth-raised) 72%,
+    var(--ta-color-accent-default) 72%
+  );
+}
+/* At the size of a list cover only the shapes matter. */
+.ta-turntable--small {
+  flex: none;
+  inline-size: var(--_size, 56px);
+}
+.ta-turntable--small .ta-turntable__arm {
+  inline-size: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ta-turntable__arm {
+    transition: none;
+  }
+}
+
+/* Devices ------------------------------------------------------------------ */
+.ta-device {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--ta-space-10);
+  block-size: var(--ta-space-10);
+  color: var(--ta-color-text-secondary);
+}
+.ta-device svg {
+  inline-size: 100%;
+  block-size: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ta-device[data-active] {
+  color: var(--ta-color-text-primary);
+}
+/* The album's light around the device that plays it. Still: the music is what moves. */
+.ta-device::before {
+  content: "";
+  position: absolute;
+  inset: -35%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--ta-art-vibrant) 55%, transparent),
+    transparent
+  );
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+  pointer-events: none;
+}
+:root[data-playback="playing"] .ta-device[data-active]::before {
+  opacity: 1;
+}
+
+/* Listening charts ---------------------------------------------------------- */
+.ta-listening {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-4);
+  min-inline-size: 0;
+  margin: 0;
+}
+.ta-listening figcaption > * {
+  margin: 0;
+}
+.ta-listening__tick {
+  color: var(--ta-color-text-tertiary);
+  font-size: var(--ta-font-size-caption);
+  line-height: 1;
+  white-space: nowrap;
+}
+.ta-listening__bars {
+  display: flex;
+  block-size: calc(var(--ta-space-20) * 2);
+  touch-action: pan-y;
+}
+.ta-listening__bars > span {
+  flex: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) var(--ta-space-5) / minmax(0, 1fr);
+  align-items: end;
+  justify-items: center;
+  min-inline-size: 0;
+  padding-inline: 1px;
+}
+.ta-listening__bar {
+  inline-size: 100%;
+  max-inline-size: var(--ta-space-10);
+  block-size: max(3px, calc(var(--_h) * 100%));
+  border-radius: var(--ta-radius-xs) var(--ta-radius-xs) 0 0;
+  background: var(--ta-color-text-secondary);
+  transform-origin: 50% 100%;
+  animation: ta-bar-grow var(--ta-motion-duration-art) var(--ta-motion-easing-standard) backwards;
+}
+.ta-listening__bar[data-empty] {
+  background: var(--ta-color-line-strong);
+}
+[data-on] > .ta-listening__bar {
+  background: var(--ta-color-text-primary);
+}
+@keyframes ta-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.ta-listening__week {
+  display: grid;
+  gap: 2px;
+  touch-action: pan-y;
+}
+.ta-listening__row {
+  display: grid;
+  grid-template-columns: var(--ta-space-6) repeat(24, minmax(0, 1fr));
+  align-items: center;
+}
+.ta-listening__cell {
+  block-size: clamp(var(--ta-space-4), 2.2vw, var(--ta-space-5));
+  border-radius: var(--ta-radius-xs);
+  /* The gap belongs to the cell, so the pointer is never between two. */
+  clip-path: inset(0 1px round var(--ta-radius-xs));
+  background-color: color-mix(in srgb, var(--ta-color-text-primary) var(--_level, 6%), transparent);
+}
+.ta-listening__cell[data-level="1"] {
+  --_level: 22%;
+}
+.ta-listening__cell[data-level="2"] {
+  --_level: 38%;
+}
+.ta-listening__cell[data-level="3"] {
+  --_level: 54%;
+}
+.ta-listening__cell[data-level="4"] {
+  --_level: 72%;
+}
+.ta-listening__cell[data-level="5"] {
+  --_level: 92%;
+}
+.ta-listening__cell[data-on] {
+  background-color: var(--ta-color-accent-default);
+}
+.ta-listening__tick[data-hour] {
+  grid-column: span 6;
+  padding-block-start: var(--ta-space-1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ta-listening__bar {
+    animation: none;
+  }
+}
+
+/* Chapters on the seek bar --------------------------------------------------- */
+.ta-seek__marks {
+  position: absolute;
+  inset-block: 0;
+  /* The same travel as the waveform and rail. */
+  inset-inline: 7px;
+  pointer-events: none;
+}
+.ta-seek__marks > span {
+  position: absolute;
+  inset-block-end: 0;
+  inline-size: 2px;
+  block-size: var(--ta-space-2);
+  border-radius: var(--ta-radius-pill);
+  background: var(--ta-color-text-secondary);
+  translate: -50% 0;
+}
+
+/* The Signal Path tells its story -------------------------------------------- */
+/* Each stage lights up when the one before is done, as if light ran from the file to the
+   output. Stages that change the sound hold it longer, in their own colour. */
+.ta-trace__segment[data-sweep] {
+  animation: ta-trace-light calc(var(--_hold) * var(--ta-motion-duration-fast))
+    var(--ta-motion-easing-standard) calc(var(--_wait) * var(--ta-motion-duration-fast)) 1 both;
+}
+@keyframes ta-trace-light {
+  0% {
+    opacity: 0.35;
+  }
+  40%,
+  60% {
+    opacity: 1;
+    transform: scaleY(2.2);
+    box-shadow: 0 0 14px var(--_c);
+  }
+}
+
+/* Small rewards --------------------------------------------------------------- */
+.ta-favourite[data-pop] svg {
+  animation: ta-pop var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid);
+}
+@keyframes ta-pop {
+  35% {
+    transform: scale(1.35);
+  }
+}
+
+/* Play on a cover ------------------------------------------------------------- */
+.ta-album-card__play {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  /* No padding here: WebKitGTK takes it off the square, which shifts the button. */
+  aspect-ratio: 1;
+  display: none;
+  place-items: center;
+  pointer-events: none;
+}
+/* Only with a pointer that can hover: on touch a tap opens the album, as before. */
+@media (hover: hover) {
+  .ta-album-card__play {
+    display: grid;
+  }
+  .ta-album-card__play > button {
+    pointer-events: auto;
+    transition:
+      opacity var(--ta-motion-duration-fast) var(--ta-motion-easing-standard),
+      transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid);
+  }
+  .ta-album-card:not(:hover, :focus-within) .ta-album-card__play > button {
+    opacity: 0;
+    transform: translateY(var(--ta-space-2));
+  }
+}
+
+/* The first covers of a page arrive one after the other, once. */
+.ta-album-grid[data-arriving] > :nth-child(-n + 8) {
+  animation: ta-cover-arrive var(--ta-motion-duration-slow) var(--ta-motion-easing-standard)
+    calc(var(--_i, 0) * var(--ta-motion-duration-fast) / 3) backwards;
+}
+.ta-album-grid > :nth-child(2) {
+  --_i: 1;
+}
+.ta-album-grid > :nth-child(3) {
+  --_i: 2;
+}
+.ta-album-grid > :nth-child(4) {
+  --_i: 3;
+}
+.ta-album-grid > :nth-child(5) {
+  --_i: 4;
+}
+.ta-album-grid > :nth-child(6) {
+  --_i: 5;
+}
+.ta-album-grid > :nth-child(7) {
+  --_i: 6;
+}
+.ta-album-grid > :nth-child(8) {
+  --_i: 7;
+}
+@keyframes ta-cover-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ta-space-3));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ta-trace__segment[data-sweep],
+  .ta-favourite[data-pop] svg,
+  .ta-album-grid[data-arriving] > :nth-child(-n + 8) {
+    animation: none;
+  }
+}
+
+/* Ranked lists with pictures --------------------------------------------------- */
+.ta-ranked__text > .ta-secondary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ta-ranked__hit > :is(.ta-artwork, .ta-art-mosaic) {
+  flex: none;
+  border-radius: var(--ta-radius-sm);
+}
+.ta-ranked__hit > [data-round] {
+  flex: none;
+  display: grid;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+/* Streams at a glance ------------------------------------------------------------ */
+.ta-session__level {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+}

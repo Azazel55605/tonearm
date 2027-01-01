@@ -24,6 +24,7 @@ import { formatAudio, overallStatus, STATUS_LABEL, type SignalPath } from "../ty
 import { cx, formatDuration } from "../util";
 import { useReactiveGlow } from "../visualizer/glow";
 import type { VisualizerSource } from "../visualizer/types";
+import { CoverOrRecord } from "./Turntable";
 import { Artwork, generatedCover } from "./Artwork";
 import { Button, IconButton } from "./Button";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
@@ -199,6 +200,8 @@ export interface SeekBarProps {
   buffered?: number | undefined;
   /** The passage marked for looping. */
   loop?: LoopMarkers | null | undefined;
+  /** Where chapters begin, in seconds. */
+  chapters?: number[] | undefined;
   disabled?: boolean | undefined;
 }
 
@@ -216,6 +219,7 @@ export function SeekBar({
   seeking,
   buffered,
   loop,
+  chapters,
   disabled,
 }: SeekBarProps) {
   const pointer = useRef<number | null>(null);
@@ -286,6 +290,18 @@ export function SeekBar({
             <span className="ta-seek__thumb" />
           </span>
         )}
+        {chapters && duration > 0 && (
+          <span className="ta-seek__marks" aria-hidden="true">
+            {chapters.map(
+              // The start of the track needs no mark.
+              (at) =>
+                at > 0 &&
+                at < duration && (
+                  <span key={at} style={{ insetInlineStart: `${(100 * at) / duration}%` }} />
+                ),
+            )}
+          </span>
+        )}
         {loop && <LoopRange markers={loop} duration={duration} />}
       </span>
       <span className="ta-data ta-secondary">{formatDuration(duration)}</span>
@@ -297,9 +313,12 @@ export function SeekBar({
 export function SignalButton({
   path,
   onOpen,
+  run,
   compact = false,
 }: {
   path: SignalPath;
+  /** What is playing; light runs along the trace when it changes. */
+  run?: string | number | undefined;
   onOpen?: (() => void) | undefined;
   /** Trace only; the format stays in the accessible name. */
   compact?: boolean;
@@ -317,7 +336,7 @@ export function SignalButton({
       aria-haspopup="dialog"
       aria-label={`Signal path: ${STATUS_LABEL[overallStatus(path)]}, ${fmt}. Show details`}
     >
-      <SignalTrace path={path} />
+      <SignalTrace path={path} run={run} />
       {!compact && <span className="ta-data">{fmt}</span>}
     </button>
   );
@@ -390,6 +409,8 @@ export interface PlayerBarProps extends Omit<TransportProps, "size"> {
   buffered?: number | undefined;
   /** The passage marked for looping, drawn on the seek bar. */
   loop?: LoopMarkers | null | undefined;
+  /** Where chapters begin, in seconds, marked on the seek bar. */
+  chapters?: number[] | undefined;
   track: NowPlayingTrack;
   /** What's happening instead of plain playback, e.g. "Buffering…"; takes the artist's place. */
   status?: string | undefined;
@@ -455,20 +476,22 @@ export function PlayerBar(props: PlayerBarProps) {
         {/* A view transition lifts the named cover out of the bar until it lands, so a copy
             underneath keeps the bar's place filled while Now playing closes. */}
         <span className="ta-player-bar__art">
-          <Artwork
-            className="ta-player-bar__art-rest"
-            src={track.artUrl}
-            seed={`${track.artist} — ${track.album}`}
-            alt=""
-            size={56}
-          />
-          <Artwork
-            src={track.artUrl}
-            seed={`${track.artist} — ${track.album}`}
-            alt=""
-            size={56}
-            transitionName={props.artTransitionName}
-          />
+          <CoverOrRecord idle={track.idle} className="ta-turntable--small">
+            <Artwork
+              className="ta-player-bar__art-rest"
+              src={track.artUrl}
+              seed={`${track.artist} — ${track.album}`}
+              alt=""
+              size={56}
+            />
+            <Artwork
+              src={track.artUrl}
+              seed={`${track.artist} — ${track.album}`}
+              alt=""
+              size={56}
+              transitionName={props.artTransitionName}
+            />
+          </CoverOrRecord>
         </span>
         <span className="ta-player-bar__titles">
           <span className="ta-player-bar__title">{track.title}</span>
@@ -487,12 +510,13 @@ export function PlayerBar(props: PlayerBarProps) {
           onSeek={onSeek}
           buffered={props.buffered}
           loop={props.loop}
+          chapters={props.chapters}
           disabled={props.disabled}
         />
       </div>
       <div className="ta-player-bar__end">
         {props.favourite && <FavouriteButton {...props.favourite} />}
-        <SignalButton path={signalPath} onOpen={onOpenSignalPath} />
+        <SignalButton path={signalPath} onOpen={onOpenSignalPath} run={track.id} />
         {props.onOpenOutput ? (
           <IconButton
             className="ta-player-bar__output-button"
@@ -568,13 +592,15 @@ export function MiniPlayer({
   return (
     <Glass level="thick" className="ta-mini-player" aria-label="Player">
       <button type="button" className="ta-mini-player__expand" onClick={onExpand}>
-        <Artwork
-          src={track.artUrl}
-          seed={`${track.artist} — ${track.album}`}
-          alt=""
-          size="var(--ta-space-10)"
-          transitionName={artTransitionName}
-        />
+        <CoverOrRecord idle={track.idle} className="ta-turntable--small">
+          <Artwork
+            src={track.artUrl}
+            seed={`${track.artist} — ${track.album}`}
+            alt=""
+            size="var(--ta-space-10)"
+            transitionName={artTransitionName}
+          />
+        </CoverOrRecord>
         <span className="ta-mini-player__titles">
           <span className="ta-mini-player__title">{track.title}</span>
           <span className="ta-secondary">
@@ -583,7 +609,7 @@ export function MiniPlayer({
         </span>
         <span className="ta-visually-hidden">Open now playing</span>
       </button>
-      <SignalTrace path={signalPath} className="ta-mini-player__trace" />
+      <SignalTrace path={signalPath} className="ta-mini-player__trace" run={track.id} />
       {volume}
       {follow?.onRejoin && !follow.live && (
         <IconButton

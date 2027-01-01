@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Heart } from "lucide-react";
 import { IconButton } from "./Button";
 import { cx } from "../util";
@@ -19,8 +20,12 @@ export function FavouriteButton({
   size = "md",
   className,
 }: FavouriteState & { size?: "sm" | "md"; className?: string | undefined }) {
+  // Only what the listener just added pops, not every heart a page opens with.
+  const [popped, setPopped] = useState(false);
   return (
     <IconButton
+      data-pop={(popped && on) || undefined}
+      onAnimationEnd={() => setPopped(false)}
       className={cx("ta-favourite", className)}
       size={size}
       label={on ? "Remove from favourites" : "Add to favourites"}
@@ -30,7 +35,10 @@ export function FavouriteButton({
       icon={
         <Heart size={size === "sm" ? 16 : 20} fill={on ? "currentColor" : "none"} aria-hidden />
       }
-      onClick={onToggle}
+      onClick={() => {
+        setPopped(!on);
+        onToggle();
+      }}
     />
   );
 }

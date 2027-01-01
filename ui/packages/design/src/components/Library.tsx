@@ -1,7 +1,8 @@
-import type { ReactNode, Ref } from "react";
-import { CircleArrowDown } from "lucide-react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { CircleArrowDown, Play } from "lucide-react";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
+import { IconButton } from "./Button";
 import { MenuButton, useMenuTrigger, type MenuPoint } from "./ItemMenu";
 import { LevelMeter } from "./LevelMeter";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
@@ -25,6 +26,8 @@ export interface AlbumCardProps {
   onOpen?: () => void;
   /** Opens the item menu: right-click, long-press, or the "⋯" shown on hover. */
   onMenu?: ((at: MenuPoint) => void) | undefined;
+  /** Plays it from a button on the cover, shown while the pointer is over the card. */
+  onPlay?: (() => void) | undefined;
   /** Downloaded to this device. */
   downloaded?: boolean;
   /** Artwork other than one cover, e.g. a playlist's `ArtMosaic`. */
@@ -63,6 +66,7 @@ export function AlbumCard({
   badge,
   onOpen,
   onMenu,
+  onPlay,
   downloaded = false,
   art,
 }: AlbumCardProps) {
@@ -94,6 +98,16 @@ export function AlbumCard({
         )}
         <span className="ta-album-card__title">{title}</span>
       </button>
+      {onPlay && (
+        <span className="ta-album-card__play">
+          <IconButton
+            variant="glass"
+            label={`Play ${title}`}
+            icon={<Play size={18} fill="currentColor" />}
+            onClick={onPlay}
+          />
+        </span>
+      )}
       <span className="ta-album-card__meta">
         <span className="ta-secondary">{artist}</span>
         {(badge || downloaded) && (
@@ -107,9 +121,34 @@ export function AlbumCard({
   );
 }
 
-export function AlbumGrid({ children, label }: { children: ReactNode; label: string }) {
+/** Grids whose first covers have arrived since the app started. */
+const arrived = new Set<string>();
+/** Until the last of the first covers is in place. */
+const ARRIVAL_MS = 1000;
+
+export function AlbumGrid({
+  children,
+  label,
+  arrive,
+}: {
+  children: ReactNode;
+  label: string;
+  /** Names the page; the first time it opens, its first covers fade up one after the other. */
+  arrive?: string | undefined;
+}) {
+  const [arriving, setArriving] = useState(arrive !== undefined && !arrived.has(arrive));
+  useEffect(() => {
+    if (arrive !== undefined) arrived.add(arrive);
+    const timer = setTimeout(() => setArriving(false), ARRIVAL_MS);
+    return () => clearTimeout(timer);
+  }, [arrive]);
   return (
-    <div className="ta-album-grid" role="list" aria-label={label}>
+    <div
+      className="ta-album-grid"
+      role="list"
+      aria-label={label}
+      data-arriving={arriving || undefined}
+    >
       {children}
     </div>
   );

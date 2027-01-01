@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import {
   STAGE_KINDS,
   STAGE_LABEL,
@@ -25,13 +25,19 @@ export function describeSignalPath(path: SignalPath): string {
 export interface SignalTraceProps {
   path: SignalPath;
   className?: string;
+  /** What is playing. When it changes, light runs once along the path. */
+  run?: string | number | undefined;
 }
+
+/** How long each stage stays lit, in steps: those that change the sound hold the light. */
+const holdOf = (status: Stage["status"] | undefined) =>
+  status === undefined ? 1 : status === "bitPerfect" ? 2 : 6;
 
 /**
  * The compact trace: one line from source to output, coloured stage by stage.
  * Absent stages are drawn as a quiet gap so the five positions never move.
  */
-export function SignalTrace({ path, className }: SignalTraceProps) {
+export function SignalTrace({ path, className, run }: SignalTraceProps) {
   const byKind = new Map(path.stages.map((s) => [s.kind, s]));
   // Remember the previous path so a stage whose status changes can pulse once.
   const [prev, setPrev] = useState(path);
@@ -43,6 +49,17 @@ export function SignalTrace({ path, className }: SignalTraceProps) {
     );
     setPrev(path);
   }
+  const [lastRun, setLastRun] = useState(run);
+  const [sweep, setSweep] = useState(0);
+  if (lastRun !== run) {
+    setLastRun(run);
+    setSweep(run === undefined ? 0 : sweep + 1);
+  }
+  const waits: number[] = [];
+  STAGE_KINDS.reduce((wait, kind) => {
+    waits.push(wait);
+    return wait + holdOf(byKind.get(kind)?.status) / 2;
+  }, 0);
   const description = describeSignalPath(path);
   return (
     <span
@@ -50,15 +67,21 @@ export function SignalTrace({ path, className }: SignalTraceProps) {
       role="img"
       aria-label={`Signal path, ${STATUS_LABEL[overallStatus(path)]}. ${description}.`}
     >
-      {STAGE_KINDS.map((kind) => {
+      {STAGE_KINDS.map((kind, i) => {
         const stage = byKind.get(kind);
         return (
           <span
-            // Remount on status change so the pulse animation replays.
-            key={`${kind}-${stage?.status ?? "absent"}`}
+            // Remount on a status or track change so the animation replays.
+            key={`${kind}-${stage?.status ?? "absent"}-${sweep}`}
             className="ta-trace__segment"
             data-status={stage?.status ?? "absent"}
             data-changed={changed.has(kind) || undefined}
+            data-sweep={sweep > 0 || undefined}
+            style={
+              sweep > 0
+                ? ({ "--_wait": waits[i], "--_hold": holdOf(stage?.status) } as CSSProperties)
+                : undefined
+            }
           />
         );
       })}

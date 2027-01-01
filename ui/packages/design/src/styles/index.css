@@ -16,4 +16,5 @@
 @import "./base.css" layer(base);
 @import "./glass.css" layer(glass);
 @import "./components.css" layer(components);
+@import "./flourishes.css" layer(components);
 @import "./utilities.css" layer(utilities);

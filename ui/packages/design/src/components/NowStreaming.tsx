@@ -1,9 +1,10 @@
-import { Cast, Globe, Home, Pause, Play, Square } from "lucide-react";
+import { Cast, Globe, Home, Pause, Square } from "lucide-react";
 import type { StreamSession } from "../types/player";
 import { formatDuration } from "../util";
 import { Artwork } from "./Artwork";
 import { Button } from "./Button";
 import { Glass } from "./Glass";
+import { LevelMeter } from "./LevelMeter";
 import { StatusBadge } from "./Status";
 
 const mbps = (kbps: number) => (kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`);
@@ -72,7 +73,9 @@ export function StreamSessionCard({
             {s.state === "paused" ? (
               <Pause size={12} aria-label="Paused" />
             ) : (
-              <Play size={12} aria-label="Playing" />
+              <span role="img" aria-label="Playing" className="ta-session__level">
+                <LevelMeter />
+              </span>
             )}{" "}
             {formatDuration(s.positionSec)} / {formatDuration(s.track.durationSec)}
           </span>

@@ -25,6 +25,7 @@ import { useMaterials } from "../materials";
 import { useCoverTilt } from "../tilt";
 import { ImmersiveBackdrop } from "./Ambient";
 import { Artwork, generatedCover } from "./Artwork";
+import { CoverOrRecord } from "./Turntable";
 import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
@@ -192,14 +193,16 @@ export function NowPlayingView(props: NowPlayingViewProps) {
         {/* Sized from the space left beside the panel, so the cover and title
             always fit the window together. */}
         <div className="ta-np-view__cover">
-          <Artwork
-            src={track.artUrl}
-            seed={`${track.artist} — ${track.album}`}
-            alt={`Cover of ${track.album}`}
-            glow
-            className="ta-np-view__art ta-tilt"
-            transitionName={props.artTransitionName}
-          />
+          <CoverOrRecord idle={track.idle} className="ta-np-view__art">
+            <Artwork
+              src={track.artUrl}
+              seed={`${track.artist} — ${track.album}`}
+              alt={`Cover of ${track.album}`}
+              glow
+              className="ta-np-view__art ta-tilt"
+              transitionName={props.artTransitionName}
+            />
+          </CoverOrRecord>
         </div>
         <Titles
           track={track}
@@ -301,6 +304,8 @@ export type MobileNowPlayingProps = Shared & {
   nextTrack?: NowPlayingTrack | null | undefined;
   seeking?: boolean;
   buffered?: number | undefined;
+  /** Where chapters begin, in seconds, marked on the seek bar. */
+  chapters?: number[] | undefined;
   /** A problem or something to do, above the controls. */
   notice?: ReactNode;
   /** Nothing can be controlled right now, e.g. an output that hasn't answered yet. */
@@ -533,14 +538,16 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
         }
       >
         {art ? (
-          <Artwork
-            src={s.track.artUrl}
-            seed={`${s.track.artist} — ${s.track.album}`}
-            alt={s.slot === 0 ? `Cover of ${s.track.album}` : ""}
-            className={cx("ta-np-mobile__art", s.slot === 0 && "ta-tilt")}
-            loading="eager"
-            transitionName={s.slot === 0 && showCover ? props.artTransitionName : undefined}
-          />
+          <CoverOrRecord idle={s.track.idle} className="ta-np-mobile__art">
+            <Artwork
+              src={s.track.artUrl}
+              seed={`${s.track.artist} — ${s.track.album}`}
+              alt={s.slot === 0 ? `Cover of ${s.track.album}` : ""}
+              className={cx("ta-np-mobile__art", s.slot === 0 && "ta-tilt")}
+              loading="eager"
+              transitionName={s.slot === 0 && showCover ? props.artTransitionName : undefined}
+            />
+          </CoverOrRecord>
         ) : (
           <Titles
             track={s.track}
@@ -637,6 +644,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           seeking={props.seeking}
           buffered={props.buffered}
           loop={props.loop?.markers}
+          chapters={props.chapters}
           disabled={props.disabled}
         />
         <Transport
@@ -655,7 +663,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           size="lg"
         />
         <div className="ta-np-mobile__signal">
-          <SignalButton path={signalPath} onOpen={() => setSheet("signal")} />
+          <SignalButton path={signalPath} onOpen={() => setSheet("signal")} run={track.id} />
           {props.loop && <LoopButtons loop={props.loop} position={position} />}
           {props.volume}
         </div>
