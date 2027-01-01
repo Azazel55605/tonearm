@@ -1397,6 +1397,11 @@ output and light delay for each run. Start with one light at low brightness.
 
 ## Playback continuity and diagnostics
 
+- [ ] On Android, start with a 10,000-track queue, including some downloaded
+      tracks. Skip, seek and lock the phone. Check that the webview no longer
+      writes the queue to local storage every five seconds. Restart offline
+      with a fully downloaded queue and check the track, position and paused
+      state. Repeat after upgrading an install with a legacy webview save.
 - [ ] On a disposable server, save a queue partway through the highest-ID
       track and download it individually. Play it offline on a phone. Remove
       the original, finish a scan, restart the server, then add a different
@@ -1447,12 +1452,18 @@ output and light delay for each run. Start with one light at low brightness.
       on a video receiver and drift in a synchronized room. Compare the
       preview and exported report. Check for paths, names, credentials and
       URLs, then switch accounts and check the old app trace is gone.
+
 ## Library management and recovery
 
 Use a disposable server, a **copy** of a multi-disc album and a private
 backup dataset. Keep the music mount read-only in Tonearm. Follow the
 [API and restore guide](../library-management.md).
 
+- [ ] On a disposable copy of the TrueNAS catalogue, time the upgrade and
+      compare track counts, folder order, exclusions and artist locations.
+      Start audio and rescan a moved folder while switching between health
+      filters. Check dismissed findings, time to first audio over Wi-Fi and
+      any playback gaps. Compare with the [local timings](bugs-improvements.md#optimization-results).
 - [ ] Run a baseline scan. Add a duplicate, a different encoding, a broken file,
       a track gap and a small cover. Check grouping and severity, dismiss one
       finding, restore it, then add an LRC and rescan only its folder.
@@ -1683,6 +1694,10 @@ Keep online sources off for the first two checks.
 
 ## Browser player
 
+- [ ] Scroll past 3,000 tracks on a low-memory phone. Rotate, jump with the
+      scrollbar and play a track in the middle. Check the next track and
+      the menu actions. On desktop check Tab and Shift+Tab at both edges
+      of the visible rows and the position announced by a screen reader.
 - [ ] Open `/player` and the admin dashboard in the same browser with two
       different accounts. Check deep-link refresh, sign-out in each direction,
       a stale second player tab, a password reset and an expired session.

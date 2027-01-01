@@ -1,6 +1,6 @@
 # Tonearm 2.0 audit
 
-The first pass against `e1d7fcc` used disposable libraries, generated audio, a local Linux server, Chromium and isolated native tests. All seven P1 cases and eleven P2 cases have since passed local regression checks. The original reproduction steps remain below. Performance, P3 and the targeted runtime checks remain open.
+The first pass against `e1d7fcc` used disposable libraries, generated audio, a local Linux server, Chromium and isolated native tests. All seven P1 cases and eleven P2 cases have since passed local regression checks. The performance section records local results for PERF-01 through PERF-06. The original reproduction steps remain below. P3 and the remaining device and service checks are open.
 
 [7 P1 fixes](#p1--playback-and-data-integrity) · [11 P2 fixes](#p2--browsing-downloads-and-integrations) · [Performance](#performance--measured-locally) · [5 compatibility and cleanup items](#p3--compatibility-and-release-cleanup) · [Code review](#code-review--needs-a-targeted-runtime-test) · [Original checks](#what-passed-in-the-original-audit) · [Next tests](#next-test-sessions-before-20)
 
@@ -78,6 +78,41 @@ These cases concern **Now streaming** in server admin. They use the [playback re
 
 ## Performance · Measured locally
 
+### Optimization results
+
+The comparison uses local debug servers on loopback and the same catalogue shape as the original audit. Each time is the median of three requests. The browser pages were compared across an upgrade of the same P2 database. The upgrade retained all 100,000 tracks, passed SQLite `quick_check` and returned no foreign key errors.
+
+| Case | Operation | P2 (`1fff6d3`) | After |
+| --- | --- | ---: | ---: |
+| PERF-01 | Health grouped by severity, 200,000 findings | 3,953 ms | 1,096 ms |
+| PERF-01 | First 100 missing covers | 2,778 ms | 950 ms |
+| PERF-02 | Root folder, 738 kB | 474 ms | 196 ms |
+| PERF-02 | First 5,000 playback tracks, 4.95 MB | 944 ms | 272 ms |
+| PERF-03 | Search for `Test` across all titles, limit 20 | 490 ms | 330 ms |
+| PERF-04 | Mixes | 745 ms | 251 ms |
+| PERF-04 | Music map | 424 ms | 177 ms |
+| PERF-04 | Universe without analysed tracks | 270 ms | 92 ms |
+| PERF-05 | Browser tracks, first 100 | 526 ms | 11 ms |
+| PERF-05 | Browser tracks, 100 at offset 3,000 | 562 ms | 11 ms |
+| PERF-05 | Browser tracks, last 100 | 1,157 ms | 72 ms |
+| Reference | Artists, albums, library stats | 10 / 84 / 57 ms | 11 / 89 / 63 ms |
+
+Run the [disposable timing test](../../crates/tonearm-server/tests/management/scale.rs) to repeat the server operations directly against the HTTP handlers. It creates its own synthetic catalogue, checks response codes and finding counts, and prints medians and byte counts. It is opt-in because it builds a large database.
+
+```sh
+cargo test --locked -p tonearm-server --test api large_library_timings -- --ignored --nocapture
+```
+
+- **PERF-01 and PERF-02** — The health overview counts before resolving examples when filters and dismissals permit. Directory ranges use a root and directory index. The scanner groups removals once per root. A scoped scan that previously exceeded 60 seconds with 99,999 missing paths elsewhere added 120 files with zero removals and errors. A simultaneous cover filter and scrolling caused no further waiting events after FLAC playback started in Chromium. A 10,001-track recursive folder was rejected before fetching the queue or opening audio. With recursion off, Play used six direct tracks and Add to playlist included all seven.
+- **PERF-03** — Full-text search ranks matches once and loads metadata in batches. The broad prefix and a rare match (`99999`, 2 ms over loopback) returned the same results. Tests cover per-kind limits and identified titles.
+- **PERF-04** — A second catalogue included 15,000 counted plays, favourites, 5,000 artist locations, 100,000 synthetic profiles and one excluded folder. Map pages, mixes, seeded and focused universes, and health counts matched P2 after normalizing paths and omitting scan times and arbitrary group examples. Two runs of mixes fell from 4.18–4.33 s to 646–669 ms. The focused universe fell from 1.61 s to 624–634 ms.
+- **PERF-05** — At 3,000 loaded tracks in a 5,000-track catalogue, Chromium rendered 35 track rows. Desktop DOM elements fell from 105,117 to 1,344 and long tasks over 50 ms fell from 84 to zero. At 390 px wide the page had 759 elements and no long tasks. Tab and Shift+Tab crossed window boundaries, and a scrollbar jump retained the focused track. A player test started at row 2,002 and kept 998 tracks after it.
+- **PERF-06** — A 10,000-track queue in the built phone UI with simulated Android events serialized about 9.9 million characters and exceeded the storage quota at startup and on every five-second update. The same startup and six position updates on the optimized build caused zero full-queue serializations and zero storage writes for resume. Rust owns checkpoints. The webview can still import a legacy save paused. The regression tests cover a fresh installation, an existing native session, a failed recovery and account isolation.
+
+**Still to measure on hardware** — Upgrade a copy of the real TrueNAS catalogue. Check health with dismissed findings, time to first audio on phone Wi-Fi and search while typing. The 5,000-track response still transfers 4.95 MB. Check scrolling and screen readers on a low-memory phone, then restart Android offline with a large queue and verify paused recovery and position.
+
+### Original measurements
+
 **Use these as baselines for a repeat test.** The server was a debug build on loopback. SQLite had 100,000 synthetic tracks in 10,000 folders with 10,000 albums and artists, one credit per track, and no artwork, lyrics or analysis. Each time is the median of three sequential requests. Missing data deliberately makes library health a heavy workload. Production NAS latency, actual audio underruns and memory limits remain unmeasured.
 
 | ID | Operation | Observed | What to check next |
@@ -88,7 +123,7 @@ These cases concern **Now streaming** in server admin. They use the [playback re
 | PERF-04 | Mixes, music map and universe | 774 ms, 433 ms and 284 ms | Compare cold and warm runs with real listens, artist locations and audio analysis. |
 | Baseline | First 100 artists, first 100 albums, library stats | 10 ms, 95 ms and 63 ms | Rerun alongside the slower operations to distinguish general server load from individual queries. |
 
-- [ ] **PERF-05 · Browser track rows accumulate during scrolling.** _Built /player in Chromium._ With 5,000 tracks, repeatedly scroll to the end of the current list. At 100 loaded rows there were 3,617 DOM elements. At 3,000 rows there were 105,117. The browser recorded 90 main-thread long tasks in about 16 seconds, the longest 326 ms. See [row rendering](../../ui/packages/admin/src/player/ui/parts.tsx#L126) and [pagination](../../ui/packages/admin/src/player/ui/data.ts#L111). **Retest** with steady scrolling, keyboard navigation, queue changes and playback on a low-memory phone. DOM growth alone does not establish a memory leak.
+- [x] **PERF-05 · Browser track rows accumulate during scrolling.** _Built /player in Chromium._ With 5,000 tracks, repeatedly scroll to the end of the current list. At 100 loaded rows there were 3,617 DOM elements. At 3,000 rows there were 105,117. The browser recorded 90 main-thread long tasks in about 16 seconds, the longest 326 ms. See [row rendering](../../ui/packages/admin/src/player/ui/parts.tsx#L126) and [pagination](../../ui/packages/admin/src/player/ui/data.ts#L111). **Retest** with steady scrolling, keyboard navigation, queue changes and playback on a low-memory phone. DOM growth alone does not establish a memory leak.
 
 ## P3 · Compatibility and release cleanup
 
@@ -102,7 +137,6 @@ These cases concern **Now streaming** in server admin. They use the [playback re
 
 - [ ] **TV-02 · Offline mode points to a missing control.** [TV Streaming](../../apps/tonearm-app/src/tv/TvStreaming.tsx#L242) directs the listener to disable offline mode in Settings. The TV screen has no corresponding switch, and [the shell](../../apps/tonearm-app/src/tv/TvApp.tsx#L118) selects the device library in that state. Start with a retained offline profile, verify access to existing downloads and check whether the remote can get the TV online without signing out.
 - [ ] **CTL-03 · Switching from server music to device music may leave an old admin stream.** [Native reporting](../../apps/tonearm-app/src/usePlayer.ts#L322) returns early for a missing track or a negative ID. Test switching while playing and paused, then watch Now streaming until the normal 45-second or 15-minute timeout. A completed switch should retire the original stream immediately.
-- [ ] **PERF-06 · Native resume still serializes the whole queue in the web view.** The native restore guard skips one effect, but the [save effect](../../apps/tonearm-app/src/usePlayer.ts#L409) still writes the entire queue to local storage on a five-second position grid. Profile large queues, storage quota failures and restart on Android. No measured audio dropout is attributed to this path.
 - [ ] **CLEAN-01 · Check unused bridge surface and build warnings.** [mini_toggle](../../apps/tonearm-app/src-tauri/src/desktop/mod.rs#L263) is registered with no in-tree UI caller found. The [mini-player bridge](../../apps/tonearm-app/src/miniBridge.ts#L56) uses `mini_show`. Cargo also warned twice about `tempfile` in [tonearm-library](../../crates/tonearm-library/Cargo.toml#L24), which has both fixture and test uses. Vite flagged a 500.08 kB PDF chunk. Check feature combinations and first booklet load before classifying these as dead code or startup costs.
 
 ## What passed in the original audit
