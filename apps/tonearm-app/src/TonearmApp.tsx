@@ -16,6 +16,7 @@ import { skipFocus } from "./skipFocus";
 import { dismissTvPopup, tvPopupOpen, watchTvPopups } from "./tvRemote";
 import { useCoverTheme } from "./appearance";
 import { analysisDetails, useAnalysis, useChapterStarts } from "./analysis";
+import { useForward, watchSideButtons } from "./forward";
 import { flyToPlayer, watchPresses } from "./flyToPlayer";
 import { watchUnderGlass } from "./underGlass";
 import { ListeningRoom, useListeningRoom, ViewActions } from "./ListeningRoom";
@@ -1029,14 +1030,24 @@ function Connected({
       }),
     [navigate],
   );
+  const { leaving, forward } = useForward({ stack, nowOpen, view, folders }, (place) =>
+    navigate(() => {
+      setDirection("forward");
+      setArriving(false);
+      setStack(place.stack);
+      setNowOpen(place.nowOpen);
+      if (place.folders !== folders) setFolders(place.folders);
+    }),
+  );
   // The page slides away as it does under a finger, so Back and the swipe look the same.
   const back = useCallback(() => {
+    leaving();
     const pane = narrow ? detailPane.current : null;
     if (!pane || pane.hasAttribute("data-dismissed")) return pop();
     finishSwipe(pane, () => {
       if (pane === detailPane.current) pop();
     });
-  }, [narrow, pop]);
+  }, [narrow, pop, leaving]);
   // Phones open a settings category as a screen of its own, so Back and the swipe return to
   // the list. Wide windows swap the category in place.
   const openSettingsCategory = (category: string, highlight?: string) => {
@@ -1345,16 +1356,23 @@ function Connected({
   );
   const goBack = () => {
     if (dismissTvPopup()) return;
+    const menu = document.querySelector(".ta-menu-layer[data-open]");
+    if (menu) return void menu.dispatchEvent(new Event("cancel", { cancelable: true }));
     // The one on top: a reader can be open over the Listening Room.
     const dialog =
       document.activeElement?.closest<HTMLDialogElement>("dialog[open]") ??
       [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
     if (dialog) dialog.close();
-    else if (nowOpen) toggleNow(false);
-    else if (stack.length > 1) back();
-    else if (!onLibrary) root({ kind: "library" });
-    else if (tool || query || filtering) selectTool(null);
+    else if (nowOpen) {
+      leaving();
+      toggleNow(false);
+    } else if (stack.length > 1) back();
+    else if (!onLibrary) {
+      leaving();
+      root({ kind: "library" });
+    } else if (tool || query || filtering) selectTool(null);
     else if (inFolder && folders.at) {
+      leaving();
       changeFolder({
         ...folders,
         at: parentFolders(folders.at, browseCache).at(-1) ?? null,
@@ -1362,6 +1380,12 @@ function Connected({
     }
   };
   const handleBack = useEffectEvent(goBack);
+  const handleForward = useEffectEvent(() => {
+    if (!document.querySelector("dialog[open], .ta-menu-layer[data-open]")) forward();
+  });
+  useEffect(() => {
+    if (!android) return watchSideButtons(handleBack, handleForward);
+  }, [android]);
   const tvPopup = useSyncExternalStore(watchTvPopups, tvPopupOpen);
   const [cardsOpen, setCardsOpen] = useState(false);
   const interceptBack =
