@@ -377,8 +377,9 @@ export function loadSaved(key = RESUME_KEY): Saved | null {
 }
 
 /**
- * Saves the queue and position as they change, and on start loads the last
- * ones, paused, so pressing play carries on where the app left off.
+ * Rust checkpoints playback even on a fresh install with no prior session.
+ * The webview only imports old saves. Serializing every track here on each
+ * position update blocks playback controls and can exceed the storage quota.
  */
 export function useResume(p: Player, key = RESUME_KEY, previousKey?: string) {
   const restored = useRef(false);
@@ -403,22 +404,21 @@ export function useResume(p: Player, key = RESUME_KEY, previousKey?: string) {
     p.restore(saved.tracks, index, saved.positionMs);
   }, [p, key, previousKey]);
 
-  const { queue, index, positionMs, state } = p;
-  const hadQueue = useRef(false);
-  // Position is saved on a coarse grid so this doesn't write every tick.
-  const coarse = Math.floor(positionMs / 5000);
+  // Retire the scoped legacy copy once native recovery has supplied a queue
+  // or that account's queue was explicitly emptied. Keep a failed migration
+  // available for retry on the next launch.
+  const hadQueue = useRef<string | null>(null);
+  const hasQueue = p.queue.length > 0;
   useEffect(() => {
-    if (!restored.current) return;
-    try {
-      if (queue.length) {
-        const saved: Saved = { tracks: queue, index, positionMs: coarse * 5000 };
-        localStorage.setItem(key, JSON.stringify(saved));
-      } else if (hadQueue.current) {
+    if (!p.ready) return;
+    const cleared = !hasQueue && hadQueue.current === key;
+    hadQueue.current = hasQueue ? key : null;
+    if (cleared || (p.nativeResume && hasQueue && !p.error)) {
+      try {
         localStorage.removeItem(key);
+      } catch {
+        // Storage can be disabled. Native recovery still takes precedence.
       }
-      hadQueue.current = queue.length > 0;
-    } catch {
-      // Not saved; the next start begins with an empty queue.
     }
-  }, [queue, index, coarse, state, key]);
+  }, [hasQueue, key, p.ready, p.nativeResume, p.error]);
 }

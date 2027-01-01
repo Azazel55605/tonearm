@@ -41,8 +41,10 @@ playing only when the current and restored queues were both playing.
 - The player listener calls `sessions_recover` once during startup. The
   TV feed does the same on subscription. Leave this wiring in place. A running
   engine takes precedence over saved data. When no native checkpoint exists,
-  the previous webview save can still load paused. An abrupt shutdown may lose
-  the last few seconds. Automatically reopened queues never start audio.
+  the previous webview save can still load paused. Rust saves subsequent
+  positions and queue changes. The webview no longer writes a second copy of
+  the queue to local storage during playback. An abrupt shutdown may lose the
+  last few seconds. Automatically reopened queues never start audio.
 - Saved entries refer to library IDs. Restoration resolves them again and
   validates the current decoder before replacing the playing queue. If an
   item cannot be resolved, keep the save and show the error. Try again after
