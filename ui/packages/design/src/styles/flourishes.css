@@ -5,8 +5,11 @@
   container-type: inline-size;
   position: relative;
   display: block;
-  inline-size: 100%;
   aspect-ratio: 1;
+}
+/* Weaker than the size its place gives a cover, so it never outgrows it. */
+:where(.ta-turntable) {
+  inline-size: 100%;
 }
 .ta-turntable__record {
   position: absolute;
