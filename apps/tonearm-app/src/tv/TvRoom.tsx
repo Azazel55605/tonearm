@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, BookOpen, Disc3, Minimize } from "lucide-react";
+import { AudioLines, BookOpen, Disc3, Minimize, MountainSnow } from "lucide-react";
 import {
   Artwork,
   LiveBar,
@@ -8,10 +8,12 @@ import {
   formatDuration,
   useArtPalette,
   useReactiveGlow,
+  useReducedMotion,
 } from "@tonearm/design";
 import { engineVisualizer, errorText, type Track } from "../bridge";
 import { useFollow } from "../tunerStore";
 import { readerAlbumOf } from "../reader";
+import { AmbientScreen, keepAmbientScreen, prefersAmbientScreen } from "../AmbientScreen";
 import { useTv } from "./context";
 import { TvVisualizer } from "./TvVisualizer";
 import { tvTrackArt } from "./library";
@@ -46,12 +48,17 @@ function RoomProgress({ track }: { track: Track }) {
 export function TvRoom({ onBack }: { onBack: () => void }) {
   const { playback, say } = useTv();
   const root = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<"cover" | "visualizer">("cover");
+  const [chosen, setView] = useState<"cover" | "screen" | "visualizer">(() =>
+    prefersAmbientScreen() ? "screen" : "cover",
+  );
+  const reducedMotion = useReducedMotion();
   const [shown, setShown] = useState(true);
   // Counts presses, so each one restarts the fade timer.
   const [presses, setPresses] = useState(0);
   const shownRef = useRef(shown);
   const track = playback?.current;
+  const ambient = track?.ambient ?? track?.provider?.ambient;
+  const view = chosen === "screen" && !ambient ? "cover" : chosen;
   // Belongs to the album it was opened for, and closes when another one plays.
   const [reading, setReading] = useState<number | null>(null);
   const album = readerAlbumOf(track);
@@ -113,13 +120,17 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
       {/* The TV keeps transparency low, which hides the design system's immersive backdrop;
           this one is cheaper: a blurred cover drawn once and two colour lights that drift
           by transform alone. */}
-      <div className="tv-room__backdrop" data-playing={playing || undefined} aria-hidden="true">
-        <img src={tvTrackArt(track, "tile")} alt="" />
-        <span data-light="a" />
-        <span data-light="b" />
-      </div>
+      {view === "screen" && ambient ? (
+        <AmbientScreen mix={ambient} playing={playing && !reducedMotion} />
+      ) : (
+        <div className="tv-room__backdrop" data-playing={playing || undefined} aria-hidden="true">
+          <img src={tvTrackArt(track, "tile")} alt="" />
+          <span data-light="a" />
+          <span data-light="b" />
+        </div>
+      )}
       <div className="tv-room__stage">
-        {view === "cover" ? (
+        {view === "screen" ? null : view === "cover" ? (
           <Artwork
             src={cover}
             seed={`${track.artist.name} — ${track.album.name}`}
@@ -148,17 +159,36 @@ export function TvRoom({ onBack }: { onBack: () => void }) {
       <div className="tv-room__controls">
         {follow?.live ? <LiveBar detail={follow.name} /> : !live && <RoomProgress track={track} />}
         <div className="tv-room__buttons">
+          {ambient && (
+            <button
+              type="button"
+              id="tv-room-fill"
+              className="tv-icon-button"
+              aria-label={view === "screen" ? "Show cover" : "Fill the screen"}
+              onClick={() => {
+                const next = view === "screen" ? "cover" : "screen";
+                keepAmbientScreen(next === "screen");
+                setView(next);
+              }}
+            >
+              {view === "screen" ? (
+                <Disc3 aria-hidden="true" size={22} />
+              ) : (
+                <MountainSnow aria-hidden="true" size={22} />
+              )}
+            </button>
+          )}
           <button
             type="button"
             id="tv-room-view"
             className="tv-icon-button"
-            aria-label={view === "cover" ? "Show visualizer" : "Show cover"}
-            onClick={() => setView(view === "cover" ? "visualizer" : "cover")}
+            aria-label={view === "visualizer" ? "Show cover" : "Show visualizer"}
+            onClick={() => setView(view === "visualizer" ? "cover" : "visualizer")}
           >
-            {view === "cover" ? (
-              <AudioLines aria-hidden="true" size={22} />
-            ) : (
+            {view === "visualizer" ? (
               <Disc3 aria-hidden="true" size={22} />
+            ) : (
+              <AudioLines aria-hidden="true" size={22} />
             )}
           </button>
           <Transport

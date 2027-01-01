@@ -9,9 +9,10 @@
 }
 
 /* App pages and desktop companion window. */
-.app-room[open],
+.app-room:is([open], [data-leaving]),
 .app-detached {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   isolation: isolate;
   inline-size: 100%;
   block-size: 100dvh;
@@ -29,7 +30,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   gap: var(--ta-space-5);
 }
-.app-room[open] {
+.app-room:is([open], [data-leaving]) {
   grid-template-rows: auto minmax(0, 1fr) auto;
   outline: none;
 }
@@ -66,24 +67,28 @@
   inline-size: min(100cqw, 100cqh);
   border-radius: var(--ta-radius-lg);
 }
-/* A moving ambient cover: layers the compositor moves, each framed to its own box. */
-.app-moving-cover {
-  position: absolute;
-  inset: 0;
-  container-type: size;
+.app-room[data-filled] > :is(header, .app-room__transport) {
+  transition: opacity var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
 }
-.app-moving-cover__layer {
-  position: absolute;
+/* Small text would get lost on the brighter pictures. */
+.app-room[data-filled] > header > :first-child {
+  opacity: 0;
 }
-.app-moving-cover__layer div {
-  position: absolute;
-  inset: 0;
+.app-room[data-quiet] {
+  cursor: none;
 }
-.app-moving-cover img,
-.app-moving-cover svg {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
+/* Not clickable while hidden: the first press only brings the controls back. */
+.app-room[data-quiet] > :is(header, .app-room__transport) {
+  opacity: 0;
+  pointer-events: none;
+}
+.app-room[open] {
+  animation: ta-rise var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-room[open] {
+    animation: none;
+  }
 }
 
 .app-room__stage .ta-visualizer {
@@ -114,7 +119,7 @@
   block-size: var(--ta-space-12);
 }
 @media (max-width: 760px), (max-height: 580px) {
-  .app-room[open] {
+  .app-room:is([open], [data-leaving]) {
     gap: var(--ta-space-3);
     padding-inline: max(env(safe-area-inset-left), var(--ta-space-3))
       max(env(safe-area-inset-right), var(--ta-space-3));
@@ -131,16 +136,21 @@
   }
 }
 @media (orientation: landscape) and (max-height: 580px) {
-  .app-room[open] {
+  .app-room:is([open], [data-leaving]) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
     grid-template-rows: auto minmax(0, 1fr);
-    overflow: auto;
   }
   .app-room > header {
     grid-column: 1 / -1;
   }
   .app-room__transport {
     align-self: center;
+  }
+}
+/* Only where the controls may not fit: otherwise the cover's glow alone made the room scroll. */
+@media (orientation: landscape) and (max-height: 380px) {
+  .app-room:is([open], [data-leaving]) {
+    overflow: auto;
   }
 }
 /* A disclosure like the rest of the app, not the browser's triangle. */

@@ -784,7 +784,11 @@ function Connected({
   );
   const { palette, cover } = useCoverPalette(track.artUrl, undefined, fallbackArt);
   const desktop = !android;
-  const { room, setRoom, available: roomAvailable } = useListeningRoom(desktop);
+  const {
+    room,
+    setRoom,
+    available: roomAvailable,
+  } = useListeningRoom(desktop, !!(p.current?.ambient ?? p.current?.provider?.ambient));
   const theme = useCoverTheme(cover, android, room);
   const materials = useMaterials();
   const [savedBindings, setBindings] = useRemembered("tonearm.shortcuts", defaultBindings);
@@ -829,6 +833,10 @@ function Connected({
   useEffect(() => watchPresses(), []);
   useEffect(() => (narrow ? watchUnderGlass() : undefined), [narrow]);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
+  // On phones the library is always there below the other pages. It only makes an entrance when
+  // its tab was chosen: uncovered by a page sliding away, it's already in view.
+  const [arriving, setArriving] = useState(false);
+  const detailPane = useRef<HTMLDivElement>(null);
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
   const [serverFolders, setServerFolders] = useRemembered<FolderPlace>(
@@ -987,7 +995,9 @@ function Connected({
   );
   const root = (s: Screen) =>
     navigate(() => {
-      setDirection("back");
+      const from = tabOf(stack[0]);
+      setDirection(tabOf(s) > from ? "forward" : "back");
+      setArriving(s.kind === "library" && from > 0);
       setStack([s]);
       setNowOpen(false);
     });
@@ -996,19 +1006,29 @@ function Connected({
     (s: Screen) =>
       navigate(() => {
         setDirection("forward");
+        setArriving(false);
         setStack((st) => [...st, s]);
         setNowOpen(false);
       }),
     [navigate],
   );
-  const back = useCallback(
+  const pop = useCallback(
     () =>
       navigate(() => {
         setDirection("back");
+        setArriving(false);
         setStack((st) => (st.length > 1 ? st.slice(0, -1) : st));
       }),
     [navigate],
   );
+  // The page slides away as it does under a finger, so Back and the swipe look the same.
+  const back = useCallback(() => {
+    const pane = narrow ? detailPane.current : null;
+    if (!pane || pane.hasAttribute("data-dismissed")) return pop();
+    finishSwipe(pane, () => {
+      if (pane === detailPane.current) pop();
+    });
+  }, [narrow, pop]);
   // Phones open a settings category as a screen of its own, so Back and the swipe return to
   // the list. Wide windows swap the category in place.
   const openSettingsCategory = (category: string, highlight?: string) => {
@@ -1267,6 +1287,8 @@ function Connected({
   const roomView = room && (
     <ListeningRoom
       movingCover={movingCover}
+      ambient={ambientMix}
+      reducedMotion={reducedMotion}
       p={p}
       track={track}
       position={positionSec}
@@ -1367,21 +1389,10 @@ function Connected({
     },
     [setView, viewIndex],
   );
-  const detailPane = useRef<HTMLDivElement>(null);
   const detailSwipe = useSwipe({
     scope: `${screen.kind}/${stack.length}`,
     tapSelector: "[data-browse-link], .app-back",
-    right:
-      stack.length > 1
-        ? () => {
-            const pane = detailPane.current;
-            if (pane)
-              finishSwipe(pane, () => {
-                if (pane === detailPane.current) back();
-              });
-            else back();
-          }
-        : undefined,
+    right: stack.length > 1 ? back : undefined,
     onSlide: (dx, width) => {
       const pane = detailPane.current;
       if (!pane || pane.hasAttribute("data-dismissed")) return;
@@ -2642,6 +2653,7 @@ function Connected({
                 inert={nowOpen}
                 aria-hidden={nowOpen}
                 data-direction={direction}
+                data-arriving={arriving || undefined}
               >
                 <main
                   className="app-mobile__content app-mobile__content--panes"
@@ -2952,6 +2964,10 @@ function Connected({
 }
 
 const DEVICE_ONLY = "tonearm.deviceOnly";
+
+/** Where a page's tab sits in the phone's tab bar, so changing tabs moves the way they're laid out. */
+const TABS: Partial<Record<Screen["kind"], number>> = { library: 0, outputs: 2, settings: 3 };
+const tabOf = (screen: Screen | undefined) => (screen && TABS[screen.kind]) ?? 1;
 
 export function TonearmApp() {
   const [info, setInfo] = useState<ServerInfo | null | undefined>(undefined);

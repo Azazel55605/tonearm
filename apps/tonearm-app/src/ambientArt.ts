@@ -176,10 +176,14 @@ const boxOf = (b: Bounds, pad = 4): CoverLayer["box"] => [
   Math.ceil(b.x1 - b.x0 + 2 * pad),
   Math.ceil(b.y1 - b.y0 + 2 * pad),
 ];
-const FULL: CoverLayer["box"] = [0, 0, 400, 400];
+/** Scenes are as tall as a cover, and as wide as their screen needs. */
+const SIDE = 400;
 
 /** Each sound's own pattern, in a lighter shade of its colour, stronger when it's louder. */
-function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
+function motif(layer: Layer, weight: number, i: number, across: number): CoverLayer[] {
+  const wide = across / SIDE;
+  const stretch = wide === 1 ? "" : ` transform="scale(${wide} 1)"`;
+  const full: CoverLayer["box"] = [0, 0, across, SIDE];
   const [[h, sat, l], pattern] = lookOf(layer);
   const ink = css(rgb([h, Math.min(100, sat + 10), Math.min(92, l + 24)]));
   const o = (0.3 + 0.6 * weight).toFixed(2);
@@ -211,8 +215,8 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
         defs:
           `<filter id="${id}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${g[0]}" numOctaves="2" seed="${7 + i}"/>` +
           `<feColorMatrix values="0 0 0 0 ${r} 0 0 0 0 ${gr} 0 0 0 0 ${b} 0 0 0 ${g[1]} ${g[2]}"/></filter>`,
-        svg: `<rect width="400" height="400" filter="url(#${id})"/>`,
-        box: FULL,
+        svg: `<rect width="${across}" height="400" filter="url(#${id})"/>`,
+        box: full,
         motions: [{ property: "opacity", values: [strong, soft, strong], seconds: 9 + i }],
       });
       break;
@@ -228,7 +232,7 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
         const start = -20 - w;
         let d = `M${start} ${y}`;
         let x = start;
-        for (; x < 420; x += w) d += ` q${w / 4} ${-a} ${w / 2} 0 t${w / 2} 0`;
+        for (; x < across + 20; x += w) d += ` q${w / 4} ${-a} ${w / 2} 0 t${w / 2} 0`;
         const b = bounds();
         grow(b, start, y - a, 4 + k);
         grow(b, x, y + a, 4 + k);
@@ -251,8 +255,8 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
       const { slant, count } = pattern;
       const b = bounds();
       let drops = "";
-      for (let k = 0; k < Math.round(count * 1.5); k++) {
-        const x = rain() * (440 + 420 * slant) - 20;
+      for (let k = 0; k < Math.round(count * 1.5 * wide); k++) {
+        const x = rain() * (across + 40 + 420 * slant) - 20;
         const y = rain() * 420 - 20;
         const len = (slant === 0 ? 30 : 14) + rain() * 22;
         const width = 1.5 + rain() * 1.5;
@@ -263,8 +267,8 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
       drift(drops, b, -420 * slant, 420, slant === 0 ? 3 : 5);
       if (pattern.bolt)
         add(
-          `<path d="M236 30 L196 150 L228 150 L182 280" fill="none" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/>`,
-          [172, 20, 74, 270],
+          `<path d="M${236 + (across - SIDE) / 2} 30 l-40 120 l32 0 l-46 130" fill="none" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/>`,
+          [172 + (across - SIDE) / 2, 20, 74, 270],
           [
             {
               property: "opacity",
@@ -288,21 +292,21 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
       // A mountain's wind sits over a ridge.
       if (layer === "mountain")
         add(
-          `<path d="M-10 360 L90 250 L150 300 L240 190 L330 290 L410 240" fill="none" stroke="${ink}" stroke-width="3" stroke-opacity="0.6" stroke-linejoin="round"/>`,
-          FULL,
+          `<path${stretch} d="M-10 360 L90 250 L150 300 L240 190 L330 290 L410 240" fill="none" stroke="${ink}" stroke-width="3" stroke-opacity="0.6" stroke-linejoin="round"/>`,
+          full,
         );
       // Each line stays in place as a mask while a strip of dashes slides along beneath it.
       const period = 270;
       lines.forEach((d, k) => {
         let stripes = "";
         // Each line's gusts start at a different place, so the gaps don't line up.
-        for (let x = -14 - period - ((k * 97) % period); x < 424; x += period)
+        for (let x = -14 - period - ((k * 97) % period); x < across + 24; x += period)
           stripes += `<rect x="${x}" y="0" width="140" height="400"/><rect x="${x + 180}" y="0" width="60" height="400"/>`;
         out.push({
           svg: `<g opacity="${o}" fill="${ink}" fill-opacity="${(0.5 + (k % 3) * 0.15).toFixed(2)}">${stripes}</g>`,
           defs: "",
-          box: [-14 - 2 * period, 0, 438 + 2 * period, 400],
-          mask: `<path d="${d}" fill="none" stroke="#fff" stroke-width="${3 - (k % 2)}" stroke-linecap="round"/>`,
+          box: [-14 - 2 * period, 0, across + 38 + 2 * period, 400],
+          mask: `<path${stretch} d="${d}" fill="none" stroke="#fff" stroke-width="${3 - (k % 2)}" stroke-linecap="round"/>`,
           motions: [{ property: "x", values: [0, period], seconds: 6 + k * 1.3 }],
         });
       });
@@ -310,11 +314,12 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
     }
     case "specks": {
       // Embers and bubbles rise, snow falls, lights and stars twinkle.
-      const { move, count, size } = pattern;
+      const { move, size } = pattern;
+      const count = Math.round(pattern.count * wide);
       const b = bounds();
       let dots = "";
       for (let k = 0; k < count; k++) {
-        const x = next() * 400;
+        const x = next() * across;
         const y = next() * 400;
         const r = size * (0.5 + next());
         const op = 0.4 + next() * 0.55;
@@ -342,18 +347,21 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
       }
       if (move === "up") drift(dots, b, 0, -400, 9);
       else if (move === "down") drift(dots, b, -80, 400, 7);
-      else if (dots) add(dots, FULL);
+      else if (dots) add(dots, full);
       break;
     }
     case "rings": {
       // Ripples spread from each centre; a turning record or fan spins its broken grooves.
       const spin = pattern.spin ?? false;
       const gap = spin ? 16 : 26;
-      for (const [cx, cy] of pattern.centres) {
+      // Across a whole screen, ripples go on to its edges.
+      const ripples = wide > 1 ? Math.ceil((across / 2 + 60) / gap) : 7;
+      for (const [x, cy] of pattern.centres) {
+        const cx = x + (across - SIDE) / 2;
         let rings = "";
-        for (let k = 1; k <= (spin ? 10 : 7); k++) {
+        for (let k = 1; k <= (spin ? 10 : ripples); k++) {
           const r = 24 + k * gap;
-          const ring = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${ink}" stroke-width="${spin ? 1.5 : 2.5}" stroke-opacity="${(0.75 - k * 0.07).toFixed(2)}"${spin ? ` stroke-dasharray="${40 + k * 9} ${12 + k * 3}"` : ""}/>`;
+          const ring = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${ink}" stroke-width="${spin ? 1.5 : 2.5}" stroke-opacity="${(0.75 - k * (spin ? 0.07 : 0.49 / ripples)).toFixed(2)}"${spin ? ` stroke-dasharray="${40 + k * 9} ${12 + k * 3}"` : ""}/>`;
           if (spin) rings += ring;
           // Each ripple grows to the next one's place.
           else
@@ -391,8 +399,8 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
         const seconds = Number((2 + next() * 2).toFixed(1));
         const run = 300 + k * 20;
         add(
-          `<line x1="${-20 - run}" y1="${y.toFixed(1)}" x2="420" y2="${y.toFixed(1)}" stroke="${ink}" stroke-width="${width.toFixed(1)}" stroke-opacity="${opacity.toFixed(2)}" stroke-linecap="round" stroke-dasharray="${dash}" stroke-dashoffset="${-run}"/>`,
-          [-24 - run, Math.floor(y - 4), 448 + run, 8],
+          `<line x1="${-20 - run}" y1="${y.toFixed(1)}" x2="${across + 20}" y2="${y.toFixed(1)}" stroke="${ink}" stroke-width="${width.toFixed(1)}" stroke-opacity="${opacity.toFixed(2)}" stroke-linecap="round" stroke-dasharray="${dash}" stroke-dashoffset="${-run}"/>`,
+          [-24 - run, Math.floor(y - 4), across + 48 + run, 8],
           [{ property: "x", values: [0, run], seconds }],
         );
       }
@@ -401,7 +409,7 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
     case "stems": {
       // Tree trunks with a few leaves; the trunks sway from their base.
       let leaves = "";
-      for (let k = 0; k < 9; k++) {
+      for (let k = 0; k < Math.round(9 * wide); k++) {
         const x = 24 + k * 44 + next() * 16;
         const top = 60 + next() * 140;
         const bend = (next() - 0.5) * 30;
@@ -426,7 +434,7 @@ function motif(layer: Layer, weight: number, i: number): CoverLayer[] {
         );
         leaves += `<circle cx="${(x + bend / 2).toFixed(1)}" cy="${top.toFixed(1)}" r="${(10 + next() * 14).toFixed(1)}" fill="${ink}" opacity="0.35"/>`;
       }
-      add(leaves, FULL);
+      add(leaves, full);
       break;
     }
   }
@@ -456,12 +464,31 @@ export function ambientWeights(mix: AmbientMix): { layer: Layer; weight: number 
 
 /** The cover's layers, bottom first: the mix's colours, each sound's pattern and the label. */
 export function ambientLayers(mix: AmbientMix): CoverLayer[] {
+  return layersFor(mix, SIDE, false);
+}
+
+/** The same picture drawn to fill a screen `aspect` times as wide as it is tall, without the
+ * record's label. Upright screens show the middle of a square one. */
+export function ambientScene(mix: AmbientMix, aspect: number): AmbientPicture {
+  // In steps, so resizing a window doesn't redraw it for every pixel.
+  const width = Math.max(SIDE, Math.ceil((aspect * SIDE) / 40) * 40);
+  return { layers: layersFor(mix, width, true), width };
+}
+
+export interface AmbientPicture {
+  layers: CoverLayer[];
+  /** In cover units; it is 400 tall. */
+  width: number;
+}
+
+function layersFor(mix: AmbientMix, width: number, scene: boolean): CoverLayer[] {
   const weights = ambientWeights(mix);
   // The same look gives the same array, so a moving cover isn't rebuilt on each render.
-  const key = weights.map((w) => `${w.layer}${w.weight.toFixed(3)}`).join();
+  const look = weights.map((w) => `${w.layer}${w.weight.toFixed(3)}`).join();
+  const key = `${scene ? width : "cover"} ${look}`;
   const known = layerCache.get(key);
   if (known) return known;
-  const layers = drawLayers(weights);
+  const layers = drawLayers(weights, width, scene);
   if (layerCache.size > 20) layerCache.clear();
   layerCache.set(key, layers);
   return layers;
@@ -469,7 +496,12 @@ export function ambientLayers(mix: AmbientMix): CoverLayer[] {
 
 const layerCache = new Map<string, CoverLayer[]>();
 
-function drawLayers(weights: { layer: Layer; weight: number }[]): CoverLayer[] {
+function drawLayers(
+  weights: { layer: Layer; weight: number }[],
+  width: number,
+  scene: boolean,
+): CoverLayer[] {
+  const wide = width / SIDE;
   // The base is the mix's average colour, so the whole cover shifts with it.
   const mean: [number, number, number] = [0, 0, 0];
   for (const { layer, weight } of weights)
@@ -478,17 +510,18 @@ function drawLayers(weights: { layer: Layer; weight: number }[]): CoverLayer[] {
   const single = weights.length === 1;
   const layers: CoverLayer[] = [
     {
-      defs: `<linearGradient id="g" x1="0" y1="0" x2="400" y2="400" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${css(mean, 0.62)}"/><stop offset="1" stop-color="${css(mean, 0.2)}"/></linearGradient>`,
-      svg: `<rect width="400" height="400" fill="url(#g)"/>`,
-      box: FULL,
+      defs: `<linearGradient id="g" x1="0" y1="0" x2="${width}" y2="400" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${css(mean, 0.62)}"/><stop offset="1" stop-color="${css(mean, 0.2)}"/></linearGradient>`,
+      svg: `<rect width="${width}" height="400" fill="url(#g)"/>`,
+      box: [0, 0, width, SIDE],
       motions: [],
     },
   ];
   // The loudest sound is drawn last, on top. Each colour's light drifts around its place.
   [...weights].reverse().forEach(({ layer, weight }) => {
     const i = weights.findIndex((w) => w.layer === layer);
-    const [x, y] = single ? [200, 200] : spot(layer);
-    const r = Math.round(single ? 300 : 150 + 230 * weight);
+    const [sx, y] = single ? [200, 200] : spot(layer);
+    const x = Math.round(sx * wide);
+    const r = Math.round((single ? 300 : 150 + 230 * weight) * Math.sqrt(wide));
     const o = (0.45 + 0.5 * weight).toFixed(2);
     const colour = css(rgb(tint(layer)));
     layers.push({
@@ -502,9 +535,10 @@ function drawLayers(weights: { layer: Layer; weight: number }[]): CoverLayer[] {
     });
   });
   weights
-    .map(({ layer, weight }, i) => motif(layer, weight, i))
+    .map(({ layer, weight }, i) => motif(layer, weight, i, width))
     .reverse()
     .forEach((m) => layers.push(...m));
+  if (scene) return layers;
   const top = weights[0] ? rgb(tint(weights[0].layer)) : mean;
   layers.push({
     defs: "",

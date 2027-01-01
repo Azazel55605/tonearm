@@ -70,6 +70,16 @@ it("allows entering from landscape at startup and keeps desktop rooms open in po
   expect(desktop.result.current.room).toBe(true);
 });
 
+it("offers the room on an upright phone while ambient sound plays", () => {
+  mockOrientation(false);
+  const room = renderHook(({ ambient }) => useListeningRoom(false, ambient), {
+    initialProps: { ambient: true },
+  });
+  expect(room.result.current.available).toBe(true);
+  room.rerender({ ambient: false });
+  expect(room.result.current.available).toBe(false);
+});
+
 it("keeps Listening Room on desktop even in a narrow window", () => {
   const actions = { open: vi.fn(), detach: vi.fn() };
   const { rerender } = render(<ViewActions {...actions} desktop narrow />);

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AmbientCatalogue,
@@ -24,8 +25,10 @@ const { AmbientMixer, AmbientPanel } = await import("./Ambient");
 const { AmbientNowSettings } = await import("./AmbientNow");
 const { resetAmbientCatalogue, setApplied } = await import("./ambientHooks");
 const mixLogic = await import("./ambientMix");
-const { ambientCover, ambientLayers, ambientWeights } = await import("./ambientArt");
+const { ambientCover, ambientLayers, ambientScene, ambientWeights } = await import("./ambientArt");
 const { MovingCover } = await import("./MovingCover");
+const { keepAmbientScreen, prefersAmbientScreen, SCREEN_CONTROLS_HIDE_MS, useQuiet } =
+  await import("./AmbientScreen");
 const { trackArt } = await import("./bridge");
 
 afterEach(() => {
@@ -398,6 +401,50 @@ describe("sound catalogue", () => {
     expect(document.querySelectorAll(".app-moving-cover [data-motion]")).toHaveLength(
       layers.reduce((n, l) => n + l.motions.length, 0),
     );
+  });
+});
+
+describe("ambient screen", () => {
+  it("draws the cover's picture to the edges of a wide screen without the label", () => {
+    const mix = { settings: { layers: { rain: { level: 40 }, pink: { level: 30 } } } };
+    const { layers, width } = ambientScene(mix, 16 / 9);
+    expect(width).toBe(720);
+    expect(layers[0]?.box).toEqual([0, 0, 720, 400]);
+    expect(layers.length).toBeLessThan(ambientLayers(mix).length + 2);
+    expect(Math.max(...layers.slice(1).map(({ box: [x, , w] }) => x + w))).toBeGreaterThan(680);
+    // The same picture again, until the window changes shape.
+    expect(ambientScene(mix, 16 / 9).layers).toBe(layers);
+    expect(ambientScene(mix, 0.5).width).toBe(400);
+  });
+
+  it("remembers that ambient sound filled the screen", () => {
+    expect(prefersAmbientScreen()).toBe(false);
+    keepAmbientScreen(true);
+    expect(prefersAmbientScreen()).toBe(true);
+    keepAmbientScreen(false);
+    expect(prefersAmbientScreen()).toBe(false);
+  });
+
+  it("leaves only the picture after a quiet while and wakes at a touch", () => {
+    vi.useFakeTimers();
+    function Room({ filled }: { filled: boolean }) {
+      const area = useRef<HTMLDivElement>(null);
+      return (
+        <div ref={area} data-testid="room">
+          {useQuiet(filled, area) ? "quiet" : "controls"}
+        </div>
+      );
+    }
+    const view = render(<Room filled />);
+    const room = screen.getByTestId("room");
+    act(() => void vi.advanceTimersByTime(SCREEN_CONTROLS_HIDE_MS));
+    expect(room.textContent).toBe("quiet");
+    fireEvent.pointerDown(room);
+    expect(room.textContent).toBe("controls");
+    act(() => void vi.advanceTimersByTime(SCREEN_CONTROLS_HIDE_MS));
+    view.rerender(<Room filled={false} />);
+    expect(room.textContent).toBe("controls");
+    vi.useRealTimers();
   });
 });
 

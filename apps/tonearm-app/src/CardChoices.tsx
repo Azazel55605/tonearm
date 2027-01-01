@@ -1,7 +1,7 @@
 /** Choices for music cards: rows with one selected, outputs, and what a card plays. */
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Artwork, Button, Segmented, TextField } from "@tonearm/design";
-import { artUrl, errorText, library } from "./bridge";
+import { artUrl, errorText, library, type Album } from "./bridge";
 import { useListeningApi } from "./listening";
 import type { CardOutput, CardSelection } from "./musicCards";
 import { useSearch } from "./MusicPicker";
@@ -148,7 +148,20 @@ export function SelectionPicker({
       live = false;
     };
   }, [kind, radio]);
-  const albums = (results.data?.albums ?? []).filter((a) => a.id > 0);
+  // Before a search, the newest albums: a card is often for something just added.
+  const [recent, setRecent] = useState<Album[]>([]);
+  useEffect(() => {
+    let live = true;
+    library
+      .albums("added", 0, 30)
+      .then((page) => live && setRecent(page.items))
+      .catch(() => undefined); // Searching still works, and says what's wrong.
+    return () => {
+      live = false;
+    };
+  }, []);
+  const typed = query.trim() !== "";
+  const albums = (typed ? (results.data?.albums ?? []) : recent).filter((a) => a.id > 0);
   const synced = !!view && view.scope !== "device" && !view.pending && !view.conflict;
   return (
     <div className="app-card-picker">
@@ -163,7 +176,7 @@ export function SelectionPicker({
       )}
       <div className="app-picker__results" aria-busy={results.searching}>
         {kind === "album" && results.error && <p className="app-error">{results.error}</p>}
-        {kind === "album" && results.data && (
+        {kind === "album" && (results.data || (!typed && recent.length > 0)) && (
           <Picks none={`Nothing found for “${query.trim()}”.`}>
             {albums.slice(0, 30).map((a) => (
               <Pick

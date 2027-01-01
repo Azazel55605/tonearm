@@ -1163,6 +1163,9 @@ html[data-tv] .app-connect .app-form {
   padding: max(env(safe-area-inset-top), var(--ta-space-6)) 0 0;
   animation: none;
 }
+.app-mobile[data-arriving] .app-scroll--library:not(:has(~ .app-scroll--detail)) {
+  animation: app-browse-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
 .app-library-mobile {
   display: flex;
   flex-direction: column;

@@ -1,7 +1,8 @@
 import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Expand, Minimize, Pause, Play } from "lucide-react";
+import { AudioLines, Expand, Minimize, Pause, Play } from "lucide-react";
 import {
+  EmptyState,
   IconButton,
   Visualizer,
   generatedCover,
@@ -36,7 +37,7 @@ function DetachedVisualizer() {
     <main className="app-detached">
       <header>
         <div>
-          <h1 className="ta-title">{s.track?.title ?? "Nothing playing"}</h1>
+          <h1 className="ta-title">{s.track?.title ?? "Visualizer"}</h1>
           {s.track && <p className="ta-secondary">{s.track.artist}</p>}
         </div>
         <IconButton
@@ -51,23 +52,24 @@ function DetachedVisualizer() {
           onClick={() => setFullscreen(!fullscreen)}
         />
       </header>
-      <Visualizer
-        source={s.casting ? null : (engineVisualizer ?? null)}
-        active={!!s.track}
-        pickers="inline"
-        clock={
-          s.track
-            ? {
-                positionMs: s.positionMs,
-                durationMs: s.track.live ? 0 : s.track.durationSec * 1000,
-                playing: s.playing,
-              }
-            : undefined
-        }
-        cover={
-          s.track && (s.track.artUrl ?? generatedCover(`${s.track.artist} — ${s.track.album}`))
-        }
-      />
+      {!s.track ? (
+        <EmptyState
+          icon={<AudioLines size={28} />}
+          title="Nothing playing"
+          body="Play something in Tonearm, and it moves here."
+        />
+      ) : (
+        <Visualizer
+          source={s.casting ? null : (engineVisualizer ?? null)}
+          pickers="inline"
+          clock={{
+            positionMs: s.positionMs,
+            durationMs: s.track.live ? 0 : s.track.durationSec * 1000,
+            playing: s.playing,
+          }}
+          cover={s.track.artUrl ?? generatedCover(`${s.track.artist} — ${s.track.album}`)}
+        />
+      )}
     </main>
   );
 }

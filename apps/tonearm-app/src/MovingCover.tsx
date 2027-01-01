@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import "./ambientScreen.css";
 import { layerUrl, type CoverLayer, type Motion } from "./ambientArt";
 
-const pct = (v: number) => `${(v / 4).toFixed(4)}%`;
+const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(4)}%`;
 
 function keyframes(motion: Motion, box: CoverLayer["box"]): Keyframe[] {
   const [, , w, h] = box;
@@ -28,8 +29,19 @@ function keyframes(motion: Motion, box: CoverLayer["box"]): Keyframe[] {
  * moves, turns, scales and fades it, so the cover's pixels are never redrawn. A layer's
  * mask stays in place while the layer moves beneath it.
  */
-export function MovingCover({ layers }: { layers: CoverLayer[] }) {
+export function MovingCover({
+  layers,
+  width = 400,
+  playing = true,
+}: {
+  layers: CoverLayer[];
+  /** In cover units; the picture is 400 tall. */
+  width?: number;
+  /** It rests while the sound does. */
+  playing?: boolean;
+}) {
   const root = useRef<HTMLDivElement>(null);
+  const moving = useRef<Animation[]>([]);
   const urls = useMemo(
     () =>
       layers.map((l) => ({
@@ -53,8 +65,12 @@ export function MovingCover({ layers }: { layers: CoverLayer[] }) {
         }),
       );
     });
+    moving.current = animations;
     return () => animations.forEach((a) => a.cancel());
   }, [layers]);
+  useEffect(() => {
+    moving.current.forEach((a) => (playing ? a.play() : a.pause()));
+  }, [layers, playing]);
   return (
     <div ref={root} className="app-moving-cover" aria-hidden="true">
       {layers.map((l, i) => {
@@ -82,10 +98,10 @@ export function MovingCover({ layers }: { layers: CoverLayer[] }) {
             key={i}
             className="app-moving-cover__layer"
             style={{
-              left: pct(x),
-              top: pct(y),
-              width: pct(w),
-              height: pct(h),
+              left: pct(x, width),
+              top: pct(y, 400),
+              width: pct(w, width),
+              height: pct(h, 400),
               ...(mask ? { maskImage: mask, maskSize: "100% 100%" } : {}),
             }}
           >

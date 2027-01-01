@@ -238,6 +238,27 @@ describe("TV listening room", () => {
   });
 });
 
+describe("TV ambient screen", () => {
+  it("fills the room with the sound's picture and goes back to the cover", () => {
+    invoke.mockResolvedValue(undefined);
+    const mix = { settings: { layers: { rain: { level: 40 } } } };
+    const sound = { ...track(-42, "Rain"), ambient: mix };
+    const view = render(
+      withTv(<TvRoom onBack={vi.fn()} />, { playback: playback({ current: sound }) }),
+    );
+    expect(view.container.querySelector(".app-ambient-screen")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fill the screen" }));
+    expect(view.container.querySelectorAll(".app-ambient-screen img").length).toBeGreaterThan(1);
+    expect(view.container.querySelector(".tv-room__art")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show cover" }));
+    expect(view.container.querySelector(".app-ambient-screen")).toBeNull();
+    view.rerender(
+      withTv(<TvRoom onBack={vi.fn()} />, { playback: playback({ current: track(1, "Song") }) }),
+    );
+    expect(screen.queryByRole("button", { name: "Fill the screen" })).toBeNull();
+  });
+});
+
 describe("TV queue", () => {
   it("drops a page from an older revision", async () => {
     invoke.mockImplementation(async (cmd: string) =>

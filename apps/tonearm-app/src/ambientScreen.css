@@ -1,0 +1,43 @@
+/* Ambient sound's picture, in the Listening Room of the desktop, phone and TV apps. */
+
+/* A moving ambient cover: layers the compositor moves, each framed to its own box. */
+.app-moving-cover {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+.app-moving-cover__layer {
+  position: absolute;
+}
+.app-moving-cover__layer div {
+  position: absolute;
+  inset: 0;
+}
+.app-moving-cover img,
+.app-moving-cover svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* Ambient sound across the whole screen: its picture covers the room, cropped evenly. */
+.app-ambient-screen {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  container-type: size;
+  display: grid;
+  place-content: center;
+  animation: ta-fade-in var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
+}
+.app-ambient-screen > div {
+  position: relative;
+  inline-size: max(100cqw, calc(100cqh * var(--_wide)));
+  aspect-ratio: var(--_wide);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ambient-screen {
+    animation: none;
+  }
+}
