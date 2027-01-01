@@ -2,8 +2,8 @@
 
 The 0.1.5 roadmap runs through Phase 17. [Advanced audio](#phase-11--advanced-audio)
 was deferred. Outstanding [device checks](testing/manual-checklist.md) stay open.
-The [next cycle](#next-cycle) starts with playback recovery and server library
-management. See [roadmap decisions and examples](roadmap-options.md) for feature scope
+Phases 18–28 are in the development build. See the [pre-2.0 test plan](testing/release-2.0.md)
+for verification results and remaining device work. See [roadmap decisions and examples](roadmap-options.md) for feature scope
 and [architecture decisions](adr/) for established designs.
 
 ## 1. Goals
@@ -447,8 +447,7 @@ remain open. Phase 11 is deferred.
 
 ### Next cycle
 
-These are planned changes after 0.1.5. Start with **18**, then **19**.
-The later order is provisional. The [design notes](roadmap-options.md)
+This cycle follows 0.1.5. Implementation and remaining tests are tracked below. The [design notes](roadmap-options.md)
 explain the accepted features, examples and testing priorities.
 
 | Priority | Work |
@@ -682,7 +681,8 @@ before claiming support. Existing Govee control remains independent.
       location with revocable session consent, a separate shared-room
       choice and weather-free fallback. Keep coordinates out of recipes.
 - [x] **[Discovery data](phase-28.md#discover).** Map documented origins
-      with admin review and opt-in lookup. Keep unmapped artists playable.
+      with admin review, one-off placement and optional post-scan placement.
+      Keep unmapped artists playable.
       Build a music universe from Phase 21 profiles on server and device.
 - [x] **[Visualizer primitives](phase-28.md#now-playing--visualizer).**
       Playback-linked vinyl with reduced motion and a lightweight fallback.

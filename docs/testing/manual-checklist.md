@@ -1712,6 +1712,16 @@ Use the [UI handoff](../phase-28.md) for the controls and test inputs.
       folders stay hidden. Check an admin correction, an ambiguous lookup,
       a rejected preview and a reset from a second account. Verify a
       non-admin cannot change the server pin or request online lookup.
+- [ ] Under **Folders & scans → Artist origins**, try a tagged band, two
+      namesakes and a performer with only a current base. Resize the window
+      across the mobile breakpoint with a draft open. Confirm **Save place**
+      writes exactly the displayed coordinates and source.
+- [ ] Start **Place artists automatically**, close admin and restart the
+      server during a lookup. Confirm it resumes and a manual pin, removed
+      pin and excluded artist stay untouched. Check the second account's map.
+- [ ] Enable **Place new artists after scans**, scan a new artist, then
+      scan again unchanged. Confirm no repeat work. Disable MusicBrainz
+      during a pass. Confirm that work stops and the preference turns off.
 - [ ] Open the universe on an empty, partially analysed and large library.
       Pick a neighbour, play it, refocus and return to the overview. Check
       the accessible list, phone sheet and TV D-pad navigation.
