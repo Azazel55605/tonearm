@@ -266,6 +266,12 @@ once the TV shell uses the new hooks.
 - [X] Confirm the Streamer starts `tv.html` in the same APK that opens
       `index.html` on a phone and a landscape tablet. Verify the existing
       session, the native keyboard for search and login, and Back at the root.
+- [ ] On a clean TV profile choose **Use music on this device**. With the
+      remote, cancel the system picker once, then add a music folder from
+      Home. Check scan progress and play a track. Reboot and confirm the same
+      folder still opens. Add a track, rescan from Settings, then cancel and
+      confirm folder removal. Verify the files remain on disk. On a TV
+      without a system picker, check the message and the route back to sign-in.
 - [X] Compare cold startup and scrolling against the previous test build
       using the same library. Hold Right along an album row during playback.
       Check input latency, missed keys, frame timing, memory and audio dropouts.
