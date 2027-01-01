@@ -7,7 +7,10 @@ use super::{
 use crate::{
     AppState,
     auth::{Principal, Role, Scope},
-    enrichment::people::{Decision, OriginLookup},
+    enrichment::{
+        origins::{OriginAction, OriginLookup, OriginStatus},
+        people::Decision,
+    },
     error::{ApiError, ApiResult},
 };
 use axum::{
@@ -148,4 +151,27 @@ pub(super) async fn lookup_origin(
 ) -> ApiResult<Json<Value>> {
     p.require(Scope::Admin)?;
     Ok(Json(s.enrichment.lookup_origin(input).await?))
+}
+
+/// Read progress without performing any external lookups.
+#[utoipa::path(get,path="/discovery/origin/placement",tag="library",
+    responses((status=200,body=OriginStatus)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(super) async fn placement(
+    State(s): State<AppState>,
+    p: Principal,
+) -> ApiResult<Json<OriginStatus>> {
+    p.require(Scope::Admin)?;
+    Ok(Json(s.enrichment.origin_status().await?))
+}
+
+/// Run once, stop, or independently opt into placement after scans.
+#[utoipa::path(post,path="/discovery/origin/placement",tag="library",request_body=OriginAction,
+    responses((status=200,body=OriginStatus)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(super) async fn control_placement(
+    State(s): State<AppState>,
+    p: Principal,
+    Json(input): Json<OriginAction>,
+) -> ApiResult<Json<OriginStatus>> {
+    p.require(Scope::Admin)?;
+    Ok(Json(s.enrichment.control_origins(input).await?))
 }

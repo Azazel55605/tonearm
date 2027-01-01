@@ -609,7 +609,7 @@ async fn origin_lookup_requires_both_opt_ins_and_never_commits_a_guess() {
         .one("SELECT id FROM artists WHERE name='Lena' LIMIT 1")
         .await;
     let input = |online| {
-        serde_json::from_value::<super::people::OriginLookup>(
+        serde_json::from_value::<super::origins::OriginLookup>(
             json!({"artistId":artist,"online":online,"musicBrainzId":OTHER}),
         )
         .unwrap()
@@ -627,3 +627,6 @@ async fn origin_lookup_requires_both_opt_ins_and_never_commits_a_guess() {
     assert_eq!(f.one::<i64>("SELECT count(*) FROM artist_origins").await, 0);
     assert_eq!(f.one::<i64>("SELECT count(*) FROM person_matches").await, 0);
 }
+
+#[cfg(test)]
+mod placement;

@@ -14,6 +14,9 @@ const UNAVAILABLE: ApiError =
     ApiError::Provider("The lookup service is unavailable. Try again later.");
 const INVALID: ApiError = ApiError::Provider("The lookup service sent an invalid response.");
 
+const MUSIC_BUSY: &str = "MusicBrainz is busy or unreachable. Try again in a little while.";
+const PLACES_BUSY: &str = "Open-Meteo is busy or unreachable. Try the place search again later.";
+
 pub(super) struct Sources {
     pub acoustid: Remote,
     pub music: Remote,
@@ -57,8 +60,9 @@ impl Sources {
             .map_err(|e| StartError::Setup(e.to_string()))?;
         Ok(Self {
             acoustid: Remote::new(&client, "https://api.acoustid.org/v2", 400, 12),
-            places: Remote::new(&client, "https://geocoding-api.open-meteo.com/v1", 1000, 8),
-            music: Remote::new(&client, "https://musicbrainz.org/ws/2", 1100, 12),
+            places: Remote::new(&client, "https://geocoding-api.open-meteo.com/v1", 1000, 8)
+                .retry(PLACES_BUSY),
+            music: Remote::new(&client, "https://musicbrainz.org/ws/2", 1100, 12).retry(MUSIC_BUSY),
             art: Remote::new(&client, "https://coverartarchive.org", 1100, 15),
             lyrics: Remote::new(&client, "https://lrclib.net/api", 400, 5),
         })
@@ -76,8 +80,8 @@ impl Sources {
         let remote = || Remote::new(&client, base, 0, 3);
         Self {
             acoustid: remote(),
-            music: remote(),
-            places: remote(),
+            music: remote().retry(MUSIC_BUSY),
+            places: remote().retry(PLACES_BUSY),
             art: remote(),
             lyrics: remote(),
         }
@@ -90,6 +94,7 @@ pub(super) struct Remote {
     next: Mutex<Instant>,
     interval: Duration,
     timeout: Duration,
+    retry_error: Option<&'static str>,
 }
 
 impl Remote {
@@ -100,7 +105,20 @@ impl Remote {
             next: Mutex::new(Instant::now()),
             interval: Duration::from_millis(gap_ms),
             timeout: Duration::from_secs(seconds),
+            retry_error: None,
         }
+    }
+
+    fn retry(mut self, message: &'static str) -> Self {
+        self.retry_error = Some(message);
+        self
+    }
+
+    pub(super) async fn retry_in(&self) -> Duration {
+        self.next
+            .lock()
+            .await
+            .saturating_duration_since(Instant::now())
     }
 
     // A server-wide backoff must not turn thousands of untouched albums
@@ -130,39 +148,74 @@ impl Remote {
         query: &[(&str, &str)],
         limit: usize,
     ) -> ApiResult<Option<Vec<u8>>> {
-        let mut next = self.next.lock().await;
-        if next.saturating_duration_since(Instant::now()) > self.interval {
-            return Err(UNAVAILABLE);
-        }
-        tokio::time::sleep_until(*next).await;
-        *next = Instant::now() + self.interval;
-        let mut request = self.client.get(format!("{}{path}", self.root));
-        if !query.is_empty() {
-            request = request.query(query);
-        }
-        let response = request.timeout(self.timeout).send().await.map_err(|_| {
-            *next = Instant::now() + Duration::from_secs(30);
-            UNAVAILABLE
-        })?;
-        if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        if !response.status().is_success() {
-            if matches!(
-                response.status(),
-                StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-            ) {
-                let seconds = response
+        let unavailable = || self.retry_error.map_or(UNAVAILABLE, ApiError::Provider);
+        // All callers (including album scans and manual reviews) share one
+        // clock per service. Short busy responses get a bounded second chance.
+        // Leave a long Retry-After to the background queue.
+        let started = Instant::now();
+        let budget = self.timeout + Duration::from_secs(8);
+        for attempt in 0..=5 {
+            let mut next = self.next.lock().await;
+            let delay = next.saturating_duration_since(Instant::now());
+            if delay > self.interval
+                && (self.retry_error.is_none()
+                    || delay > Duration::from_secs(6)
+                    || started.elapsed() + delay > budget)
+            {
+                return Err(unavailable());
+            }
+            tokio::time::sleep_until(*next).await;
+            *next = Instant::now() + self.interval;
+            let mut request = self.client.get(format!("{}{path}", self.root));
+            if !query.is_empty() {
+                request = request.query(query);
+            }
+            let response = request.timeout(self.timeout).send().await;
+            if self.retry_error.is_some()
+                && !response.as_ref().is_ok_and(|r| r.status().is_success())
+            {
+                tracing::debug!(service=%self.root, attempt=attempt+1, status=?response.as_ref().ok().map(reqwest::Response::status), "catalogue lookup failed");
+            }
+            let mut retry_after = None;
+            if let Ok(response) = response {
+                let status = response.status();
+                if status == StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                if status.is_success() {
+                    drop(next);
+                    return Self::body(response, limit).await.map(Some);
+                }
+                if status != StatusCode::TOO_MANY_REQUESTS
+                    && !status.is_server_error()
+                    && status != StatusCode::REQUEST_TIMEOUT
+                {
+                    return Err(UNAVAILABLE);
+                }
+                retry_after = response
                     .headers()
                     .get(header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
-                    .unwrap_or(60);
-                *next = Instant::now() + Duration::from_secs(seconds.clamp(1, 86_400));
+                    .map(|s| Duration::from_secs(s.clamp(1, 86_400)));
+                if self.retry_error.is_none()
+                    && !matches!(
+                        status,
+                        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+                    )
+                {
+                    return Err(UNAVAILABLE);
+                }
             }
-            return Err(UNAVAILABLE);
+            let wait = if self.retry_error.is_some() && attempt < 5 && started.elapsed() < budget {
+                Duration::from_secs((1 << attempt).min(4)).max(retry_after.unwrap_or_default())
+            } else {
+                *next =
+                    (*next).max(Instant::now() + retry_after.unwrap_or(Duration::from_secs(30)));
+                return Err(unavailable());
+            };
+            *next = (*next).max(Instant::now() + wait);
         }
-        drop(next);
-        Self::body(response, limit).await.map(Some)
+        Err(unavailable())
     }
 
     pub async fn wait_turn(&self) {

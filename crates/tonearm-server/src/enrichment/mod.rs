@@ -6,6 +6,7 @@ pub(crate) mod archive;
 mod http;
 mod lyrics;
 mod musicbrainz;
+pub(crate) mod origins;
 pub(crate) mod people;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,7 @@ pub(crate) struct OnlineSources {
 pub(crate) struct Enrichment {
     db: SqlitePool,
     sources: http::Sources,
+    origins: origins::Origins,
     wake: Notify,
     recording_wake: Notify,
     config_dir: std::path::PathBuf,
@@ -60,6 +62,7 @@ impl Enrichment {
         Self {
             db,
             sources,
+            origins: origins::Origins::default(),
             wake: Notify::new(),
             recording_wake: Notify::new(),
             config_dir: config_dir.to_owned(),
@@ -78,6 +81,7 @@ impl Enrichment {
         let service = Arc::new(Self::new(db, http::Sources::new()?, config_dir));
         service.watch(scanner);
         service.watch_recordings(scanner);
+        service.watch_origins(scanner);
         Ok(service)
     }
 
@@ -123,6 +127,9 @@ impl Enrichment {
         .bind(options.lrclib)
         .execute(&self.db)
         .await?;
+        if !options.music_brainz {
+            self.origins.clear().await;
+        }
         self.wake.notify_one();
         Ok(())
     }

@@ -280,6 +280,7 @@ fn listening_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(listening::universe))
         .routes(routes!(listening::origin))
         .routes(routes!(people::lookup_origin))
+        .routes(routes!(people::placement, people::control_placement))
         .routes(routes!(listening::picks))
         .routes(routes!(listening::preview))
         .routes(routes!(listening::recipes, listening::create_recipe))

@@ -962,6 +962,22 @@ async fn check_exploration(s: &Server, admin: &str, guest: &str) {
     .await;
     assert_eq!(page["items"][0]["origin"], pin);
     assert_eq!(page["trackIds"].as_array().unwrap().len(), 3);
+    let placement = "discovery/origin/placement";
+    let start = json!({"action":"start"});
+    api(s, guest, "GET", placement, None, Code::FORBIDDEN).await;
+    api(
+        s,
+        guest,
+        "POST",
+        placement,
+        Some(start.clone()),
+        Code::FORBIDDEN,
+    )
+    .await;
+    let status = api(s, admin, "GET", placement, None, Code::OK).await;
+    assert_eq!(status["state"], "idle");
+    assert_eq!(status["afterScans"], false);
+    api(s, admin, "POST", placement, Some(start), Code::BAD_REQUEST).await;
     let lookup = json!({"artistId":id,"online":true});
     api(
         s,
