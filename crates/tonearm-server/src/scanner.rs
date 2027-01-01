@@ -253,51 +253,96 @@ impl Scanner {
             }
             progress.files_found += i64::try_from(found.len()).unwrap_or(0);
 
-            let known_rows = sqlx::query!(
-                "SELECT path, size, mtime FROM files WHERE root_id = ?",
-                root.id
-            )
-            .fetch_all(&self.db)
-            .await?;
-            // Libraries indexed before recording tags or structured credits need one
-            // local re-read, even on an incremental scan.
-            let unindexed: HashSet<String> = sqlx::query_scalar(
-                "SELECT DISTINCT f.path FROM files f JOIN tracks t ON t.file_id=f.id
-                 LEFT JOIN recording_tags g ON g.track_id=t.id LEFT JOIN track_extras x ON x.track_id=t.id
-                 WHERE f.root_id=? AND (g.track_id IS NULL OR x.track_id IS NULL)",
-            )
-            .bind(root.id)
-            .fetch_all(&self.db)
-            .await?
-            .into_iter()
-            .collect();
-            let facts = changes::facts(&self.db, root.id).await?;
-            let known: HashMap<PathBuf, KnownFile> = known_rows
-                .into_iter()
-                .filter(|r| Path::new(&r.path).starts_with(&subtree))
-                .map(|r| {
-                    let refresh = full
-                        || unindexed.contains(&r.path)
-                        || (FileKind::of(Path::new(&r.path)) == Some(FileKind::Audio)
-                            && facts.get(&r.path).is_none_or(|has_lyrics| {
-                                *has_lyrics
-                                    != lyrics.contains(&Path::new(&r.path).with_extension(""))
-                            }));
-                    (
-                        PathBuf::from(r.path),
-                        KnownFile {
-                            size: u64::try_from(r.size).unwrap_or(0),
-                            // A full rescan treats everything as changed.
-                            mtime: if refresh { i64::MIN } else { r.mtime },
-                        },
-                    )
-                })
-                .collect();
+            let known = self
+                .known_files(root.id, &subtree, full, &found, &lyrics)
+                .await?;
             let changes = scan::diff(&known, found.clone());
             plans.push((root.id, found, changes));
         }
 
         Ok(plans)
+    }
+
+    async fn known_files(
+        &self,
+        root_id: i64,
+        subtree: &Path,
+        full: bool,
+        found: &[FoundFile],
+        lyrics: &HashSet<PathBuf>,
+    ) -> Result<HashMap<PathBuf, KnownFile>, ApiError> {
+        let mut known_rows = sqlx::query!(
+            "SELECT id, path, size, mtime, mtime_ns FROM files WHERE root_id = ?",
+            root_id
+        )
+        .fetch_all(&self.db)
+        .await?;
+        // On upgrade, establish a fractional baseline only for unchanged
+        // legacy timestamps. Don't rehash the library or reset analysis.
+        if known_rows.iter().any(|r| r.mtime_ns.is_none()) {
+            let current: HashMap<_, _> =
+                found.iter().map(|f| (f.path.as_path(), f.mtime)).collect();
+            let mut baseline = Vec::new();
+            for row in &mut known_rows {
+                if row.mtime_ns.is_none()
+                    && let Some(&time) = current.get(Path::new(&row.path))
+                    && time / 1_000_000_000 == row.mtime
+                {
+                    let nanos = time % 1_000_000_000;
+                    row.mtime_ns = Some(nanos);
+                    baseline.push((row.id, nanos));
+                }
+            }
+            for chunk in baseline.chunks(1000) {
+                sqlx::query(
+                    "UPDATE files SET mtime_ns=j.value->>1 FROM json_each(?) j
+                        WHERE files.id=j.value->>0 AND mtime_ns IS NULL",
+                )
+                .bind(sqlx::types::Json(chunk))
+                .execute(&self.db)
+                .await?;
+            }
+        }
+        // Libraries indexed before recording tags or structured credits need one
+        // local re-read, even on an incremental scan.
+        let unindexed: HashSet<String> = sqlx::query_scalar(
+                "SELECT DISTINCT f.path FROM files f JOIN tracks t ON t.file_id=f.id
+                 LEFT JOIN recording_tags g ON g.track_id=t.id LEFT JOIN track_extras x ON x.track_id=t.id
+                 WHERE f.root_id=? AND (g.track_id IS NULL OR x.track_id IS NULL)",
+            )
+            .bind(root_id)
+            .fetch_all(&self.db)
+            .await?
+            .into_iter()
+            .collect();
+        let facts = changes::facts(&self.db, root_id).await?;
+        let known: HashMap<PathBuf, KnownFile> = known_rows
+            .into_iter()
+            .filter(|r| Path::new(&r.path).starts_with(subtree))
+            .map(|r| {
+                let refresh = full
+                    || unindexed.contains(&r.path)
+                    || (FileKind::of(Path::new(&r.path)) == Some(FileKind::Audio)
+                        && facts.get(&r.path).is_none_or(|has_lyrics| {
+                            *has_lyrics != lyrics.contains(&Path::new(&r.path).with_extension(""))
+                        }));
+                (
+                    PathBuf::from(r.path),
+                    KnownFile {
+                        size: u64::try_from(r.size).unwrap_or(0),
+                        // A full rescan treats everything as changed.
+                        mtime: if refresh {
+                            i64::MIN
+                        } else {
+                            r.mtime
+                                .saturating_mul(1_000_000_000)
+                                .saturating_add(r.mtime_ns.unwrap_or_default())
+                        },
+                    },
+                )
+            })
+            .collect();
+        Ok(known)
     }
 
     async fn run(
@@ -423,6 +468,7 @@ impl Scanner {
         .await?;
         let orphans:Vec<String> = sqlx::query_scalar(
             "DELETE FROM artwork WHERE id NOT IN (SELECT artwork_id FROM albums WHERE artwork_id IS NOT NULL)
+             AND id NOT IN (SELECT artwork_id FROM local_covers)
              AND id NOT IN (SELECT artwork_id FROM folder_settings WHERE artwork_id IS NOT NULL)
              RETURNING hash"
         )
@@ -452,66 +498,30 @@ impl Scanner {
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
-        let mut outcome = DirOutcome::default();
         let now = now();
         // This transaction always indexes a changed folder. Reserve the writer
         // after inspection so a concurrent commit can't invalidate its WAL
         // snapshot before the first write (SQLITE_BUSY_SNAPSHOT).
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
 
-        outcome.removed_audio = remove_files(&mut tx, work).await?;
+        let folder = work.dir.to_string_lossy().into_owned();
+        let affected: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT t.album_id FROM files f JOIN tracks t ON t.file_id=f.id WHERE f.dir=?",
+        )
+        .bind(format!("{folder}/"))
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut outcome = DirOutcome {
+            removed_audio: remove_files(&mut tx, work).await?,
+            errors: 0,
+        };
 
-        // Upsert every file in the folder and remember its id.
-        let mut file_ids: HashMap<PathBuf, i64> = HashMap::new();
-        for f in &work.files {
-            let Some(path) = f.path.to_str() else {
-                outcome.errors += 1;
-                tracing::warn!(path = %f.path.display(), "skipping a file whose name isn't valid UTF-8");
-                continue;
-            };
-            let kind = match f.kind {
-                FileKind::Audio => "audio",
-                FileKind::Cue => "cue",
-                FileKind::Image => "image",
-                FileKind::Lyrics | FileKind::Document => continue,
-            };
-            let size = i64::try_from(f.size).unwrap_or(i64::MAX);
-            let error = read.errors.get(&f.path).cloned();
-            let id = sqlx::query_scalar!(
-                "INSERT INTO files (root_id, path, kind, size, mtime, scanned_at, error)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime,
-                   kind = excluded.kind, scanned_at = excluded.scanned_at, error = excluded.error
-                 RETURNING id",
-                work.root_id,
-                path,
-                kind,
-                size,
-                f.mtime,
-                now,
-                error
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if let Some((digest, lyrics)) = facts.get(&f.path) {
-                sqlx::query(
-                    "INSERT OR REPLACE INTO file_facts(file_id,digest,has_lrc) VALUES(?,?,?)",
-                )
-                .bind(id)
-                .bind(digest)
-                .bind(lyrics)
-                .execute(&mut *tx)
-                .await?;
-            }
-            file_ids.insert(f.path.clone(), id);
-        }
-        outcome.errors += i64::try_from(read.errors.len()).unwrap_or(0);
+        let file_ids = index_files(&mut tx, work, &read.errors, &facts, now, &mut outcome).await?;
 
         // Build the folder's tracks.
         let mut kept_tracks: Vec<i64> = Vec::new();
         // Album id -> (bytes or file to read, source kind, source path).
         let mut album_art: HashMap<i64, Option<ArtChoice>> = HashMap::new();
-        let folder = work.dir.to_string_lossy().into_owned();
         for t in &read.tracks {
             let Some(&file_id) = file_ids.get(&t.file) else {
                 continue;
@@ -522,46 +532,39 @@ impl Scanner {
             let album_id = album_id(&mut tx, t, file_id, album_artist_id, &folder, now).await?;
             let choice = album_art.entry(album_id).or_default();
             if choice.is_none() {
-                *choice =
-                    artwork::choose(&read.images, &t.tags.pictures).map(|source| match source {
-                        ArtworkSource::File(p) => ArtChoice::File(p),
-                        ArtworkSource::Embedded(i) => ArtChoice::Embedded {
-                            data: t.tags.pictures[i].data.clone(),
-                            track_file: t.file.clone(),
-                        },
-                    });
+                *choice = ArtChoice::from_track(&read.images, t);
             }
             let id =
                 upsert_track(&mut tx, t, file_id, cue_file_id, album_id, artist_id, now).await?;
             kept_tracks.push(id);
         }
 
-        // Drop tracks of this folder's files that no longer exist (e.g. a CUE
-        // sheet was removed, or a track was cut from it).
-        let ids: Vec<i64> = file_ids.values().copied().collect();
-        let existing = tracks_of_files(&mut tx, &ids).await?;
-        for id in existing {
-            if !kept_tracks.contains(&id) {
-                sqlx::query!("DELETE FROM tracks WHERE id = ?", id)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-
+        reconcile_albums(
+            &mut tx,
+            &folder,
+            &file_ids,
+            &kept_tracks,
+            affected,
+            &mut album_art,
+        )
+        .await?;
         tx.commit().await?;
 
         // Artwork: decode outside the transaction, then link.
-        self.link_artwork(album_art, &mut outcome).await?;
+        self.link_artwork(&folder, album_art, &mut outcome).await?;
         Ok(outcome)
     }
 
     async fn link_artwork(
         &self,
+        folder: &str,
         album_art: HashMap<i64, Option<ArtChoice>>,
         outcome: &mut DirOutcome,
     ) -> Result<(), ApiError> {
         for (album_id, choice) in album_art {
-            let Some(choice) = choice else { continue };
+            let Some(choice) = choice else {
+                continue;
+            };
             let (bytes, kind, source_path) = match choice {
                 ArtChoice::File(p) => match tokio::fs::read(&p).await {
                     Ok(b) => (b, "file", p.to_string_lossy().into_owned()),
@@ -577,13 +580,24 @@ impl Scanner {
             };
             match self.store_artwork(bytes, kind, &source_path).await {
                 Ok(art_id) => {
+                    let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+                    sqlx::query(
+                        "INSERT INTO local_covers (album_id,artwork_id,folder) VALUES(?,?,?)
+                        ON CONFLICT(album_id,folder) DO UPDATE SET artwork_id=excluded.artwork_id",
+                    )
+                    .bind(album_id)
+                    .bind(art_id)
+                    .bind(folder)
+                    .execute(&mut *tx)
+                    .await?;
                     sqlx::query!(
                         "UPDATE albums SET artwork_id = ? WHERE id = ?",
                         art_id,
                         album_id
                     )
-                    .execute(&self.db)
+                    .execute(&mut *tx)
                     .await?;
+                    tx.commit().await?;
                 }
                 Err(e) => {
                     outcome.errors += 1;
@@ -713,6 +727,18 @@ enum ArtChoice {
     Embedded { data: Vec<u8>, track_file: PathBuf },
 }
 
+impl ArtChoice {
+    fn from_track(images: &[PathBuf], track: &NewTrack) -> Option<Self> {
+        artwork::choose(images, &track.tags.pictures).map(|source| match source {
+            ArtworkSource::File(path) => Self::File(path),
+            ArtworkSource::Embedded(index) => Self::Embedded {
+                data: track.tags.pictures[index].data.clone(),
+                track_file: track.file.clone(),
+            },
+        })
+    }
+}
+
 struct DirWork {
     root_id: i64,
     inspect: Vec<PathBuf>,
@@ -781,14 +807,6 @@ async fn album_id(
     .fetch_optional(&mut **tx)
     .await?
     {
-        sqlx::query!(
-            "UPDATE albums SET year = COALESCE(year, ?), genre = COALESCE(genre, ?) WHERE id = ?",
-            year,
-            genre,
-            id
-        )
-        .execute(&mut **tx)
-        .await?;
         return Ok(id);
     }
     Ok(sqlx::query_scalar!(
@@ -902,6 +920,119 @@ async fn upsert_track(
     .execute(&mut **tx)
     .await?;
     Ok(id)
+}
+
+async fn index_files(
+    tx: &mut Transaction<'_, Sqlite>,
+    work: &DirWork,
+    errors: &HashMap<PathBuf, String>,
+    facts: &HashMap<PathBuf, (Option<String>, bool)>,
+    now: i64,
+    outcome: &mut DirOutcome,
+) -> Result<HashMap<PathBuf, i64>, ApiError> {
+    // Upsert every file in the folder and remember its id.
+    let mut file_ids: HashMap<PathBuf, i64> = HashMap::new();
+    for f in &work.files {
+        let Some(path) = f.path.to_str() else {
+            outcome.errors += 1;
+            tracing::warn!(path = %f.path.display(), "skipping a file whose name isn't valid UTF-8");
+            continue;
+        };
+        let kind = match f.kind {
+            FileKind::Audio => "audio",
+            FileKind::Cue => "cue",
+            FileKind::Image => "image",
+            FileKind::Lyrics | FileKind::Document => continue,
+        };
+        let size = i64::try_from(f.size).unwrap_or(i64::MAX);
+        let error = errors.get(&f.path).cloned();
+        let seconds = f.mtime / 1_000_000_000;
+        let nanos = f.mtime % 1_000_000_000;
+        let id = sqlx::query_scalar!(
+            "INSERT INTO files (root_id, path, kind, size, mtime, mtime_ns, scanned_at, error)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime, mtime_ns = excluded.mtime_ns,
+               kind = excluded.kind, scanned_at = excluded.scanned_at, error = excluded.error
+             RETURNING id",
+            work.root_id,
+            path,
+            kind,
+            size,
+            seconds,
+            nanos,
+            now,
+            error
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        if let Some((digest, lyrics)) = facts.get(&f.path) {
+            sqlx::query(
+                "INSERT INTO file_facts(file_id,digest,has_lrc) VALUES(?,?,?)
+                 ON CONFLICT(file_id) DO UPDATE SET digest=excluded.digest,has_lrc=excluded.has_lrc,
+                   lrc_stamp=NULL,lrc_text=CASE WHEN excluded.has_lrc THEN lrc_text END",
+            )
+            .bind(id)
+            .bind(digest)
+            .bind(lyrics)
+            .execute(&mut **tx)
+            .await?;
+        }
+        file_ids.insert(f.path.clone(), id);
+    }
+    outcome.errors += i64::try_from(errors.len()).unwrap_or(0);
+    Ok(file_ids)
+}
+
+async fn reconcile_albums(
+    tx: &mut Transaction<'_, Sqlite>,
+    folder: &str,
+    file_ids: &HashMap<PathBuf, i64>,
+    kept_tracks: &[i64],
+    affected: Vec<i64>,
+    album_art: &mut HashMap<i64, Option<ArtChoice>>,
+) -> Result<(), ApiError> {
+    // Drop tracks of this folder's files that no longer exist (e.g. a CUE
+    // sheet was removed, or a track was cut from it).
+    let ids: Vec<i64> = file_ids.values().copied().collect();
+    let existing = tracks_of_files(tx, &ids).await?;
+    for id in existing {
+        if !kept_tracks.contains(&id) {
+            sqlx::query!("DELETE FROM tracks WHERE id = ?", id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
+
+    // Derive local tags from the remaining tracks in disc order, even
+    // after removing the old first track. Keep enrichment separate.
+    for id in affected {
+        album_art.entry(id).or_default();
+    }
+    for (&id, choice) in album_art.iter() {
+        // Remove only a cover this folder supplied. Another disc may
+        // still provide art, or an online/manual selection may own it.
+        if choice.is_none()
+            && let Some(old) = sqlx::query_scalar::<_, i64>(
+                "DELETE FROM local_covers WHERE album_id=? AND folder=? RETURNING artwork_id",
+            )
+            .bind(id)
+            .bind(folder)
+            .fetch_optional(&mut **tx)
+            .await?
+        {
+            sqlx::query(
+                "UPDATE albums SET artwork_id=(SELECT artwork_id FROM local_covers WHERE album_id=?1 ORDER BY folder LIMIT 1)
+                 WHERE id=?1 AND artwork_id=?2 AND NOT EXISTS
+                 (SELECT 1 FROM album_matches WHERE album_id=?1 AND cover_id=?2)"
+            ).bind(id).bind(old).execute(&mut **tx).await?;
+        }
+        sqlx::query("UPDATE albums SET
+                year=(SELECT year FROM tracks WHERE album_id=?1 AND year IS NOT NULL ORDER BY disc_number,track_number,id LIMIT 1),
+                genre=(SELECT genre FROM tracks WHERE album_id=?1 AND nullif(genre,'') IS NOT NULL ORDER BY disc_number,track_number,id LIMIT 1)
+                WHERE id=?1")
+                .bind(id).execute(&mut **tx).await?;
+    }
+    Ok(())
 }
 
 async fn tracks_of_files(

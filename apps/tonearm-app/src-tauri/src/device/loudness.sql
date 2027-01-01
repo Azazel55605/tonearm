@@ -16,12 +16,6 @@ CREATE TRIGGER IF NOT EXISTS levels_insert AFTER INSERT ON tracks BEGIN
     INSERT INTO device_levels(track_id) VALUES(NEW.id);
     DELETE FROM device_album_levels WHERE album_id=NEW.album;
 END;
-CREATE TRIGGER IF NOT EXISTS levels_changed AFTER UPDATE OF size,mtime,locator ON files
-WHEN (OLD.size,OLD.mtime,OLD.locator) IS NOT (NEW.size,NEW.mtime,NEW.locator) BEGIN
-    DELETE FROM device_album_levels WHERE album_id IN (SELECT album FROM tracks WHERE file=NEW.id);
-    DELETE FROM device_levels WHERE track_id IN (SELECT id FROM tracks WHERE file=NEW.id);
-    INSERT INTO device_levels(track_id) SELECT id FROM tracks WHERE file=NEW.id;
-END;
 CREATE TRIGGER IF NOT EXISTS levels_range AFTER UPDATE ON tracks
 WHEN OLD.album!=NEW.album OR OLD.start!=NEW.start OR
      (OLD.metadata->>'$.endMs') IS NOT (NEW.metadata->>'$.endMs') OR

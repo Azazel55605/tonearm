@@ -733,3 +733,81 @@ fn dynamic_downloads_follow_favourites_and_discovery_and_change_quality() {
     lib.act(json!({"kind":"removeAll"}));
     assert!(d.snapshot(&lib.account).unwrap()["dynamic"]["policy"].is_null());
 }
+
+#[test]
+fn dots_are_allowed_in_folder_and_search_queries_only() {
+    let lib = Library::new();
+    lib.scan("Wait.../one.flac", 4);
+    let response = lib
+        .server
+        .get("library/folders?root=1&path=Wait...")
+        .unwrap();
+    assert_eq!(response["tracks"].as_array().unwrap().len(), 1);
+    lib.server.get("search?q=Wait...").unwrap();
+    for path in [
+        "../healthz",
+        "tracks/%2e%2E/foo?path=Wait...",
+        "tracks/../albums",
+    ] {
+        assert_eq!(
+            lib.server.get(path).unwrap_err(),
+            "That path isn't allowed."
+        );
+    }
+}
+
+#[test]
+fn sidecar_only_edits_and_deletions_follow_downloads_across_restarts() {
+    let mut lib = Library::new();
+    let dir = lib.root.path().join("music/Disc");
+    fs::create_dir_all(&dir).unwrap();
+    let lrc = dir.join("one.lrc");
+    fs::write(&lrc, "[00:00.01]Original").unwrap();
+    let track = lib.scan("Disc/one.flac", 4);
+    let id = track["id"].as_i64().unwrap();
+    let route = format!("tracks/{id}/lyrics");
+    let key = "folder:1:Disc";
+    lib.save(key, json!([track]));
+    wait(|| lib.downloads().lyrics(id).is_some());
+    let saved = lib
+        .downloads()
+        .file(id)
+        .unwrap()
+        .metadata()
+        .unwrap()
+        .modified()
+        .unwrap();
+    fs::write(&lrc, "[00:00.01]New lyrics online").unwrap();
+    assert_eq!(
+        lib.server.get(&route).unwrap()["lines"][0]["text"],
+        "New lyrics online"
+    );
+    fs::write(&lrc, "[00:00.01]Revised").unwrap();
+    lib.rescan(false);
+    lib.downloads().sync(&lib.account, false).unwrap();
+    assert_eq!(
+        lib.downloads()
+            .file(id)
+            .unwrap()
+            .metadata()
+            .unwrap()
+            .modified()
+            .unwrap(),
+        saved
+    );
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    assert_eq!(
+        lib.server.get(&route).unwrap()["lines"][0]["text"],
+        "Revised"
+    );
+    lib.act(json!({"kind":"setOffline","value":false}));
+    fs::remove_file(&lrc).unwrap();
+    lib.rescan(false);
+    lib.downloads().sync(&lib.account, false).unwrap();
+    assert!(lib.server.get(&route).is_err());
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    assert!(lib.downloads().lyrics(id).is_none());
+    assert!(lib.server.get(&route).is_err());
+}

@@ -358,7 +358,68 @@ impl Downloads {
             return Ok(());
         };
         self.sync_pinned(account, force)?;
-        self.sync_dynamic(account, force)
+        self.sync_dynamic(account, force)?;
+        self.sync_lyrics()
+    }
+
+    fn sync_lyrics(&self) -> Result<(), String> {
+        let (generation, pending) = {
+            let s = self.lock();
+            if s.catalog.paused || s.catalog.pending_lyrics.is_empty() {
+                return Ok(());
+            }
+            let ids = s
+                .catalog
+                .entries
+                .iter()
+                .filter(|e| e.state != Status::Paused)
+                .flat_map(|e| &e.tracks)
+                .filter(|t| {
+                    s.catalog.pending_lyrics.contains(&t.id) && t.matches_source(&s.catalog.digests)
+                })
+                .map(|t| t.id)
+                .collect::<std::collections::BTreeSet<_>>();
+            (s.generation, ids)
+        };
+        let mut finished = vec![];
+        for id in pending {
+            {
+                let s = self.lock();
+                if s.generation != generation {
+                    return Ok(());
+                }
+                if !Self::can_save_extra(&s, id) {
+                    continue;
+                }
+            }
+            let data = match self.client.get_json(&format!("tracks/{id}/lyrics")) {
+                Ok(data) => Some(data),
+                // A missing *track* must keep its offline copy. Confirm the
+                // track still exists before deleting its last saved lyrics.
+                Err(tonearm_client::ClientError::Server { status: 404, .. })
+                    if self.client.get_json(&format!("tracks/{id}")).is_ok() =>
+                {
+                    None
+                }
+                Err(tonearm_client::ClientError::Network(_)) => break,
+                Err(_) => continue,
+            };
+            let s = self.lock();
+            if s.generation != generation {
+                return Ok(());
+            }
+            if self.write_lyrics(&s, id, data.as_ref()) {
+                finished.push(id);
+            }
+        }
+        let mut s = self.lock();
+        if !finished.is_empty() && !s.closed && s.generation == generation {
+            for id in finished {
+                s.catalog.pending_lyrics.remove(&id);
+            }
+            crate::save_json(&self.dir.join("catalog.json"), &s.catalog)?;
+        }
+        Ok(())
     }
 
     fn sync_pinned(self: &Arc<Self>, account: &str, force: bool) -> Result<(), String> {

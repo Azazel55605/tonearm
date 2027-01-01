@@ -152,6 +152,7 @@ impl Row {
             }),
             file_name: format!("{}.{ext}", self.id),
             file_digest: None,
+            lyrics_revision: None,
             folder: TrackFolder {
                 root_id: 0,
                 root_name: label.into(),

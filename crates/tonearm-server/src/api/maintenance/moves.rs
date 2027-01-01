@@ -299,6 +299,8 @@ async fn folders(db: &mut SqliteConnection, moves: &[Candidate]) -> ApiResult<()
             .execute(&mut *db)
             .await?;
         }
+        sqlx::query("UPDATE OR REPLACE local_covers SET folder=?1||substr(folder,length(?2)+1) WHERE folder=?2 OR instr(folder,?2||'/')=1")
+            .bind(new.to_string_lossy().as_ref()).bind(&*abs).execute(&mut *db).await?;
         sqlx::query("UPDATE albums SET folder=?1||substr(folder,length(?2)+1) WHERE folder=?2 OR instr(folder,?2||'/')=1")
             .bind(new.to_string_lossy().as_ref()).bind(&*abs).execute(&mut *db).await?;
         sqlx::query("UPDATE download_revision SET revision=revision+1")

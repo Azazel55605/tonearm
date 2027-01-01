@@ -116,7 +116,7 @@ impl Library {
     }
 
     fn plan(&self, id: i64, files: &[FoundFile]) -> Result<BTreeMap<PathBuf, Vec<FoundFile>>> {
-        let known = self
+        let mut known = self
             .db()
             .prepare("SELECT rel,size,mtime FROM files WHERE root=?")?
             .query_map([id], |r| {
@@ -129,6 +129,28 @@ impl Library {
                 ))
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        if !cfg!(target_os = "android")
+            && known
+                .values()
+                .any(|f| f.mtime > 0 && f.mtime < i64::from(u32::MAX))
+        {
+            let mut db = self.db();
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            for f in files {
+                if let Some(old) = known.get_mut(&f.path)
+                    && old.mtime > 0
+                    && old.mtime == f.mtime / 1_000_000_000
+                    && old.size == f.size
+                {
+                    tx.execute(
+                        "UPDATE files SET mtime=? WHERE root=? AND rel=? AND mtime=?",
+                        params![f.mtime, id, storage::relative(&f.path), old.mtime],
+                    )?;
+                    old.mtime = f.mtime;
+                }
+            }
+            tx.commit()?;
+        }
         let changes = scan::diff(&known, files.to_vec());
         let mut affected: BTreeSet<_> = changes
             .added

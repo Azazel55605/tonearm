@@ -1792,3 +1792,81 @@ async fn check_timeline(s: &Server, admin: &str, listener: &str) {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn incremental_edits_refresh_album_tags_and_local_cover_ownership() {
+    let s = Server::new().await;
+    let token = s
+        .call(
+            "POST",
+            "/api/v1/setup",
+            None,
+            Some(json!({"username":"admin","password":"correct horse"})),
+            &[],
+        )
+        .await
+        .json();
+    let admin = token["token"].as_str().unwrap();
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(admin),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    let file = s.music.join("first.flac");
+    let write = |year, genre, ms| {
+        let mut t = tags("One", "Group", "Disc", 1);
+        t.year = year;
+        t.genre = genre;
+        testing::write_flac(&file, &t, 44_100, 16, 44_100, None);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(
+                std::time::UNIX_EPOCH
+                    + Duration::from_secs(1_700_000_000)
+                    + Duration::from_millis(ms),
+            )
+            .unwrap();
+    };
+    write(Some(1999), Some("Folk"), 100);
+    let len = file.metadata().unwrap().len();
+    let cover = s.music.join("cover.png");
+    let png = testing::png(32, 32, [33, 56, 78]);
+    std::fs::write(&cover, &png).unwrap();
+    let other = s.music.join("elsewhere");
+    std::fs::create_dir(&other).unwrap();
+    testing::write_flac(
+        &other.join("other.flac"),
+        &tags("Two", "Group", "Other", 1),
+        44_100,
+        16,
+        44_100,
+        Some(&png),
+    );
+    s.scan(admin).await;
+    let albums = s.get("/api/v1/albums?sort=title", admin).await.json();
+    let art = &albums["items"][0]["artwork"]["id"];
+    assert!(art.is_number(), "{albums}");
+    assert_eq!(art, &albums["items"][1]["artwork"]["id"]);
+    write(Some(2025), Some("Rock"), 700);
+    assert_eq!(file.metadata().unwrap().len(), len);
+    assert_eq!(s.scan(admin).await["updated"], 1);
+    let albums = s.get("/api/v1/albums?sort=title", admin).await.json();
+    assert_eq!(albums["items"][0]["year"], 2025);
+    assert_eq!(albums["items"][0]["genre"], "Rock");
+    std::fs::remove_file(cover).unwrap();
+    s.scan(admin).await;
+    let albums = s.get("/api/v1/albums?sort=title", admin).await.json();
+    assert!(albums["items"][0]["artwork"].is_null());
+    assert_eq!(&albums["items"][1]["artwork"]["id"], art);
+    write(None, None, 900);
+    s.scan(admin).await;
+    let albums = s.get("/api/v1/albums?sort=title", admin).await.json();
+    assert!(albums["items"][0]["year"].is_null());
+    assert!(albums["items"][0]["genre"].is_null());
+    assert_eq!(s.scan(admin).await["updated"], 0);
+}

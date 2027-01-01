@@ -48,7 +48,7 @@ pub struct FoundFile {
     pub path: PathBuf,
     pub kind: FileKind,
     pub size: u64,
-    /// Modification time in whole seconds since the Unix epoch.
+    /// Modification time in nanoseconds since the Unix epoch.
     pub mtime: i64,
 }
 
@@ -108,7 +108,7 @@ pub fn walk_with(
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+                    .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)),
             }),
             Err(e) => errors.push(format!("{}: {e}", entry.path().display())),
         }

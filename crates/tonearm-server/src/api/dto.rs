@@ -206,6 +206,9 @@ pub struct Track {
     /// SHA-256 of the original file at scan time, including for MP3 downloads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_digest: Option<String>,
+    /// Changes when the indexed lyrics sidecar changes independently of audio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lyrics_revision: Option<String>,
     pub file_name: String,
     /// The library folder the file is in, without server paths.
     pub folder: TrackFolder,

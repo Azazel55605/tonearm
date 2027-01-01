@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT path, size, mtime FROM files WHERE root_id = ?",
+  "query": "SELECT id, path, size, mtime, mtime_ns FROM files WHERE root_id = ?",
   "describe": {
     "columns": [
       {
-        "name": "path",
+        "name": "id",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "size",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -27,12 +38,23 @@
       },
       {
         "name": "mtime",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "files",
             "name": "mtime"
+          }
+        }
+      },
+      {
+        "name": "mtime_ns",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "mtime_ns"
           }
         }
       }
@@ -43,8 +65,10 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      false,
+      true
     ]
   },
-  "hash": "2c6c058fc2f65f4c7970f47cb69426a1d97fc166cf28328e1ffe18ce105c881d"
+  "hash": "e55f2d08bb0307abbddc86e383b4510a56a19cdd257f6bd18d93afdc051ac569"
 }

@@ -143,6 +143,8 @@ struct Catalog {
     materials: BTreeMap<i64, materials::Pack>,
     #[serde(default)]
     moves_through: Option<(String, i64)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pending_lyrics: BTreeSet<i64>,
     entries: Vec<Entry>,
     paused: bool,
     settings: Settings,
@@ -155,6 +157,31 @@ struct Catalog {
     digests: BTreeMap<i64, String>,
 }
 impl Catalog {
+    // A changed LRC leaves the audio digest untouched. Remember the work
+    // across network failures and restart, also for automatic collections.
+    fn queue_changed_lyrics(&mut self, old: &Self) {
+        self.pending_lyrics
+            .retain(|id| self.stored.contains_key(id));
+        if self.stored.is_empty() {
+            return;
+        }
+        let previous: BTreeMap<_, _> = old
+            .entries
+            .iter()
+            .flat_map(|e| &e.tracks)
+            .map(|t| (t.id, t))
+            .collect();
+        for t in self.entries.iter().flat_map(|e| &e.tracks) {
+            if self.stored.contains_key(&t.id)
+                && let Some(before) = previous.get(&t.id)
+                && (before.metadata.get("lyricsRevision") != t.metadata.get("lyricsRevision")
+                    || before.metadata.get("hasLyrics") != t.metadata.get("hasLyrics"))
+            {
+                self.pending_lyrics.insert(t.id);
+            }
+        }
+    }
+
     fn add(&mut self, info: Item, mut tracks: Vec<Track>) -> Result<(), String> {
         if info.key.starts_with("dynamic:") {
             return Err("Reserved download key.".into());
@@ -942,6 +969,7 @@ impl Downloads {
             next.materials.retain(|album, _| albums.contains(album));
         }
         next.reconcile();
+        next.queue_changed_lyrics(&s.catalog);
         crate::save_json(&self.dir.join("catalog.json"), &next)?;
         self.client.set_offline(next.settings.offline_mode);
         self.cache.configure(next.settings.cache_bytes, clear_cache);
@@ -1368,10 +1396,36 @@ impl Downloads {
         if Self::can_save_extra(&self.lock(), t.id)
             && let Ok(lyrics) = self.client.get_json(&format!("tracks/{}/lyrics", t.id))
         {
-            let state = self.lock();
-            if Self::can_save_extra(&state, t.id) {
-                let _ = crate::save_json(&self.dir.join(format!("lyrics-{}.json", t.id)), &lyrics);
-            }
+            self.write_lyrics(&self.lock(), t.id, Some(&lyrics));
+        }
+    }
+
+    pub(super) fn cache_lyrics(&self, id: i64, lyrics: &Value) {
+        let s = self.lock();
+        // Keep the previous pair together if the replacement audio has
+        // not finished downloading yet.
+        if s.catalog.stored.contains_key(&id)
+            && s.catalog
+                .entries
+                .iter()
+                .flat_map(|e| &e.tracks)
+                .any(|t| t.id == id && t.matches_source(&s.catalog.digests))
+        {
+            self.write_lyrics(&s, id, Some(lyrics));
+        }
+    }
+
+    fn write_lyrics(&self, s: &State, id: i64, lyrics: Option<&Value>) -> bool {
+        if !Self::can_save_extra(s, id) {
+            return false;
+        }
+        let path = self.dir.join(format!("lyrics-{id}.json"));
+        match lyrics {
+            Some(data) => crate::save_json(&path, data).is_ok(),
+            None => match fs::remove_file(path) {
+                Ok(()) => true,
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            },
         }
     }
     pub fn cover(&self, id: i64) -> Option<Vec<u8>> {

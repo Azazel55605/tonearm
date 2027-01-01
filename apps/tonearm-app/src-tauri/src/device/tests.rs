@@ -1048,3 +1048,87 @@ async fn device_personal_tools_use_public_ids_and_no_server() {
             .unwrap();
     assert_eq!(version["entries"][0]["trackId"], id);
 }
+
+#[test]
+fn every_device_artist_is_reachable_across_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Library::open(dir.path(), || {}).unwrap();
+    lib.db()
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<750)
+         INSERT INTO artists(name) SELECT printf('Performer %03d',i) FROM n;
+         INSERT INTO albums(artist,title,release_key,added) SELECT id,name,'',1 FROM artists;",
+        )
+        .unwrap();
+    let mut ids = Vec::new();
+    for offset in (0..750).step_by(120) {
+        let response = lib
+            .get(&format!("artists?offset={offset}&limit=120"))
+            .unwrap();
+        assert_eq!(response["total"], 750);
+        ids.extend(
+            response["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_i64().unwrap()),
+        );
+    }
+    assert_eq!(ids, (1..=750).map(|id| -id).collect::<Vec<_>>());
+}
+
+#[test]
+fn legacy_device_times_keep_measurements_until_a_subsecond_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    let path = root.join("one.wav");
+    let write = |name: &str, ms| {
+        write_wav(
+            &path,
+            &FixtureTags {
+                title: name,
+                album: "Disc",
+                artist: "Artist",
+                ..Default::default()
+            },
+            48000,
+            16,
+            4800,
+            None,
+        );
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(
+                std::time::UNIX_EPOCH
+                    + Duration::from_secs(1_700_000_000)
+                    + Duration::from_millis(ms),
+            )
+            .unwrap();
+    };
+    write("One", 100);
+    let data = dir.path().join("data");
+    let lib = Library::open(&data, || {}).unwrap();
+    lib.index_fixture(&root);
+    lib.db()
+        .execute_batch("UPDATE files SET mtime=1700000000; PRAGMA user_version=14;")
+        .unwrap();
+    let generation = |lib: &Library| {
+        lib.db()
+            .query_row("SELECT generation FROM device_levels", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let original = generation(&lib);
+    drop(lib);
+    let lib = Library::open(&data, || {}).unwrap();
+    lib.index_fixture(&root);
+    assert_eq!(generation(&lib), original);
+    write("Two", 700);
+    lib.index_fixture(&root);
+    assert_ne!(generation(&lib), original);
+    assert_eq!(lib.get("tracks/-1").unwrap()["title"], "Two");
+}

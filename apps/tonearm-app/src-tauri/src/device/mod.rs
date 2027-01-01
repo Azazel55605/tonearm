@@ -81,7 +81,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=14 => {}
+            2..=15 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -152,6 +152,11 @@ impl Library {
         if version < 14 {
             migration.execute_batch(tonearm_listening::discovery::ORIGINS)?;
             migration.pragma_update(None, "user_version", 14)?;
+        }
+        if version < 15 {
+            migration.execute_batch("DROP TRIGGER IF EXISTS levels_changed;")?;
+            migration.execute_batch(include_str!("levels_changed.sql"))?;
+            migration.pragma_update(None, "user_version", 15)?;
         }
         migration.commit()?;
         Ok(discovery)

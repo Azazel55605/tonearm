@@ -327,25 +327,30 @@ impl Server {
 
     /// Reads an API path as JSON, consulting downloaded tracks when offline.
     pub fn get(&self, path: &str) -> Result<serde_json::Value, String> {
-        if path.contains("..") {
+        // Queries carry untrusted but legitimate file names and search terms.
+        // Only the route can escape the API prefix through a parent segment.
+        let route = path.split_once('?').map_or(path, |(p, _)| p);
+        if route.replace("%2e", ".").replace("%2E", ".").contains("..") || route.contains('\\') {
             return Err("That path isn't allowed.".into());
         }
         let conn = self.read().ok_or("Connect to a server first.")?;
-        if let Some(id) = path
+        let lyrics_id = route
             .strip_prefix("tracks/")
             .and_then(|p| p.strip_suffix("/lyrics"))
-            .and_then(|p| p.parse().ok())
-            && let Some(lyrics) = conn.downloads.lyrics(id)
-        {
-            return Ok(lyrics);
-        }
+            .and_then(|p| p.parse().ok());
         let result = conn.client.get_json(path);
+        if let (Some(id), Ok(lyrics)) = (lyrics_id, &result) {
+            conn.downloads.cache_lyrics(id, lyrics);
+        }
         conn.offline.store(
             matches!(&result, Err(tonearm_client::ClientError::Network(_))),
             Ordering::Release,
         );
         match result {
             Err(tonearm_client::ClientError::Network(e)) => {
+                if let Some(lyrics) = lyrics_id.and_then(|id| conn.downloads.lyrics(id)) {
+                    return Ok(lyrics);
+                }
                 if let Some(data) = conn.downloads.offline_extras(path) {
                     return Ok(data);
                 }
