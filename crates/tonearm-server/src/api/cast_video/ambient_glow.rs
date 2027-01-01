@@ -11,6 +11,10 @@ use tonearm_core::ambient::{FRAME, HEADER, Mix, RATE, Wave};
 const WARM_MS: u64 = 4000;
 /// The narrowest range stretched to the full halo, in dB.
 const MIN_SPAN: f32 = 6.0;
+/// The widest, so a silent pause doesn't flatten everything after it.
+const MAX_SPAN: f32 = 20.0;
+/// The sound fades in. The halo starts once its real level is known.
+const FADE_MS: u64 = 2000;
 /// Video frames generated per read.
 const FRAMES_PER_READ: u64 = 15;
 
@@ -61,6 +65,7 @@ impl Halo {
         } else {
             *high + (db - *high) * self.slow
         };
+        *low = low.max(*high - MAX_SPAN);
         let place = ((db - *low) / (*high - *low).max(MIN_SPAN)).clamp(0.0, 1.0);
         // A gust, wave, crackle or roll of thunder against the last half second.
         let rise = ((db - *mean) / MIN_SPAN).clamp(0.0, 1.0);
@@ -138,6 +143,9 @@ impl Source {
             let n = (*samples).min(self.end - self.next);
             pcm.resize(usize::try_from(n * FRAME).map_err(io::Error::other)?, 0);
             self.wave.read_exact(&mut pcm)?;
+            if self.next < FADE_MS * u64::from(RATE) / 1000 {
+                halo.state = None;
+            }
             #[allow(clippy::cast_possible_truncation)]
             let level = ((halo.frame(&pcm) * f32::from(i16::MAX)).round() as i16).to_le_bytes();
             let skip =
@@ -266,14 +274,16 @@ mod tests {
             ocean: 80,
             ..Mix::default()
         };
-        let whole = levels(&mix, 3200, 192, 30, 0.77).unwrap();
-        let later = levels(&mix, 3200 + 3200, 96, 30, 0.77).unwrap();
-        let diff = whole[96..]
-            .iter()
-            .zip(&later)
-            .map(|(a, b)| a.abs_diff(*b))
-            .max()
-            .unwrap();
-        assert!(diff <= 12, "levels jump by {diff} at a batch boundary");
+        for start in [3200, 64_000, 70_400, 76_800] {
+            let whole = levels(&mix, start, 192, 30, 0.77).unwrap();
+            let later = levels(&mix, start + 3200, 96, 30, 0.77).unwrap();
+            let diff = whole[96..]
+                .iter()
+                .zip(&later)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(diff <= 12, "levels jump by {diff} at {start} ms");
+        }
     }
 }
