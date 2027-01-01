@@ -1,6 +1,8 @@
 name: Release image
 
 # Publishes the server image to GitHub Container Registry for version tags.
+# Each architecture builds on its own machine and is uploaded without a tag.
+# The publish job then joins them under the version tags.
 on:
   push:
     tags: ["v*"]
@@ -10,45 +12,122 @@ permissions:
   packages: write
 
 jobs:
-  publish:
-    runs-on: ubuntu-latest
+  build:
+    name: Build (${{ matrix.target }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: full
-            suffix: ""
-            platforms: linux/amd64,linux/arm64
+            arch: amd64
+            runner: ubuntu-24.04
+          - target: full
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - target: slim
-            suffix: "-slim"
-            platforms: linux/amd64,linux/arm64
+            arch: amd64
+            runner: ubuntu-24.04
+          - target: slim
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - target: nvidia
-            suffix: "-nvidia"
-            platforms: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Image names must be lower case.
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.image.outputs.name }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch }}
+      - name: Save the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.target }}-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish (${{ matrix.target }})
+    needs: build
+    # One failed image doesn't hold back the others. The count below stops an
+    # image that lacks an architecture.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: full
+            suffix: ""
+            architectures: 2
+          - target: slim
+            suffix: "-slim"
+            architectures: 2
+          - target: nvidia
+            suffix: "-nvidia"
+            architectures: 1
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-${{ matrix.target }}-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
           flavor: suffix=${{ matrix.suffix }},onlatest=true
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: ${{ matrix.target }}
-          platforms: ${{ matrix.platforms }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      - name: Publish the tags
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          ARCHITECTURES: ${{ matrix.architectures }}
+        run: |
+          shopt -s nullglob
+          sources=()
+          for file in digests/*; do sources+=("$IMAGE@sha256:${file##*/}"); done
+          if [ "${#sources[@]}" -ne "$ARCHITECTURES" ]; then
+            echo "::error::Expected $ARCHITECTURES architectures, found ${#sources[@]}"
+            exit 1
+          fi
+          tags=()
+          while IFS= read -r tag; do [ -z "$tag" ] || tags+=(--tag "$tag"); done <<< "$TAGS"
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "${tags[1]}"

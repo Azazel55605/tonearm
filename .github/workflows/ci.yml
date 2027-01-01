@@ -122,28 +122,31 @@ jobs:
       - run: pnpm build
 
   docker:
-    name: Docker image (${{ matrix.label }})
-    runs-on: ubuntu-latest
+    name: Docker image (${{ matrix.target }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        # Each architecture builds on its own machine, so nothing is emulated.
         include:
           # The full image builds on the slim runtime.
           - target: full
-            label: amd64 + arm64
-            platforms: linux/amd64,linux/arm64
+            arch: amd64
+            runner: ubuntu-24.04
+          - target: full
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - target: nvidia
-            label: NVIDIA amd64
-            platforms: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
           context: .
           target: ${{ matrix.target }}
-          platforms: ${{ matrix.platforms }}
+          platforms: linux/${{ matrix.arch }}
           push: false
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch }}
