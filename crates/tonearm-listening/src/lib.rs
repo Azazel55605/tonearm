@@ -23,7 +23,7 @@ mod testing;
 use std::collections::HashMap;
 use std::future::Future;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{SqliteConnection, SqlitePool};
 
 pub use model::{Kind, NewPlay, NewPlays, Period, Preview, SmartInput};
@@ -231,9 +231,7 @@ pub async fn execute_in<C: Catalog>(
             favourites::set(db, scope, kind, id, on, now).await?;
             None
         }
-        Request::RecordPlays(p) => {
-            Some(json!({ "recorded": plays::record(db, scope, p, now).await? }))
-        }
+        Request::RecordPlays(p) => Some(plays::upload(db, scope, p, now).await?),
         Request::Plays { before, limit } => {
             Some(plays::list(db, scope, catalog, before, limit).await?)
         }
@@ -349,6 +347,33 @@ mod tests {
             100 * DAY_MS,
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn mixed_clock_outbox_only_defers_future_plays() {
+        let pool = testing::db().await;
+        let batch = json!({"plays":[
+            {"id":"ahead","trackId":1,"startedAt":100*DAY_MS+3_600_000,"playedMs":1000,"counted":true},
+            {"id":"valid","trackId":1,"startedAt":100*DAY_MS,"playedMs":1000,"counted":true}
+        ]});
+        for count in [1, 0] {
+            let reply = run(&pool, "POST", "plays", Some(batch.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply, json!({"recorded":count,"deferredIds":["ahead"]}));
+        }
+        let req = request("POST", "plays", Some(batch)).unwrap();
+        let reply = execute(
+            &pool,
+            Scope::Server(1),
+            &testing::TestCatalog,
+            req,
+            101 * DAY_MS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, Some(json!({"recorded":1})));
     }
 
     #[tokio::test]

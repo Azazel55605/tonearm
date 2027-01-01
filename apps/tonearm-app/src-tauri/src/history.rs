@@ -294,24 +294,43 @@ impl History {
     }
 
     // Only the upload worker calls this. The network never holds the queue lock.
-    fn send_pending(&self, account: &str, send: impl FnOnce(&[NewPlay]) -> bool) -> bool {
+    fn send_pending(
+        &self,
+        account: &str,
+        send: impl FnOnce(&[NewPlay]) -> Option<HashSet<String>>,
+    ) -> bool {
+        // After a local clock correction, avoid sending a known future row
+        // every 30 seconds. Keep checking locally until its timestamp is due.
+        let now = tonearm_listening::now_ms();
+        let mut waiting = false;
         let batch: Vec<_> = lock(&self.pending)
             .iter()
             .filter(|p| p.account == account)
-            .map(|p| p.play.clone())
+            .filter_map(|p| {
+                if p.play.starts_in_future(now) {
+                    waiting = true;
+                    None
+                } else {
+                    Some(p.play.clone())
+                }
+            })
             .collect();
         if batch.is_empty() {
-            return true;
+            return !waiting;
         }
-        if !send(&batch) {
+        let Some(deferred) = send(&batch) else {
             return false;
-        }
+        };
         // New plays can evict old ones at the cap while this request is in flight.
-        let ids: HashSet<_> = batch.iter().map(|p| &p.id).collect();
+        let ids: HashSet<_> = batch
+            .iter()
+            .map(|p| &p.id)
+            .filter(|id| !deferred.contains(*id))
+            .collect();
         let mut pending = lock(&self.pending);
         pending.retain(|p| p.account != account || !ids.contains(&p.play.id));
         self.save_pending(&pending);
-        true
+        !waiting && deferred.is_empty()
     }
 
     fn flush(&self, server: &Server) -> bool {
@@ -319,8 +338,15 @@ impl History {
             return true;
         };
         let sent = self.send_pending(&account, |batch| {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Receipt {
+                #[serde(default)]
+                deferred_ids: HashSet<String>,
+            }
             let body = serde_json::json!({ "plays": batch });
-            client.send_json("POST", "plays", Some(&body)).is_ok()
+            let reply = client.send_json("POST", "plays", Some(&body)).ok()?;
+            Some(serde_json::from_value::<Receipt>(reply).ok()?.deferred_ids)
         });
         let shared = self.device.flush(&account, |body| {
             client.send_json("POST", "integrations", Some(&body)).ok()
@@ -507,6 +533,57 @@ mod tests {
     }
 
     #[test]
+    fn only_deferred_plays_remain_on_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = History::load(dir.path());
+        let plays = [("future", 3_600_000), ("valid", 1)].map(|(id, started_at)| NewPlay {
+            id: id.into(),
+            track_id: 4,
+            started_at,
+            played_ms: 1000,
+            counted: true,
+            title: None,
+            artist: None,
+            album: None,
+        });
+        h.queue_server("A", plays.into());
+        assert!(!h.send_pending("A", |_| Some(HashSet::from(["future".into()]))));
+        let h = History::load(dir.path());
+        assert!(h.send_pending("A", |batch| {
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].id, "future");
+            Some(HashSet::new())
+        }));
+        assert!(h.send_pending("A", |_| panic!("unexpected duplicate")));
+    }
+
+    #[test]
+    fn corrected_phone_clock_keeps_future_rows_local_without_blocking_older_servers() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = History::load(dir.path());
+        let next_hour = tonearm_listening::now_ms() + 3_600_000;
+        let plays = [("future", next_hour), ("ready", 1)].map(|(id, started_at)| NewPlay {
+            id: id.into(),
+            track_id: 4,
+            started_at,
+            played_ms: 1000,
+            counted: true,
+            title: None,
+            artist: None,
+            album: None,
+        });
+        h.queue_server("A", plays.into());
+        assert!(!h.send_pending("A", |batch| {
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].id, "ready");
+            Some(HashSet::new())
+        }));
+        let reopened = History::load(dir.path());
+        assert!(!reopened.send_pending("A", |_| panic!("sent a known future play")));
+        assert_eq!(lock(&reopened.pending)[0].play.id, "future");
+    }
+
+    #[test]
     fn pending_server_plays_are_capped_kept_and_sent_once() {
         let dir = tempfile::tempdir().unwrap();
         let h = History::load(dir.path());
@@ -522,21 +599,21 @@ mod tests {
         };
         h.queue_server("A", (0..PENDING_LIMIT + 2).map(play).collect());
         let h = History::load(dir.path());
-        assert!(!h.send_pending("A", |_| false));
+        assert!(!h.send_pending("A", |_| None));
         assert!(h.send_pending("B", |_| panic!("sent another user's history")));
         assert!(h.send_pending("A", |batch| {
             assert_eq!(batch.len(), PENDING_LIMIT);
             assert_eq!(batch[0].id, "p2");
             h.queue_server("A", vec![play(99_999)]);
             h.queue_server("B", vec![play(99_998)]);
-            true
+            Some(HashSet::new())
         }));
         let h = History::load(dir.path());
         for (account, remaining) in [("A", "p99999"), ("B", "p99998")] {
             assert!(h.send_pending(account, |batch| {
                 assert_eq!(batch.len(), 1);
                 assert_eq!(batch[0].id, remaining);
-                true
+                Some(HashSet::new())
             }));
         }
         assert!(History::load(dir.path()).send_pending("A", |_| panic!("already sent")));

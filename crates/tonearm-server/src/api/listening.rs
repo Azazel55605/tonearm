@@ -189,7 +189,7 @@ pub async fn favourite_remove(
 
 /// Records plays: a batch of at most 5,000, each once by its id.
 #[utoipa::path(post, path="/plays", tag="listening",
-    responses((status=200, description="`{recorded}`"), (status=422, body=ErrorBody)),
+    responses((status=200, description="Newly recorded count and optional deferredIds for future-dated plays. An entirely future-dated batch returns 422."), (status=422, body=ErrorBody)),
     security(("bearer"=["read","stream"]),("cookie"=[])))]
 pub async fn plays_record(
     State(s): State<AppState>,

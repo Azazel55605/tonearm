@@ -7,8 +7,55 @@ use crate::{Catalog, Error, Kind, NewPlay, Scope, invalid};
 pub(crate) const BATCH_LIMIT: usize = 5_000;
 const FUTURE_SLACK_MS: i64 = 5 * 60_000;
 
+impl NewPlay {
+    /// Apply the same clock tolerance before sending and on receipt.
+    #[must_use]
+    pub fn starts_in_future(&self, now: i64) -> bool {
+        self.started_at > now.saturating_add(FUTURE_SLACK_MS)
+    }
+}
+
 fn valid_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn validate(plays: &[NewPlay]) -> Result<(), Error> {
+    if plays.len() > BATCH_LIMIT {
+        return Err(invalid("Send at most 5,000 plays at a time."));
+    }
+    for p in plays {
+        if !valid_id(&p.id) {
+            return Err(invalid(
+                "Each play needs an id of letters, digits and dashes.",
+            ));
+        }
+        if p.played_ms < 0 {
+            return Err(invalid("A play can't last less than nothing."));
+        }
+    }
+    Ok(())
+}
+
+// The outbox can span a device clock correction. Acknowledge valid IDs
+// immediately and tell the sender exactly which timestamps to retry later.
+pub(crate) async fn upload(
+    db: &mut SqliteConnection,
+    scope: Scope,
+    plays: Vec<NewPlay>,
+    now: i64,
+) -> Result<Value, Error> {
+    validate(&plays)?;
+    let (ready, future): (Vec<_>, Vec<_>) =
+        plays.into_iter().partition(|p| !p.starts_in_future(now));
+    if ready.is_empty() && !future.is_empty() {
+        return Err(invalid("A play can't start in the future."));
+    }
+    let recorded = insert(db, scope, ready).await?;
+    let mut reply = json!({"recorded":recorded});
+    if !future.is_empty() {
+        reply["deferredIds"] = json!(future.into_iter().map(|p| p.id).collect::<Vec<_>>());
+    }
+    Ok(reply)
 }
 
 pub(crate) async fn record(
@@ -17,22 +64,18 @@ pub(crate) async fn record(
     plays: Vec<NewPlay>,
     now_ms: i64,
 ) -> Result<u64, Error> {
-    if plays.len() > BATCH_LIMIT {
-        return Err(invalid("Send at most 5,000 plays at a time."));
+    validate(&plays)?;
+    if plays.iter().any(|p| p.starts_in_future(now_ms)) {
+        return Err(invalid("A play can't start in the future."));
     }
-    for p in &plays {
-        if !valid_id(&p.id) {
-            return Err(invalid(
-                "Each play needs an id of letters, digits and dashes.",
-            ));
-        }
-        if p.started_at > now_ms + FUTURE_SLACK_MS {
-            return Err(invalid("A play can't start in the future."));
-        }
-        if p.played_ms < 0 {
-            return Err(invalid("A play can't last less than nothing."));
-        }
-    }
+    insert(db, scope, plays).await
+}
+
+async fn insert(
+    db: &mut SqliteConnection,
+    scope: Scope,
+    plays: Vec<NewPlay>,
+) -> Result<u64, Error> {
     let mut recorded = 0;
     for p in plays {
         let track = scope.private(p.track_id);
