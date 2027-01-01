@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Home, Library, ListMusic, Radio, Search, Settings, Sparkles, Waves } from "lucide-react";
-import { server, type ServerInfo } from "../bridge";
+import { errorText, server, type ServerInfo } from "../bridge";
 import { DeviceStore, DeviceStoreProvider } from "../device";
 import { useSceneNotices } from "../sceneStore";
 import { tunerStore, useTuner } from "../tunerStore";
@@ -8,6 +8,7 @@ import { useTvBack } from "./back";
 import { TvProvider, type TvContextValue } from "./context";
 import { sectionLabel, type TvEntry, type TvRoute, type TvSection } from "./nav";
 import { TvNotice } from "./parts";
+import { setTvOffline } from "./library";
 import { useTvPlayer } from "./player";
 import { TvCollectionPage } from "./TvCollection";
 import { TvAmbient } from "./TvAmbient";
@@ -70,6 +71,7 @@ function focusWhenReady(id: string | undefined, done: () => void) {
 export function TvApp() {
   const { playback, problem } = useTvPlayer();
   const [session, setSession] = useState<ServerInfo | null | undefined>(undefined);
+  const [changingMode, setChangingMode] = useState(false);
   const [device] = useState(() => new DeviceStore());
   const [deviceOnly, setDeviceOnly] = useState(() => {
     try {
@@ -195,6 +197,27 @@ export function TvApp() {
     setStack([{ route: { name: next } }]);
   };
 
+  const toggleOffline = async () => {
+    if (!session || changingMode) return;
+    const offlineMode = !session.offlineMode;
+    setMessage(null);
+    setChangingMode(true);
+    try {
+      await setTvOffline(session, offlineMode);
+      // A late save must never restore a signed-out account. The two
+      // libraries have different IDs, search results and focus targets.
+      setSession((current) => (current === session ? { ...session, offlineMode } : current));
+      resetTvSearch();
+      lastFocus.current = {};
+      restore.current = "tv-offline";
+      setStack([{ route: { name: "settings" } }]);
+    } catch (e) {
+      setMessage(errorText(e));
+    } finally {
+      setChangingMode(false);
+    }
+  };
+
   const signOut = () => {
     void server.disconnect().finally(() => {
       tunerStore.reset();
@@ -243,7 +266,7 @@ export function TvApp() {
       case "search":
         return <TvSearch />;
       case "library":
-        return <TvLibrary />;
+        return <TvLibrary session={session} />;
       case "discover":
         return <TvDiscover />;
       case "map":
@@ -251,13 +274,20 @@ export function TvApp() {
       case "universe":
         return <TvMusicUniverse />;
       case "streaming":
-        return <TvStreaming session={session} />;
+        return <TvStreaming session={session} onSettings={() => open("settings")} />;
       case "ambient":
         return <TvAmbient />;
       case "queue":
         return <TvQueue />;
       case "settings":
-        return <TvSettings session={session} onSignOut={signOut} />;
+        return (
+          <TvSettings
+            session={session}
+            onSignOut={signOut}
+            onToggleOffline={() => void toggleOffline()}
+            changingMode={changingMode}
+          />
+        );
       case "collection":
         return <TvCollectionPage collection={route.collection} header={route.header} />;
       case "provider":
@@ -277,7 +307,7 @@ export function TvApp() {
             move between rows never jumps across to the rail. */}
         <main className="tv-main app-scroll" key={stack.length + route.name}>
           {session?.offlineMode && !fullScreen && route.name === "home" && (
-            <TvNotice>Offline mode is on. Showing the library on this device.</TvNotice>
+            <TvNotice>Offline mode is on. Play downloads or music stored on this TV.</TvNotice>
           )}
           {problem && <TvNotice>Playback isn’t available: {problem}</TvNotice>}
           <DeviceStoreProvider value={usingDevice ? device : null}>{page}</DeviceStoreProvider>

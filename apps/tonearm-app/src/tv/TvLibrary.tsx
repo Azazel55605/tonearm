@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Heart } from "lucide-react";
-import { deviceSend, errorText, server, type Page } from "../bridge";
+import { deviceSend, errorText, server, type Page, type ServerInfo } from "../bridge";
 import { makeListeningApi } from "../listening";
 import { makePlaylistApi } from "../playlists";
 import { useDevice } from "../device";
 import { useTv } from "./context";
-import { tvLibrary } from "./library";
+import { tvDownloads, tvLibrary } from "./library";
 import { tvId } from "./nav";
 import { TvError, TvTile, useTvLoad, useTvWindow } from "./parts";
 import { TvCollectionPage } from "./TvCollection";
 
-type Tab = "albums" | "artists" | "folders" | "playlists";
+type Tab = "albums" | "artists" | "folders" | "playlists" | "downloads";
 const tabs: { id: Tab; label: string }[] = [
   { id: "albums", label: "Albums" },
   { id: "artists", label: "Artists" },
   { id: "folders", label: "Folders" },
   { id: "playlists", label: "Playlists" },
+  { id: "downloads", label: "Downloads" },
 ];
 
 // Kept for the session so Back and the rail return to the same tab.
@@ -218,9 +219,9 @@ function Playlists() {
   );
 }
 
-export function TvLibrary() {
+export function TvLibrary({ session }: { session: ServerInfo | null }) {
   const { scope, push, remember } = useTv();
-  const [tab, setTab] = useState<Tab>(lastTab);
+  const [tab, setTab] = useState<Tab>(lastTab === "downloads" && !session ? "albums" : lastTab);
   const library = tvLibrary(scope);
   const device = useDevice();
   const revision = device.scan ? "scanning" : device.catalogRevision;
@@ -233,20 +234,22 @@ export function TvLibrary() {
   return (
     <div className="tv-page tv-library">
       <div className="tv-tabs" role="tablist" aria-label="Library">
-        {tabs.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            id={`tv-tab-${id}`}
-            className="tv-tab"
-            aria-selected={tab === id}
-            data-tv-default={tab === id || undefined}
-            onClick={() => choose(id)}
-          >
-            {label}
-          </button>
-        ))}
+        {tabs
+          .filter(({ id }) => id !== "downloads" || session)
+          .map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`tv-tab-${id}`}
+              className="tv-tab"
+              aria-selected={tab === id}
+              data-tv-default={tab === id || undefined}
+              onClick={() => choose(id)}
+            >
+              {label}
+            </button>
+          ))}
       </div>
       <div
         className="tv-library__body"
@@ -303,6 +306,9 @@ export function TvLibrary() {
         )}
         {tab === "folders" && <TvCollectionPage collection={{ kind: "folder" }} embedded />}
         {tab === "playlists" && <Playlists />}
+        {tab === "downloads" && session && (
+          <TvCollectionPage collection={tvDownloads(session)} embedded />
+        )}
       </div>
     </div>
   );

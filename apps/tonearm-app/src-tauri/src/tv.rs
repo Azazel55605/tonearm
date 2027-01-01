@@ -39,6 +39,9 @@ pub(crate) enum Collection {
         id: String,
     },
     Favourites,
+    Downloads {
+        account: String,
+    },
 }
 
 impl Collection {
@@ -59,6 +62,7 @@ impl Collection {
             Self::Playlist { id } => format!("playlists/{}", segment(id)?),
             Self::Mix { id } => format!("mixes/{}", segment(id)?),
             Self::Favourites => "favourites?kind=track".into(),
+            Self::Downloads { .. } => return Err("Downloads are stored on this TV.".into()),
             Self::Folder { root_id: None, .. } => "library/folders".into(),
             Self::Folder {
                 root_id: Some(root),
@@ -78,6 +82,7 @@ impl Collection {
         rows.tracks = match self {
             Self::Album { .. } | Self::Mix { .. } => array(take(&mut body, "tracks"))?,
             Self::Artist { .. } => array(body)?,
+            Self::Downloads { .. } => return Err("Downloads are stored on this TV.".into()),
             Self::Folder { root_id, path } => {
                 if let Some(root) = root_id.filter(|id| *id > 0)
                     && let Some(settings) =
@@ -134,6 +139,42 @@ pub(crate) struct Rows {
 }
 
 impl Rows {
+    /// Keep the full set of verified downloads native, just like album pages.
+    /// The caller's account must still own the store when the request runs.
+    pub(crate) fn downloads(
+        store: &crate::downloads::Downloads,
+        account: &str,
+    ) -> Result<Self, String> {
+        let mut tracks = store.library(account)?;
+        tracks.sort_by_cached_key(|t| {
+            let field = |key| {
+                t.metadata
+                    .get(key)
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default()
+            };
+            (
+                t.metadata
+                    .get("album")
+                    .and_then(|a| a["name"].as_str())
+                    .unwrap_or_default()
+                    .to_lowercase(),
+                t.metadata.get("album").and_then(|a| a["id"].as_i64()),
+                field("discNumber"),
+                field("trackNumber"),
+                t.id,
+            )
+        });
+        let tracks = tracks
+            .into_iter()
+            .map(|t| serde_json::to_value(t).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            tracks,
+            ..Self::default()
+        })
+    }
+
     /// Resolve whole-folder actions natively. Tapping a visible row still uses
     /// its index in the open listing, which may have a different order.
     fn folder_tracks(

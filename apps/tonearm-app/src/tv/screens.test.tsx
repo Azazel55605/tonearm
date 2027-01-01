@@ -382,6 +382,87 @@ describe("TV saved queues", () => {
   });
 });
 
+describe("TV offline mode", () => {
+  it("plays saved server tracks, recovers from a failed save and reconnects without signing out", async () => {
+    const session = {
+      url: "http://nas",
+      username: "sam",
+      offlineMode: true,
+      checkCertificate: true,
+    };
+    const account = JSON.stringify([session.url, session.username]);
+    let rejectSave = true;
+    invoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
+      if (cmd === "server_status") return session;
+      if (cmd === "downloads_action" && rejectSave) throw new Error("Cannot save downloads");
+      if (cmd === "local_state") return { folders: [], scan: null, catalogRevision: 0 };
+      if (cmd === "tv_open")
+        return {
+          handle: 10,
+          offset: 0,
+          limit: 32,
+          folderCount: 0,
+          trackCount: 1,
+          unavailable: 0,
+          folders: [],
+          tracks: [track(42, "Downloaded track")],
+        };
+      if (cmd === "local_get" || cmd === "api_get") {
+        if (args?.path === "providers") return [];
+        return args?.path?.startsWith("plays") ? { plays: [] } : { items: [], total: 0 };
+      }
+      if (cmd === "connect_settings") return { enabled: false, name: "TV" };
+      if (cmd === "sound_get")
+        return {
+          builtins: [],
+          store: { presets: [], outputs: {}, crossfade: { enabled: false, seconds: 6 } },
+        };
+      if (cmd === "sleep_get") return { mode: "off", endsAt: null };
+      if (cmd === "output_devices") return { devices: [], selected: "" };
+    });
+    const scroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      render(<TvApp />);
+      fireEvent.click(await screen.findByText("Downloads"));
+      fireEvent.click(await screen.findByText("Downloaded track"));
+      expect(invoke).toHaveBeenCalledWith(
+        "tv_open",
+        expect.objectContaining({ collection: { kind: "downloads", account } }),
+      );
+      expect(invoke).toHaveBeenCalledWith("tv_play", { handle: 10, index: 0, action: "play" });
+      fireEvent.click(screen.getByText("Streaming"));
+      fireEvent.click(await screen.findByText("Open Settings"));
+      expect(invoke).not.toHaveBeenCalledWith("api_get", expect.anything());
+      const toggle = (checked: boolean) =>
+        screen.findByRole("switch", { name: /Offline mode/, checked });
+      fireEvent.click(await toggle(true));
+      await screen.findByText("Cannot save downloads");
+      rejectSave = false;
+      fireEvent.click(await toggle(true));
+      await toggle(false);
+      expect(invoke).toHaveBeenCalledWith("downloads_action", {
+        account,
+        action: { kind: "setOffline", value: false },
+      });
+      fireEvent.click(screen.getByText("Library"));
+      fireEvent.click(await screen.findByRole("tab", { name: "Downloads" }));
+      await screen.findByText("Downloaded track");
+      expect(invoke).toHaveBeenCalledWith("api_get", { path: expect.stringMatching(/^albums\?/) });
+      fireEvent.click(screen.getByText("Settings"));
+      fireEvent.click(await toggle(false));
+      await toggle(true);
+      expect(invoke).toHaveBeenCalledWith("downloads_action", {
+        account,
+        action: { kind: "setOffline", value: true },
+      });
+      expect(invoke).not.toHaveBeenCalledWith("server_disconnect");
+    } finally {
+      HTMLElement.prototype.scrollIntoView = scroll;
+    }
+  });
+});
+
 describe("TV device folders", () => {
   it("offers a local-only setup and remembers the selection on restart", async () => {
     invoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {

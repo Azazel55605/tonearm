@@ -653,14 +653,37 @@ function SyncAudio() {
 export function TvSettings({
   session,
   onSignOut,
+  onToggleOffline,
+  changingMode,
 }: {
   session: ServerInfo | null | undefined;
   onSignOut: () => void;
+  onToggleOffline?: () => void;
+  changingMode?: boolean;
 }) {
   const { data: info } = useTvLoad(() => appInfo(), "info");
   return (
     <div className="tv-page tv-scroll tv-settings">
       <h1 className="tv-page__title">Settings</h1>
+      {session && onToggleOffline && (
+        <Section id="tv-connection" title="Connection">
+          <div className="tv-choices">
+            <Choice
+              id="tv-offline"
+              kind="switch"
+              label="Offline mode"
+              detail={
+                changingMode
+                  ? "Saving…"
+                  : "Use downloads and music on this TV. Turn off to reconnect to your server."
+              }
+              selected={!!session.offlineMode}
+              initial={!!session.offlineMode}
+              onSelect={onToggleOffline}
+            />
+          </div>
+        </Section>
+      )}
       {(!session || session.offlineMode) && <TvDeviceFolders />}
       <TvScenes />
       <Output />
@@ -687,7 +710,7 @@ export function TvSettings({
           <p className="tv-hint">Playing music stored on this TV.</p>
         )}
         <div className="tv-chips">
-          <button type="button" className="tv-pill" onClick={onSignOut}>
+          <button type="button" className="tv-pill" disabled={changingMode} onClick={onSignOut}>
             {session ? "Sign out" : "Connect to a server"}
           </button>
         </div>

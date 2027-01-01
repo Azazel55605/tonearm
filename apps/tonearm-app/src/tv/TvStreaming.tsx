@@ -223,7 +223,13 @@ function ProviderHome({ status }: { status: ProviderStatus }) {
   );
 }
 
-export function TvStreaming({ session }: { session: ServerInfo | null | undefined }) {
+export function TvStreaming({
+  session,
+  onSettings,
+}: {
+  session: ServerInfo | null | undefined;
+  onSettings?: () => void;
+}) {
   const { scope, remember } = useTv();
   const account = scope === "server" && session ? session.username : null;
   const { data, error } = useTvLoad(
@@ -242,6 +248,13 @@ export function TvStreaming({ session }: { session: ServerInfo | null | undefine
             ? "Offline mode is on. Turn it off in Settings to listen to streaming services and radio."
             : "Streaming services and radio play through a Tonearm server. Sign in to one in Settings."}
         </p>
+        {onSettings && (
+          <div className="tv-chips">
+            <button type="button" className="tv-pill" data-tv-default onClick={onSettings}>
+              Open Settings
+            </button>
+          </div>
+        )}
       </div>
     );
   }

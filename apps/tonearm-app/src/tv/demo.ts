@@ -178,6 +178,8 @@ function resolve(c: TvCollection): { folders: Folder[]; tracks: Track[] } {
       return { folders: [], tracks: tracks.filter((t) => t.artist.id === c.id) };
     case "folder":
       return folderListing(c.path);
+    case "downloads":
+      return { folders: [], tracks: tracks.slice(0, 40) };
     case "favourites":
       return { folders: [], tracks: tracks.filter((t) => t.id % 7 === 0) };
     case "playlist":
@@ -285,7 +287,8 @@ function tvPage(offset: number, limit: number): TvPage {
 // ---------- Server API ----------
 
 let signedIn = !new URLSearchParams(location.search).has("signin");
-const session = {
+let session = {
+  offlineMode: new URLSearchParams(location.search).has("offline"),
   url: "https://music.example:8350",
   username: "listener",
   role: "user",
@@ -820,6 +823,11 @@ export function installTvDemo() {
             throw new Error("Wrong username or password. In the demo the password is “demo”.");
           signedIn = true;
           return session;
+        case "downloads_action": {
+          const action = args.action as { kind: string; value: boolean };
+          if (action.kind === "setOffline") session = { ...session, offlineMode: action.value };
+          return null;
+        }
         case "server_disconnect":
           signedIn = false;
           return null;

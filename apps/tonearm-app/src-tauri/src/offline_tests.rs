@@ -530,6 +530,29 @@ fn device_music_retires_playing_and_paused_streams_immediately() {
 }
 
 #[test]
+fn tv_downloads_survive_offline_restart_and_return_to_the_same_account() {
+    let mut lib = Library::new();
+    let track = lib.scan("TV/song.flac", 72);
+    let id = track["id"].as_i64().unwrap();
+    lib.save("folder:1:TV", json!([track]));
+    wait(|| lib.downloads().file(id).is_some());
+    lib.act(json!({"kind":"setOffline", "value":true}));
+    lib.reopen();
+    assert!(lib.server.info().unwrap().offline_mode);
+    let store = lib.downloads();
+    assert!(crate::tv::Rows::downloads(&store, "other-account").is_err());
+    let saved = crate::tv::Rows::downloads(&store, &lib.account).unwrap();
+    assert_eq!(saved.tracks.len(), 1);
+    let (queue, _) = crate::connect::queue_rows(&saved.tracks).unwrap();
+    assert_eq!(queue[0].id, id);
+    lib.server.track(id, "song.flac").unwrap().open().unwrap();
+    lib.act(json!({"kind":"setOffline", "value":false}));
+    lib.server.get("auth/me").unwrap();
+    assert!(!lib.server.info().unwrap().offline_mode);
+    assert!(store.file(id).is_some());
+}
+
+#[test]
 fn car_browses_the_server_and_only_finished_downloads_when_offline() {
     let lib = Library::new();
     let track = lib.scan("Pop & Rock/Live/song.flac", 72);

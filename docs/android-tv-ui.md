@@ -26,6 +26,12 @@ Android keyboard, folder picker and audio output.
   can be offline. Respect `offlineMode`. On sign-out call `server.disconnect()`,
   clear account-specific UI state and ignore late replies for the old account.
 
+A signed-in listener can change **Settings → Connection → Offline mode**
+without signing out. Streaming links to the switch while offline. Home
+then offers Downloads alongside the device library. Library → Downloads
+works in either mode and lists completed tracks for the current account.
+Use `/tv.html?offline` to preview a saved offline session.
+
 ## Screens
 
 Paths below are relative to [src/tv/](../apps/tonearm-app/src/tv/).
@@ -98,6 +104,11 @@ await tvCollection.play(first.handle, tvCollection.trackIndex(first, row));
   `{ kind: "folder", rootId, path }`, `{ kind: "favourites" }`,
   `{ kind: "playlist", id }` or `{ kind: "mix", id }`. Album and artist IDs
   are numbers. Playlist and mix IDs are strings.
+- Pass `tvDownloads(session)` to `open` to browse saved tracks. This supplies
+  `{ kind: "downloads", account }` to `tv_open`. Rust validates the account and
+  pages through the download store even when the ordinary library is set to
+  the device. Downloaded tracks keep their positive server IDs. Use
+  `setTvOffline(session, value)` to persist a change before switching views.
 - Rust keeps **one open collection**. Open on selection, never on hover or
   focus. Use `tvCollection.page(handle, offset, limit)` to page it. The limit
   is at most 32. Folders come first, then tracks directly in this folder.

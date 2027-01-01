@@ -10,6 +10,7 @@ import {
   type Folder,
   type Page,
   type SearchResults,
+  type ServerInfo,
   type Track,
 } from "../bridge";
 import type { PlaysPage } from "../listening";
@@ -21,7 +22,19 @@ export type TvCollection =
   | { kind: "album" | "artist"; id: number }
   | { kind: "playlist" | "mix"; id: string }
   | { kind: "folder"; rootId?: number; path?: string }
-  | { kind: "favourites" };
+  | { kind: "favourites" }
+  | { kind: "downloads"; account: string };
+
+export const tvDownloads = (session: ServerInfo) => ({
+  kind: "downloads" as const,
+  account: JSON.stringify([session.url, session.username]),
+});
+
+export const setTvOffline = (session: ServerInfo, value: boolean) =>
+  invoke<undefined>("downloads_action", {
+    account: tvDownloads(session).account,
+    action: { kind: "setOffline", value },
+  });
 
 export interface TvPage {
   handle: number;

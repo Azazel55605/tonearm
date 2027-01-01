@@ -261,7 +261,11 @@ export function TvCollectionPage({
       }}
     />
   ) : first && !total ? (
-    <p className="tv-empty">Nothing here yet.</p>
+    <p className="tv-empty">
+      {collection.kind === "downloads"
+        ? "No downloaded tracks on this TV yet."
+        : "Nothing here yet."}
+    </p>
   ) : (
     <div
       ref={list}

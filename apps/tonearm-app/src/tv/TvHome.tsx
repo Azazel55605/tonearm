@@ -1,11 +1,11 @@
-import { Play, RotateCcw } from "lucide-react";
+import { Download, Play, RotateCcw } from "lucide-react";
 import { Artwork } from "@tonearm/design";
 import { errorText, type ServerInfo, type Track } from "../bridge";
 import { connect } from "../connectBridge";
 import { useDevice } from "../device";
 import { TvDeviceFolders } from "./TvDeviceFolders";
 import { useTv } from "./context";
-import { tvTrackArt, tvLibrary } from "./library";
+import { tvDownloads, tvTrackArt, tvLibrary } from "./library";
 import { tvId } from "./nav";
 import { TvError, TvRow, TvTile, useTvLoad } from "./parts";
 import { tvPlayer } from "./player";
@@ -161,13 +161,34 @@ function RecentlyPlayed() {
 }
 
 export function TvHome({ session }: { session: ServerInfo | null | undefined }) {
-  const { scope } = useTv();
+  const { scope, push, playback } = useTv();
   return (
     <div className="tv-page tv-scroll">
       <h1 className="tv-visually-hidden">Home</h1>
       <div className="tv-heroes">
         <ContinueCard />
         {scope === "server" && session && <ResumeCard />}
+        {session?.offlineMode && (
+          <button
+            type="button"
+            id="tv-home-downloads"
+            className="tv-hero tv-hero--quiet"
+            data-tv-default={!playback?.current || undefined}
+            onClick={() =>
+              push({
+                name: "collection",
+                collection: tvDownloads(session),
+                header: { title: "Downloads" },
+              })
+            }
+          >
+            <Download className="tv-hero__icon" aria-hidden="true" size={28} />
+            <span className="tv-hero__text">
+              <span className="tv-hero__title">Downloads</span>
+              <span className="tv-hero__subtitle">Saved from your server</span>
+            </span>
+          </button>
+        )}
       </div>
       <RecentlyAdded />
       <RecentlyPlayed />

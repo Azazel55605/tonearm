@@ -43,6 +43,8 @@ export function useTrackMenu(): [ReactNode, (tracks: Track[], title: string) => 
   const end = tv.playback?.total ?? 0;
   const first = menu?.tracks[0];
   const single = menu?.tracks.length === 1 ? first : undefined;
+  // Downloads keep server IDs even when the TV is browsing device folders.
+  const trackScope = single && single.id < 0 ? "device" : "server";
   const element = (
     <Dialog open={!!menu} onClose={close} title={menu?.title ?? ""} className="tv-menu">
       {menu && (
@@ -62,7 +64,7 @@ export function useTrackMenu(): [ReactNode, (tracks: Track[], title: string) => 
           >
             Add to queue
           </button>
-          {single && !single.provider && (
+          {single && !single.provider && trackScope === tv.scope && (
             <>
               <button
                 type="button"

@@ -49,17 +49,24 @@ pub(crate) async fn tv_open(
     offset: usize,
     limit: usize,
 ) -> Result<Value, String> {
-    let path = collection.path()?;
     let handle = app.state::<AppState>().tv.clear();
+    let install = move |s: &AppState, rows| {
+        let rows = s.tv.install(handle, rows)?;
+        Ok(rows.page(handle, offset, limit))
+    };
+    if let Collection::Downloads { account } = collection {
+        return blocking(app, move |s| {
+            let store = s.server.downloads()?;
+            install(s, super::Rows::downloads(&store, &account)?)
+        })
+        .await;
+    }
+    let path = collection.path()?;
     let body = match scope {
         Scope::Server => crate::api_get(app.clone(), path).await?,
         Scope::Device => crate::device::local_get(app.clone(), path).await?,
     };
-    blocking(app, move |s| {
-        let rows = s.tv.install(handle, collection.decode(body)?)?;
-        Ok(rows.page(handle, offset, limit))
-    })
-    .await
+    blocking(app, move |s| install(s, collection.decode(body)?)).await
 }
 
 #[tauri::command]
