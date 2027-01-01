@@ -197,6 +197,23 @@ describe("the way in", () => {
 });
 
 describe("playing in this browser", () => {
+  it("refreshes stale library pages without replacing the active queue", async () => {
+    const now = Date.now();
+    const time = vi.spyOn(Date, "now").mockReturnValue(now);
+    await open();
+    fireEvent.click(await screen.findByText("First Light"));
+    click("Playlists");
+    await screen.findByRole("button", { name: "Evening drift" });
+    routes["GET /tracks"] = () => [200, { items: [first, track(4, "New recording")], total: 2 }];
+    time.mockReturnValue(now + 31_000);
+    click("Tracks");
+    expect(await screen.findByText("New recording")).toBeTruthy();
+    expect(screen.queryByText("Slow Tide")).toBeNull();
+    click("Now playing");
+    fireEvent.click(await screen.findByRole("tab", { name: "Queue" }));
+    expect(screen.getByText("2 tracks up next")).toBeTruthy();
+  });
+
   it("plays from a list, and offers Play when the browser wants a press first", async () => {
     vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValue(
       new DOMException("no", "NotAllowedError"),

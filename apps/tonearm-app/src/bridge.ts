@@ -158,6 +158,8 @@ export interface Track {
     lossless: boolean;
   };
   fileSize: number;
+  /** Source file SHA-256 when available from the server scanner. */
+  fileDigest?: string;
   fileName: string;
   /**
    * The library folder the file is in. Missing from older servers, from

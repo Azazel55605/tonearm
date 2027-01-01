@@ -152,6 +152,7 @@ pub(crate) struct TrackRow {
     artwork_id: Option<i64>,
     pub path: String,
     file_size: i64,
+    pub(super) file_digest: Option<String>,
     root_id: i64,
     dir: String,
     root_path: String,
@@ -195,6 +196,7 @@ pub(crate) fn track_dto(r: TrackRow, admin: bool) -> Track {
             lossless: r.lossless != 0,
         },
         file_size: r.file_size,
+        file_digest: r.file_digest,
         file_name,
         folder: TrackFolder {
             root_id: r.root_id,

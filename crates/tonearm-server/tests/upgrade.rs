@@ -45,6 +45,13 @@ async fn upgrade_from_015_preserves_library_history_and_manual_origins() {
     // nor opt an existing MusicBrainz user into online placement.
     for _ in 0..2 {
         let db = tonearm_server::db::open(&path).await.unwrap();
+        // A pre-upgrade device may still hold IDs higher than any surviving
+        // track. Keep that legacy range out of the allocator across reopens.
+        let next: i64 = sqlx::query_scalar("SELECT last_id + 1 FROM track_id_sequence")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert!(next > i64::from(u32::MAX) && !tonearm_core::is_provider_id(next));
         let preserved: bool = sqlx::query_scalar(
             "SELECT EXISTS(
             SELECT 1 FROM listening_tracks t
@@ -55,7 +62,7 @@ async fn upgrade_from_015_preserves_library_history_and_manual_origins() {
             JOIN artist_origins o ON o.artist_key=a.artist_key AND o.source='Booklet'
             JOIN origin_run r ON r.state='idle' AND NOT r.after_scans
             JOIN enrichment_settings s ON s.id=r.id AND s.music_brainz
-            WHERE t.title='Track' AND t.artist='Test artist'
+            WHERE t.id=1 AND t.title='Track' AND t.artist='Test artist'
         )",
         )
         .fetch_one(&db)

@@ -151,6 +151,7 @@ impl Row {
                 i64::try_from(f.stream_len_for(minutes, channels)).unwrap_or_default()
             }),
             file_name: format!("{}.{ext}", self.id),
+            file_digest: None,
             folder: TrackFolder {
                 root_id: 0,
                 root_name: label.into(),

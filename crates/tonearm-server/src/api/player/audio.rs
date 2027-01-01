@@ -77,14 +77,14 @@ pub(super) async fn stream(
 ) -> ApiResult<Response> {
     p.require(Scope::Stream)?;
     let row = library::track_row(&s, id).await?;
-    let stamp = media::version(&row.path).await?;
+    let stamp = media::version(&row).await?;
     let (encoding, mime) = match q.format {
         Representation::Original => (None, original_type(&row.codec, &row.path)),
         Representation::Flac => (Some(Encoding::Flac), "audio/flac"),
         Representation::Mp3 => (Some(Encoding::Mp3(320)), "audio/mpeg"),
     };
     let mut res = if let Some(enc) = encoding {
-        let file = s.renditions.get(&row.path, &stamp, enc).await.map_err(|_| {
+        let file = s.renditions.get(&row, &stamp, enc).await.map_err(|_| {
             ApiError::Unprocessable(
                 "The server couldn't prepare this audio format. Try another format or check FFmpeg.".into()
             )

@@ -39,6 +39,18 @@ fn estimate(quality: Quality, ms: u64, start: u64, end: Option<u64>, file_size: 
     }
 }
 impl Track {
+    fn digest(&self) -> Option<&str> {
+        self.metadata
+            .get("fileDigest")?
+            .as_str()
+            .filter(|s| is_digest(s))
+    }
+
+    fn matches_source(&self, saved: &BTreeMap<i64, String>) -> bool {
+        self.digest()
+            .is_none_or(|d| saved.get(&self.id).is_some_and(|s| s == d))
+    }
+
     fn projected(&self, quality: Quality) -> u64 {
         let value = |field: &str| self.metadata.get(field).and_then(Value::as_u64);
         estimate(
@@ -138,6 +150,9 @@ struct Catalog {
     stored: BTreeMap<i64, u64>,
     #[serde(skip)]
     encoded: BTreeMap<i64, Quality>,
+    /// What is actually on disk. A newer source may already be queued.
+    #[serde(skip)]
+    digests: BTreeMap<i64, String>,
 }
 impl Catalog {
     fn add(&mut self, info: Item, mut tracks: Vec<Track>) -> Result<(), String> {
@@ -180,9 +195,12 @@ impl Catalog {
         for e in &mut self.entries {
             for old in &mut e.tracks {
                 if let Some(new) = updates.get(&old.id) {
-                    if old.file_size != new.file_size || old.file_name != new.file_name {
+                    if new.digest().is_none()
+                        && (old.file_size != new.file_size || old.file_name != new.file_name)
+                    {
                         self.stored.remove(&old.id);
                         self.encoded.remove(&old.id);
+                        self.digests.remove(&old.id);
                     }
                     if e.item.key != info.key {
                         old.clone_from(new);
@@ -245,6 +263,9 @@ impl Catalog {
         sizes
     }
     fn bytes(&self, t: &Track, q: Quality) -> u64 {
+        if !t.matches_source(&self.digests) {
+            return t.projected(q);
+        }
         self.stored
             .get(&t.id)
             .copied()
@@ -259,7 +280,21 @@ impl Catalog {
             id,
             self.quality(id),
             self.stored.get(&id).copied().unwrap_or_default(),
+            self.digests.get(&id).map(String::as_str),
         )
+    }
+    fn record_file(&mut self, id: i64, size: u64, quality: Quality, digest: Option<&str>) {
+        self.stored.insert(id, size);
+        if quality == Quality::Original {
+            self.encoded.remove(&id);
+        } else {
+            self.encoded.insert(id, quality);
+        }
+        if let Some(digest) = digest {
+            self.digests.insert(id, digest.to_owned());
+        } else {
+            self.digests.remove(&id);
+        }
     }
     fn playable(&self, t: &Track) -> Track {
         let mut t = t.clone();
@@ -286,7 +321,7 @@ impl Catalog {
     fn advance(&mut self) {
         for e in &mut self.entries {
             while e.tracks.get(e.cursor).is_some_and(|t| {
-                self.stored.contains_key(&t.id) && e.current_file(t.id, &self.encoded)
+                self.stored.contains_key(&t.id) && e.current_file(t, &self.encoded, &self.digests)
             }) {
                 e.cursor += 1;
             }
@@ -389,6 +424,7 @@ struct Active {
     key: String,
     progress: Progress,
     original_size: u64,
+    digest: Option<String>,
 }
 #[derive(Default)]
 struct RotationWork {
@@ -444,20 +480,46 @@ impl std::fmt::Debug for Downloads {
         f.debug_struct("Downloads").finish_non_exhaustive()
     }
 }
-fn audio_path(dir: &Path, id: i64, quality: Quality, len: u64) -> PathBuf {
-    if let Some(kbps) = quality.kbps() {
-        return dir.join(format!("{id}.{kbps}.{len}.mp3"));
-    }
-    dir.join(format!("{id}.audio"))
+fn is_digest(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
-fn saved_file(path: &Path, sizes: &BTreeMap<i64, u64>) -> Option<(i64, u64, Quality)> {
+
+fn hex_digest(bytes: impl IntoIterator<Item = u8>) -> String {
+    let mut hash = String::with_capacity(64);
+    for byte in bytes {
+        let _ = write!(hash, "{byte:02x}");
+    }
+    hash
+}
+
+// Publish the source revision and verified length together with the bytes in
+// one rename. A crash or failed replacement leaves the old file identifiable.
+fn audio_path(dir: &Path, id: i64, quality: Quality, len: u64, digest: Option<&str>) -> PathBuf {
+    dir.join(match (quality.kbps(), digest) {
+        (Some(kbps), Some(hash)) => format!("{id}.{kbps}.{len}.{hash}.mp3"),
+        (None, Some(hash)) => format!("{id}.{len}.{hash}.audio"),
+        (Some(kbps), None) => format!("{id}.{kbps}.{len}.mp3"),
+        (None, None) => format!("{id}.audio"),
+    })
+}
+fn saved_file<'a>(
+    path: &'a Path,
+    sizes: &BTreeMap<i64, u64>,
+) -> Option<(i64, u64, Quality, Option<&'a str>)> {
     let stem = path.file_stem()?.to_str()?;
+    let (stem, digest) = stem
+        .rsplit_once('.')
+        .filter(|(_, s)| is_digest(s))
+        .map_or((stem, None), |(prefix, hash)| (prefix, Some(hash)));
     let (id, sz, q) = if path.extension()? == "mp3" {
         let (id, rest) = stem.split_once('.')?;
         let (rate, len) = rest.split_once('.')?;
         let q: Quality = serde_json::from_value(json!(rate)).ok()?;
         q.kbps()?;
         (id.parse().ok()?, len.parse().ok()?, q)
+    } else if digest.is_some() {
+        let (id, len) = stem.split_once('.')?;
+        (id.parse().ok()?, len.parse().ok()?, Quality::Original)
     } else {
         let id = stem.parse().ok()?;
         (id, *sizes.get(&id)?, Quality::Original)
@@ -465,7 +527,7 @@ fn saved_file(path: &Path, sizes: &BTreeMap<i64, u64>) -> Option<(i64, u64, Qual
     (sizes.contains_key(&id)
         && sz > 0
         && fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == sz))
-    .then_some((id, sz, q))
+    .then_some((id, sz, q, digest))
 }
 
 fn read_catalog(dir: &Path) -> Result<Catalog, String> {
@@ -484,27 +546,36 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
             .extension()
             .is_some_and(|ext| ext == "audio" || ext == "mp3")
         {
-            if let Some((id, size, q)) = saved_file(&path, &sizes) {
+            if let Some((id, size, q, digest)) = saved_file(&path, &sizes) {
                 // A crash after publishing a new rendition but before deleting the
                 // prior one may leave two complete files. Prefer the selected quality
                 // regardless of the order in which the filesystem enumerates them.
                 if catalog.stored.contains_key(&id) {
-                    let wanted = catalog
+                    let (wanted, source) = catalog
                         .entries
                         .iter()
-                        .find(|e| e.tracks.iter().any(|t| t.id == id))
-                        .map(|e| e.quality);
-                    if wanted != Some(q) || catalog.quality(id) == q {
+                        .find_map(|e| {
+                            e.tracks
+                                .iter()
+                                .find(|t| t.id == id)
+                                .map(|t| (e.quality, t.digest()))
+                        })
+                        .expect("saved file belongs to this catalogue");
+                    let rank = |quality, version| {
+                        (source.is_none() || version == source, quality == wanted)
+                    };
+                    if rank(q, digest)
+                        <= rank(
+                            catalog.quality(id),
+                            catalog.digests.get(&id).map(String::as_str),
+                        )
+                    {
                         fs::remove_file(path).map_err(|e| e.to_string())?;
                         continue;
                     }
                     fs::remove_file(catalog.path(dir, id)).map_err(|e| e.to_string())?;
-                    catalog.encoded.remove(&id);
                 }
-                catalog.stored.insert(id, size);
-                if q != Quality::Original {
-                    catalog.encoded.insert(id, q);
-                }
+                catalog.record_file(id, size, q, digest);
             } else {
                 fs::remove_file(path).map_err(|e| e.to_string())?;
             }
@@ -525,6 +596,7 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
         }
         catalog.stored.retain(|id, _| keep.contains_key(id));
         catalog.encoded.retain(|id, _| keep.contains_key(id));
+        catalog.digests.retain(|id, _| keep.contains_key(id));
     }
     catalog.reconcile();
     Ok(catalog)
@@ -532,10 +604,7 @@ fn read_catalog(dir: &Path) -> Result<Catalog, String> {
 impl Downloads {
     pub fn open(root: &Path, client: Client, username: &str, notify: Notify) -> Arc<Self> {
         let account = json!([client.base_url(), username]).to_string();
-        let mut hash = String::with_capacity(64);
-        for b in Sha256::digest(account.as_bytes()) {
-            let _ = write!(hash, "{b:02x}");
-        }
+        let hash = hex_digest(Sha256::digest(account.as_bytes()));
         let dir = root.join(hash);
         let owner = (|| {
             fs::create_dir_all(&dir)?;
@@ -771,10 +840,11 @@ impl Downloads {
                 item["dynamicSource"] = json!(source);
             }
             let tracks: Vec<_> = entry.tracks.iter().map(|track| {
+                let current = entry.current_file(track, &s.catalog.encoded, &s.catalog.digests);
                 json!({
                     "id": track.id,
-                    "bytes": if entry.current_file(track.id, &s.catalog.encoded) { s.catalog.bytes(track,entry.quality) } else { track.projected(entry.quality) },
-                    "replacing": s.catalog.stored.contains_key(&track.id) && !entry.current_file(track.id, &s.catalog.encoded),
+                    "bytes": if current { s.catalog.bytes(track,entry.quality) } else { track.projected(entry.quality) },
+                    "replacing": s.catalog.stored.contains_key(&track.id) && !current,
                     "artist": track.metadata.get("artist").and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or_default(),
                     "title": track.metadata.get("title").and_then(Value::as_str).unwrap_or(&track.file_name),
                 })
@@ -787,7 +857,8 @@ impl Downloads {
                 json!(entry.state)
             };
             item["failure"] = entry.error.as_ref().map_or(Value::Null, |reason| {
-                let pending = entry.tracks.iter().filter(|t| !s.catalog.stored.contains_key(&t.id)).count();
+                let pending = entry.tracks.iter().filter(|t| !s.catalog.stored.contains_key(&t.id)
+                    || !entry.current_file(t, &s.catalog.encoded, &s.catalog.digests)).count();
                 json!({"tracks": pending, "reason": reason})
             });
             item
@@ -860,6 +931,7 @@ impl Downloads {
         let needed = next.sizes();
         next.stored.retain(|id, _| needed.contains_key(id));
         next.encoded.retain(|id, _| needed.contains_key(id));
+        next.digests.retain(|id, _| needed.contains_key(id));
         if !next.materials.is_empty() {
             let albums: BTreeSet<_> = next
                 .entries
@@ -882,7 +954,9 @@ impl Downloads {
                         && e.quality == active.quality
                         && e.state == Status::Waiting
                         && e.tracks.iter().any(|t| {
-                            t.id == active.progress.id && t.file_size == active.original_size
+                            t.id == active.progress.id
+                                && t.file_size == active.original_size
+                                && t.digest() == active.digest.as_deref()
                         })
                 }))
         {
@@ -988,6 +1062,7 @@ impl Downloads {
                 sequence,
                 quality,
                 original_size: track.file_size,
+                digest: track.digest().map(str::to_owned),
                 key: key.clone(),
                 progress: Progress {
                     id: track.id,
@@ -997,9 +1072,68 @@ impl Downloads {
             drop(s);
             (self.notify)(&self.account, None);
             service.get_or_insert_with(TransferGuard::start);
+            if self.adopt_original(&track, quality, sequence) {
+                continue;
+            }
             let result = self.retry_transfer(&track, quality, sequence);
             self.finish_transfer(&track, &key, quality, sequence, result);
         }
+    }
+
+    // On the first sync after an upgrade, verify a legacy original locally
+    // instead of downloading the whole library. Never hash under the mutex.
+    fn adopt_original(&self, track: &Track, quality: Quality, sequence: u64) -> bool {
+        let Some(expected) = track.digest() else {
+            return false;
+        };
+        let old = {
+            let s = self.lock();
+            if quality != Quality::Original
+                || s.catalog.quality(track.id) != Quality::Original
+                || s.catalog.digests.contains_key(&track.id)
+                || s.catalog.stored.get(&track.id) != Some(&track.file_size)
+            {
+                return false;
+            }
+            s.catalog.path(&self.dir, track.id)
+        };
+        let Ok(mut file) = fs::File::open(&old) else {
+            return false;
+        };
+        let mut sha = Sha256::new();
+        let mut buf = vec![0; 128 * 1024];
+        loop {
+            if !self.lock().transferring(sequence) {
+                return false;
+            }
+            match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => sha.update(&buf[..n]),
+                Err(_) => return false,
+            }
+        }
+        drop(file);
+        if hex_digest(sha.finalize()) != expected {
+            return false;
+        }
+        let mut s = self.lock();
+        let dest = audio_path(
+            &self.dir,
+            track.id,
+            quality,
+            track.file_size,
+            Some(expected),
+        );
+        if !s.transferring(sequence) || fs::rename(old, dest).is_err() {
+            return false;
+        }
+        s.catalog
+            .record_file(track.id, track.file_size, quality, Some(expected));
+        s.active = None;
+        s.catalog.advance();
+        drop(s);
+        (self.notify)(&self.account, None);
+        true
     }
 
     fn finish_transfer(
@@ -1029,6 +1163,9 @@ impl Downloads {
                             .stored
                             .values()
                             .sum::<u64>()
+                            .saturating_sub(
+                                s.catalog.stored.get(&track.id).copied().unwrap_or_default(),
+                            )
                             .saturating_add(s.catalog.material_bytes())
                             .saturating_add(len)
                             > limit
@@ -1037,7 +1174,13 @@ impl Downloads {
                 Err("Storage limit reached. Increase the download limit and try again.".into())
             }
             Ok(Some((file, len))) => file
-                .persist(audio_path(&self.dir, track.id, quality, len))
+                .persist(audio_path(
+                    &self.dir,
+                    track.id,
+                    quality,
+                    len,
+                    track.digest(),
+                ))
                 .map(|_| Some(len))
                 .map_err(|e| e.to_string()),
             Ok(None) => Ok(None),
@@ -1046,18 +1189,33 @@ impl Downloads {
         let complete = matches!(stored, Ok(Some(_)));
         match stored {
             Ok(Some(len)) => {
+                if s.catalog.stored.contains_key(&track.id)
+                    && !track.matches_source(&s.catalog.digests)
+                {
+                    for kind in ["lyrics", "fade"] {
+                        let _ = fs::remove_file(self.dir.join(format!("{kind}-{}.json", track.id)));
+                    }
+                }
                 if automatic
                     && (s.catalog.stored.contains_key(&track.id) || s.catalog.has_previous())
                 {
-                    if let Err(e) = self.replace_dynamic(&mut s, track.id, quality, len) {
+                    if let Err(e) = self.replace_dynamic(&mut s, track, quality, len) {
                         s.storage_error = Some(e);
                     }
                 } else {
-                    s.catalog.stored.insert(track.id, len);
-                    if quality != Quality::Original {
-                        s.catalog.encoded.insert(track.id, quality);
-                    }
+                    let old = s
+                        .catalog
+                        .stored
+                        .contains_key(&track.id)
+                        .then(|| s.catalog.path(&self.dir, track.id));
+                    s.catalog
+                        .record_file(track.id, len, quality, track.digest());
                     s.catalog.advance();
+                    if let Some(path) = old
+                        && path != s.catalog.path(&self.dir, track.id)
+                    {
+                        let _ = fs::remove_file(path);
+                    }
                 }
             }
             Ok(None) => {}
@@ -1131,6 +1289,8 @@ impl Downloads {
             return Err("File size changed. Sync downloads and try again.".into());
         }
         let mut reader = audio.reader;
+        let mut verify =
+            (quality == Quality::Original && track.digest().is_some()).then(Sha256::new);
         let mut bytes = 0u64;
         let mut buf = vec![0; 128 * 1024];
         let mut last = Instant::now();
@@ -1159,11 +1319,19 @@ impl Downloads {
             }
             file.write_all(&buf[..n])
                 .map_err(|e| format!("Cannot save audio: {e}"))?;
+            if let Some(hash) = &mut verify {
+                hash.update(&buf[..n]);
+            }
         }
         if bytes != expected {
             return Err(format!(
                 "Incomplete audio file ({bytes} of {expected} bytes)."
             ));
+        }
+        if let Some(hash) = verify
+            && Some(hex_digest(hash.finalize()).as_str()) != track.digest()
+        {
+            return Err("File contents changed. Sync downloads and try again.".into());
         }
         file.as_file().sync_all().map_err(|e| e.to_string())?;
         Ok(Some((file, bytes)))

@@ -112,10 +112,16 @@ impl Entry {
         self.item.key.starts_with("dynamic:")
     }
 
-    pub(super) fn current_file(&self, id: i64, encoded: &BTreeMap<i64, Quality>) -> bool {
-        !self.automatic()
-            || self.item.key == PREVIOUS
-            || encoded.get(&id).copied().unwrap_or_default() == self.quality
+    pub(super) fn current_file(
+        &self,
+        track: &Track,
+        encoded: &BTreeMap<i64, Quality>,
+        digests: &BTreeMap<i64, String>,
+    ) -> bool {
+        self.item.key == PREVIOUS
+            || (track.matches_source(digests)
+                && (!self.automatic()
+                    || encoded.get(&track.id).copied().unwrap_or_default() == self.quality))
     }
 
     fn automatic_entry(key: String, title: &str, quality: Quality, tracks: Vec<Track>) -> Self {
@@ -291,7 +297,9 @@ impl Catalog {
                 let saved = self.stored.get(&t.id).copied().unwrap_or_default();
                 let ready = saved > 0
                     && (previous
-                        || self.encoded.get(&t.id).copied().unwrap_or_default() == entry.quality);
+                        || (t.matches_source(&self.digests)
+                            && self.encoded.get(&t.id).copied().unwrap_or_default()
+                                == entry.quality));
                 let bytes = if ready {
                     saved
                 } else {
@@ -341,22 +349,18 @@ impl Downloads {
     pub(super) fn replace_dynamic(
         &self,
         state: &mut State,
-        id: i64,
+        track: &Track,
         quality: Quality,
         len: u64,
     ) -> Result<(), String> {
+        let id = track.id;
         let old = state
             .catalog
             .stored
             .contains_key(&id)
             .then(|| state.catalog.path(&self.dir, id));
         let mut next = state.catalog.clone();
-        next.stored.insert(id, len);
-        if quality == Quality::Original {
-            next.encoded.remove(&id);
-        } else {
-            next.encoded.insert(id, quality);
-        }
+        next.record_file(id, len, quality, track.digest());
         self.commit(state, next, false)?;
         if let Some(path) = old
             && path != state.catalog.path(&self.dir, id)

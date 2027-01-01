@@ -301,15 +301,22 @@ impl Downloads {
         Ok(files)
     }
 
-    // A single saved song has no changing collection to reconcile. On a
-    // manual refresh, update only credits for the same file and CUE cut.
-    fn single_credits(&self, generation: u64, changes: &Changes) -> Result<Vec<Refreshed>, String> {
+    // Pinned singles have no parent collection to refresh their source.
+    // Resolve them in batches once per library revision. A missing original
+    // must keep its own saved copy even if it is absent from the server.
+    fn singles(
+        &self,
+        generation: u64,
+        changes: &Changes,
+        force: bool,
+    ) -> Result<Vec<Refreshed>, String> {
         let songs: Vec<_> = {
             let s = self.lock();
             s.catalog
                 .entries
                 .iter()
                 .filter(|e| e.item.kind == "track" && e.state != Status::Paused)
+                .filter(|e| force || e.revision.as_ref() != Some(&changes.stamp(&e.item)))
                 .filter_map(|e| Some((e.item.clone(), e.tracks.first()?.clone())))
                 .collect()
         };
@@ -325,20 +332,22 @@ impl Downloads {
                 .join(",");
             let tracks: Vec<Track> = decode(self.get(&format!("cast/queue/tracks?ids={ids}"))?)?;
             for (item, old) in batch {
-                let Some(new) = tracks.iter().find(|t| {
-                    t.id == old.id
-                        && t.file_size == old.file_size
-                        && t.file_name == old.file_name
-                        && t.album_id() == old.album_id()
-                        && t.metadata.get("startMs") == old.metadata.get("startMs")
-                }) else {
-                    continue;
-                };
-                if let Some(credits) = new.metadata.get("credits").filter(|c| c.is_array()) {
-                    let mut row = old.clone();
-                    row.metadata.insert("credits".into(), credits.clone());
-                    updated.push((item.clone(), vec![row], changes.stamp(item)));
-                }
+                let new = tracks
+                    .iter()
+                    .find(|t| {
+                        t.id == old.id
+                            && t.file_name == old.file_name
+                            && t.metadata.get("startMs") == old.metadata.get("startMs")
+                            && old.metadata.get("folder").is_none_or(|folder| {
+                                t.metadata.get("folder").is_some_and(|f| {
+                                    f["rootId"] == folder["rootId"] && f["path"] == folder["path"]
+                                })
+                            })
+                            && (t.digest().is_some()
+                                || (t.file_size == old.file_size && t.album_id() == old.album_id()))
+                    })
+                    .unwrap_or(old);
+                updated.push((item.clone(), vec![new.clone()], changes.stamp(item)));
             }
         }
         Ok(updated)
@@ -401,14 +410,14 @@ impl Downloads {
                 })
                 .collect()
         };
-        let mut loaded = Vec::new();
         let mut problem = None;
-        if force {
-            match self.single_credits(generation, &changes) {
-                Ok(tracks) => loaded = tracks,
-                Err(e) => problem = Some(format!("Couldn't refresh track credits. {e}")),
+        let mut loaded = match self.singles(generation, &changes, force) {
+            Ok(tracks) => tracks,
+            Err(e) => {
+                problem = Some(format!("Couldn't refresh saved tracks. {e}"));
+                vec![]
             }
-        }
+        };
         if pending.is_empty() && loaded.is_empty() && problem.is_none() {
             // A successful authenticated probe is enough to resume interrupted
             // audio even if no collection's membership has changed.

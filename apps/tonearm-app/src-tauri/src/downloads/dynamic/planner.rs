@@ -213,6 +213,9 @@ impl Plan {
             .flat_map(|e| &e.tracks)
             .filter_map(|t| {
                 let prev = old.get(&t.id)?;
+                if t.digest().is_some() {
+                    return None;
+                }
                 (prev.file_name != t.file_name
                     || prev.file_size != t.file_size
                     || prev.metadata.get("startMs") != t.metadata.get("startMs"))
@@ -236,6 +239,7 @@ impl Plan {
             for t in &entry.tracks {
                 if c.stored.contains_key(&t.id)
                     && c.quality(t.id) == entry.quality
+                    && t.matches_source(&c.digests)
                     && !changed.contains(&t.id)
                 {
                     kept.insert(t.id);
@@ -285,10 +289,12 @@ impl Plan {
             .filter(|t| !chosen.contains(&t.id) && next.stored.contains_key(&t.id))
             .cloned()
             .collect();
-        // An ID reused for a different file must never point to the old bytes.
+        // Legacy servers have only names, sizes and CUE offsets. Versioned
+        // replacements can keep playing the old file until publication.
         for id in self.changed(next) {
             next.stored.remove(&id);
             next.encoded.remove(&id);
+            next.digests.remove(&id);
         }
         next.entries.retain(|e| !e.automatic());
         for entry in &mut self.entries {

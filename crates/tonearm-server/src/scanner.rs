@@ -825,11 +825,11 @@ async fn upsert_track(
     let channels = a.channels.map(i64::from);
     let bitrate = a.bitrate_kbps.map(i64::from);
     let id = sqlx::query_scalar!(
-        r#"INSERT INTO tracks (file_id, cue_file_id, album_id, artist_id, title, track_number, disc_number,
+        r#"INSERT INTO tracks (id, file_id, cue_file_id, album_id, artist_id, title, track_number, disc_number,
             year, genre, composer, duration_ms, start_ms, end_ms, codec, sample_rate, bit_depth, channels,
             bitrate_kbps, lossless, musicbrainz_recording_id, replaygain_track_gain, replaygain_track_peak,
             replaygain_album_gain, replaygain_album_peak, lyrics, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES ((SELECT last_id + 1 FROM track_id_sequence), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (file_id, start_ms) DO UPDATE SET
             cue_file_id = excluded.cue_file_id, album_id = excluded.album_id, artist_id = excluded.artist_id,
             title = excluded.title, track_number = excluded.track_number, disc_number = excluded.disc_number,

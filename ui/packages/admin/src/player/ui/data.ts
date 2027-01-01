@@ -99,23 +99,25 @@ export function usePages<T extends { id: number }>(
   fetch: (page: { offset: number; limit: number }) => Promise<{ items: T[]; total: number }>,
 ) {
   const { cache } = useApp();
-  const first = async (): Promise<Paged<T>> => {
-    const page = await fetch({ offset: 0, limit: PAGE });
-    return { ...page, read: page.items.length };
-  };
   const { data, error, reload } = useData<Paged<T>>(key, async () => {
-    // Coming back to a list keeps every page already read, and its place.
-    return cache.peek<Paged<T>>(key) ?? first();
+    // DataCache already reuses fresh pages. When stale, revalidate from the
+    // start in one bounded request. The old list stays visible until it lands.
+    cache.drop(key + "/more");
+    const read = cache.peek<Paged<T>>(key)?.read ?? 0;
+    const page = await fetch({ offset: 0, limit: Math.min(500, Math.max(PAGE, read)) });
+    return { ...page, read: page.items.length };
   });
   const more = useSyncExternalStore(cache.subscribe, () => cache.entry(key + "/more"));
   const done = !!data && data.read >= data.total;
   const next = useCallback(async () => {
     const now = cache.peek<Paged<T>>(key);
-    if (!now || now.read >= now.total || cache.isLoading(key + "/more")) return;
+    if (!now || now.read >= now.total || cache.isLoading(key) || cache.isLoading(key + "/more"))
+      return;
     await cache.load(
       key + "/more",
       async () => {
         const page = await fetch({ offset: now.read, limit: PAGE });
+        if (cache.isLoading(key) || cache.peek(key) !== now) return;
         const known = new Set(now.items.map((item) => item.id));
         const fresh = page.items.filter((item) => !known.has(item.id));
         // An empty page before the end: rows were removed meanwhile.

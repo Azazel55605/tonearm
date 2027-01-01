@@ -70,10 +70,7 @@ impl Library {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let audio = tonearm_engine::testing::signal(155_000, 2, 24, seed);
         tonearm_engine::testing::write_flac(&path, 96_000, 24, 2, &audio);
-        self.rt
-            .block_on(self.state.scanner.start(false, None))
-            .unwrap();
-        wait(|| self.server.get("library/changes").unwrap()["scanning"] == false);
+        self.rescan(false);
         self.server
             .get("library/folders/tracks?root=1")
             .unwrap()
@@ -83,6 +80,12 @@ impl Library {
             .find(|t| t["fileName"] == path.file_name().unwrap().to_str().unwrap())
             .unwrap()
             .clone()
+    }
+    fn rescan(&self, full: bool) {
+        self.rt
+            .block_on(self.state.scanner.start(full, None))
+            .unwrap();
+        wait(|| self.server.get("library/changes").unwrap()["scanning"] == false);
     }
     fn downloads(&self) -> Arc<Downloads> {
         self.server.downloads().unwrap()
@@ -100,6 +103,208 @@ impl Library {
         self.server = Server::load(&self.root.path().join("unused"));
         self.server = Server::load(&dir);
     }
+}
+
+#[test]
+fn replacement_never_inherits_a_checkpoint_download_or_offline_listen() {
+    let lib = Library::new();
+    let original = lib.scan("Home/one.flac", 4);
+    let id = original["id"].as_i64().unwrap();
+    let client = lib.server.client().unwrap();
+    lib.save(&format!("track:{id}"), json!([original]));
+    wait(|| lib.downloads().file(id).is_some());
+    let saved = fs::read(lib.downloads().file(id).unwrap()).unwrap();
+    let queue = json!({"ids":[id],"index":0,"positionMs":10600,"shuffle":false,"repeat":"off"});
+    client.post_json("connect/resume", &queue).unwrap();
+    let listen = |key| {
+        client.post_json("plays", &json!({"plays":[{
+            "id":key,"trackId":id,"startedAt":1000,"playedMs":1600,"counted":true,
+            "title":original["title"],"artist":original["artist"]["name"],"album":original["album"]["name"]
+        }]})).unwrap();
+    };
+    listen("before");
+
+    fs::remove_file(lib.root.path().join("music/Home/one.flac")).unwrap();
+    lib.rescan(true);
+    let replacement = lib.scan("Now/new.flac", 93);
+    let new_id = replacement["id"].as_i64().unwrap();
+    assert!(new_id > id);
+    lib.rescan(true);
+    assert_eq!(
+        lib.server.get(&format!("tracks/{new_id}")).unwrap()["fileName"],
+        "new.flac"
+    );
+    let resume = &client.get_json("connect").unwrap()["resume"]["queue"];
+    assert_eq!(resume["ids"], json!([id]));
+    assert_eq!(
+        client
+            .get_json(&format!("cast/queue/tracks?ids={id}"))
+            .unwrap(),
+        json!([])
+    );
+
+    listen("offline");
+    let history = client.get_json("plays").unwrap();
+    let plays = history["plays"].as_array().unwrap();
+    assert_eq!(plays.len(), 2);
+    for play in plays {
+        assert!(play["trackId"].is_null());
+        assert_eq!(play["title"], original["title"]);
+    }
+
+    lib.downloads().sync(&lib.account, true).unwrap();
+    assert_eq!(lib.downloads().metadata(id).unwrap().file_name, "one.flac");
+    assert_eq!(fs::read(lib.downloads().file(id).unwrap()).unwrap(), saved);
+    assert!(lib.downloads().file(new_id).is_none());
+    let mut audio = vec![];
+    lib.server
+        .track(new_id, "new.flac")
+        .unwrap()
+        .open()
+        .unwrap()
+        .read_to_end(&mut audio)
+        .unwrap();
+    assert_ne!(audio, saved);
+    assert_eq!(
+        audio,
+        fs::read(lib.root.path().join("music/Now/new.flac")).unwrap()
+    );
+}
+
+fn wav(lib: &Library, seed: u32) -> (Value, Vec<u8>) {
+    let path = lib.root.path().join("music/Disc/test.wav");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let samples = tonearm_engine::testing::signal(144_000, 2, 16, seed);
+    tonearm_engine::testing::write_wav(&path, 48_000, 16, 2, &samples);
+    // Simulate a copy that preserved the exact original timestamp.
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+    lib.rescan(true);
+    let track = lib.server.get("library/folders/tracks?root=1").unwrap()[0].clone();
+    (track, fs::read(path).unwrap())
+}
+
+#[test]
+fn same_size_replacement_survives_failure_then_updates_online_and_offline() {
+    let mut lib = Library::new();
+    let (first, original) = wav(&lib, 11);
+    let id = first["id"].as_i64().unwrap();
+    let version = || {
+        lib.server
+            .client()
+            .unwrap()
+            .audio(id, tonearm_client::Quality::Original)
+            .unwrap()
+            .version
+    };
+    let old_version = version();
+    lib.save("folder:1:Disc", json!([first]));
+    wait(|| lib.downloads().file(id).is_some());
+    let old_path = lib.downloads().file(id).unwrap();
+    let (second, changed) = wav(&lib, 21);
+    assert_eq!(second["id"], id);
+    assert_eq!(original.len(), changed.len());
+    assert_ne!(original, changed);
+    assert_ne!(second["fileDigest"], first["fileDigest"]);
+    assert_ne!(version(), old_version);
+
+    lib.act(json!({"kind":"setLimit","bytes":changed.len() - 1}));
+    lib.downloads().sync(&lib.account, true).unwrap();
+    wait(|| lib.downloads().snapshot(&lib.account).unwrap()["entries"][0]["state"] == "failed");
+    assert_eq!(
+        fs::read(lib.downloads().file(id).unwrap()).unwrap(),
+        original
+    );
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    assert_eq!(
+        fs::read(lib.downloads().file(id).unwrap()).unwrap(),
+        original
+    );
+
+    // An exact-fit limit must not count the replaced track twice.
+    lib.act(json!({"kind":"setLimit","bytes":changed.len()}));
+    lib.act(json!({"kind":"setOffline","value":false}));
+    lib.downloads().sync(&lib.account, true).unwrap();
+    wait(|| !old_path.exists());
+    let mut played = vec![];
+    lib.server
+        .track(id, "test.wav")
+        .unwrap()
+        .open()
+        .unwrap()
+        .read_to_end(&mut played)
+        .unwrap();
+    assert_eq!(played, changed);
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    assert_eq!(
+        fs::read(lib.downloads().file(id).unwrap()).unwrap(),
+        changed
+    );
+}
+
+#[test]
+fn dynamic_mp3_tracks_a_changed_source_even_with_the_same_size_and_mtime() {
+    if std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_err()
+    {
+        assert!(std::env::var_os("CI").is_none());
+        return;
+    }
+    let mut lib = Library::new();
+    let (first, _) = wav(&lib, 11);
+    let id = first["id"].as_i64().unwrap();
+    lib.act(json!({"kind":"setDynamic","policy":{
+        "budgetBytes":10_000_000, "sources":{"recent":"192"}, "network":"any", "chargingOnly":false
+    }}));
+    wait(|| lib.downloads().file(id).is_some());
+    let path = lib.downloads().file(id).unwrap();
+    let original = fs::read(&path).unwrap();
+    let (second, _) = wav(&lib, 31);
+    assert_eq!(second["id"], id);
+    lib.downloads().sync(&lib.account, true).unwrap();
+    wait(|| !path.exists());
+    let updated = fs::read(lib.downloads().file(id).unwrap()).unwrap();
+    assert_ne!(original, updated);
+    lib.act(json!({"kind":"setOffline","value":true}));
+    lib.reopen();
+    let (path, quality) = lib.downloads().saved(id).unwrap();
+    assert_eq!(quality, tonearm_client::Quality::Medium);
+    assert_eq!(fs::read(path).unwrap(), updated);
+}
+
+#[test]
+fn legacy_pin_is_verified_locally_and_follows_source_revisions() {
+    let lib = Library::new();
+    let (mut track, original) = wav(&lib, 11);
+    let id = track["id"].as_i64().unwrap();
+    track.as_object_mut().unwrap().remove("fileDigest");
+    lib.save(&format!("track:{id}"), json!([track]));
+    wait(|| lib.downloads().file(id).is_some());
+    let legacy = lib.downloads().file(id).unwrap();
+    let modified = fs::metadata(&legacy).unwrap().modified().unwrap();
+    lib.downloads().sync(&lib.account, false).unwrap();
+    wait(|| !legacy.exists());
+    let adopted = lib.downloads().file(id).unwrap();
+    assert_eq!(
+        fs::metadata(&adopted).unwrap().modified().unwrap(),
+        modified
+    );
+    assert_eq!(fs::read(&adopted).unwrap(), original);
+    let (_, changed) = wav(&lib, 41);
+    lib.downloads().sync(&lib.account, false).unwrap();
+    wait(|| !adopted.exists());
+    assert_eq!(
+        fs::read(lib.downloads().file(id).unwrap()).unwrap(),
+        changed
+    );
 }
 
 #[test]

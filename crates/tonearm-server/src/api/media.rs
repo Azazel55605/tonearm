@@ -20,7 +20,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use utoipa::IntoParams;
 
-use super::library::track_row;
+use super::library::{TrackRow, track_row};
 use crate::AppState;
 use crate::auth::{Principal, Scope};
 use crate::error::{ApiError, ApiResult, ErrorBody};
@@ -51,11 +51,12 @@ pub async fn stream(
         .await;
     }
     let row = track_row(&state, id).await?;
-    let version = version(&row.path).await?;
+    let version = version(&row).await?;
     serve(std::path::Path::new(&row.path), req, &version).await
 }
 
-pub(super) async fn version(path: &str) -> ApiResult<String> {
+pub(super) async fn version(row: &TrackRow) -> ApiResult<String> {
+    let path = row.path.as_str();
     let m = tokio::fs::metadata(path)
         .await
         .map_err(|_| ApiError::NotFound("file"))?;
@@ -71,6 +72,11 @@ pub(super) async fn version(path: &str) -> ApiResult<String> {
     hash.update(path);
     hash.update(m.len().to_le_bytes());
     hash.update(nanos.to_le_bytes());
+    // A copy tool can preserve both size and mtime when replacing a file.
+    // A new scan must invalidate cached ranges and converted renditions too.
+    if let Some(digest) = &row.file_digest {
+        hash.update(digest);
+    }
     let mut stamp = String::with_capacity(64);
     for byte in hash.finalize() {
         let _ = write!(stamp, "{byte:02x}");
@@ -141,10 +147,11 @@ impl Renditions {
 
     pub(super) async fn get(
         &self,
-        path: &str,
+        row: &TrackRow,
         stamp: &str,
         encoding: Encoding,
     ) -> ApiResult<Arc<NamedTempFile>> {
+        let path = row.path.as_str();
         // Never stall range reads on an existing stream behind a new encode.
         if let Some(hit) = self.cached(stamp, encoding).await {
             return Ok(hit);
@@ -200,7 +207,7 @@ impl Renditions {
             })?;
         if !status.success()
             || file.as_file().metadata()?.len() == 0
-            || version(path).await? != stamp
+            || version(row).await? != stamp
         {
             return Err(ApiError::BadRequest(
                 "Couldn't convert this file. Choose Original quality.".into(),
@@ -239,10 +246,10 @@ pub async fn rendition(
         return Err(ApiError::NotFound("library track"));
     }
     let row = track_row(&s, id).await?;
-    let stamp = version(&row.path).await?;
+    let stamp = version(&row).await?;
     let file = s
         .renditions
-        .get(&row.path, &stamp, Encoding::Mp3(q.kbps))
+        .get(&row, &stamp, Encoding::Mp3(q.kbps))
         .await?;
     let mut res = serve(file.path(), req, &stamp).await?;
     res.headers_mut()

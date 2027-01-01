@@ -36,6 +36,7 @@ export interface Track extends Omit<LibraryTrack, "path" | "format"> {
   composer: string | null;
   folder: { rootId: number; rootName: string; path: string };
   fileSize: number;
+  fileDigest?: string;
   year: number | null;
   genre: string | null;
   hasLyrics: boolean;

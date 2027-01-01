@@ -214,8 +214,8 @@ fn restart_after_quality_change_keeps_the_complete_selected_file_only() {
     c.configure_dynamic(Some(policy(16))).unwrap();
     install(&mut c, &[1]);
     crate::save_json(&dir.join("catalog.json"), &c).unwrap();
-    let original = audio_path(dir, 1, Quality::Original, 8);
-    let old = audio_path(dir, 1, Quality::Medium, 4);
+    let original = audio_path(dir, 1, Quality::Original, 8, None);
+    let old = audio_path(dir, 1, Quality::Medium, 4, None);
     let partial = dir.join(".transfer-cutoff");
     std::fs::write(&original, b"complete").unwrap();
     std::fs::write(&old, b"prev").unwrap();
