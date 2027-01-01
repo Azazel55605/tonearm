@@ -418,14 +418,14 @@ TONEARM_SERVER=http://nas.local:8350 pnpm --filter @tonearm/admin dev   # use an
 
 ## Docker image
 
-Pushing a stable tag such as `v0.1.0` publishes these tags under
+Pushing a stable tag such as `v0.1.5` publishes these tags under
 `ghcr.io/azazel55605/tonearm`. CI builds the images without publishing them.
 
 | Runtime | Platforms | Example tags |
 |---|---|---|
-| Full | amd64, arm64 | `0.1.0`, `0.1`, `latest` |
-| Slim | amd64, arm64 | `0.1.0-slim`, `0.1-slim`, `latest-slim` |
-| NVIDIA | amd64 | `0.1.0-nvidia`, `0.1-nvidia`, `latest-nvidia` |
+| Full | amd64, arm64 | `0.1.5`, `0.1`, `latest` |
+| Slim | amd64, arm64 | `0.1.5-slim`, `0.1-slim`, `latest-slim` |
+| NVIDIA | amd64 | `0.1.5-nvidia`, `0.1-nvidia`, `latest-nvidia` |
 
 The NVIDIA build checks that FFmpeg includes H.264 and HEVC NVENC encoders.
 Testing the host driver and GPU requires running the image on NVIDIA hardware.
@@ -472,8 +472,28 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo deny --all-features --locked check
 pnpm audit --audit-level low
-pnpm tokens:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
+pnpm version:check && pnpm tokens:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
+c++ -std=c++17 -Wall -Wextra -Werror apps/tonearm-app/src-tauri/gen/android/app/src/test/cpp/usb_clock_test.cpp -o /tmp/tonearm-usb-clock
+/tmp/tonearm-usb-clock
+python3 -m unittest discover -s integrations/reader -v
 ```
+
+Run the [Home Assistant tests](../integrations/home-assistant/README.md#development)
+in a Python 3.14 virtual environment. For the Android JVM tests on x86_64 Linux,
+set `ANDROID_HOME` and `JAVA_HOME` as in [Android app](#android-app) with JDK 21.
+
+```sh
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" \
+  "build-tools;37.0.0" "ndk;30.0.16248370" "cmake;4.1.2"
+export NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+rustup target add aarch64-linux-android
+./scripts/test-android.sh
+```
+
+The script generates the native bindings with Cargo, runs
+`:app:testArm64DebugUnitTest` and `:app:testX86_64DebugUnitTest` and checks
+that each app test report contains executed tests. It needs no device,
+APK or signing key.
 
 The [Dependency security workflow](../.github/workflows/security.yml) runs
 both dependency checks independently on pull requests, pushes to `main` and
@@ -497,15 +517,29 @@ artifacts, or push a `v<version>` tag to attach them to a release.
 
 ### Arch Linux
 
-`packaging/arch/tonearm` builds a release (from a `v<version>` tag) and
-`packaging/arch/tonearm-git` builds the latest commit on `main`:
+For a release, download the **PKGBUILD** asset from GitHub Releases into an
+empty directory. For v0.1.5 use the [checked-in recipe](../packaging/arch/tonearm/PKGBUILD)
+on `main`. That tag predates the release asset and its original recipe skips
+checksum verification. Review the recipe, then run these commands in its directory.
 
 ```sh
-cd packaging/arch/tonearm-git
-makepkg -si            # build, run the engine and client tests, install
+makepkg --verifysource
+makepkg -si
 ```
 
-Both use `packaging/linux/build.sh` (release binary with the UI embedded) and
-`packaging/linux/install.sh` (binary as `/usr/bin/tonearm`, desktop entry,
-icons, licence), which other Linux packages reuse. The release PKGBUILD needs a
-published tag; run `updpkgsums` after changing `pkgver`.
+The [release workflow](../.github/workflows/release-app.yml) generates the
+recipe after tagging. It checks the archive's embedded commit against the
+local tag and pins its SHA-256. The desktop version comes from the tagged
+`versions.json`. To reproduce the recipe from a checkout containing the tag,
+run these commands at the repository root.
+
+```sh
+mkdir -p dist/arch
+packaging/arch/release.sh v0.1.5 > dist/arch/PKGBUILD
+```
+
+`pnpm version:sync` keeps the checked-in release recipe pinned to its
+published source. To build the latest commit on `main`, use
+`packaging/arch/tonearm-git` and run `makepkg -si` there. That recipe follows
+Git and has no fixed archive checksum. Both packages run engine and client
+tests and use `packaging/linux/build.sh` and `packaging/linux/install.sh`.

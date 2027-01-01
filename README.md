@@ -327,7 +327,7 @@ App-hosted casting and known audio-only Cast receivers use audio only.
 
 Version tags publish the NVIDIA build for **Linux amd64** alongside the full
 and slim images. For TrueNAS Custom Apps, select
-`ghcr.io/azazel55605/tonearm:latest-nvidia` (or pin `0.1.0-nvidia`), assign
+`ghcr.io/azazel55605/tonearm:latest-nvidia` (or pin `0.1.5-nvidia`), assign
 the GPU and set `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`. Keep your
 music and config mounts and network settings.
 

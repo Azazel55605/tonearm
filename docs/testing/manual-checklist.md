@@ -50,10 +50,13 @@ normal scrolling and keyboard paste still work.
 
 ### App skeleton on devices
 
-Build as described in [development.md](../development.md#desktop-and-mobile-app-skeleton),
+Build as described in [development.md](../development.md#desktop-and-mobile-app),
 open **Diagnostics** and record, per device: OS version, webview version, which
 features are supported, and the frame rate while scrolling the album grid.
 
+- [ ] Arch Linux. Download the release PKGBUILD, run `makepkg --verifysource`,
+      then build and install it on a clean system. Start Tonearm from the
+      desktop menu and check the version against the desktop release.
 - [X] Linux (WebKitGTK): the window opens, Diagnostics shows `linux · desktop` and
       the engine bridge shows a bit-perfect Signal Path.
 - [X] Linux: glass blur renders; the app stays smooth (note fps) on integrated graphics.
@@ -470,6 +473,10 @@ outline and the right arrow advanced playback by one second.
       track and position on the new device.
 - [X] Lyrics show in Now playing for tracks with embedded lyrics or a `.lrc`
       file next to them; synced lyrics follow the song.
+- [ ] On the server and in an Android device folder, put `01.song.LrC` beside
+      `01.song.flac`. Rescan and verify the timed lyrics. Rename the sidecar
+      to `01.song.lrc`, edit a line, then remove the sidecar. Verify that
+      lyrics and search results follow each change after scanning.
 - [X] Linux desktop (WebKitGTK): play a track with a synced sidecar longer than
       the Lyrics tab. The current line stays centred during playback, after
       a seek and when returning from Queue. Scrolling by hand pauses following,

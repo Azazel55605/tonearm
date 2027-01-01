@@ -86,12 +86,25 @@ describe("the privacy page", () => {
     expect(pages.find((p) => p.path === "/privacy")?.file).toBe("privacy.html");
   });
 
+  it("explains external sharing, lookup data and subscription privacy", () => {
+    const text = page.body.textContent?.replace(/\s+/g, " ");
+    expect(text).toContain("ListenBrainz sharing is off by default");
+    expect(text).toContain("separate choice on that device");
+    expect(text).toContain("Pending listens can still upload");
+    expect(text).toContain("Discord Rich Presence");
+    expect(text).toContain("AcoustID receives an existing track ID or an audio fingerprint");
+    expect(text).toContain("Discogs receives the album title and artist");
+    expect(text).toContain("private subscription link can contain an access token");
+  });
+
   it("says what is and isn't collected, and where to ask", () => {
     expect(page.querySelector("h1")?.textContent).toBe("Privacy");
     expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual([
       "In short",
       "This website",
       "The apps and the server",
+      "Sharing what you play",
+      "Looking up music",
       "Weather and the music map",
       "Music cards",
       "GitHub",

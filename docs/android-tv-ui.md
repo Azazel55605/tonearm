@@ -1,10 +1,12 @@
 # Android TV interface
 
-Start in [src/tv/TvApp.tsx](../apps/tonearm-app/src/tv/TvApp.tsx). Replace the
-temporary re-export and its two CSS imports with the named export `TvApp`
-and a TV stylesheet. Keep the new screens in that directory. The current
-fallback mounts the existing app so a build stays usable during development.
-Removing those imports keeps the phone and desktop shell out of the TV bundle.
+The TV app has its own React shell. [tv/main.tsx](../apps/tonearm-app/src/tv/main.tsx)
+mounts [TvApp](../apps/tonearm-app/src/tv/TvApp.tsx) with `remote.css` for focus
+and `tv.css` for the layout. To try the screens in a desktop browser, run
+`pnpm --filter @tonearm/app dev` and open `/tv.html` on the printed URL.
+That preview uses [sample data](../apps/tonearm-app/src/tv/demo.ts).
+Use a [TV test build](development.md#android-tv-test-builds) to check the
+Android keyboard, folder picker and audio output.
 
 ## Startup
 
@@ -16,30 +18,34 @@ Removing those imports keeps the phone and desktop shell out of the TV bundle.
 - [tv/main.tsx](../apps/tonearm-app/src/tv/main.tsx) installs the remote,
   focus ring, design tokens and interaction handlers. Glass and grain default
   to off here. Explicit user choices survive. Put TV layout rules in `tv.css`.
-- Keep the TV shell independent of `TonearmApp`, `Stores` and `usePlayer`.
-  Call [useTvPlayer()](../apps/tonearm-app/src/tv/player.ts) once near the root.
-  Call [useTvBack(canGoBack, back)](../apps/tonearm-app/src/tv/back.ts) once
-  for the navigation stack. Popups close first. At the root, Android gets Back.
+- `TvApp` subscribes once through [useTvPlayer()](../apps/tonearm-app/src/tv/player.ts).
+  [useTvBack](../apps/tonearm-app/src/tv/back.ts) handles the navigation stack.
+  Popups close first. At the root, Android gets Back.
 - Read `server.status()` from [bridge.ts](../apps/tonearm-app/src/bridge.ts).
   A null session can lead to sign-in or the device library. A saved session
   can be offline. Respect `offlineMode`. On sign-out call `server.disconnect()`,
   clear account-specific UI state and ignore late replies for the old account.
 
-## Suggested screens
+## Screens
 
 Paths below are relative to [src/tv/](../apps/tonearm-app/src/tv/).
-Only the entry point, fallback, styles for focus and bridge modules exist today.
+The side rail opens Home, Search, Library, Discover, Streaming, Ambient, Queue and Settings.
 
 | UI location | Data and actions |
 |---|---|
-| `TvApp.tsx` | Own session, source, navigation stack and last focused item per screen. Show the transport strip from `playback.current`, `playback.state` and `playback.signal.text`. |
+| `TvApp.tsx`, `TvStrip.tsx` | The shell remembers the session, source, navigation stack and last focused item per screen. The transport strip opens Now Playing. |
 | `TvConnect.tsx` | Server address, username, password and certificate check. Use `tvTextField` for all three inputs. Submit `server.connect(url, username, password, checkCertificate)`. Keep certificate checking enabled by default. |
 | `TvHome.tsx` | Continue playing from the local snapshot. Use `tvLibrary(scope).albums("added")` and `.recent()` for recently added and played rows. Skip missing history tracks. Account resume is `connect.list().then(d => d.resume)` and `connect.resume(saved.queue)` on selection. |
+| `TvDeviceFolders.tsx` | Home and Settings expose local folder grants, rescans and removal. Adding a folder requires the system picker on the TV. |
 | `TvLibrary.tsx` | Page albums, artists, an artist's albums, folder roots and children. Keep only the visible rows and a short buffer mounted. Save the row offset and selected ID for Back. |
 | `TvCollection.tsx` | One reusable detail page for album, artist, folder, favourite tracks, playlist or mix. Play all, play from a row, play next or append. |
 | `TvSearch.tsx` | Use `tvTextField("search", query, commit)`. Submit `tvLibrary(scope).search(query)` on Done. Render the returned artists, albums and tracks separately. |
+| `TvDiscover.tsx`, `TvExplore.tsx` | Discovery, music map and music universe. |
+| `TvStreaming.tsx`, `TvAmbient.tsx` | Online providers, ambient sounds and soundscapes. |
+| `TvRoom.tsx`, `TvReader.tsx` | Listening Room and the album reader, also available from the collection page. |
 | `TvNowPlaying.tsx` | Start with cover, artist, title, Signal Path, next track and transport. Load lyrics and the visualizer only while visible. Use a separate progress component for `useTvProgress()`. |
 | `TvQueue.tsx` | Fetch `tvPlayer.queue(offset, limit)` around the current index. Use absolute queue positions as keys so duplicates work. Refresh on `playback.revision` changes. |
+| `TvQueueSessions.tsx`, `TvScenes.tsx` | Saved queues and listening scenes. |
 | `TvSettings.tsx` | Use `outputs.list()`, `outputs.select(id)`, `outputs.onAndroidChange(refresh)`, `sound.get()`, `sleep.get()` and `connect.settings()` on demand. Keep Connect sharing opt-in. |
 
 ## D-pad and text input

@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { Link } from "react-router";
 import { repo } from "../links";
 
-const updated = "31 December 2026";
+const updated = "1 January 2027";
 
 export function Privacy() {
   return (
@@ -22,8 +22,9 @@ export function Privacy() {
 
           <h2 className="ta-title">In short</h2>
           <p>
-            Tonearm doesn't collect your data. There are no accounts with us, no telemetry, no
-            analytics and no ads, and nothing is sold.
+            Tonearm has no central user accounts, telemetry, analytics or ads. We don’t sell your
+            information. You can play music on your device without a server. Connecting to a server
+            or enabling an integration changes who can receive your data.
           </p>
 
           <h2 className="ta-title">This website</h2>
@@ -39,22 +40,62 @@ export function Privacy() {
 
           <h2 className="ta-title">The apps and the server</h2>
           <p>
-            Tonearm runs on your own devices. Your library, play history, settings and accounts stay
-            on your server. The apps and server can connect to the following destinations.
+            Your device stores local music history, downloads and settings. If you connect to a
+            Tonearm server, it manages your account, library and server listening history. Its
+            administrator can see active streams. Other listeners can see what’s playing on shared
+            speakers and in listening rooms. Paired Home Assistant installations can see track
+            details if the administrator grants that permission.
           </p>
+          <p>
+            Searches and playback requests can go to providers you or your administrator enable,
+            including TIDAL, YouTube Music, TuneIn and radio stations. Streaming searches can reach
+            several enabled providers at once. The service and the hosts that deliver artwork and
+            audio receive the requests. Their privacy policies apply.
+          </p>
+          <p>
+            When you subscribe to a podcast, your server stores the feed and episode addresses
+            encrypted and contacts the publisher to refresh the feed and fetch audio. A private
+            subscription link can contain an access token. Treat it like a password. Casting can
+            show the episode title to others in the room. The subscription link stays on the server
+            during casting. Unsubscribe to stop future refreshes.
+          </p>
+
+          <h2 className="ta-title">Sharing what you play</h2>
+          <p>
+            ListenBrainz sharing is off by default. You can link an account for recommendations
+            without sharing plays. If you turn sharing on in Settings → Integrations, your server
+            sends newly counted plays, including the artist, title, album, time, Tonearm version and
+            MusicBrainz recording ID when available. Sharing music stored only on a device requires
+            a separate choice on that device.
+          </p>
+          <p>
+            Pause history stops counting new plays on that player. Pending listens can still upload.
+            Turning off sharing clears pending submissions. Unlinking also removes the account
+            token. Neither action removes listens already sent to ListenBrainz.
+          </p>
+          <p>
+            Discord Rich Presence is optional on desktop. It sends the current track title, artist,
+            playback times and Tonearm process ID to the Discord app on your computer. Discord’s
+            activity settings control who can see it. Pausing, stopping playback, pausing history or
+            switching off the integration clears the activity.
+          </p>
+
+          <h2 className="ta-title">Looking up music</h2>
+          <p>Server administrators can enable optional lookups. These are off by default.</p>
           <ul>
-            <li>your Tonearm server,</li>
-            <li>speakers and players on your network that you play to,</li>
             <li>
-              streaming services and radio you choose to use, such as Tidal, YouTube Music and
-              TuneIn, and the servers their music and stations play from. Their own privacy policies
-              apply to what you do there.
+              MusicBrainz can receive artist and album names or music identifiers. Cover Art Archive
+              and the Internet Archive receive release identifiers. LRCLIB receives the track title,
+              artist, album and duration to find missing lyrics.
             </li>
             <li>
-              optional library services that your server administrator enables. MusicBrainz can
-              receive artist and album names or music identifiers. Cover Art Archive and the
-              Internet Archive receive release identifiers. LRCLIB receives the track title, artist,
-              album and duration to find missing lyrics. These lookups are off by default.
+              AcoustID receives an existing track ID or an audio fingerprint and duration. Tonearm
+              reads a fingerprint from the file or computes it locally. The audio itself stays on
+              your server for this lookup.
+            </li>
+            <li>
+              Discogs receives the album title and artist for searches and a release ID when
+              fetching an edition. Confirmed matches are visible to other users of that server.
             </li>
           </ul>
 
