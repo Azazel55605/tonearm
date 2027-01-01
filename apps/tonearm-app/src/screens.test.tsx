@@ -504,6 +504,35 @@ describe("Library albums and search", () => {
     ).toHaveLength(1);
   });
 
+  it.each(["api_get", "local_get"])("pages through artists with %s", async (command) => {
+    const { SourceProvider, serverSource } = await import("./sources");
+    const { deviceLibrary } = await import("./bridge");
+    const source =
+      command === "local_get" ? { ...deviceLibrary, kind: "device" as const } : serverSource;
+    invoke.mockImplementation((_cmd: string, args: { path: string }) => {
+      const offset = Number(new URLSearchParams(args.path.split("?")[1]).get("offset"));
+      const items = (offset === 0 ? [1, 2] : [3]).map((i) => ({
+        id: command === "local_get" ? -i : i,
+        name: `Performer ${i}`,
+        albumCount: 1,
+        trackCount: 1,
+        artworkId: null,
+      }));
+      return Promise.resolve({ items, total: 3, offset, limit: 2 });
+    });
+    render(
+      <SourceProvider value={source}>
+        <LibraryScreen {...base} query="" view="artists" />
+      </SourceProvider>,
+    );
+    await screen.findByText("Performer 2");
+    fireEvent.click(screen.getByRole("button", { name: /Show more/ }));
+    await screen.findByText("Performer 3");
+    expect(invoke).toHaveBeenCalledWith(command, { path: "artists?offset=2&limit=120" });
+    expect(screen.getByText("Performer 1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Show more/ })).toBeNull();
+  });
+
   it("loads more albums than one page", async () => {
     invoke.mockImplementation((_cmd: string, args: { path: string }) => {
       const offset = Number(new URLSearchParams(args.path.split("?")[1]).get("offset"));

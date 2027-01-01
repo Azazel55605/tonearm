@@ -35,6 +35,7 @@ import { connect, type ConnectSettings } from "../connectBridge";
 import { receiverText, useReceiverName, useSyncReceiver } from "../Sendspin";
 import { useTv } from "./context";
 import { useTvLoad } from "./parts";
+import { TvDeviceFolders } from "./TvDeviceFolders";
 import { TvScenes } from "./TvScenes";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -660,6 +661,7 @@ export function TvSettings({
   return (
     <div className="tv-page tv-scroll tv-settings">
       <h1 className="tv-page__title">Settings</h1>
+      {(!session || session.offlineMode) && <TvDeviceFolders />}
       <TvScenes />
       <Output />
       <Glow />

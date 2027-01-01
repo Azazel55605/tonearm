@@ -1,3 +1,5 @@
+import { PlayerError } from "./client";
+import { MAX_QUEUE } from "./queue";
 import type { Command, PlayerApi, RemoteState, Repeat, Track } from "./client";
 import type { LocalPlayer, LocalState } from "./local";
 
@@ -205,8 +207,15 @@ export class TabController {
             };
           }
         }
-      } catch {
+      } catch (e) {
         if (signal.aborted) return;
+        if (e instanceof PlayerError && [400, 413, 422].includes(e.status)) {
+          // Reposting the same invalid snapshot cannot recover. Stop the
+          // long poll and allow a fresh opt-in after correcting the queue.
+          this.setEnabled(false);
+          this.update({ error: `Browser control stopped. ${e.message}` });
+          return;
+        }
         this.update({ status: "retrying", error: "Can't reach Tonearm Connect. Retrying…" });
         this.retry = window.setTimeout(() => {
           if (!signal.aborted) void this.run(signal);
@@ -219,7 +228,8 @@ export class TabController {
   private async tracks(ids: number[], signal: AbortSignal, deadline: number) {
     const byId = new Map<number, Track>();
     const unique = [...new Set(ids)];
-    if (!unique.length || ids.length > 10000) throw new Error("Choose up to 10,000 server tracks.");
+    if (!unique.length || ids.length > MAX_QUEUE)
+      throw new Error("Choose up to 10,000 server tracks.");
     for (let i = 0; i < unique.length; i += 200) {
       for (const row of await this.api.outputs.tracks(unique.slice(i, i + 200))) {
         if (!("provider" in row)) byId.set(row.id, row);

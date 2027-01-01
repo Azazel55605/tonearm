@@ -225,8 +225,11 @@ export function playerApi(session: Session, onExpired: () => void, send: Fetch =
         call<Omit<FolderListing, "tracks"> & { tracks: Track[] }>(
           "/library/folders" + query({ root, path }),
         ),
-      folderTracks: (root: number, path = "", offset = 0) =>
-        call<Track[]>("/library/folders/tracks" + query({ root, path, offset, playback: true })),
+      folderTracks: (root: number, path = "", offset = 0, playback = true) =>
+        call<Track[]>(
+          "/library/folders/tracks" +
+            query({ root, path, offset, playback: playback || undefined }),
+        ),
       search: (q: string, limit = 20) =>
         call<{ artists: Artist[]; albums: Album[]; tracks: Track[] }>(
           "/search" + query({ q, limit }),

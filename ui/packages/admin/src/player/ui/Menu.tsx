@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { ItemMenu, type MenuAction, type MenuPoint } from "@tonearm/design";
+import { checkQueueSize, shuffled } from "../queue";
 import type { BrowserPlayer } from "../index";
 import type { Track } from "../client";
 import { useApp, useCompact, type MenuTarget } from "./app";
@@ -22,7 +23,11 @@ import { canEdit, count } from "./text";
 
 const FOLDER_PAGE = 5000;
 
-async function readTracks(player: BrowserPlayer, target: MenuTarget): Promise<Track[]> {
+async function readTracks(
+  player: BrowserPlayer,
+  target: MenuTarget,
+  playback: boolean,
+): Promise<Track[]> {
   const { library, playlists } = player.api;
   switch (target.kind) {
     case "track":
@@ -37,7 +42,8 @@ async function readTracks(player: BrowserPlayer, target: MenuTarget): Promise<Tr
       const { rootId, path } = target.folder;
       const all: Track[] = [];
       for (;;) {
-        const page = await library.folderTracks(rootId, path, all.length);
+        const page = await library.folderTracks(rootId, path, all.length, playback);
+        if (playback) checkQueueSize(all.length + page.length);
         all.push(...page);
         if (page.length < FOLDER_PAGE) return all;
       }
@@ -64,18 +70,22 @@ export function nameOf(target: MenuTarget) {
 export function useCollection() {
   const app = useApp();
   const [busy, setBusy] = useState(false);
-  const tracksOf = (target: MenuTarget, then: "play" | "next" | "end" | "playlist") => {
+  const tracksOf = (
+    target: MenuTarget,
+    then: "play" | "next" | "end" | "playlist",
+    shuffle = target.kind === "folder" ? target.folder.settings?.shuffle : undefined,
+  ) => {
     const name = nameOf(target);
     const act = (tracks: Track[]) => {
       if (!tracks.length) app.notify(`${name} has no tracks to play.`);
-      else if (then === "play") app.play(tracks);
+      else if (then === "play") app.play(tracks, 0, shuffle);
       else if (then === "playlist") app.playlist({ kind: "add", ids: tracks.map((t) => t.id) });
-      else app.enqueue(tracks, then === "next", name);
+      else app.enqueue(shuffle ? shuffled(tracks) : tracks, then === "next", name);
     };
     // A track needs no reading, so its click still counts as one when playback starts.
     if (target.kind === "track") return act([target.track]);
     setBusy(true);
-    readTracks(app.player, target)
+    readTracks(app.player, target, then !== "playlist")
       .then(act, (e: unknown) => app.notify(`Couldn't open ${name}: ${errorText(e)}`, "problem"))
       .finally(() => setBusy(false));
   };

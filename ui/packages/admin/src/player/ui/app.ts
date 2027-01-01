@@ -7,6 +7,7 @@ import type { Nav } from "./nav";
 
 export interface FolderPlace {
   rootId: number;
+  settings?: { shuffle: boolean };
   path: string;
   name: string;
 }
@@ -29,7 +30,7 @@ export interface AppApi {
   nav: Nav;
   notify: (message: string, tone?: "info" | "problem") => void;
   /** Replaces the queue on the selected output. Call it straight from a click. */
-  play: (tracks: readonly Track[], index?: number) => void;
+  play: (tracks: readonly Track[], index?: number, folderShuffle?: boolean) => void;
   enqueue: (tracks: readonly Track[], next: boolean, name: string) => void;
   openMenu: (target: MenuTarget, at: MenuPoint) => void;
   playlist: (step: PlaylistStep) => void;

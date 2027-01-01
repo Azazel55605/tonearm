@@ -45,6 +45,7 @@ export function TvConnect({
         <p className="tv-hint">
           Use the arrows to move. Press OK to type{window.__tonearmTVInput && ", then choose Done"}.
         </p>
+        <p className="tv-hint">Playing local files requires a TV with a system folder picker.</p>
       </section>
       <form className="tv-connect__form" onSubmit={(e) => void submit(e)}>
         <TextField
@@ -95,7 +96,7 @@ export function TvConnect({
             <Server aria-hidden="true" size={20} />
             {busy ? "Connecting…" : "Connect"}
           </button>
-          <button type="button" className="tv-pill" onClick={onDeviceLibrary}>
+          <button type="button" className="tv-pill" disabled={busy} onClick={onDeviceLibrary}>
             <HardDrive aria-hidden="true" size={20} />
             Use music on this device
           </button>

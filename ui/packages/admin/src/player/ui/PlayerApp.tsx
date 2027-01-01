@@ -393,7 +393,8 @@ export function PlayerApp({
       cache,
       nav,
       notify,
-      play: (tracks, index = 0) => void player.load(tracks, index, quiet.current).catch(fail),
+      play: (tracks, index = 0, shuffle) =>
+        void player.load(tracks, index, quiet.current, shuffle).catch(fail),
       enqueue: (tracks, next, name) =>
         void player
           .insert(tracks, next, quiet.current)

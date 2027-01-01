@@ -410,3 +410,71 @@ describe("signed-in Connect tab", () => {
     expect(report.mock.calls[1]?.[1].aborted).toBe(true);
   });
 });
+
+describe("bounded browser queues", () => {
+  it("accepts 9,999 and 10,000, rejecting 10,001 without touching the old queue or playback", async () => {
+    const { p, local, play } = player();
+    const tracks = Array.from({ length: 10_001 }, () => track);
+    await p.load(tracks.slice(0, 9999));
+    expect(local().queue.length).toBe(9999);
+    await p.insert([track], true);
+    expect(local().queue.length).toBe(10000);
+    await p.load(tracks.slice(0, 10000));
+    const previous = local().queue;
+    const calls = play.mock.calls.length;
+    await expect(p.load(tracks)).rejects.toThrow("10,000");
+    await expect(p.insert([track])).rejects.toThrow("10,000");
+    expect(local().queue).toBe(previous);
+    expect(play).toHaveBeenCalledTimes(calls);
+    await p.selectOutput({ kind: "connect", id: "one" });
+    await expect(p.insert(tracks.slice(0, 10000))).rejects.toThrow("10,000");
+  });
+
+  it("stops reporting permanent invalid snapshots instead of retrying every three seconds", async () => {
+    const { p } = player();
+    const report = vi
+      .spyOn(p.api.tab, "report")
+      .mockRejectedValue(new PlayerError(400, "bad_request", "Invalid player state."));
+    p.connect.setEnabled(true);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(report).toHaveBeenCalledOnce();
+    expect(p.connect.getSnapshot()).toMatchObject({
+      enabled: false,
+      error: expect.stringContaining("Invalid player state"),
+    });
+  });
+
+  it("applies folder shuffle to the entire queue, and lets play in order override it", async () => {
+    const { p, local } = player();
+    const rows = [1, 2, 3, 4, 5, 6].map((id) => ({ ...track, id }));
+    vi.spyOn(Math, "random").mockReturnValue(0.7);
+    await p.load(rows, 0, false, true);
+    expect(local().shuffle).toBe(true);
+    expect(local().queue[0]?.id).toBe(5);
+    expect(
+      local()
+        .queue.map((t) => t.id)
+        .sort(),
+    ).toEqual([1, 2, 3, 4, 5, 6]);
+    await p.load(rows, 0, false, false);
+    expect(local().shuffle).toBe(false);
+    expect(local().queue).toEqual(rows);
+    await p.selectOutput({ kind: "connect", id: "one" });
+    const command = vi.spyOn(p.remote, "command");
+    await p.load(rows, 0, false, true);
+    const load = command.mock.calls[0]?.[0];
+    if (load?.type !== "load") throw new Error("Missing load command");
+    expect(load.ids).not.toEqual([1, 2, 3, 4, 5, 6]);
+    expect([...load.ids].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("only requests folder playback defaults for queue actions", async () => {
+    const { p, send } = player();
+    await p.api.library.folderTracks(1, "Tree", 0, true);
+    await p.api.library.folderTracks(1, "Tree", 5000, false);
+    expect(send.mock.calls.map(([url]) => String(url))).toEqual([
+      "/api/v1/player/library/folders/tracks?root=1&path=Tree&offset=0&playback=true",
+      "/api/v1/player/library/folders/tracks?root=1&path=Tree&offset=5000",
+    ]);
+  });
+});

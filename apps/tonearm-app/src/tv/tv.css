@@ -1455,3 +1455,9 @@ html[data-tv] .tv-reader__frame[data-tv-focus] {
   aspect-ratio: 1;
   border-radius: var(--ta-radius-sm);
 }
+
+.tv-device-folder {
+  display: grid;
+  gap: var(--ta-space-2);
+  overflow-wrap: anywhere;
+}

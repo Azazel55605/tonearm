@@ -2,6 +2,8 @@ import { Play, RotateCcw } from "lucide-react";
 import { Artwork } from "@tonearm/design";
 import { errorText, type ServerInfo, type Track } from "../bridge";
 import { connect } from "../connectBridge";
+import { useDevice } from "../device";
+import { TvDeviceFolders } from "./TvDeviceFolders";
 import { useTv } from "./context";
 import { tvTrackArt, tvLibrary } from "./library";
 import { tvId } from "./nav";
@@ -79,7 +81,21 @@ function RecentlyAdded() {
   const { scope, push, playback } = useTv();
   // Continue playing comes first; wait for the player before choosing a start.
   const startHere = !!playback && !playback.current;
-  const { data, error } = useTvLoad(() => tvLibrary(scope).albums("added", 0, 12), scope);
+  const device = useDevice();
+  const revision = device.scan ? "scanning" : device.catalogRevision;
+  const { data, error } = useTvLoad(
+    () => tvLibrary(scope).albums("added", 0, 12),
+    `${scope}/${revision}`,
+  );
+  const emptyDevice = device.loaded && !device.folders.some((folder) => folder.trackCount > 0);
+  if (scope === "device" && (error || (data ? !data.items.length : emptyDevice))) {
+    return (
+      <>
+        <TvDeviceFolders initial={!playback?.current} />
+        {error && <TvError message={error} />}
+      </>
+    );
+  }
   if (error) return <TvError message={error} />;
   if (data && !data.items.length) {
     return (

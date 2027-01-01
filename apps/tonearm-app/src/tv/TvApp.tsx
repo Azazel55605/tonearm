@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Home, Library, ListMusic, Radio, Search, Settings, Sparkles, Waves } from "lucide-react";
 import { server, type ServerInfo } from "../bridge";
+import { DeviceStore, DeviceStoreProvider } from "../device";
 import { useSceneNotices } from "../sceneStore";
 import { tunerStore, useTuner } from "../tunerStore";
 import { useTvBack } from "./back";
@@ -69,7 +70,24 @@ function focusWhenReady(id: string | undefined, done: () => void) {
 export function TvApp() {
   const { playback, problem } = useTvPlayer();
   const [session, setSession] = useState<ServerInfo | null | undefined>(undefined);
-  const [deviceOnly, setDeviceOnly] = useState(false);
+  const [device] = useState(() => new DeviceStore());
+  const [deviceOnly, setDeviceOnly] = useState(() => {
+    try {
+      return localStorage.getItem("tonearm.deviceOnly") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const chooseDeviceOnly = (value: boolean) => {
+    setDeviceOnly(value);
+    try {
+      localStorage.setItem("tonearm.deviceOnly", String(value));
+    } catch {
+      /* Optional on restricted TVs. */
+    }
+  };
+  const usingDevice = session?.offlineMode || (session === null && deviceOnly);
+  useEffect(() => (usingDevice ? device.start() : undefined), [device, usingDevice]);
   // A new account or library starts from an empty UI. Late replies for the
   // previous one land in unmounted components and are dropped.
   const [epoch, setEpoch] = useState(0);
@@ -181,7 +199,7 @@ export function TvApp() {
     void server.disconnect().finally(() => {
       tunerStore.reset();
       setSession(null);
-      setDeviceOnly(false);
+      chooseDeviceOnly(false);
       setEpoch((e) => e + 1);
       resetTvSearch();
       lastFocus.current = {};
@@ -203,11 +221,14 @@ export function TvApp() {
       <TvConnect
         key={epoch}
         onConnected={(info) => {
+          chooseDeviceOnly(false);
           setSession(info);
           setEpoch((e) => e + 1);
         }}
         onDeviceLibrary={() => {
-          setDeviceOnly(true);
+          chooseDeviceOnly(true);
+          restore.current = PAGE_DEFAULT;
+          setStack([{ route: { name: "home" } }]);
           setEpoch((e) => e + 1);
         }}
       />
@@ -259,7 +280,7 @@ export function TvApp() {
             <TvNotice>Offline mode is on. Showing the library on this device.</TvNotice>
           )}
           {problem && <TvNotice>Playback isn’t available: {problem}</TvNotice>}
-          {page}
+          <DeviceStoreProvider value={usingDevice ? device : null}>{page}</DeviceStoreProvider>
         </main>
         {/* After the page in the DOM, so when the remote loses focus and falls back to the
             first control, it lands on the page instead of opening the rail. */}

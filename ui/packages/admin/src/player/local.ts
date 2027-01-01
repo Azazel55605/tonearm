@@ -1,3 +1,4 @@
+import { checkQueueSize } from "./queue";
 import { overallStatus, type SignalPath } from "@tonearm/design";
 import {
   candidates,
@@ -148,14 +149,17 @@ export class LocalPlayer {
     index = 0,
     positionMs = 0,
     transfer?: { play: boolean; shuffle: boolean; repeat: Repeat },
+    folderShuffle?: boolean,
   ) {
     if (this.disposed) return;
+    checkQueueSize(tracks.length);
     const track = tracks[index];
     if (!track || !Number.isFinite(positionMs))
       throw new RangeError("Choose a track in the queue.");
     this.update({
       queue: [...tracks],
-      ...(transfer ? { shuffle: transfer.shuffle, repeat: transfer.repeat } : {}),
+      shuffle: transfer?.shuffle ?? folderShuffle ?? this.state.shuffle,
+      repeat: transfer?.repeat ?? this.state.repeat,
       index,
       format: null,
       positionMs: position(track, positionMs),
@@ -172,6 +176,7 @@ export class LocalPlayer {
       this.load(tracks);
       return;
     }
+    checkQueueSize(this.state.queue.length + tracks.length);
     const queue = [...this.state.queue];
     queue.splice(next ? this.state.index + 1 : queue.length, 0, ...tracks);
     this.update({ queue });

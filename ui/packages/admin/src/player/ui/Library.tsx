@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { FolderClosed, HardDrive, Music, Play, Search as SearchIcon } from "lucide-react";
+import { FolderClosed, HardDrive, Music, Play, Shuffle, Search as SearchIcon } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -253,12 +253,21 @@ export function Folders({ root, path }: { root?: number | undefined; path?: stri
               <div className="player-actions">
                 <Button
                   variant="primary"
-                  icon={<Play size={16} />}
+                  icon={place.settings?.shuffle ? <Shuffle size={16} /> : <Play size={16} />}
                   disabled={busy}
                   onClick={() => tracksOf({ kind: "folder", folder: place }, "play")}
                 >
-                  Play folder
+                  {place.settings?.shuffle ? "Shuffle folder" : "Play folder"}
                 </Button>
+                {place.settings?.shuffle && (
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => tracksOf({ kind: "folder", folder: place }, "play", false)}
+                  >
+                    Play in order
+                  </Button>
+                )}
                 <MenuButton
                   label={`More for ${place.name}`}
                   onMenu={(at) => openMenu({ kind: "folder", folder: place }, at)}

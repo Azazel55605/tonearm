@@ -1,3 +1,4 @@
+import { checkQueueSize, randomFirst, shuffled } from "./queue";
 import { playerApi, type Command, type Remote, type Session, type Track } from "./client";
 import { TabController } from "./connect";
 import { LocalPlayer } from "./local";
@@ -52,14 +53,36 @@ export function createPlayer(
 
   // Local playback intentionally starts before the first await so the
   // browser can associate play() with a click, key or touch gesture.
-  async function load(tracks: readonly Track[], index = 0, pauseHistory = false) {
+  async function load(
+    tracks: readonly Track[],
+    index = 0,
+    pauseHistory = false,
+    folderShuffle?: boolean,
+  ) {
+    checkQueueSize(tracks.length);
     if (!tracks[index]) throw new RangeError("Choose a track in the queue.");
-    if (remote.getSnapshot().target) {
-      await remote.command({ type: "load", ids: tracks.map((t) => t.id), index }, pauseHistory);
+    const { target, snapshot } = remote.getSnapshot();
+    if (target) {
+      // A receiver with shuffle on randomizes upcoming tracks itself. Only
+      // choose its first track. Otherwise send the finished one-time order.
+      if (folderShuffle === false && snapshot?.shuffle) {
+        await remote.command({ type: "shuffle", enabled: false });
+        if (remote.getSnapshot().target !== target) throw new Error("Output changed. Try again.");
+      }
+      const queue = folderShuffle
+        ? snapshot?.shuffle
+          ? randomFirst(tracks)
+          : shuffled(tracks)
+        : tracks;
+      await remote.command({ type: "load", ids: queue.map((t) => t.id), index }, pauseHistory);
+    } else if (folderShuffle !== undefined) {
+      local.load(folderShuffle ? randomFirst(tracks) : tracks, index, 0, undefined, folderShuffle);
     } else local.load(tracks, index);
   }
   async function insert(tracks: readonly Track[], next = false, pauseHistory = false) {
-    if (remote.getSnapshot().target)
+    const { target, snapshot } = remote.getSnapshot();
+    if (target) checkQueueSize((snapshot?.queue.length ?? 0) + tracks.length);
+    if (target)
       await remote.command({ type: "insert", ids: tracks.map((t) => t.id), next }, pauseHistory);
     else local.insert(tracks, next);
   }

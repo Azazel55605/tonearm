@@ -3,6 +3,7 @@ import { Heart } from "lucide-react";
 import { deviceSend, errorText, server, type Page } from "../bridge";
 import { makeListeningApi } from "../listening";
 import { makePlaylistApi } from "../playlists";
+import { useDevice } from "../device";
 import { useTv } from "./context";
 import { tvLibrary } from "./library";
 import { tvId } from "./nav";
@@ -221,6 +222,8 @@ export function TvLibrary() {
   const { scope, push, remember } = useTv();
   const [tab, setTab] = useState<Tab>(lastTab);
   const library = tvLibrary(scope);
+  const device = useDevice();
+  const revision = device.scan ? "scanning" : device.catalogRevision;
   const choose = (next: Tab) => {
     if (next === tab) return;
     keepTab(next);
@@ -245,7 +248,12 @@ export function TvLibrary() {
           </button>
         ))}
       </div>
-      <div className="tv-library__body" role="tabpanel" aria-labelledby={`tv-tab-${tab}`} key={tab}>
+      <div
+        className="tv-library__body"
+        role="tabpanel"
+        aria-labelledby={`tv-tab-${tab}`}
+        key={`${tab}/${revision}`}
+      >
         {tab === "albums" && (
           <TvGrid
             name="album"

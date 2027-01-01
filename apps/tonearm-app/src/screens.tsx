@@ -97,6 +97,7 @@ import {
   type Folder as FolderEntry,
   type FolderRef,
   type OutputDevice,
+  type Page,
   type SearchResults,
   type ServerInfo,
   type Track,
@@ -482,7 +483,11 @@ export const LibraryScreen = memo(function LibraryScreen({
         />
       ),
     },
-    { id: "artists" as const, label: "Artists", content: <ArtistsView onOpen={onOpenArtist} /> },
+    {
+      id: "artists" as const,
+      label: "Artists",
+      content: <ArtistsView active={view === "artists" && !searching} onOpen={onOpenArtist} />,
+    },
     {
       id: "folders" as const,
       label: "Folders",
@@ -920,48 +925,33 @@ const trackOrders = [
 type AlbumSort = (typeof albumSorts)[number]["value"];
 const PAGE = 120;
 
-/** Albums loaded a page at a time as the end of the grid comes into view. */
-function AlbumPages({
-  sort,
-  onSort,
-  onOpen,
-  filtersOpen,
-  active,
-}: {
-  sort: AlbumSort;
-  filtersOpen: boolean;
-  active: boolean;
-  onSort: (s: AlbumSort) => void;
-  onOpen: (a: Album) => void;
-}) {
-  const menu = useItemMenu();
-  const marks = useDownloadMarks();
-  const library = useLibrarySource();
+function useGridPages<T extends { id: number }>(
+  group: string,
+  active: boolean,
+  fetchPage: (offset: number) => Promise<Page<T>>,
+) {
   const cache = useContext(BrowseCache);
   const [pages, setPages] = useState(1);
-  const group = `albums/${sort}`;
-  // Keep the entire visible window together when a scan inserts albums ahead of
+  // Keep the entire visible window together when a scan inserts items ahead of
   // page two. Its current cards stay mounted until the updated pages are ready.
   const { data, error } = useLibraryData(
     `${group}/pages/${pages}`,
     async () => {
-      const items = new Map<number, Album>();
+      const items = new Map<number, T>();
       let offset = 0;
       let total = 0;
       for (let i = 0; i < pages; i++) {
-        const read = () => library.albums(sort, offset, PAGE);
+        const read = () => fetchPage(offset);
         const page = await (cache ? cache.load(`${group}/offset/${offset}`, read) : read());
-        for (const album of page.items) items.set(album.id, album);
+        for (const item of page.items) items.set(item.id, item);
         offset += page.items.length;
         total = page.total;
         if (!page.items.length || offset >= total) break;
       }
-      return { albums: [...items.values()], total, more: offset < total && offset > 0, pages };
+      return { items: [...items.values()], total, more: offset < total && offset > 0, pages };
     },
     group,
   );
-  const albums = data?.albums ?? [];
-  const total = data?.total ?? null;
   const loading = data?.pages !== pages;
   const more = data?.more ?? false;
   const sentinel = useRef<HTMLDivElement>(null);
@@ -982,6 +972,40 @@ function AlbumPages({
     return () => io.disconnect();
   }, [active, more, loading, loadMore]);
 
+  const moreButton = data && more && (
+    <div ref={sentinel} className="app-more">
+      <Button variant="ghost" disabled={loading} onClick={loadMore}>
+        {loading
+          ? "Loading…"
+          : `Show more (${(data.total - data.items.length).toLocaleString()} left)`}
+      </Button>
+    </div>
+  );
+  return { data, error, moreButton };
+}
+
+/** Albums loaded a page at a time as the end of the grid comes into view. */
+function AlbumPages({
+  sort,
+  onSort,
+  onOpen,
+  filtersOpen,
+  active,
+}: {
+  sort: AlbumSort;
+  filtersOpen: boolean;
+  active: boolean;
+  onSort: (s: AlbumSort) => void;
+  onOpen: (a: Album) => void;
+}) {
+  const menu = useItemMenu();
+  const marks = useDownloadMarks();
+  const library = useLibrarySource();
+  const { data, error, moreButton } = useGridPages(`albums/${sort}`, active, (offset) =>
+    library.albums(sort, offset, PAGE),
+  );
+  const albums = data?.items ?? [];
+  const total = data?.total ?? null;
   if (error) return <Problem message={error} />;
   if (!data)
     return (
@@ -1032,15 +1056,7 @@ function AlbumPages({
           />
         ))}
       </AlbumGrid>
-      {more && (
-        <div ref={sentinel} className="app-more">
-          <Button variant="ghost" disabled={loading} onClick={loadMore}>
-            {loading
-              ? "Loading…"
-              : `Show more (${(data.total - albums.length).toLocaleString()} left)`}
-          </Button>
-        </div>
-      )}
+      {moreButton}
     </>
   );
 }
@@ -1049,11 +1065,13 @@ function plural(n: number, one: string, many: string) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
 
-function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
+function ArtistsView({ onOpen, active }: { onOpen: (a: Artist) => void; active: boolean }) {
   const menu = useItemMenu();
   const marks = useDownloadMarks();
   const library = useLibrarySource();
-  const { data, error } = useLibraryData("artists", () => library.artists());
+  const { data, error, moreButton } = useGridPages("artists", active, (offset) =>
+    library.artists(offset, PAGE),
+  );
   if (error) return <Problem message={error} />;
   if (!data)
     return (
@@ -1065,19 +1083,22 @@ function ArtistsView({ onOpen }: { onOpen: (a: Artist) => void }) {
     return <EmptyState title="No artists yet" body="Scan a music folder on the server first." />;
   }
   return (
-    <AlbumGrid label="Artists">
-      {data.items.map((a) => (
-        <AlbumCard
-          key={a.id}
-          title={a.name}
-          artist={plural(a.albumCount, "album", "albums")}
-          artUrl={artUrl(a.artworkId, 384)}
-          onOpen={() => onOpen(a)}
-          onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
-          downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
-        />
-      ))}
-    </AlbumGrid>
+    <>
+      <AlbumGrid label="Artists">
+        {data.items.map((a) => (
+          <AlbumCard
+            key={a.id}
+            title={a.name}
+            artist={plural(a.albumCount, "album", "albums")}
+            artUrl={artUrl(a.artworkId, 384)}
+            onOpen={() => onOpen(a)}
+            onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+            downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
+          />
+        ))}
+      </AlbumGrid>
+      {moreButton}
+    </>
   );
 }
 

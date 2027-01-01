@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { AlbumCard, AlbumGrid, Button, EmptyState } from "@tonearm/design";
 import { ApiError, api, artworkUrl, type Artist, type ArtistDetail } from "../api";
@@ -15,12 +15,46 @@ export function Artists() {
   const [error, setError] = useState<string | null>(null);
   const [album, setAlbum] = useState<number | null>(null);
 
+  const [offset, setOffset] = useState(0);
+  const [next, setNext] = useState<number | null>(null);
+  const [total, setTotal] = useState(0);
+  const more = useRef<HTMLDivElement>(null);
+  const loading = next !== null && next === offset;
   useEffect(() => {
-    api.artists().then(
-      (p) => setArtists(p.items),
-      (e: unknown) => setError(e instanceof ApiError ? e.message : String(e)),
+    let live = true;
+    api.artists(offset, 120).then(
+      (page) => {
+        if (!live) return;
+        setArtists((old) => [
+          ...new Map(
+            [...(offset ? (old ?? []) : []), ...page.items].map((a) => [a.id, a]),
+          ).values(),
+        ]);
+        setTotal(page.total);
+        const end = offset + page.items.length;
+        setNext(page.items.length && end < page.total ? end : null);
+      },
+      (e: unknown) => {
+        if (live) setError(e instanceof ApiError ? e.message : String(e));
+      },
     );
-  }, []);
+    return () => {
+      live = false;
+    };
+  }, [offset]);
+  useEffect(() => {
+    const node = more.current;
+    if (!node || next === null || loading || open || typeof IntersectionObserver === "undefined")
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setOffset(next);
+      },
+      { rootMargin: "800px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [next, loading, open]);
 
   const show = (id: number) => {
     api
@@ -77,16 +111,26 @@ export function Artists() {
     return <EmptyState title="No artists yet" body="Scan a library folder to find them." />;
   }
   return (
-    <AlbumGrid label="Artists">
-      {artists.map((a) => (
-        <AlbumCard
-          key={a.id}
-          title={a.name}
-          artist={plural(a.albumCount, "album", "albums")}
-          artUrl={artworkUrl(a.artworkId)}
-          onOpen={() => show(a.id)}
-        />
-      ))}
-    </AlbumGrid>
+    <>
+      {" "}
+      <AlbumGrid label="Artists">
+        {artists.map((a) => (
+          <AlbumCard
+            key={a.id}
+            title={a.name}
+            artist={plural(a.albumCount, "album", "albums")}
+            artUrl={artworkUrl(a.artworkId)}
+            onOpen={() => show(a.id)}
+          />
+        ))}
+      </AlbumGrid>
+      {next !== null && (
+        <div ref={more} className="admin-row admin-row--center">
+          <Button variant="ghost" disabled={loading} onClick={() => setOffset(next)}>
+            {loading ? "Loading…" : `Show more (${(total - next).toLocaleString()} left)`}
+          </Button>
+        </div>
+      )}
+    </>
   );
 }

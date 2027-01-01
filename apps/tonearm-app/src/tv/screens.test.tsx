@@ -5,6 +5,8 @@ import type { Track } from "../bridge";
 import { TvProvider, useTrackMenu, type TvContextValue } from "./context";
 import type { TvPage } from "./library";
 import type { TvMessage, TvPlayer } from "./player";
+import { DeviceStore, DeviceStoreProvider } from "../device";
+import { TvDeviceFolders } from "./TvDeviceFolders";
 import { TvApp } from "./TvApp";
 import { TvCollectionPage } from "./TvCollection";
 import { TvSettings } from "./TvSettings";
@@ -377,6 +379,70 @@ describe("TV saved queues", () => {
         expect.objectContaining({ command: "play" }),
       ),
     );
+  });
+});
+
+describe("TV device folders", () => {
+  it("offers a local-only setup and remembers the selection on restart", async () => {
+    invoke.mockImplementation(async (cmd: string, args?: { path?: string }) => {
+      if (cmd === "server_status") return null;
+      if (cmd === "local_state") return { folders: [], scan: null, catalogRevision: 0 };
+      if (cmd === "local_get")
+        return args?.path?.startsWith("plays") ? { plays: [] } : { items: [], total: 0 };
+    });
+    const scroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      const first = render(<TvApp />);
+      fireEvent.click(await screen.findByText("Use music on this device"));
+      fireEvent.click(await screen.findByRole("button", { name: "Add folder" }));
+      await flush();
+      expect(invoke).toHaveBeenCalledWith("local_action", { action: { kind: "addFolder" } });
+      first.unmount();
+      render(<TvApp />);
+      expect(await screen.findByRole("button", { name: "Add folder" })).toBeTruthy();
+      expect(screen.queryByText("Use music on this device")).toBeNull();
+    } finally {
+      localStorage.removeItem("tonearm.deviceOnly");
+      HTMLElement.prototype.scrollIntoView = scroll;
+    }
+  });
+
+  it("rescans, shows scan issues and requires confirmation before releasing a folder", async () => {
+    const store = new DeviceStore();
+    const folder = {
+      id: -8,
+      name: "Drive",
+      location: "USB/Music",
+      trackCount: 4,
+      scanning: false,
+      issueCount: 1,
+      issues: [{ path: "a", message: "Unreadable track" }],
+    };
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === "local_state" ? { folders: [folder], scan: null } : undefined,
+    );
+    await store.refresh();
+    render(
+      <DeviceStoreProvider value={store}>
+        <TvDeviceFolders />
+      </DeviceStoreProvider>,
+    );
+    expect(screen.getByText(/Unreadable track/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Scan again"));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("local_action", { action: { kind: "rescan", id: -8 } });
+    fireEvent.click(screen.getByText("Remove folder"));
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(invoke).not.toHaveBeenCalledWith("local_action", {
+      action: { kind: "removeFolder", id: -8 },
+    });
+    fireEvent.click(screen.getByText("Remove folder"));
+    fireEvent.click(screen.getByText("Confirm removal"));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("local_action", {
+      action: { kind: "removeFolder", id: -8 },
+    });
   });
 });
 
