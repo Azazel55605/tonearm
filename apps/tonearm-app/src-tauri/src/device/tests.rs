@@ -60,6 +60,45 @@ fn local_details_show_recording_tags_without_copying_fingerprints() {
 }
 
 #[test]
+fn mixed_case_lyrics_are_indexed_and_removed_without_touching_audio() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Music");
+    fs::create_dir(&root).unwrap();
+    write_wav(
+        &root.join("01.song.wav"),
+        &FixtureTags::default(),
+        48_000,
+        16,
+        4800,
+        None,
+    );
+    let lib = Library::open(&temp.path().join("data"), || {}).unwrap();
+    lib.index_fixture(&root);
+    let album = lib.get("albums").unwrap()["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let id = lib.get(&format!("albums/{album}")).unwrap()["tracks"][0]["id"]
+        .as_i64()
+        .unwrap();
+    for ext in ["Lrc", "lRC", "LrC", "lrC", "lRc", "LRc", "LRC", "lrc"] {
+        let path = root.join(format!("01.song.{ext}"));
+        fs::write(&path, format!("[00:01.25]Words {ext}")).unwrap();
+        lib.index_fixture(&root);
+        let lyrics = lib.get(&format!("tracks/{id}/lyrics")).unwrap();
+        assert_eq!(
+            lyrics["lines"][0],
+            json!({"timeMs":1250,"text":format!("Words {ext}")})
+        );
+        fs::remove_file(path).unwrap();
+    }
+    lib.index_fixture(&root);
+    assert_eq!(
+        lib.get(&format!("tracks/{id}")).unwrap()["hasLyrics"],
+        false
+    );
+}
+
+#[test]
 fn incremental_catalog_matches_the_library_routes_and_forgets_only_its_index() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("data");

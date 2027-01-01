@@ -28,6 +28,7 @@ use crate::db::now;
 use crate::error::ApiError;
 
 pub(crate) mod changes;
+use changes::Plan;
 
 pub use tonearm_library::directory::{UNKNOWN_ALBUM, UNKNOWN_ARTIST};
 
@@ -214,7 +215,7 @@ impl Scanner {
         scope: Option<&(i64, String)>,
         full: bool,
         progress: &mut ScanProgress,
-    ) -> Result<Vec<(i64, Vec<FoundFile>, scan::Changes)>, ApiError> {
+    ) -> Result<Vec<Plan>, ApiError> {
         let mut plans = Vec::new();
         for root in roots {
             if scope.is_some_and(|(id, _)| *id != root.id) {
@@ -257,7 +258,12 @@ impl Scanner {
                 .known_files(root.id, &subtree, full, &found, &lyrics)
                 .await?;
             let changes = scan::diff(&known, found.clone());
-            plans.push((root.id, found, changes));
+            plans.push(Plan {
+                root_id: root.id,
+                found,
+                changes,
+                lyrics,
+            });
         }
 
         Ok(plans)
@@ -370,13 +376,13 @@ impl Scanner {
         if scope.is_some()
             && plans
                 .iter()
-                .any(|(_, _, c)| !c.added.is_empty() || !c.removed.is_empty())
+                .any(|p| !p.changes.added.is_empty() || !p.changes.removed.is_empty())
         {
             progress.files_found = 0;
             let mut all = self.walk_roots(&roots, None, false, progress).await?;
-            for (id, _, diff) in &mut all {
-                if let Some((_, _, partial)) = plans.iter().find(|(root, _, _)| root == id) {
-                    diff.changed.clone_from(&partial.changed);
+            for plan in &mut all {
+                if let Some(partial) = plans.iter().find(|p| p.root_id == plan.root_id) {
+                    plan.changes.changed.clone_from(&partial.changes.changed);
                 }
             }
             plans = all;
@@ -428,7 +434,7 @@ impl Scanner {
         }
 
         if !self.cancel.load(Ordering::SeqCst) {
-            for (root, _, _) in &plans {
+            for Plan { root_id: root, .. } in &plans {
                 if scope.as_ref().is_none_or(|(id, _)| id == root) {
                     changes::index_lyrics(&self.db, *root, &self.cancel).await?;
                 }
@@ -656,9 +662,15 @@ impl Scanner {
 
 /// Works out which folders need reading: those with a new, changed or
 /// removed file.
-fn plan_dirs(plans: &[(i64, Vec<FoundFile>, scan::Changes)]) -> Vec<DirWork> {
+fn plan_dirs(plans: &[Plan]) -> Vec<DirWork> {
     let mut dirs_total = Vec::new();
-    for (root_id, found, changes) in plans {
+    for Plan {
+        root_id,
+        found,
+        changes,
+        lyrics,
+    } in plans
+    {
         if changes.is_empty() {
             continue;
         }
@@ -702,7 +714,10 @@ fn plan_dirs(plans: &[(i64, Vec<FoundFile>, scan::Changes)]) -> Vec<DirWork> {
                 } else {
                     continue;
                 }
-                work.inspect.push(file.path.clone());
+                // Reuse the directory walk instead of probing eight possible
+                // sidecar filenames on a network mount for every audio file.
+                let has_lyrics = lyrics.contains(&file.path.with_extension(""));
+                work.inspect.push((file.path.clone(), has_lyrics));
             }
         }
         dirs_total.extend(by_dir.into_values());
@@ -735,7 +750,7 @@ impl ArtChoice {
 #[derive(Default)]
 struct DirWork {
     root_id: i64,
-    inspect: Vec<PathBuf>,
+    inspect: Vec<(PathBuf, bool)>,
     dir: PathBuf,
     files: Vec<FoundFile>,
     removed: Vec<PathBuf>,
@@ -1097,14 +1112,22 @@ mod tests {
                 .collect(),
             unchanged: 2,
         };
-        let work = plan_dirs(&[(7, found, changes)]);
+        let work = plan_dirs(&[Plan {
+            root_id: 7,
+            found,
+            changes,
+            lyrics: HashSet::from([PathBuf::from("a/edit")]),
+        }]);
         assert_eq!(work.len(), 1001);
         assert_eq!(work[0].dir, Path::new("a"));
         assert_eq!(work[0].removed, [Path::new("a/gone.flac")]);
         assert_eq!(work[0].files.len(), 3);
         assert_eq!(
             work[0].inspect,
-            [Path::new("a/new.flac"), Path::new("a/edit.flac")]
+            [
+                (PathBuf::from("a/new.flac"), false),
+                (PathBuf::from("a/edit.flac"), true)
+            ]
         );
         assert_eq!((work[0].audio_added, work[0].audio_changed), (1, 1));
         for w in &work[1..] {

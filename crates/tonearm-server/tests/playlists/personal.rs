@@ -64,7 +64,7 @@ async fn personal_tools_survive_scan_and_enforce_account_and_editor_boundaries()
     };
     write();
     std::fs::write(
-        audio.with_extension("lrc"),
+        audio.with_extension("LrC"),
         "[00:02.43]sample search phrase",
     )
     .unwrap();
@@ -140,7 +140,7 @@ async fn personal_tools_survive_scan_and_enforce_account_and_editor_boundaries()
         2430
     );
     assert_eq!(b.read(search.clone()).await["items"], json!([]));
-    std::fs::write(audio.with_extension("lrc"), "").unwrap();
+    std::fs::write(audio.with_extension("LrC"), "").unwrap();
     s.scan(&a.token).await;
     assert_eq!(a.read(search).await["items"], json!([]));
     let smart=s.call("POST","/api/v1/smart-playlists",Some(&a.token),

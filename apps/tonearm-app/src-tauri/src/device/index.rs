@@ -318,20 +318,17 @@ impl Sidecars {
         let mut folder_images = HashMap::new();
         let mut choices = Vec::new();
         let mut lyrics = HashMap::new();
-        let sidecars: HashMap<_, _> = files
-            .iter()
-            .filter(|f| f.kind == FileKind::Lyrics)
-            .map(|f| {
-                (
-                    f.path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_lowercase(),
-                    &f.path,
-                )
-            })
-            .collect();
+        let mut sidecars = HashMap::<_, Vec<&Path>>::new();
+        for f in files.iter().filter(|f| f.kind == FileKind::Lyrics) {
+            sidecars.entry(stem(&f.path)).or_default().push(&f.path);
+        }
+        for paths in sidecars.values_mut() {
+            paths.sort_by_key(|p| {
+                tonearm_library::lyrics::SIDECAR_EXTENSIONS
+                    .iter()
+                    .position(|ext| p.extension().is_some_and(|e| e == *ext))
+            });
+        }
         for track in &read.tracks {
             let choice = artwork::choose(&read.images, &track.tags.pictures);
             let hash = match choice {
@@ -358,27 +355,18 @@ impl Sidecars {
                 .as_ref()
                 .is_none_or(|t| t.trim().is_empty())
                 && !lyrics.contains_key(&track.file)
+                && let Some(value) = sidecars.get(&stem(&track.file)).and_then(|paths| {
+                    paths.iter().find_map(|path| {
+                        let bytes = read_bytes(open, path, 4 * 1024 * 1024).ok()?;
+                        let text = tonearm_library::cue::decode(&bytes);
+                        if text.trim().is_empty() {
+                            return None;
+                        }
+                        Some((text, path.file_name()?.to_string_lossy().into_owned()))
+                    })
+                })
             {
-                let stem = track
-                    .file
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_lowercase();
-                if let Some(path) = sidecars.get(&stem)
-                    && let Ok(bytes) = read_bytes(open, path, 4 * 1024 * 1024)
-                {
-                    lyrics.insert(
-                        track.file.clone(),
-                        (
-                            tonearm_library::cue::decode(&bytes),
-                            path.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned(),
-                        ),
-                    );
-                }
+                lyrics.insert(track.file.clone(), value);
             }
         }
 

@@ -65,7 +65,9 @@ pub(super) fn walk(
         );
     }
     let (mut files, errors) = scan::walk_with(path, exclude, |p| {
-        if matches!(p.extension().and_then(|e| e.to_str()), Some("lrc" | "LRC")) {
+        if p.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lrc"))
+        {
             Some(FileKind::Lyrics)
         } else {
             FileKind::of(p)
@@ -118,19 +120,19 @@ pub(super) async fn facts(db: &SqlitePool, id: i64) -> Result<HashMap<String, bo
 
 /// Only read bytes for new, changed or previously unmeasured audio.
 /// A changed CUE sheet or cover must not rehash all other files.
-pub(super) fn inspect(paths: &[PathBuf]) -> HashMap<PathBuf, (Option<String>, bool)> {
+pub(super) fn inspect(paths: &[(PathBuf, bool)]) -> HashMap<PathBuf, (Option<String>, bool)> {
     paths
         .iter()
-        .map(|p| {
-            let lyrics = ["lrc", "LRC"]
-                .iter()
-                .any(|ext| p.with_extension(ext).is_file());
-            (p.clone(), (digest(p).ok(), lyrics))
-        })
+        .map(|(p, lyrics)| (p.clone(), (digest(p).ok(), *lyrics)))
         .collect()
 }
 
-type Plan = (i64, Vec<FoundFile>, scan::Changes);
+pub(super) struct Plan {
+    pub root_id: i64,
+    pub found: Vec<FoundFile>,
+    pub changes: scan::Changes,
+    pub lyrics: HashSet<PathBuf>,
+}
 
 /// Hold both folders together while their CUE sheets and audio await review.
 pub(super) async fn review(
@@ -141,7 +143,7 @@ pub(super) async fn review(
 ) -> Result<HashSet<PathBuf>, ApiError> {
     let removed: HashSet<&Path> = plans
         .iter()
-        .flat_map(|(_, _, c)| c.removed.iter().map(PathBuf::as_path))
+        .flat_map(|plan| plan.changes.removed.iter().map(PathBuf::as_path))
         .collect();
     let mut by_size: HashMap<u64, HashMap<String, Vec<i64>>> = HashMap::new();
     if !removed.is_empty() {
@@ -160,7 +162,12 @@ pub(super) async fn review(
         }
     }
     let mut candidates = Vec::new();
-    for (root, _, changes) in plans {
+    for Plan {
+        root_id: root,
+        changes,
+        ..
+    } in plans
+    {
         for file in &changes.added {
             if cancel.load(Ordering::SeqCst) {
                 return Ok(HashSet::new());
@@ -254,7 +261,7 @@ pub(super) async fn index_lyrics(
 fn sidecar(path: &Path, old: Option<&str>) -> Option<(String, Option<String>)> {
     use std::io::Read;
     let mut empty = None;
-    for ext in ["lrc", "LRC"] {
+    for ext in tonearm_library::lyrics::SIDECAR_EXTENSIONS {
         let file = path.with_extension(ext);
         let Ok(meta) = file.symlink_metadata() else {
             continue;

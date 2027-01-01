@@ -1,5 +1,9 @@
 //! Parsing embedded and sidecar lyrics.
 
+/// Prefer the historical lowercase and uppercase filenames when more than
+/// one sidecar exists. Keep lookup bounded even in very large music folders.
+pub const SIDECAR_EXTENSIONS: [&str; 8] = ["lrc", "LRC", "Lrc", "lRc", "lrC", "LRc", "LrC", "lRC"];
+
 /// Splits LRC text into timed lines. Lines with several timestamps appear
 /// once per timestamp; tags like `[ar:…]` are skipped. Text without any
 /// timestamps comes back as untimed lines.

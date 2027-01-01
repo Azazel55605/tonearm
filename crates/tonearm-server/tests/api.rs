@@ -1637,6 +1637,39 @@ async fn lyrics_come_from_a_sidecar_lrc_file() {
     assert_eq!(lyrics["lines"][1]["timeMs"], 3500);
     assert_eq!(lyrics["lines"][1]["text"], "Groove");
 
+    let file = s.music.join("Lena Osk/Quiet Machinery/01.lrc");
+    let track = format!("/api/v1/tracks/{with}");
+    let mut revision = found["tracks"][0]["lyricsRevision"].clone();
+    assert!(revision.is_string());
+    std::fs::remove_file(&file).unwrap();
+    // The endpoint also sees a new sidecar before the next library scan.
+    for ext in ["Lrc", "lRC", "LrC", "lrC", "lRc", "LRc", "LRC", "lrc"] {
+        let path = file.with_extension(ext);
+        std::fs::write(&path, format!("[00:02.30]Variant {ext}")).unwrap();
+        let reply = s.get(&format!("{track}/lyrics"), &admin).await;
+        assert_eq!(reply.status, StatusCode::OK, "{ext}");
+        let lyrics = reply.json();
+        assert_eq!(lyrics["lines"][0]["text"], format!("Variant {ext}"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(lyrics["source"], format!("01.{ext}"));
+        s.scan(&admin).await;
+        let item = s.get(&track, &admin).await.json();
+        assert_eq!(item["hasLyrics"], true);
+        assert!(item["lyricsRevision"].is_string());
+        assert_ne!(item["lyricsRevision"], revision);
+        revision = item["lyricsRevision"].clone();
+        std::fs::remove_file(path).unwrap();
+    }
+    s.scan(&admin).await;
+    assert_eq!(s.get(&track, &admin).await.json()["hasLyrics"], false);
+    assert_eq!(
+        s.get(&format!("{track}/lyrics"), &admin).await.status,
+        StatusCode::NOT_FOUND
+    );
+    std::fs::write(file.with_extension("LrC"), "[00:00.01]Added").unwrap();
+    s.scan(&admin).await;
+    assert_eq!(s.get(&track, &admin).await.json()["hasLyrics"], true);
+
     let other = s.get("/api/v1/search?q=copper", &admin).await.json()["tracks"][0]["id"]
         .as_i64()
         .unwrap();

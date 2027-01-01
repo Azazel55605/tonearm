@@ -539,9 +539,12 @@ pub(crate) async fn track_lyrics(
         return Ok(lyrics);
     }
     let path = std::path::Path::new(&row.path);
-    for extension in ["lrc", "LRC"] {
+    for extension in tonearm_library::lyrics::SIDECAR_EXTENSIONS {
         let lrc = path.with_extension(extension);
-        if let Ok(bytes) = tokio::fs::read(&lrc).await
+        if tokio::fs::symlink_metadata(&lrc)
+            .await
+            .is_ok_and(|m| m.is_file())
+            && let Ok(bytes) = tokio::fs::read(&lrc).await
             && let Some(lyrics) = lyric_result(
                 &String::from_utf8_lossy(&bytes),
                 &lrc.file_name().unwrap_or_default().to_string_lossy(),
