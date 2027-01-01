@@ -3,6 +3,7 @@ import { cx } from "../util";
 
 export interface SliderProps extends Pick<
   InputHTMLAttributes<HTMLInputElement>,
+  | "onMouseDown"
   | "onPointerDown"
   | "onPointerMove"
   | "onPointerUp"

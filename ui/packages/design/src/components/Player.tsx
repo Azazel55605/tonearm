@@ -3,7 +3,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -223,13 +223,15 @@ export function SeekBar({
   disabled,
 }: SeekBarProps) {
   const pointer = useRef<number | null>(null);
+  /** The mouse whose release got lost. */
+  const lost = useRef<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const shown = preview ?? position;
   const cancel = () => {
     pointer.current = null;
     setPreview(null);
   };
-  const at = (e: PointerEvent<HTMLInputElement>) => {
+  const at = (e: MouseEvent<HTMLInputElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const travel = box.width - 2 * SEEK_INSET;
     if (travel <= 0) return position;
@@ -244,14 +246,31 @@ export function SeekBar({
       onChange={(value) => {
         if (pointer.current === null) onSeek(value);
       }}
+      onMouseDown={(e) => {
+        // No native thumb drag next to ours: it would miss the release and go on by itself.
+        e.preventDefault();
+        e.currentTarget.focus({ preventScroll: true });
+        // WebKitGTK still counts a lost button as pressed and sends no pointerdown for this one.
+        if (lost.current === null || e.button !== 0) return;
+        pointer.current = lost.current;
+        lost.current = null;
+        setPreview(at(e));
+      }}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
         pointer.current = e.pointerId;
+        lost.current = null;
         e.currentTarget.setPointerCapture?.(e.pointerId);
         setPreview(at(e));
       }}
       onPointerMove={(e) => {
-        if (pointer.current === e.pointerId) setPreview(at(e));
+        if (pointer.current !== e.pointerId) return;
+        // The release can get lost, such as outside the window. Don't follow a mouse that
+        // isn't pressed.
+        if (e.pointerType === "mouse" && !(e.buttons & 1)) {
+          lost.current = e.pointerId;
+          cancel();
+        } else setPreview(at(e));
       }}
       onPointerUp={(e) => {
         if (pointer.current !== e.pointerId) return;

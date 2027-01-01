@@ -35,6 +35,7 @@ describe("Seek bar", () => {
       isPrimary: true,
       pointerType: type,
       button: 0,
+      buttons: 1,
       clientX: 107 + sec * 2,
     });
     fireEvent.pointerDown(input, pointer(20));
@@ -58,6 +59,23 @@ describe("Seek bar", () => {
     // The keyboard changes the native slider and seeks at once.
     fireEvent.change(input, { target: { value: "14" } });
     expect(seek).toHaveBeenLastCalledWith(14);
+  });
+
+  it("lets go when the mouse comes back without its button pressed", () => {
+    const seek = vi.fn();
+    render(<SeekBar position={12} duration={120} onSeek={seek} />);
+    const input = screen.getByRole("slider", { name: "Seek" });
+    input.getBoundingClientRect = () => new DOMRect(100, 0, 254, 24);
+    const mouse = { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0 };
+    fireEvent.pointerDown(input, { ...mouse, buttons: 1, clientX: 147 });
+    expect(input.getAttribute("aria-valuetext")).toBe("0:20 of 2:00");
+    fireEvent.pointerMove(input, { ...mouse, buttons: 0, clientX: 247 });
+    fireEvent.pointerMove(input, { ...mouse, buttons: 0, clientX: 267 });
+    expect(input.getAttribute("aria-valuetext")).toBe("0:12 of 2:00");
+    expect(seek).not.toHaveBeenCalled();
+    // The browser's own thumb drag never starts, and the keyboard still works afterwards.
+    expect(fireEvent.mouseDown(input)).toBe(false);
+    expect(document.activeElement).toBe(input);
   });
 });
 
