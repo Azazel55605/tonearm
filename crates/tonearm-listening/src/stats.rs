@@ -2,9 +2,12 @@ use serde_json::{Value, json};
 use sqlx::SqliteConnection;
 
 use crate::favourites::catalog_items;
-use crate::{Catalog, Error, Kind, Period, Scope};
+use crate::{Catalog, DAY_MS, Error, Kind, Period, Scope};
 
 const TOP: i64 = 10;
+const HOUR_MS: i64 = 3_600_000;
+/// The longest stretch of hourly listening in one reply, so "all time" stays small.
+const HOURS_SPAN_MS: i64 = 365 * DAY_MS;
 
 /// `group` is a fixed column of `listening_tracks`, never user input.
 async fn top<C: Catalog>(
@@ -39,6 +42,26 @@ async fn top<C: Catalog>(
         .collect())
 }
 
+/// Listening per hour as `[start of the hour, milliseconds]`, oldest first and without the quiet
+/// hours. Times stay in UTC: only the app knows the listener's time zone, and with it which day
+/// and hour of the day a play belongs to.
+async fn hours(
+    db: &mut SqliteConnection,
+    scope: Scope,
+    since: i64,
+    now_ms: i64,
+) -> Result<Vec<(i64, i64)>, Error> {
+    Ok(sqlx::query_as(
+        "SELECT started_at/?1*?1, sum(played_ms) FROM plays
+         WHERE user_id=?2 AND counted=1 AND started_at>=?3 GROUP BY 1 ORDER BY 1",
+    )
+    .bind(HOUR_MS)
+    .bind(scope.owner())
+    .bind(since.max(now_ms - HOURS_SPAN_MS))
+    .fetch_all(db)
+    .await?)
+}
+
 pub(crate) async fn stats<C: Catalog>(
     db: &mut SqliteConnection,
     scope: Scope,
@@ -58,6 +81,7 @@ pub(crate) async fn stats<C: Catalog>(
     let artists = top(db, scope, catalog, Kind::Artist, "artist_id", since).await?;
     let albums = top(db, scope, catalog, Kind::Album, "album_id", since).await?;
     let tracks = top(db, scope, catalog, Kind::Track, "id", since).await?;
+    let hours = hours(db, scope, since, now_ms).await?;
     Ok(json!({
         "period": period,
         "listenedMs": listened,
@@ -65,13 +89,13 @@ pub(crate) async fn stats<C: Catalog>(
         "artists": artists,
         "albums": albums,
         "tracks": tracks,
+        "hours": hours,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DAY_MS;
     use crate::testing::{self, TestCatalog, Track};
 
     #[tokio::test]
@@ -117,5 +141,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(other["plays"], 0);
+    }
+
+    #[tokio::test]
+    async fn groups_listening_by_hour() {
+        let pool = testing::db().await;
+        testing::add(&pool, &Track::new(1, "A1")).await;
+        let now = 400 * DAY_MS;
+        let hour = now - 2 * HOUR_MS;
+        let old = now - 380 * DAY_MS;
+        testing::play(
+            &pool,
+            1,
+            1,
+            &[hour + 1, hour + 1_800_000, now - DAY_MS, old],
+            true,
+        )
+        .await;
+        testing::play(&pool, 1, 1, &[hour + 5], false).await; // a skip: not counted
+        let mut db = pool.acquire().await.unwrap();
+        let week = stats(&mut db, Scope::Server(1), &TestCatalog, Period::Week, now)
+            .await
+            .unwrap();
+        assert_eq!(
+            week["hours"],
+            json!([[now - DAY_MS, 120_000], [hour, 240_000]])
+        );
+        // "All time" counts every play but lists hours for the last year only.
+        let all = stats(&mut db, Scope::Server(1), &TestCatalog, Period::All, now)
+            .await
+            .unwrap();
+        assert_eq!(all["plays"], 4);
+        assert_eq!(all["hours"], week["hours"]);
     }
 }

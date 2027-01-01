@@ -236,7 +236,7 @@ pub async fn play_remove(
 
 /// Totals and top 10 artists, albums and tracks for a period.
 #[utoipa::path(get, path="/stats", tag="listening", params(("period"=String, Query)),
-    responses((status=200, description="`{period, listenedMs, plays, artists, albums, tracks}`")),
+    responses((status=200, description="`{period, listenedMs, plays, artists, albums, tracks, hours}`; `hours` lists `[startMs, listenedMs]` per UTC hour, at most for the last year")),
     security(("bearer"=["read"]),("cookie"=[])))]
 pub async fn stats(
     State(s): State<AppState>,
