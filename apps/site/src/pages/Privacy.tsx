@@ -131,6 +131,12 @@ export function Privacy() {
             </a>{" "}
             applies.
           </p>
+          <p>
+            The app can tell you about new versions. This is off until you turn it on. It then asks
+            GitHub once a day which release is the newest, and when you choose Check now. GitHub
+            sees your IP address. The request contains nothing about you, your device, your version
+            or your music. The app never downloads or installs an update by itself.
+          </p>
 
           <h2 className="ta-title">Questions</h2>
           <p>

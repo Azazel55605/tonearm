@@ -6,6 +6,7 @@ import { Opening } from "../sections/Opening";
 import { BitPerfect } from "../sections/BitPerfect";
 import { Apps } from "../sections/Apps";
 import { Receivers } from "../sections/Receivers";
+import { More } from "../sections/More";
 import { HowItFits } from "../sections/HowItFits";
 import { GetIt } from "../sections/GetIt";
 import { Footer } from "../sections/Footer";
@@ -54,6 +55,15 @@ describe("Apps", () => {
     expect(screen.getByRole("figure", { name: "The desktop app" })).toBeTruthy();
     expect(screen.getByRole("figure", { name: "The phone app" })).toBeTruthy();
     expect(screen.getAllByText("Quiet Machinery").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("More", () => {
+  it("names what else is included", () => {
+    render(<More />);
+    expect(screen.getByRole("heading", { level: 2, name: "More than a play button" })).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(7);
+    expect(screen.getByRole("heading", { level: 3, name: "Ambient sound" })).toBeTruthy();
   });
 });
 

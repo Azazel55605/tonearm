@@ -45,6 +45,7 @@ describe("the home page", () => {
         "Bit-perfect, and it shows",
         "Your library, everywhere",
         "Play to anything",
+        "More than a play button",
         "How it fits together",
         "Get Tonearm",
       ],

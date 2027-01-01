@@ -210,6 +210,17 @@
   border-radius: var(--ta-radius-lg);
 }
 
+.site-feature {
+  display: grid;
+  align-content: start;
+  gap: var(--ta-space-2);
+  padding-block: var(--ta-space-3);
+}
+
+.site-feature > svg {
+  color: var(--ta-color-text-secondary);
+}
+
 .site-get {
   display: grid;
   align-items: start;

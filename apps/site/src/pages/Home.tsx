@@ -4,6 +4,7 @@ import { Opening } from "../sections/Opening";
 import { BitPerfect } from "../sections/BitPerfect";
 import { Apps } from "../sections/Apps";
 import { Receivers } from "../sections/Receivers";
+import { More } from "../sections/More";
 import { HowItFits } from "../sections/HowItFits";
 import { GetIt } from "../sections/GetIt";
 
@@ -20,6 +21,7 @@ export function Home() {
         <BitPerfect />
         <Apps player={player} />
         <Receivers />
+        <More />
         <HowItFits />
         <GetIt />
       </main>

@@ -5,7 +5,7 @@ import { repo, repoFile } from "../links";
 const parts = [
   {
     name: "Server",
-    text: "A small service you run in Docker on a NAS or any Linux machine. It scans your folders, reads tags, cue sheets and artwork, and streams the original files to your apps.",
+    text: "A small service you run in Docker on a NAS or any Linux machine. It scans your folders, reads tags, cue sheets and artwork, and streams the original files to your apps. You manage it in the browser, where you can also play music.",
   },
   {
     name: "Engine",
@@ -13,11 +13,11 @@ const parts = [
   },
   {
     name: "Apps",
-    text: "Desktop and phone apps built on the same engine. They play local files, stream from your server, and send playback to other speakers and players.",
+    text: "Desktop, phone and TV apps built on the same engine. They play local files, stream from your server, and send playback to other speakers and players.",
   },
   {
     name: "Casting",
-    text: "Plays to UPnP/DLNA speakers and Chromecast devices on your network, and hands your queue to another Tonearm player with Tonearm Connect.",
+    text: "Plays to UPnP/DLNA speakers and Chromecast devices on your network, shows the cover and lyrics on a TV, and hands your queue to another Tonearm player with Tonearm Connect.",
   },
   {
     name: "Design system",

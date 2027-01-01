@@ -246,8 +246,9 @@ export const GetIt = memo(function GetIt() {
           Get Tonearm
         </h2>
         <p className="ta-secondary">
-          Play local files with the app alone. To stream your library, start the server with Docker
-          Compose and open its admin page on port 8350.
+          Play local files with the app alone. A short guide helps with the first start, and you can
+          skip it. To stream your library, start the server with Docker Compose and open its admin
+          page on port 8350.
         </p>
       </div>
       <div className="site-get">
