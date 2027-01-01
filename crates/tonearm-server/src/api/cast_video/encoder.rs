@@ -94,6 +94,14 @@ impl Backend {
             // make NVENC spend entire segments coding near-lossless grain.
             // Leave the selected bitrate available for motion and detail.
             cmd.args(["-qmin:v", if hevc { "14" } else { "10" }]);
+        } else if !uhd && !ambient && settings.mode == VideoMode::Visualizer {
+            // Lines that move across the whole panel use up Maximum in the
+            // same way, and some receivers can't keep up with that much data.
+            match self {
+                Self::Nvenc => cmd.args(["-qmin:v", if hevc { "16" } else { "12" }]),
+                Self::Software if !hevc => cmd.args(["-qmin:v", "12"]),
+                _ => cmd,
+            };
         }
         if settings.fragmented() {
             cmd.args(["-tag:v", "hev1", "-profile:v", "main"]);

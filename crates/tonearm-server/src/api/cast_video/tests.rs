@@ -700,6 +700,61 @@ async fn nvenc_ambient_glow_keeps_1080p60_segments_small() {
     }
 }
 
+/// The styles that move the most, at the highest bitrate. They used 9–12 MB
+/// per 3.2 s segment, more than some receivers could take in.
+async fn visualizer_segments_stay_small(backend: encoder::Backend, delivery: Option<Delivery>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = generated_source(
+        &dir,
+        "anoisesrc=color=pink:sample_rate=44100:duration=10:amplitude=0.6",
+    );
+    track.description.duration_ms = SEGMENT_MS * 2;
+    for visualizer in [Style::Waveform, Style::Spectrogram] {
+        let settings = Display {
+            mode: VideoMode::Visualizer,
+            quality: Quality::FullHd60,
+            glow: Glow::Lively,
+            bitrate: Bitrate::Maximum,
+            visualizer,
+            upnp: delivery.map(|d| Options {
+                delivery: Some(d),
+                ..Options::default()
+            }),
+            ..Display::default()
+        };
+        let stream = Stream::start_with(
+            settings,
+            &track,
+            scene(),
+            vec![backend.clone()],
+            SEGMENT_TIMEOUT,
+            None,
+        )
+        .await
+        .unwrap();
+        for index in 0..stream.segments() {
+            let bytes = stream.segment(index).await.unwrap().len();
+            assert!(
+                bytes < 7_500_000,
+                "{visualizer:?} {delivery:?} {index}: {bytes} bytes"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn visualizer_segments_stay_small_in_software() {
+    visualizer_segments_stay_small(encoder::Backend::Software, None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an NVENC-capable NVIDIA GPU, driver and FFmpeg build"]
+async fn visualizer_segments_stay_small_with_nvenc() {
+    for delivery in [None, Some(Delivery::HevcMp4)] {
+        visualizer_segments_stay_small(encoder::Backend::Nvenc, delivery).await;
+    }
+}
+
 #[tokio::test]
 async fn ambient_halo_moves_with_the_sound_and_has_a_cover() {
     let dir = tempfile::tempdir().unwrap();
