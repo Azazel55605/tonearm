@@ -29,7 +29,7 @@ const PAD = 6;
 const FIRST_EVENTS = 40;
 
 const time = (ms: number) =>
-  new Date(ms).toLocaleTimeString("en-GB", {
+  new Date(ms).toLocaleTimeString(undefined, {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",

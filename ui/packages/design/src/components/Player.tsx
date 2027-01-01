@@ -42,6 +42,8 @@ export interface NowPlayingTrack {
   durationSec: number;
   /** A live radio station: no seeking, no end, no lyrics. */
   live?: boolean | undefined;
+  /** Nothing is loaded; the title and artist say so. */
+  idle?: boolean | undefined;
 }
 
 /** A scheduled station this player follows, or followed until a private pause. */

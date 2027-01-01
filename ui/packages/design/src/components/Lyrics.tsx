@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
+import { MicVocal } from "lucide-react";
 import type { Lyrics } from "../types/player";
 import { cx } from "../util";
+import { EmptyState } from "./EmptyState";
 
 export interface LyricsViewProps {
   lyrics: Lyrics | null;
@@ -8,6 +10,8 @@ export interface LyricsViewProps {
   /** Seeks to a synced line. */
   onSeek?: (ms: number) => void;
   className?: string;
+  /** Nothing is playing, which isn't the same as a track without lyrics. */
+  idle?: boolean | undefined;
 }
 
 /** Index of the line being sung, or -1 before the first line. */
@@ -27,7 +31,13 @@ const prefersReducedMotion = () =>
  * brightens, and selecting a line seeks to it. Scrolling by hand pauses the
  * follow for a few seconds. Unsynced lyrics are shown as plain text.
  */
-export function LyricsView({ lyrics, positionMs, onSeek, className }: LyricsViewProps) {
+export function LyricsView({
+  lyrics,
+  positionMs,
+  onSeek,
+  className,
+  idle = false,
+}: LyricsViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   const manualUntil = useRef(0);
   const synced =
@@ -45,6 +55,14 @@ export function LyricsView({ lyrics, positionMs, onSeek, className }: LyricsView
     });
   }, [active]);
 
+  if (idle)
+    return (
+      <EmptyState
+        icon={<MicVocal size={24} />}
+        title="Nothing playing"
+        body="Lyrics show up here once a track plays."
+      />
+    );
   if (!lyrics || lyrics.lines.length === 0) {
     return (
       <div className={cx("ta-lyrics ta-lyrics--empty", className)}>

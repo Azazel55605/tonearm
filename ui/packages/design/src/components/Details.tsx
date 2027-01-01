@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
+import { Info } from "lucide-react";
 import type { TrackCredit } from "../types/credits";
 import type { TrackDetailsData, TrackProfile, TrackTexture } from "../types/player";
 import type { SignalPath } from "../types/signalPath";
 import { CreditList, groupCredits } from "./Credits";
+import { EmptyState } from "./EmptyState";
 import { describeSignalPath, SignalTrace } from "./SignalPath";
 
 export function formatBytes(bytes: number): string {
@@ -106,6 +108,8 @@ export interface TrackDetailsProps {
   replayGainApplied?: boolean;
   /** Opens a credited person; leave out to show plain names. */
   onPerson?: ((credit: TrackCredit) => void) | undefined;
+  /** Nothing is playing, so there is nothing to describe. */
+  idle?: boolean | undefined;
 }
 
 /** Everything known about the playing track: credits, the file itself, and loudness data. */
@@ -114,7 +118,16 @@ export function TrackDetails({
   signalPath,
   replayGainApplied = false,
   onPerson,
+  idle = false,
 }: TrackDetailsProps) {
+  if (idle)
+    return (
+      <EmptyState
+        icon={<Info size={24} />}
+        title="Nothing playing"
+        body="The track's details show up here once it plays."
+      />
+    );
   const f = d.file;
   const tags = d.recordingTags;
   const measured = d.analysis?.status === "ready" ? d.analysis : null;

@@ -469,7 +469,8 @@
   border-radius: 50%;
   background: var(--ta-color-text-primary);
   box-shadow: 0 2px 8px var(--ta-color-shadow-soft);
-  transform: scale(0);
+  /* Smaller at rest, but there: without it a slider looks like a progress bar. */
+  transform: scale(0.72);
   transition: transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid);
 }
 
@@ -479,7 +480,7 @@
   border: 0;
   border-radius: 50%;
   background: var(--ta-color-text-primary);
-  transform: scale(0);
+  transform: scale(0.72);
   transition: transform var(--ta-motion-duration-base) var(--ta-motion-easing-liquid);
 }
 
@@ -539,7 +540,7 @@
   inline-size: 92%;
   block-size: 100%;
   object-fit: cover;
-  filter: blur(48px) saturate(160%);
+  filter: blur(var(--ta-art-glow-blur)) saturate(var(--ta-art-glow-saturate));
   opacity: 0.55;
   /* "Glow behind the cover" scales and fades this around its centre while music plays. */
   transform-origin: 50% 45%;
@@ -615,6 +616,53 @@
   white-space: nowrap;
 }
 
+/* ---------- Placeholders while loading ---------- */
+
+/* Still, as nothing loops unless music plays, and late, so a quick answer shows none at all. */
+.ta-skeletons {
+  animation: ta-skeletons var(--ta-motion-duration-base) var(--ta-motion-easing-standard)
+    var(--ta-motion-duration-base) both;
+}
+@keyframes ta-skeletons {
+  from {
+    opacity: 0;
+  }
+}
+.ta-skeleton {
+  display: block;
+  border-radius: var(--ta-radius-xs);
+  background: var(--ta-color-line-hairline);
+}
+.ta-skeleton--cover {
+  aspect-ratio: 1;
+  border-radius: var(--ta-radius-md);
+  margin-block-end: var(--ta-space-2);
+}
+.ta-skeleton--line {
+  block-size: 0.75em;
+  margin-block: 0.25em;
+  max-inline-size: 16rem;
+}
+.ta-skeleton--line[data-short] {
+  inline-size: 60%;
+}
+.ta-skeleton--square {
+  flex: none;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: var(--ta-radius-sm);
+}
+.ta-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+  min-block-size: 52px;
+  padding: var(--ta-space-2) var(--ta-space-3);
+}
+.ta-skeleton-row > :last-child {
+  flex: 1;
+}
+
 /* ---------- Track list ---------- */
 
 .ta-track-list {
@@ -654,6 +702,28 @@
   text-align: start;
   border-radius: inherit;
   min-inline-size: 0;
+}
+
+/* A cover in place of the number. The playing row shows its meter on it. */
+.ta-track-row__hit[data-cover] {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+}
+.ta-track-row__cover {
+  position: relative;
+  display: grid;
+}
+.ta-track-row__cover > .ta-eq {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  inline-size: auto;
+  block-size: auto;
+  padding: 13px;
+  border-radius: var(--ta-radius-sm);
+  background: var(--ta-color-base-well);
+}
+.ta-track-row__below:where(.ta-track-row__hit[data-cover] ~ *) {
+  padding-inline-start: calc(40px + var(--ta-space-4) + var(--ta-space-3));
 }
 
 .ta-track-row:hover {
@@ -700,24 +770,40 @@
   }
 }
 
-/* A small level meter for the playing row. */
+/* A small level meter for the playing row. The bars only scale, so the row isn't painted again
+   for every frame, and they rest while the music does. */
 .ta-eq {
-  display: inline-block;
+  display: inline-flex;
+  gap: 1.5px;
   inline-size: 12px;
   block-size: 12px;
-  background:
-    linear-gradient(var(--ta-color-accent-default) 0 0) 0 100% / 3px 60% no-repeat,
-    linear-gradient(var(--ta-color-accent-default) 0 0) 50% 100% / 3px 100% no-repeat,
-    linear-gradient(var(--ta-color-accent-default) 0 0) 100% 100% / 3px 40% no-repeat;
-  animation: ta-eq 1.1s var(--ta-motion-easing-standard) infinite alternate;
+}
+.ta-eq > span {
+  flex: 1;
+  background: var(--ta-color-accent-default);
+  transform: scaleY(var(--_from));
+  transform-origin: 50% 100%;
+  animation: ta-eq var(--ta-motion-loop-meter) var(--ta-motion-easing-standard) infinite alternate;
+}
+.ta-eq > :nth-child(1) {
+  --_from: 0.6;
+  --_to: 0.3;
+}
+.ta-eq > :nth-child(2) {
+  --_from: 1;
+  --_to: 0.55;
+}
+.ta-eq > :nth-child(3) {
+  --_from: 0.4;
+  --_to: 0.9;
+}
+:root[data-playback="paused"] .ta-eq > span {
+  animation-play-state: paused;
 }
 
 @keyframes ta-eq {
   to {
-    background-size:
-      3px 30%,
-      3px 55%,
-      3px 90%;
+    transform: scaleY(var(--_to));
   }
 }
 
@@ -783,7 +869,7 @@
   aspect-ratio: 1;
   object-fit: cover;
   translate: -50% -50%;
-  filter: blur(40px) saturate(160%);
+  filter: blur(var(--ta-art-glow-blur)) saturate(var(--ta-art-glow-saturate));
   opacity: 0.55;
 }
 
@@ -998,6 +1084,7 @@
   align-items: center;
   gap: var(--ta-space-3);
   min-inline-size: 0;
+  min-block-size: var(--ta-layout-touch-target);
   text-align: start;
   border-radius: var(--ta-radius-sm);
 }
@@ -1054,7 +1141,7 @@
   inline-size: 70%;
   aspect-ratio: 1;
   object-fit: cover;
-  filter: blur(48px) saturate(160%);
+  filter: blur(var(--ta-art-glow-blur)) saturate(var(--ta-art-glow-saturate));
   opacity: 0.55;
   transform-origin: 30% 30%;
   pointer-events: none;
@@ -1396,8 +1483,10 @@
   /* Out to the edges, with room for focus rings. */
   margin-block: calc(-1 * var(--ta-space-1));
   margin-inline: calc(-1 * var(--_pad));
-  padding-block: var(--ta-space-1);
+  padding-block: var(--ta-space-1) var(--ta-space-4);
   padding-inline: var(--_pad);
+  /* Items leaving at the bottom fade out. The fade sits in the padding, so the last one clears it. */
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--ta-space-4)), transparent);
 }
 
 .ta-sidebar__header {
@@ -1414,6 +1503,8 @@
 
 .ta-nav-list {
   display: grid;
+  /* Long names are cut short rather than widening the list. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   list-style: none;
   padding: 0;
@@ -1421,6 +1512,7 @@
 
 .ta-nav-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-2);
   margin-block-start: var(--ta-space-4);
 }
@@ -1467,9 +1559,14 @@
 
 .ta-nav-item__label {
   flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ta-nav-item__meta {
+  flex: none;
   color: var(--ta-color-text-tertiary);
 }
 
@@ -1549,6 +1646,13 @@
   margin-block-end: var(--ta-space-2);
 }
 
+.ta-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ta-space-2);
+}
+
 .ta-empty > :last-child:not(p) {
   margin-block-start: var(--ta-space-3);
 }
@@ -1581,6 +1685,8 @@
 .ta-shell__main {
   position: relative;
   overflow: auto;
+  /* Pages with and without a scrollbar line up. */
+  scrollbar-gutter: stable;
   /* Breathes with the window rather than stepping at breakpoints. */
   padding: clamp(var(--ta-space-4), 4vh, var(--ta-space-8))
     clamp(var(--ta-space-4), 3vw, var(--ta-space-8))
@@ -1592,7 +1698,7 @@
   grid-column: 1 / -1;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .ta-shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -1608,13 +1714,14 @@
 }
 
 .ta-shell__main[data-flush] {
+  scrollbar-gutter: auto;
   padding: 0;
 }
 
 /* Mid-size or short windows and tablets: the sidebar becomes an icon rail so
    the content keeps its room. Names stay readable to assistive technology and
    as tooltips; section titles become dividers. */
-@media (min-width: 721px) and (max-width: 1100px), (min-width: 721px) and (max-height: 560px) {
+@media (min-width: 761px) and (max-width: 1100px), (min-width: 761px) and (max-height: 560px) {
   .ta-shell .ta-sidebar {
     --_pad: var(--ta-space-2);
     inline-size: auto;
@@ -1662,7 +1769,7 @@
 }
 
 /* Short windows: a denser player bar and shell leave the content its room. */
-@media (min-width: 721px) and (max-height: 640px) {
+@media (min-width: 761px) and (max-height: 640px) {
   .ta-shell {
     gap: var(--ta-space-2);
     padding: max(env(safe-area-inset-top, 0px), var(--ta-space-2))
@@ -1678,7 +1785,7 @@
 }
 
 /* Short windows: tighter navigation so more of it fits before scrolling. */
-@media (min-width: 721px) and (max-height: 800px) and (pointer: fine) {
+@media (min-width: 761px) and (max-height: 800px) and (pointer: fine) {
   .ta-shell .ta-nav-item {
     min-block-size: 36px;
   }
@@ -1695,7 +1802,7 @@
 /* ---------- Signal trace: pulse when a stage changes status ---------- */
 
 .ta-trace__segment[data-changed] {
-  animation: ta-pulse 900ms var(--ta-motion-easing-standard) 2;
+  animation: ta-pulse var(--ta-motion-loop-pulse) var(--ta-motion-easing-standard) 2;
 }
 
 @keyframes ta-pulse {
@@ -1871,6 +1978,26 @@ button.ta-crumbs__item:hover {
   justify-self: start;
   max-inline-size: 100%;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+/* More tabs on that side: they fade out instead of stopping at the edge. */
+.ta-tabs__list[data-before],
+.ta-tabs__list[data-after] {
+  --_before: 0px;
+  --_after: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--_before),
+    black calc(100% - var(--_after)),
+    transparent
+  );
+}
+.ta-tabs__list[data-before] {
+  --_before: var(--ta-space-10);
+}
+.ta-tabs__list[data-after] {
+  --_after: var(--ta-space-10);
 }
 
 .ta-tabs__tab {
@@ -2210,7 +2337,7 @@ button.ta-crumbs__item:hover {
 }
 @media (pointer: coarse) {
   .ta-credits__person {
-    min-block-size: var(--ta-space-10);
+    min-block-size: var(--ta-layout-touch-target);
   }
 }
 
@@ -2351,7 +2478,7 @@ button.ta-crumbs__item:hover {
   transition: transform var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
 }
 [data-tilting] .ta-tilt {
-  transition-duration: 120ms;
+  transition-duration: var(--ta-motion-duration-fast);
   transition-timing-function: linear;
 }
 .ta-tilt::after {
@@ -2695,7 +2822,7 @@ button.ta-crumbs__item:hover {
   aspect-ratio: 1;
   object-fit: cover;
   border-radius: var(--ta-radius-lg);
-  filter: blur(56px) saturate(160%);
+  filter: blur(var(--ta-art-glow-blur)) saturate(var(--ta-art-glow-saturate));
   opacity: 0.55;
   translate: 0 6%;
   transform-origin: 50% 45%;
@@ -3328,7 +3455,7 @@ button.ta-crumbs__item:hover {
 
 .ta-progress[data-indeterminate] > span {
   inline-size: 30%;
-  animation: ta-progress-slide 1.4s var(--ta-motion-easing-standard) infinite;
+  animation: ta-progress-slide var(--ta-motion-loop-busy) var(--ta-motion-easing-standard) infinite;
 }
 
 @keyframes ta-progress-slide {
@@ -3578,9 +3705,12 @@ button.ta-crumbs__item:hover {
 }
 
 @media (hover: hover) {
-  .ta-album-card:not(:hover, :focus-within) .ta-album-card__more,
-  .ta-track-row:not(:hover, :focus-within) .ta-menu-button[data-reveal] {
+  .ta-album-card:not(:hover, :focus-within) .ta-album-card__more {
     opacity: 0;
+  }
+  /* Rows keep it in sight, dimmed: beside the length it is the only sign of a menu. */
+  .ta-track-row:not(:hover, :focus-within) .ta-menu-button[data-reveal] {
+    opacity: 0.55;
   }
 }
 
@@ -3682,6 +3812,9 @@ button.ta-crumbs__item:hover {
   opacity: 0.55;
 }
 
+.ta-queue-row[data-current] .ta-queue-row__title {
+  color: var(--ta-color-accent-default);
+}
 .ta-queue-row__note {
   color: var(--ta-color-text-tertiary);
 }
@@ -4388,8 +4521,17 @@ button.ta-crumbs__item:hover {
 /* You tab ------------------------------------------------------------------ */
 .ta-shortcuts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--ta-space-3);
+}
+/* Three to a row. One or two left over share the last row, and four make two pairs. */
+.ta-shortcuts > * {
+  grid-column: span 2;
+}
+.ta-shortcuts > :nth-child(3n + 1):nth-last-child(2),
+.ta-shortcuts > :nth-child(3n + 2):last-child,
+.ta-shortcuts:has(> :nth-child(4):last-child) > * {
+  grid-column: span 3;
 }
 .ta-shortcut {
   display: grid;
@@ -4441,6 +4583,7 @@ button.ta-crumbs__item:hover {
   flex: none;
 }
 .ta-shortcut__badge {
+  white-space: nowrap;
   justify-self: start;
   align-self: start;
   padding: 0 var(--ta-space-2);
@@ -4505,10 +4648,17 @@ button.ta-crumbs__item:hover {
   .ta-chips {
     row-gap: var(--ta-space-3);
   }
-  .ta-chip__remove::before {
+  button.ta-chip__label {
+    position: relative;
+  }
+  .ta-chip__remove::before,
+  button.ta-chip__label::before {
     content: "";
     position: absolute;
     inset: calc(-1 * var(--ta-space-2)) calc(-1 * var(--ta-space-1));
+  }
+  button.ta-chip__label::before {
+    inset-inline: 0;
   }
 }
 :is(button.ta-chip__label, .ta-chip__remove):hover:not(:disabled) {
@@ -4963,8 +5113,12 @@ button.ta-ranked__hit:hover {
 }
 .ta-map__pins {
   position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 0;
+  inset: 0;
+  overflow: clip;
+}
+/* The zoom buttons have a strip of their own, so no marker ends up under them. */
+.ta-map:not([data-follow]) :is(.ta-map__land, .ta-map__pins) {
+  inline-size: calc(100% - var(--ta-layout-touch-target) - 2 * var(--ta-space-2));
 }
 /* A small dot in a finger-sized target. */
 .ta-map__pin {
@@ -5019,9 +5173,11 @@ button.ta-ranked__hit:hover {
 }
 .ta-map__zoom {
   position: absolute;
-  inset-block-start: var(--ta-space-3);
-  inset-inline-end: var(--ta-space-3);
+  inset-block-start: var(--ta-space-2);
+  inset-inline-end: 0;
+  inline-size: calc(var(--ta-layout-touch-target) + 2 * var(--ta-space-2));
   display: grid;
+  justify-items: center;
   gap: var(--ta-space-2);
 }
 
@@ -5124,5 +5280,58 @@ button.ta-ranked__hit:hover {
 @media (prefers-reduced-motion: reduce) {
   .ta-universe__node {
     transition: none;
+  }
+}
+
+/* ---------- Quick actions on track rows ---------- */
+
+/* Sits inside a positioned group of row actions. */
+.ta-row-quick {
+  display: inline-flex;
+  gap: var(--ta-space-1);
+}
+
+/* With a mouse, Play next and Add to queue take the place of the length while the row is
+   pointed at. Waiting beside it, they kept every length away from the edge of the page. */
+@media (hover: hover) {
+  .ta-row-quick {
+    position: absolute;
+    inset-inline-end: 100%;
+    inset-block: 0;
+    align-items: center;
+    padding-inline-end: var(--ta-space-1);
+    opacity: 0;
+    transition: opacity var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+  }
+  .ta-track-row:has(> .ta-track-row__favourite) .ta-row-quick {
+    inset-inline-end: calc(100% + 32px);
+  }
+  .ta-track-row:hover .ta-row-quick,
+  .ta-row-quick:focus-within {
+    opacity: 1;
+  }
+  .ta-track-row:has(.ta-row-quick):hover .ta-track-row__meta,
+  .ta-track-row:has(.ta-row-quick:focus-within) .ta-track-row__meta {
+    opacity: 0;
+  }
+}
+
+/* ---------- Touch ---------- */
+
+/* Fingers need the full target, whatever size a control looks best at with a mouse. */
+@media (pointer: coarse) {
+  .ta-icon-button[data-size="sm"] {
+    inline-size: var(--ta-layout-touch-target);
+    block-size: var(--ta-layout-touch-target);
+  }
+  .ta-button[data-size="sm"],
+  .ta-signal-button,
+  .ta-tabs__tab,
+  .ta-segmented__item {
+    min-block-size: var(--ta-layout-touch-target);
+  }
+  .ta-segmented__item {
+    display: inline-grid;
+    place-items: center;
   }
 }

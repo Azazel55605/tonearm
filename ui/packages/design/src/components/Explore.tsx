@@ -1,6 +1,6 @@
 /** The music map and the music universe, for the app and the browser player. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Compass, Play, RefreshCw, Sparkles } from "lucide-react";
+import { Compass, Play, RefreshCw, Sparkles, MicVocal, AudioLines } from "lucide-react";
 import type {
   ArtistPoint,
   MapQuery,
@@ -271,6 +271,7 @@ export function MusicMapPage({
   if (page && !page.total && !page.q)
     return (
       <EmptyState
+        icon={<MicVocal size={22} />}
         title="No artists yet"
         body="Artists appear here once the library has music in it."
       />
@@ -550,6 +551,7 @@ export function MusicUniversePage({
   if (!nodes.length)
     return (
       <EmptyState
+        icon={<AudioLines size={22} />}
         title={coverage.total ? "No tracks analysed yet" : "No tracks yet"}
         body={
           coverage.total

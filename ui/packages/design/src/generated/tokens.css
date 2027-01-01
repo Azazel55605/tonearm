@@ -72,6 +72,8 @@
   --ta-ambient-art-mix: 35%;
   --ta-art-dominant: #1c1a18;
   --ta-art-vibrant: #8a7f74;
+  --ta-art-glow-blur: 48px;
+  --ta-art-glow-saturate: 160%;
   --ta-immersive-opacity: 0.55;
   --ta-immersive-blur: 90px;
   --ta-immersive-saturate: 160%;
@@ -123,6 +125,9 @@
   --ta-motion-duration-base: 240ms;
   --ta-motion-duration-slow: 420ms;
   --ta-motion-duration-art: 700ms;
+  --ta-motion-loop-meter: 1100ms;
+  --ta-motion-loop-pulse: 900ms;
+  --ta-motion-loop-busy: 1400ms;
   --ta-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
   --ta-motion-easing-liquid: cubic-bezier(0.34, 1.32, 0.42, 1);
   --ta-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);

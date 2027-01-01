@@ -48,12 +48,22 @@ const below = (el: HTMLElement): MenuPoint => {
   return { x: r.left, y: r.bottom + 4, touch: false };
 };
 
-function Running({ state, onOpen }: { state: SleepTimerState; onOpen: (at: MenuPoint) => void }) {
+type Look = "ghost" | "glass";
+
+function Running({
+  state,
+  variant,
+  onOpen,
+}: {
+  state: SleepTimerState;
+  variant: Look;
+  onOpen: (at: MenuPoint) => void;
+}) {
   const left = sleepRemaining(state, useNow()) ?? "";
   return (
     <Button
-      variant="ghost"
-      size="sm"
+      variant={variant}
+      {...(variant === "ghost" && { size: "sm" as const })}
       className="ta-sleep-timer"
       icon={<Moon size={18} />}
       aria-pressed
@@ -71,11 +81,14 @@ export function SleepTimer({
   state,
   onChoose,
   sheet = false,
+  variant = "ghost",
 }: {
   state: SleepTimerState;
   onChoose: (choice: SleepChoice) => void;
   /** Open the menu as a bottom sheet, as on phones. */
   sheet?: boolean;
+  /** Glass beside other glass buttons, as in Now playing on desktop. */
+  variant?: Look;
 }) {
   const [at, setAt] = useState<MenuPoint | null>(null);
   const [open, setOpen] = useState(false);
@@ -97,12 +110,18 @@ export function SleepTimer({
       {state.mode === "off" ? (
         <IconButton
           label="Sleep timer"
+          variant={variant}
           icon={<Moon size={20} />}
           aria-haspopup="menu"
           onClick={(e) => show(below(e.currentTarget))}
         />
       ) : (
-        <Running key={`${state.mode}:${state.endsAt}`} state={state} onOpen={show} />
+        <Running
+          key={`${state.mode}:${state.endsAt}`}
+          state={state}
+          variant={variant}
+          onOpen={show}
+        />
       )}
       <ItemMenu
         open={open}

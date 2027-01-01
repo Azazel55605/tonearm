@@ -75,9 +75,29 @@ export function TabList<T extends string>({
     measure();
     const list = listRef.current;
     if (!list || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
+    // Written straight to the element: scrolling the tabs needn't render anything.
+    const edges = () => {
+      list.toggleAttribute("data-before", list.scrollLeft > 1);
+      list.toggleAttribute("data-after", list.scrollLeft + list.clientWidth < list.scrollWidth - 1);
+    };
+    const show = () => {
+      const el = refs.current.get(value);
+      // Only the list scrolls; `scrollIntoView` would move the page too.
+      if (el && list.scrollWidth > list.clientWidth)
+        list.scrollLeft = el.offsetLeft - (list.clientWidth - el.offsetWidth) / 2;
+      edges();
+    };
+    show();
+    const ro = new ResizeObserver(() => {
+      measure();
+      show();
+    });
     ro.observe(list);
-    return () => ro.disconnect();
+    list.addEventListener("scroll", edges, { passive: true });
+    return () => {
+      ro.disconnect();
+      list.removeEventListener("scroll", edges);
+    };
   }, [value, tabs.length]);
 
   return (

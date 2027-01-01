@@ -23,6 +23,8 @@ export interface QueueItem {
 export interface Queue {
   /** Already played, oldest first. */
   history: QueueItem[];
+  /** Playing now. It can't be moved or removed. */
+  current?: QueueItem | undefined;
   /** Added by the listener; plays before the context continues. */
   upNext: QueueItem[];
   /** Where playback continues from, e.g. the album or playlist that was started. */

@@ -14,6 +14,7 @@ import type { Queue, QueueItem } from "../types/player";
 import { formatDuration } from "../util";
 import { Artwork } from "./Artwork";
 import { Button, IconButton } from "./Button";
+import { LevelMeter } from "./LevelMeter";
 
 interface Drag {
   index: number;
@@ -306,6 +307,8 @@ export function QueueView({
   emptyState,
   footer,
 }: QueueViewProps) {
+  // The queue someone built themselves has no source to name.
+  const contextTitle = queue.context.label ? `Continuing from ${queue.context.label}` : "Up next";
   const [historyOpen, setHistoryOpen] = useState(false);
   const total = queue.upNext.length + queue.context.items.length;
   const remaining = [...queue.upNext, ...queue.context.items].reduce(
@@ -380,6 +383,27 @@ export function QueueView({
         </details>
       )}
 
+      {queue.current && (
+        <section className="ta-queue__section" aria-label="Current track">
+          <h3 className="ta-label">Current track</h3>
+          <div className="ta-queue-row" data-current="">
+            <div className="ta-queue-row__main">
+              <Artwork
+                src={queue.current.artUrl}
+                seed={`${queue.current.artist} — ${queue.current.album ?? queue.current.title}`}
+                alt=""
+                size={40}
+              />
+              <span className="ta-queue-row__text">
+                <span className="ta-queue-row__title">{queue.current.title}</span>
+                <span className="ta-secondary">{queue.current.artist}</span>
+              </span>
+              <LevelMeter />
+            </div>
+          </div>
+        </section>
+      )}
+
       {queue.upNext.length > 0 && (
         <section className="ta-queue__section" aria-label="Playing next">
           <h3 className="ta-label">Playing next</h3>
@@ -394,14 +418,11 @@ export function QueueView({
       )}
 
       {queue.context.items.length > 0 && (
-        <section
-          className="ta-queue__section"
-          aria-label={`Continuing from ${queue.context.label}`}
-        >
-          <h3 className="ta-label">Continuing from {queue.context.label}</h3>
+        <section className="ta-queue__section" aria-label={contextTitle}>
+          <h3 className="ta-label">{contextTitle}</h3>
           <ReorderableList
             items={queue.context.items}
-            label={`Continuing from ${queue.context.label}`}
+            label={contextTitle}
             onMove={onMoveContext}
             onRemove={onRemove}
             onPlay={onPlay}

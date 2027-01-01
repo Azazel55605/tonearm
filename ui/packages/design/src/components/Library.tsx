@@ -3,6 +3,7 @@ import { CircleArrowDown } from "lucide-react";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
 import { MenuButton, useMenuTrigger, type MenuPoint } from "./ItemMenu";
+import { LevelMeter } from "./LevelMeter";
 import { FavouriteButton, type FavouriteState } from "./Favourite";
 
 /** Marks an item that's downloaded to this device. */
@@ -98,7 +99,7 @@ export function AlbumCard({
         {(badge || downloaded) && (
           <span className="ta-album-card__badges">
             {downloaded && <DownloadedMark />}
-            {badge && <span className="ta-data ta-tertiary">{badge}</span>}
+            {badge && <span className="ta-album-card__badge ta-data ta-tertiary">{badge}</span>}
           </span>
         )}
       </span>
@@ -155,6 +156,8 @@ export function TrackRow({
   below,
 }: TrackRowProps) {
   const trigger = useMenuTrigger(onMenu);
+  // Without a number the cover stands in its place.
+  const cover = !!artwork && index === undefined;
   return (
     <li
       className={cx("ta-track-row")}
@@ -165,14 +168,24 @@ export function TrackRow({
       <button
         type="button"
         className="ta-track-row__hit"
+        data-cover={cover || undefined}
         onClick={onPlay}
         aria-current={current ? "true" : undefined}
         {...trigger}
       >
-        {artwork}
-        <span className="ta-track-row__index ta-data" aria-hidden="true">
-          {current ? <span className="ta-eq" /> : index}
-        </span>
+        {cover ? (
+          <span className="ta-track-row__cover">
+            {artwork}
+            {current && <LevelMeter />}
+          </span>
+        ) : (
+          <>
+            {artwork}
+            <span className="ta-track-row__index ta-data" aria-hidden="true">
+              {current ? <LevelMeter /> : index}
+            </span>
+          </>
+        )}
         <span className="ta-track-row__text">
           <span className="ta-track-row__title">{title}</span>
           {artist && <span className="ta-track-row__artist ta-secondary">{artist}</span>}

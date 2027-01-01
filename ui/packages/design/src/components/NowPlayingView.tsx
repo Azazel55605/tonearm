@@ -234,6 +234,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
                       label: "Lyrics",
                       content: (
                         <LyricsView
+                          idle={props.track.idle}
                           lyrics={lyrics}
                           positionMs={position * 1000}
                           {...(!props.follow?.live && {
@@ -251,6 +252,7 @@ export function NowPlayingView(props: NowPlayingViewProps) {
                 <>
                   {props.detailsExtra}
                   <TrackDetails
+                    idle={props.track.idle}
                     details={details}
                     signalPath={signalPath}
                     onPerson={props.onPerson}
@@ -593,6 +595,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           aria-hidden={!showLyrics}
         >
           <LyricsView
+            idle={props.track.idle}
             lyrics={lyrics}
             positionMs={position * 1000}
             {...(!following && { onSeek: (ms: number) => onSeek(ms / 1000) })}
@@ -726,6 +729,7 @@ function MobilePlayerContent(props: MobileNowPlayingProps & { onPull: (dy: numbe
           <>
             {props.detailsExtra}
             <TrackDetails
+              idle={props.track.idle}
               details={details}
               signalPath={signalPath}
               onPerson={

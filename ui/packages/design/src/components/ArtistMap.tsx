@@ -124,7 +124,8 @@ export function ArtistMap({ pins, selected, onSelect, follow = false, className 
   const [moved, setMoved] = useState<MapView | null>(null);
   const theme = useTheme();
   useLayoutEffect(() => {
-    const el = box.current;
+    // Smaller than the box: the zoom buttons sit beside it.
+    const el = canvas.current;
     if (!el) return;
     const measure = () => {
       if (el.clientWidth && el.clientHeight) setSize({ w: el.clientWidth, h: el.clientHeight });

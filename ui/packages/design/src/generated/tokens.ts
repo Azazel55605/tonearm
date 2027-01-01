@@ -85,7 +85,9 @@ export const tokens = {
   },
   "art": {
     "dominant": "#1c1a18",
-    "vibrant": "#8a7f74"
+    "vibrant": "#8a7f74",
+    "glowBlur": "48px",
+    "glowSaturate": "160%"
   },
   "immersive": {
     "opacity": 0.55,
@@ -158,6 +160,11 @@ export const tokens = {
       "base": "240ms",
       "slow": "420ms",
       "art": "700ms"
+    },
+    "loop": {
+      "meter": "1100ms",
+      "pulse": "900ms",
+      "busy": "1400ms"
     },
     "easing": {
       "standard": "cubic-bezier(0.2, 0, 0, 1)",
