@@ -141,20 +141,30 @@ After the fixes, both versions were built and measured the same way, twice each:
 
 ## Visual ideas
 
-Additions to consider, not repairs. Each respects reduced motion and the design guide: one moving thing at
+Additions, not repairs, all built since the audit. Each respects reduced motion and the design guide: one moving thing at
 a time, and nothing loops unless music plays.
 
-- **Turn Stats into something worth opening.** Covers for top albums and round pictures for artists. Listening by day as bars, and by hour as a heat map. Totals count up once when the page opens.
-- **Give albums and artists a real header.** A soft wash of the cover’s own light behind the title. A mosaic of covers for artists without a picture. The header shrinks to a slim bar as you scroll.
-- **Light up the TV.** Carry Now Playing’s album light onto every page. Let the focused cover slowly tint the background. A larger cover on the album page.
-- **A record at rest.** When nothing plays, show a still record with the tonearm parked. Pressing Play lowers the arm once. Reuse the record already drawn for the kiosk.
-- **Skeletons and gentle arrivals.** Placeholders that match the final layout. The first visible row of covers fades up in sequence. Only on first load, never while scrolling.
-- **Small rewards for actions.** The heart pops once when added. The download ring closes into a tick. Added songs fly to the queue button. Play appears on a cover on hover.
-- **A waveform seek bar.** Show the track’s shape where analysis already exists. Mark chapters and loops on it. Keep the plain line as the fallback.
-- **A Signal Path that tells its story.** On a new track, light travels once from file to output. Stages that change the sound pause in their status colour.
-- **Softer edges.** Fade lists and tab strips where they scroll. A thin highlight on glass when content passes underneath.
-- **Bring the admin to life.** Now streaming with covers, progress and a small meter. Recent covers as a faint backdrop on Overview. A distinct glyph for each provider.
-- **Draw the devices.** Simple line drawings for speakers, TVs and headphones in Output and Receivers. The active one gets a quiet glow while music plays.
+- [x] **Turn Stats into something worth opening.** Covers for top albums and round pictures for artists. Listening by day as bars, and by hour as a heat map. Totals count up once when the page opens.
+  **Done:** A year and longer shows months. Hours come from the server, so an older server shows no charts.
+- [x] **Give albums and artists a real header.** A soft wash of the cover’s own light behind the title. A mosaic of covers for artists without a picture. The header shrinks to a slim bar as you scroll.
+  **Done:** The light is capped so text stays readable on any cover. Tonearm keeps no artist pictures, so the mosaic is always used.
+- [x] **Light up the TV.** Carry Now Playing’s album light onto every page. Let the focused cover slowly tint the background. A larger cover on the album page.
+  **Done:** The light follows the focused cover, then the page’s own, then what plays.
+- [x] **A record at rest.** When nothing plays, show a still record with the tonearm parked. Pressing Play lowers the arm once. Reuse the record already drawn for the kiosk.
+  **Done:** Shown in Now playing, the player bar and the phone’s mini player, and shared with the kiosk.
+- [x] **Skeletons and gentle arrivals.** Placeholders that match the final layout. The first visible row of covers fades up in sequence. Only on first load, never while scrolling.
+  **Done:** Albums and Artists in the Library arrive this way once per start of the app.
+- [x] **Small rewards for actions.** The heart pops once when added. The download ring closes into a tick. Added songs fly to the queue button. Play appears on a cover on hover.
+  **Done:** There is no queue button outside Now playing, so songs fly to the player’s cover.
+- [x] **A waveform seek bar.** Show the track’s shape where analysis already exists. Mark chapters and loops on it. Keep the plain line as the fallback.
+  **Done:** The waveform and A–B marks were already there; chapters of tracks over ten minutes are new.
+- [x] **A Signal Path that tells its story.** On a new track, light travels once from file to output. Stages that change the sound pause in their status colour.
+  **Done:** In the compact trace.
+- [x] **Softer edges.** Fade lists and tab strips where they scroll. A thin highlight on glass when content passes underneath.
+  **Done:** The highlight is on the phone’s floating player and on the slim page header.
+- [x] **Bring the admin to life.** Now streaming with covers, progress and a small meter. Recent covers as a faint backdrop on Overview. A distinct glyph for each provider.
+- [x] **Draw the devices.** Simple line drawings for speakers, TVs and headphones in Output and Receivers. The active one gets a quiet glow while music plays.
+  **Done:** The drawing is guessed from the device’s name.
 
 ## Not reviewed
 
