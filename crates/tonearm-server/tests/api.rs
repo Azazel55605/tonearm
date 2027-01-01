@@ -1366,6 +1366,85 @@ async fn folders_can_be_browsed_and_excluded() {
 }
 
 #[tokio::test]
+async fn admin_commands_follow_the_reporting_instance_and_expire_on_stop() {
+    let s = Server::new().await;
+    build_library(&s.music);
+    let owner = connect::login(&s, true, "owner").await;
+    let other_login = connect::login(&s, false, "owner").await;
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&owner),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&owner).await;
+    let id = s.get("/api/v1/search?q=copper", &owner).await.json()["tracks"][0]["id"].clone();
+    let report = |login, trace: &str, state: &str| {
+        s.call(
+            "POST",
+            "/api/v1/playback",
+            Some(login),
+            Some(json!({
+                "trackId":id, "positionMs":10, "device":"Desk", "traceId":trace, "state":state
+            })),
+            &[],
+        )
+    };
+    let first_trace = "aaaaaaaaaaaaaaaa";
+    let second_trace = "bbbbbbbbbbbbbbbb";
+    report(&owner, first_trace, "playing").await;
+    let first = s.get("/api/v1/streams", &owner).await.json();
+    let handle = first[0]["id"].as_str().unwrap();
+    let path = format!("/api/v1/streams/{handle}/command");
+    // Both the login and the app instance can differ independently.
+    report(&other_login, first_trace, "playing").await;
+    report(&owner, second_trace, "playing").await;
+    assert_eq!(
+        s.get("/api/v1/streams", &owner)
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let pause = || {
+        s.call(
+            "POST",
+            &path,
+            Some(&owner),
+            Some(json!({"command":"pause"})),
+            &[],
+        )
+    };
+    assert_eq!(pause().await.status, StatusCode::ACCEPTED);
+    for (token, trace) in [(&other_login, first_trace), (&owner, second_trace)] {
+        assert_eq!(
+            report(token, trace, "playing").await.json(),
+            json!({"command":null})
+        );
+    }
+    assert_eq!(
+        report(&owner, first_trace, "playing").await.json()["command"],
+        "pause"
+    );
+    report(&owner, first_trace, "stopped").await;
+    assert_eq!(
+        s.get("/api/v1/streams", &owner)
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    report(&owner, first_trace, "playing").await;
+    assert_eq!(pause().await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn apps_report_playback_and_admins_see_streams() {
     let s = Server::new().await;
     build_library(&s.music);

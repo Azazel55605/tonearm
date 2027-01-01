@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Path, State};
@@ -64,6 +64,8 @@ pub struct PlaybackReport {
 
 #[derive(Debug, Clone)]
 struct Entry {
+    /// A new admin control handle after each stop or expiry.
+    id: String,
     trace_id: Option<String>,
     user_id: i64,
     user: String,
@@ -103,12 +105,21 @@ pub struct StreamCommand {
     pub command: RemoteCommand,
 }
 
-/// Reports by app instance (user and device).
+/// Each login can have multiple instances. Older reporters without a trace
+/// include the display name (a random per-tab name for the browser player).
+#[derive(Debug, Eq, Hash, PartialEq)]
+struct StreamKey {
+    login: [u8; 32],
+    instance: String,
+}
+
 #[derive(Debug, Default)]
-pub struct Streams(Mutex<HashMap<String, Entry>>);
+pub struct Streams(Mutex<HashMap<StreamKey, Entry>>);
 
 impl Streams {
-    fn live(&self) -> Vec<(String, Entry)> {
+    /// Expire abandoned reports before *any* access, including command
+    /// delivery when the admin page hasn't been open to poll the list.
+    fn active(&self) -> MutexGuard<'_, HashMap<StreamKey, Entry>> {
         let mut map = self
             .0
             .lock()
@@ -120,8 +131,12 @@ impl Streams {
                     _ => PAUSED_TTL,
                 }
         });
-        let mut v: Vec<_> = map.iter().map(|(k, e)| (k.clone(), e.clone())).collect();
-        v.sort_by(|a, b| a.1.user.cmp(&b.1.user).then(a.0.cmp(&b.0)));
+        map
+    }
+
+    fn live(&self) -> Vec<Entry> {
+        let mut v: Vec<_> = self.active().values().cloned().collect();
+        v.sort_by(|a, b| (&a.user, &a.device, &a.id).cmp(&(&b.user, &b.device, &b.id)));
         v
     }
 }
@@ -248,19 +263,26 @@ pub async fn report(
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
     let device = clip(body.device, 80).unwrap_or_else(|| "Unknown device".into());
-    let key = format!("{}:{}", p.user_id, device);
-    let mut map = state
-        .streams
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let command = map.get_mut(&key).and_then(|e| e.pending.take());
+    let key = StreamKey {
+        login: p.login_key,
+        instance: trace_id
+            .clone()
+            .unwrap_or_else(|| format!("legacy:{device}")),
+    };
+    let mut map = state.streams.active();
+    let previous = map.get(&key);
+    let command = previous.and_then(|e| e.pending);
     if body.state == PlayState::Stopped || command == Some(RemoteCommand::Stop) {
         map.remove(&key);
     } else {
+        let id = match previous {
+            Some(entry) => entry.id.clone(),
+            None => tonearm_cast::connect::incarnation().map_err(ApiError::Internal)?,
+        };
         map.insert(
             key,
             Entry {
+                id,
                 trace_id,
                 user_id: p.user_id,
                 user: p.username.clone(),
@@ -296,16 +318,14 @@ pub async fn command(
     Json(body): Json<StreamCommand>,
 ) -> ApiResult<StatusCode> {
     p.require(Scope::Admin)?;
-    let mut map = state
-        .streams
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let entry = map.get_mut(&id).ok_or(ApiError::NotFound("stream"))?;
+    let mut map = state.streams.active();
+    let entry = map
+        .values_mut()
+        .find(|e| e.id == id)
+        .ok_or(ApiError::NotFound("stream"))?;
+    // Keep the last reported state and its original expiry until the player
+    // acknowledges the command. A pending pause must not extend a dead stream.
     entry.pending = Some(body.command);
-    if body.command == RemoteCommand::Pause {
-        entry.state = PlayState::Paused;
-    }
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -320,7 +340,7 @@ pub async fn list(
     p.require(Scope::Admin)?;
     let admin = p.role == Role::Admin;
     let mut out = Vec::new();
-    for (id, e) in state.streams.live() {
+    for e in state.streams.live() {
         let track = match if tonearm_core::is_provider_id(e.track_id) {
             super::providers::library::track(&state.db, e.user_id, e.track_id).await
         } else {
@@ -361,7 +381,7 @@ pub async fn list(
         };
         out.push(StreamSession {
             trace_id: e.trace_id,
-            id,
+            id: e.id,
             user: e.user,
             client: StreamClient {
                 app: e.app,
@@ -425,6 +445,34 @@ fn format_rate(hz: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_commands_expire_without_a_stream_list_poll() {
+        let streams = Streams::default();
+        let key = StreamKey {
+            login: [1; 32],
+            instance: "phone".into(),
+        };
+        let entry = Entry {
+            id: "original".into(),
+            trace_id: None,
+            user_id: 1,
+            user: "listener".into(),
+            app: "Tonearm".into(),
+            device: "phone".into(),
+            address: None,
+            track_id: 1,
+            position_ms: 10,
+            state: PlayState::Playing,
+            format: None,
+            output: None,
+            signal_path: None,
+            at: Instant::now().checked_sub(PLAYING_TTL).unwrap(),
+            pending: Some(RemoteCommand::Stop),
+        };
+        streams.0.lock().unwrap().insert(key, entry);
+        assert!(streams.active().is_empty());
+    }
 
     #[test]
     fn private_addresses_are_local() {

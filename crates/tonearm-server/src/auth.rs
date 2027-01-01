@@ -277,6 +277,9 @@ pub struct Principal {
     pub scopes: Vec<Scope>,
     /// Set when authenticated with a session (not an API token).
     pub session_id: Option<i64>,
+    /// Opaque identity for this particular login or API token. Database row
+    /// numbers can be issued again after logout. Keep the verifier private.
+    pub(crate) login_key: [u8; 32],
 }
 
 impl Principal {
@@ -366,6 +369,7 @@ pub(crate) async fn authenticate_for(
             role,
             scopes: role.scopes().to_vec(),
             session_id: Some(r.session_id),
+            login_key: Sha256::digest(&hash).into(),
         }));
     }
     if !player && token.starts_with(API_TOKEN_PREFIX) {
@@ -400,6 +404,7 @@ pub(crate) async fn authenticate_for(
             role,
             scopes,
             session_id: None,
+            login_key: Sha256::digest(&hash).into(),
         }));
     }
     Ok(None)
