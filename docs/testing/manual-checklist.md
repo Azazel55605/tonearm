@@ -262,13 +262,18 @@ physical audio routing or an in-car head unit.
 
 ### Android TV interface
 
-Use the [TV interface guide](../android-tv-ui.md) for the temporary fallback
-and the dedicated screens. Repeat these checks on the Google TV Streamer
-once the TV shell uses the new hooks.
+Run the [TV interface](../android-tv-ui.md) on the Google TV Streamer
+using the remote.
 
 - [X] Confirm the Streamer starts `tv.html` in the same APK that opens
       `index.html` on a phone and a landscape tablet. Verify the existing
       session, the native keyboard for search and login, and Back at the root.
+- [ ] With an existing download on the TV, turn on **Settings → Connection →
+      Offline mode**, disconnect the network and restart. Play the saved track
+      from Home and from Library → Downloads. Check that device folders remain
+      accessible. Restore the network and use **Streaming → Open Settings** to
+      turn off Offline mode. Check focus, the signed-in account, the server
+      library and the saved file. Repeat with no downloads.
 - [ ] On a clean TV profile choose **Use music on this device**. With the
       remote, cancel the system picker once, then add a music folder from
       Home. Check scan progress and play a track. Reboot and confirm the same
@@ -486,6 +491,11 @@ outline and the right arrow advanced playback by one second.
 
 - [X] Now streaming lists each playing app (device, track, format, output);
       Pause and Stop there reach the app within a few seconds.
+- [ ] Switch from a playing server track to a device file on desktop and
+      Android. Repeat while paused. Check Now streaming on the next refresh.
+      The entry should disappear without waiting for a timeout. Try a pending
+      admin Stop during the switch and check that device playback continues.
+      Return to the server and verify Pause and Stop work on the new stream.
 - [X] Users: display names, last active and sign-ins show; Edit renames an
       account (the old name stops working), Sign out everywhere ends sessions.
 
@@ -1578,6 +1588,9 @@ Keep online sources off for the first two checks.
 - [ ] Open the same reader from a playing album and Listening Room. Turn pages
       with touch, keyboard and TV remote. Change albums while loading, rotate
       the phone, press Back and confirm playback and focus are preserved.
+- [ ] On a fresh launch, open a multi-page PDF, zoom, turn pages and reopen
+      it. Close it once while the file is still loading. Check playback and
+      focus after returning to the album on desktop, phone and TV.
 - [ ] Follow a performer with multiple instruments and a producer with two
       roles to their other albums. Check a tagged MusicBrainz ID and two
       namesakes. Review, select, ignore and reset as admin. Confirm that an
@@ -1595,6 +1608,9 @@ Keep online sources off for the first two checks.
       Test camera permission, denial, cancel and retry, rotation, and an
       existing wallet card. From idle, choose a Connect player without pairing.
       Disconnect before confirmation and check that no other output starts.
+- [ ] Open a card menu before its preview finishes. Check that Change card
+      waits for the preview. Rename an existing card without replacing its
+      music, then check that a missing selection can still be replaced.
 - [ ] From server admin, search by owner for another account's private card.
       Reprint it, rename it, change what plays, share and make private again.
       Verify the owner and QR stay the same. Revoke and rescan the original.
