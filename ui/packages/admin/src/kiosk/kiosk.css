@@ -48,6 +48,7 @@
   align-items: center;
 }
 .kiosk-brand {
+  flex: none;
   font: var(--ta-font-weight-semibold) var(--ta-font-size-title) var(--ta-font-family-display);
   margin-inline-end: auto;
 }
@@ -139,6 +140,22 @@
   font-size: clamp(1rem, 1.65vw, 2rem);
   color: var(--ta-color-text-secondary);
 }
+/* Long names shorten, so the controls below always stay on the screen. */
+.kiosk-title :is(h1, p, h1 ~ span) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+/* Room for descenders, which the tighter line height of a plain title would cut. */
+.kiosk-title h1 {
+  line-height: 1.16;
+}
+.kiosk-title :is(p, h1 ~ span) {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
 .kiosk-time,
 .kiosk-level {
   font: var(--ta-font-size-caption) var(--ta-font-family-mono);
@@ -178,7 +195,11 @@
 }
 @media (max-width: 760px) {
   .kiosk-bar {
-    gap: var(--ta-space-1);
+    gap: var(--ta-space-3);
+  }
+  .kiosk-title :is(h1, p, h1 ~ span) {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .kiosk-setup,
   .kiosk-stage {
@@ -227,6 +248,13 @@
   }
   .kiosk-stage h1 {
     font-size: var(--ta-font-size-title);
+  }
+  .kiosk-title p {
+    font-size: var(--ta-font-size-body-large);
+  }
+  .kiosk-title :is(h1, p, h1 ~ span) {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
   }
   .kiosk-title {
     gap: var(--ta-space-1);
