@@ -775,10 +775,10 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
 
 ### Dynamic downloads
 
-- [ ] Preview all four sources with a small shared budget. Put the same
+- [X] Preview all four sources with a small shared budget. Put the same
       track in multiple sources and a pinned album. Check it is saved once.
       Preview again without saving and verify the download list is unchanged.
-- [ ] Save different qualities per source. Check Signal Path offline, including
+- [X] Save different qualities per source. Check Signal Path offline, including
       a CUE track. Change one quality and interrupt the transfer. Verify that
       the prior copy plays until the new file is complete.
 - [ ] Add a track on the server and change favourites on another device.
@@ -788,7 +788,7 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
 - [ ] Lower the overall limit, then queue a large manual folder. Check automatic
       items give way first. Test a nearly full volume and a failed replacement.
       Free space and retry. A partial file must never be shown as playable.
-- [ ] On Android, switch between Wi-Fi, metered Wi-Fi, mobile data and wired
+- [X] On Android, switch between Wi-Fi, metered Wi-Fi, mobile data and wired
       Ethernet where available. Verify the global Wi-Fi switch and the extra
       automatic policy. With charging required, unplug mid-transfer, lock the
       screen and reconnect. Verify foreground restrictions and resume after
@@ -835,16 +835,16 @@ Needs the server API, `api_send`, `local_send` and the downloads change from
 
 - [X] Desktop: Playlists in the sidebar opens the grid; the most recent playlists are listed under it and open in one click.
 - [X] Phone: the tab bar shows Library, Playlists, Output and Settings; Diagnostics opens from Settings, and Back returns to Settings.
-- [ ] New playlist with a name and description; it appears first in the list and in the sidebar.
-- [ ] Add to playlist… on a track, an album, an artist and a folder; the notice counts tracks that were already there.
+- [X] New playlist with a name and description; it appears first in the list and in the sidebar.
+- [X] Add to playlist… on a track, an album, an artist and a folder; the notice counts tracks that were already there.
 - [ ] Save as playlist from the queue; with server and device tracks in the queue, only one library's tracks are saved and the notice says how many were left out.
-- [ ] Reorder by dragging, and with the arrow keys on the handle; the order survives reopening the app.
-- [ ] Remove a track; rename; delete (asks first).
-- [ ] A server playlist made on one device shows up on a second device signed in as the same user.
+- [X] Reorder by dragging, and with the arrow keys on the handle; the order survives reopening the app.
+- [X] Remove a track; rename; delete (asks first).
+- [X] A server playlist made on one device shows up on a second device signed in as the same user.
 - [ ] Delete a file on the server and rescan: its entry shows "Unavailable track", Play skips it, and Remove works. Put the file back and rescan: the entry plays again.
-- [ ] Download a playlist; tracks already downloaded with an album aren't downloaded again (storage use doesn't grow for them).
-- [ ] Add tracks to a downloaded playlist: they start downloading, with a notice.
-- [ ] Offline: server playlists still show, read-only; tracks that aren't downloaded are dimmed and skipped; editing says "Needs the server".
+- [X] Download a playlist; tracks already downloaded with an album aren't downloaded again (storage use doesn't grow for them).
+- [X] Add tracks to a downloaded playlist: they start downloading, with a notice.
+- [X] Offline: server playlists still show, read-only; tracks that aren't downloaded are dimmed and skipped; editing says "Needs the server".
 - [X] This device: device playlists work without a server, and stay after disconnecting.
 
 ## Widget and background playback
@@ -888,7 +888,7 @@ Desktop:
 
 - [X] On PipeWire and ALSA `hw:` with a USB DAC, check that the spectrum, meters and scope follow audible transients. Pause and let the display settle, then seek across a loud-to-quiet transition and check for stale audio. A 1 kHz tone should peak in the 1 kHz band.
 - [X] On Android, try system output and a USB DAC. Check smooth movement at 30 fps. Compare battery use over ten minutes of the same track with the visualizer open and closed, then background the app and check that only playback continues.
-- [ ] Play a clipping file and a clean master. Check the Clip indicator against each and compare true peak to sample peak on an inter-sample test tone.
+- [X] Play a clipping file and a clean master. Check the Clip indicator against each and compare true peak to sample peak on an inter-sample test tone.
 - [X] Open the visualizer during bit-perfect playback and confirm that Signal Path still reads Bit-perfect.
 - [X] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
 - [X] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
@@ -909,7 +909,7 @@ Desktop:
 ## Favourites, history and mixes
 
 - [X] Favourite a server track, album and artist on the phone. Reopen Favourites on desktop with the same account and check all three. Switch to another account, then This device, and check that each has its own list.
-- [ ] Play downloaded server tracks in airplane mode past half their length or four minutes. Restart the app and reconnect. Check that History shows each play once at its original start time.
+- [X] Play downloaded server tracks in airplane mode past half their length or four minutes. Restart the app and reconnect. Check that History shows each play once at its original start time.
 - [X] Load a queue on a server receiver and close the app. Control playback from another account. Only the account that loaded the queue should see the plays.
 - [ ] Enable Pause history on one phone and load a new shared queue. Resume history on the phone and confirm that the receiver still records nothing until the queue is replaced. A second device on the same account should still record its own plays.
 - [ ] Cast directly from the app. Check that device tracks appear only in device history and server tracks only in the signed-in account. Confirm that pauses and seeks add no listening time.
