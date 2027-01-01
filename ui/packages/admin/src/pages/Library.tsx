@@ -1,6 +1,7 @@
+import { Disc3 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlbumCard, AlbumGrid, Button, EmptyState, SelectField, Tabs } from "@tonearm/design";
-import { ApiError, api, type Album, type LibraryRoot } from "../api";
+import { api, type Album, type LibraryRoot, errorMessage } from "../api";
 import { AlbumView } from "./AlbumView";
 import { Artists } from "./Artists";
 import { Editions } from "./Editions";
@@ -109,7 +110,7 @@ function AlbumPages({
           setLoading(false);
         },
         (e: unknown) => {
-          setError(e instanceof ApiError ? e.message : String(e));
+          setError(errorMessage(e));
           setLoading(false);
         },
       ),
@@ -148,6 +149,7 @@ function AlbumPages({
       </div>
       {total === 0 ? (
         <EmptyState
+          icon={<Disc3 size={22} />}
           title="No albums yet"
           body={
             hasRoots

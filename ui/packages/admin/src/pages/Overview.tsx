@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { TriangleAlert } from "lucide-react";
 import { AlbumCard, AlbumGrid, Glass, StatusBadge } from "@tonearm/design";
 import versions from "../../../../../versions.json";
-import type { Page } from "../App";
+import { FilePath } from "../FilePath";
+import type { Page } from "../usePage";
 import { api, formatBytes, formatDate, formatHours } from "../api";
 import { fetchHealth, type HealthState } from "../health";
 import { providerNames } from "./Providers";
@@ -57,16 +59,22 @@ function Card<T>({
   label,
   data,
   link,
+  alert = false,
   children,
 }: {
   label: string;
+  /** Something here wants an admin: an icon and a stronger edge set it apart. */
+  alert?: boolean;
   data: T | null | undefined;
   link?: { text: string; go: () => void };
   children: (data: T) => ReactNode;
 }) {
   return (
-    <Glass as="section" className="admin-card" aria-label={label}>
-      <span className="ta-label">{label}</span>
+    <Glass as="section" className="admin-card" aria-label={label} data-alert={alert || undefined}>
+      <span className="ta-label admin-card__label">
+        {alert && <TriangleAlert size={16} aria-hidden="true" />}
+        {label}
+      </span>
       {data === undefined ? (
         <p className="ta-secondary">Loading…</p>
       ) : data === null ? (
@@ -196,7 +204,7 @@ export function Overview({ onGo }: { onGo: (page: Page) => void }) {
             </>
           )}
         </Card>
-        <Card label="Needs attention" data={checked}>
+        <Card label="Needs attention" data={checked} alert={!!checked?.length}>
           {(items) =>
             items.length === 0 ? (
               <>
@@ -247,7 +255,7 @@ export function Overview({ onGo }: { onGo: (page: Page) => void }) {
               <ul className="admin-card__list" role="list">
                 {roots.slice(0, 3).map((r) => (
                   <li key={r.id}>
-                    <span className="ta-data">{r.path}</span>
+                    <FilePath className="ta-data" path={r.path} />
                     <span className="ta-secondary">
                       {r.available ? count(r.trackCount, "track") : "Not found on the server"}
                     </span>

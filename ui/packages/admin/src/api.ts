@@ -754,6 +754,16 @@ export function formatLength(ms: number): string {
   return minutes < 1 ? "under a minute" : `${minutes} min`;
 }
 
+/**
+ * What to show for a failure. The server's explanations and our own checks are written for
+ * people; anything else is a fault in this page, so it goes to the console instead.
+ */
 export function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  if (typeof e === "string") return e;
+  if (e instanceof ApiError || (e instanceof Error && e.constructor === Error)) return e.message;
+  console.error(e);
+  return "Something went wrong. Try again.";
 }
+
+/** The system's reason without its error number, e.g. "Permission denied". */
+export const plainReason = (text: string) => text.replace(/\s*\(os error \d+\)/g, "");

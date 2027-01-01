@@ -47,7 +47,11 @@ function screenSize(phone: boolean) {
   );
 }
 
-beforeEach(() => screenSize(false));
+beforeEach(() => {
+  screenSize(false);
+  // The open page is kept in the address.
+  location.hash = "";
+});
 
 afterEach(() => {
   cleanup();

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Pencil, Printer, RefreshCw, Trash2 } from "lucide-react";
+import { Pencil, Printer, RefreshCw, Trash2, QrCode } from "lucide-react";
 import {
   Artwork,
   Button,
@@ -336,6 +336,7 @@ export function MusicCards() {
         version={version}
         empty={
           <EmptyState
+            icon={<QrCode size={22} />}
             title="No music cards yet"
             body="Create a card in Tonearm under You → Music cards."
           />

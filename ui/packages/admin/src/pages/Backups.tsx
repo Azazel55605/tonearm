@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Dialog, Glass, TextField } from "@tonearm/design";
-import { api, errorMessage, formatBytes, formatDate } from "../api";
+import { api, errorMessage, formatBytes, formatDate, plainReason } from "../api";
 import type { BackupPreview, BackupStatus } from "../management";
 
 const countLabels: [string, string][] = [
@@ -50,7 +50,12 @@ export function Backups() {
   // Often while one is being made; otherwise only so a scheduled one shows up.
   const running = status?.running ?? false;
   useEffect(() => {
-    const timer = setInterval(() => void load().catch(() => undefined), running ? 2000 : 60_000);
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) void load().catch(() => undefined);
+      },
+      running ? 2000 : 60_000,
+    );
     return () => clearInterval(timer);
   }, [load, running]);
 
@@ -125,14 +130,14 @@ export function Backups() {
       </dl>
       {status.directoryError && (
         <p className="admin-error" role="alert">
-          The backup folder can&apos;t be used: {status.directoryError}
+          The backup folder can&apos;t be used: {plainReason(status.directoryError)}
         </p>
       )}
       {schedule.lastError && !running && (
         <p className="admin-error" role="alert">
           The last attempt
           {schedule.lastAttempt ? ` on ${formatDate(schedule.lastAttempt)}` : ""} failed:{" "}
-          {schedule.lastError}
+          {plainReason(schedule.lastError)}
         </p>
       )}
       <form

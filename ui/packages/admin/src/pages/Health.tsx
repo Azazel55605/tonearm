@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, CircleAlert, Info, TriangleAlert } from "lucide-react";
+import { ArrowLeft, CircleAlert, Info, TriangleAlert, CircleCheck } from "lucide-react";
 import {
   Button,
   Checkbox,
@@ -237,6 +237,7 @@ function Findings({
       )}
       {report.items.length === 0 && (
         <EmptyState
+          icon={<CircleCheck size={22} />}
           title={fixed.dismissed ? "Nothing dismissed here" : "Nothing found"}
           body={
             report.lastScanAt

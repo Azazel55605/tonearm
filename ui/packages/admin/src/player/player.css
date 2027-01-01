@@ -165,13 +165,9 @@ html.player-covered {
   grid-template-columns: 40px 1.8rem minmax(0, 1fr) auto;
 }
 .player-row-actions {
+  position: relative;
   display: inline-flex;
   gap: var(--ta-space-1);
-}
-@media (hover: hover) {
-  .player-tracks .ta-track-row:not(:hover, :focus-within) .player-row-actions {
-    opacity: 0;
-  }
 }
 
 /* Rows to open or choose: folders, playlists to add to, outputs */
@@ -446,6 +442,10 @@ html.player-covered {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.25rem), 1fr));
   gap: var(--ta-space-4) var(--ta-space-3);
 }
+/* Three covers across leave no room for a name and a format. The name stays. */
+.player-mobile .ta-album-card__badge {
+  display: none;
+}
 .player-mobile .ta-album-card__hit {
   gap: var(--ta-space-1);
 }
@@ -490,7 +490,7 @@ html.player-covered {
   min-inline-size: 44px;
   min-block-size: 44px;
 }
-@media (max-width: 720px), (max-height: 500px) {
+@media (max-width: 760px), (max-height: 500px) {
   .player-toasts {
     inset: auto var(--ta-space-3) calc(var(--ta-space-20) * 2) auto;
   }

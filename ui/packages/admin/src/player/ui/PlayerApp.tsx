@@ -85,7 +85,7 @@ import { QueuePanel } from "./Queue";
 import { trackDetails } from "./text";
 
 /** Phones in either orientation; tablets and computers get the sidebar. */
-const COMPACT = "(max-width: 720px), (max-height: 500px)";
+const COMPACT = "(max-width: 760px), (max-height: 500px)";
 const THIS = "This browser";
 const REPEAT = { off: "all", all: "one", one: "off" } as const;
 type Send = (command: Exclude<Command, { type: "load" | "insert" }>) => void;

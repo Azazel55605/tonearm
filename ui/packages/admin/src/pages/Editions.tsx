@@ -1,3 +1,4 @@
+import { Layers } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   Button,
@@ -380,6 +381,7 @@ export function Editions({ onOpenAlbum }: { onOpenAlbum: (id: number) => void })
       {!index && !error && <p role="status">Loading…</p>}
       {index && !index.groups.length && !index.suggestions.length && (
         <EmptyState
+          icon={<Layers size={22} />}
           title="No editions yet"
           body="Albums with the same artist and title, or in the same release group, are suggested here."
         />

@@ -166,7 +166,7 @@ export function Albums() {
         }
       />
       {error && <Problem message={error} onRetry={reload} />}
-      {!data && !error && <Loading>Loading albums…</Loading>}
+      {!data && !error && <Loading shape="covers">Loading albums…</Loading>}
       {data?.total === 0 && <NoMusic />}
       {data && data.total > 0 && (
         <>
@@ -188,7 +188,7 @@ export function Artists() {
     <>
       <LibraryHead section="artists" total={data && count(data.total, "artist")} />
       {error && <Problem message={error} onRetry={reload} />}
-      {!data && !error && <Loading>Loading artists…</Loading>}
+      {!data && !error && <Loading shape="covers">Loading artists…</Loading>}
       {data?.total === 0 && <NoMusic />}
       {data && data.total > 0 && (
         <>
@@ -210,7 +210,7 @@ export function Tracks() {
     <>
       <LibraryHead section="tracks" total={data && count(data.total, "track")} />
       {error && <Problem message={error} onRetry={reload} />}
-      {!data && !error && <Loading>Loading tracks…</Loading>}
+      {!data && !error && <Loading shape="rows">Loading tracks…</Loading>}
       {data?.total === 0 && <NoMusic />}
       {data && data.total > 0 && (
         <>
@@ -282,7 +282,7 @@ export function Folders({ root, path }: { root?: number | undefined; path?: stri
         <BackButton />
       )}
       {error && <Problem message={error} onRetry={reload} />}
-      {!data && !error && <Loading>Opening folder…</Loading>}
+      {!data && !error && <Loading shape="rows">Opening folder…</Loading>}
       {data && !place && data.folders.length === 0 && <NoMusic />}
       {data && data.folders.length > 0 && (
         <ul className="player-folders" aria-label="Folders">
@@ -332,7 +332,7 @@ export function AlbumPage({ id }: { id: number }) {
     <>
       <BackButton />
       {error && <Problem message={error} onRetry={reload} />}
-      {!a && !error && <Loading>Opening album…</Loading>}
+      {!a && !error && <Loading shape="rows">Opening album…</Loading>}
       {a && (
         <>
           <header className="player-album">
@@ -411,7 +411,7 @@ export function ArtistPage({ id }: { id: number }) {
     <>
       <BackButton />
       {error && <Problem message={error} onRetry={reload} />}
-      {!a && !error && <Loading>Opening artist…</Loading>}
+      {!a && !error && <Loading shape="covers">Opening artist…</Loading>}
       {a && (
         <>
           <Head label="Artist" title={a.name}>

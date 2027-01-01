@@ -6,7 +6,11 @@ import {
   CirclePlay,
   Disc3,
   Play,
+  Podcast,
   Radio,
+  RadioReceiver,
+  RadioTower,
+  Sun,
   Search,
   Settings2,
   Waves,
@@ -63,6 +67,10 @@ function SourceIcon({ id }: { id: Provider }) {
   if (id === "ytmusic") return <CirclePlay size={22} />;
   if (id === "archive") return <Archive size={22} />;
   if (id === "ambient") return <Waves size={22} />;
+  if (id === "podcasts") return <Podcast size={22} />;
+  if (id === "sunshine") return <Sun size={22} />;
+  if (id === "orf") return <RadioTower size={22} />;
+  if (id === "ard") return <RadioReceiver size={22} />;
   return <Radio size={22} />;
 }
 

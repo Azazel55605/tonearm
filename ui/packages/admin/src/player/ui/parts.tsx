@@ -1,6 +1,15 @@
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { ArrowLeft, ListPlus, ListStart } from "lucide-react";
-import { Artwork, Button, IconButton, MenuButton, TrackRow, type MenuPoint } from "@tonearm/design";
+import {
+  Artwork,
+  Button,
+  IconButton,
+  MenuButton,
+  TrackRow,
+  type MenuPoint,
+  AlbumGridSkeleton,
+  TrackListSkeleton,
+} from "@tonearm/design";
 import type { Track } from "../client";
 import { useApp, useCompact, useCurrent } from "./app";
 import { TrackWindow } from "./TrackWindow";
@@ -57,7 +66,9 @@ export function Problem({ message, onRetry }: { message: string; onRetry?: () =>
   );
 }
 
-export function Loading({ children }: { children: ReactNode }) {
+export function Loading({ children, shape }: { children: string; shape?: "covers" | "rows" }) {
+  if (shape === "covers") return <AlbumGridSkeleton label={children} />;
+  if (shape === "rows") return <TrackListSkeleton label={children} />;
   return (
     <p role="status" className="ta-secondary">
       {children}
@@ -151,7 +162,7 @@ export function TrackRows({ label, tracks, queue, covers, numbered, total }: Tra
             trailing={
               <span className="player-row-actions">
                 {!compact && (
-                  <>
+                  <span className="ta-row-quick">
                     <IconButton
                       size="sm"
                       label={`Play ${t.title} next`}
@@ -164,7 +175,7 @@ export function TrackRows({ label, tracks, queue, covers, numbered, total }: Tra
                       icon={<ListPlus size={16} />}
                       onClick={() => app.enqueue([t], false, t.title)}
                     />
-                  </>
+                  </span>
                 )}
                 <MenuButton label={`More for ${t.title}`} onMenu={menu} />
               </span>

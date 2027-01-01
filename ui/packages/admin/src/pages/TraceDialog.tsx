@@ -6,7 +6,7 @@ import {
   ReportPreview,
   type PlaybackSample,
 } from "@tonearm/design";
-import { ApiError, api } from "../api";
+import { ApiError, api, errorMessage } from "../api";
 
 /** A session in the server's journal, and what to call it here. The name stays out of reports. */
 export interface Trace {
@@ -52,7 +52,7 @@ function TraceView({ session }: { session: string }) {
     const poll = async () => {
       if (!document.hidden)
         await refresh().catch((e: unknown) => {
-          if (live) setError(e instanceof Error ? e.message : String(e));
+          if (live) setError(errorMessage(e));
         });
       if (live) timer = setTimeout(() => void poll(), 2000);
     };
@@ -71,9 +71,7 @@ function TraceView({ session }: { session: string }) {
       setError(
         e instanceof ApiError && e.status === 404
           ? "The server no longer has measurements for this session."
-          : e instanceof Error
-            ? e.message
-            : String(e),
+          : errorMessage(e),
       );
     } finally {
       setBusy(false);

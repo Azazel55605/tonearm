@@ -4,6 +4,7 @@ import { Button, Dialog, Glass, IconButton, TextField } from "@tonearm/design";
 import { ApiError, api, errorMessage, formatDate, type LibraryRoot } from "../api";
 import type { RootStatus } from "../management";
 import { useScanEnd } from "../useScanEnd";
+import { FilePath } from "../FilePath";
 import { FolderPicker } from "./FolderPicker";
 
 /** What the folder picker is choosing, if it's open. */
@@ -39,9 +40,7 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
 
   useEffect(() => {
     void loadChecks();
-    api
-      .roots()
-      .then(setRoots, (e: unknown) => setError(e instanceof ApiError ? e.message : String(e)));
+    api.roots().then(setRoots, (e: unknown) => setError(errorMessage(e)));
   }, [loadChecks]);
 
   const add = async (e: FormEvent) => {
@@ -123,7 +122,7 @@ export function LibraryFolders({ onChanged }: { onChanged?: () => void }) {
                 return (
                   <tr key={r.id}>
                     <td>
-                      <span className="ta-data admin-path">{r.path}</span>
+                      <FilePath className="ta-data admin-path" path={r.path} />
                       {!r.available && (
                         <span className="admin-note"> · Not found on the server</span>
                       )}

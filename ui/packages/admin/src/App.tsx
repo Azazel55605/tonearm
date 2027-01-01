@@ -12,6 +12,8 @@ import {
   Radio,
   Settings,
   Users as UsersIcon,
+  TriangleAlert,
+  Lock,
 } from "lucide-react";
 import {
   AmbientBackdrop,
@@ -19,6 +21,7 @@ import {
   Button,
   Dialog,
   EmptyState,
+  ErrorBoundary,
   MaterialSettings,
   NavItem,
   NowStreaming,
@@ -28,7 +31,7 @@ import {
   generatedCover,
   type StreamSession,
 } from "@tonearm/design";
-import { ApiError, api, type Me } from "./api";
+import { ApiError, api, type Me, errorMessage } from "./api";
 import { Library } from "./pages/Library";
 import { Overview } from "./pages/Overview";
 import { Providers } from "./pages/Providers";
@@ -44,18 +47,8 @@ import { CastDevices } from "./pages/CastDevices";
 import { Moves } from "./pages/Moves";
 import { TraceDialog, type Trace } from "./pages/TraceDialog";
 import { useMediaQuery } from "./useMediaQuery";
-
-export type Page =
-  | "cards"
-  | "integrations"
-  | "receivers"
-  | "overview"
-  | "library"
-  | "providers"
-  | "scans"
-  | "users"
-  | "streaming"
-  | "settings";
+import { usePage, type Page } from "./usePage";
+import { pollWhileVisible } from "./poll";
 
 interface PageInfo {
   id: Page;
@@ -77,7 +70,7 @@ const PAGES: PageInfo[] = [
 ];
 
 /** Phones in either orientation get the tab bar; tablets and computers the sidebar. */
-const COMPACT = "(max-width: 720px), (max-height: 500px)";
+const COMPACT = "(max-width: 760px), (max-height: 500px)";
 
 /** On phones these get their own tab; the rest sit under More. */
 const TABS: { id: Page; label: string }[] = [
@@ -99,7 +92,7 @@ function LiveStreams() {
             s.id === id && command === "pause" ? { ...s, state: "paused" as const } : s,
           ),
         ),
-      (e: unknown) => setError(e instanceof ApiError ? e.message : String(e)),
+      (e: unknown) => setError(errorMessage(e)),
     );
   };
   useEffect(() => {
@@ -112,14 +105,13 @@ function LiveStreams() {
           setError(null);
         },
         (e: unknown) => {
-          if (live) setError(e instanceof ApiError ? e.message : String(e));
+          if (live) setError(errorMessage(e));
         },
       );
-    void load();
-    const id = setInterval(() => void load(), 3000);
+    const stop = pollWhileVisible(load, 3000);
     return () => {
       live = false;
-      clearInterval(id);
+      stop();
     };
   }, []);
   return (
@@ -162,9 +154,14 @@ type Session =
 
 export function App() {
   const [session, setSession] = useState<Session>({ kind: "loading" });
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = usePage();
   const [more, setMore] = useState(false);
   const compact = useMediaQuery(COMPACT);
+  const current = PAGES.find((p) => p.id === page);
+  const signedIn = session.kind === "signed-in";
+  useEffect(() => {
+    document.title = signedIn && current ? `${current.label} · Tonearm` : "Tonearm";
+  }, [signedIn, current]);
 
   useEffect(() => {
     let live = true;
@@ -203,7 +200,11 @@ export function App() {
       <>
         {backdrop}
         <main className="admin-signin">
-          <EmptyState title="Can't open the admin" body={session.message} />
+          <EmptyState
+            icon={<TriangleAlert size={22} />}
+            title="Can't open the admin"
+            body={session.message}
+          />
         </main>
       </>
     );
@@ -225,6 +226,7 @@ export function App() {
         {backdrop}
         <main className="admin-signin">
           <EmptyState
+            icon={<Lock size={22} />}
             title="This page is for admins"
             body={`You're signed in as ${me.username}. Play music from the Tonearm app; an admin can change your role.`}
             action={<Button onClick={() => void signOut()}>Sign out</Button>}
@@ -233,35 +235,35 @@ export function App() {
       </>
     );
 
-  const current = PAGES.find((p) => p.id === page);
   const head = (
     <header className="admin-head">
-      <span className="ta-label">Server</span>
       <h1 className="ta-headline">{current?.label}</h1>
     </header>
   );
   const content = (
     <div key={page} className="ta-enter admin-page">
-      {page === "overview" && <Overview onGo={setPage} />}
-      {page === "library" && <Library onScan={() => setPage("scans")} />}
-      {page === "providers" && <Providers userId={me.id} />}
-      {page === "scans" && (
-        <div className="admin-stack">
-          <Moves />
-          <Scans beside={<LibraryFolders />} />
-        </div>
-      )}
-      {page === "users" && <Users me={me} />}
-      {page === "streaming" && <LiveStreams />}
-      {page === "receivers" && <CastDevices />}
-      {page === "cards" && <MusicCards />}
-      {page === "integrations" && <HomeAssistant />}
-      {page === "settings" && (
-        <div className="admin-columns">
-          <MaterialSettings />
-          <Backups />
-        </div>
-      )}
+      <ErrorBoundary body="Something in it went wrong. The server and its music aren't affected.">
+        {page === "overview" && <Overview onGo={setPage} />}
+        {page === "library" && <Library onScan={() => setPage("scans")} />}
+        {page === "providers" && <Providers userId={me.id} />}
+        {page === "scans" && (
+          <div className="admin-stack">
+            <Moves />
+            <Scans beside={<LibraryFolders />} />
+          </div>
+        )}
+        {page === "users" && <Users me={me} />}
+        {page === "streaming" && <LiveStreams />}
+        {page === "receivers" && <CastDevices />}
+        {page === "cards" && <MusicCards />}
+        {page === "integrations" && <HomeAssistant />}
+        {page === "settings" && (
+          <div className="admin-columns">
+            <MaterialSettings />
+            <Backups />
+          </div>
+        )}
+      </ErrorBoundary>
     </div>
   );
 

@@ -78,7 +78,7 @@ export function Playlists() {
         )}
       </Head>
       {error && <Problem message={error} onRetry={reload} />}
-      {!data && !error && <Loading>Loading playlists…</Loading>}
+      {!data && !error && <Loading shape="covers">Loading playlists…</Loading>}
       {data?.length === 0 && (
         <EmptyState
           icon={<ListMusic size={24} />}
@@ -148,7 +148,7 @@ export function PlaylistPage({ id }: { id: string }) {
         {error ? (
           <Problem message={error} onRetry={reload} />
         ) : (
-          <Loading>Opening playlist…</Loading>
+          <Loading shape="rows">Opening playlist…</Loading>
         )}
       </>
     );

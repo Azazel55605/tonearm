@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Folder, FolderMinus, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
+import { Folder, FolderMinus, LayoutGrid, List, SlidersHorizontal, FolderOpen } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -162,6 +162,7 @@ export function Folders({ rootPaths }: { rootPaths: Map<number, string> }) {
         <>
           {listing.folders.length === 0 && listing.tracks.length === 0 && (
             <EmptyState
+              icon={<FolderOpen size={22} />}
               title="No music here yet"
               body={
                 at

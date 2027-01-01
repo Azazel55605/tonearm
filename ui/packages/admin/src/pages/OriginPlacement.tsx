@@ -36,7 +36,9 @@ export function OriginPlacement({
   });
   useEffect(() => {
     let live = true;
-    const poll = () => void refresh(() => live);
+    const poll = () => {
+      if (!document.hidden) void refresh(() => live);
+    };
     const first = window.setTimeout(poll, 0);
     const timer = window.setInterval(poll, running ? 4000 : 20000);
     document.addEventListener("visibilitychange", poll);

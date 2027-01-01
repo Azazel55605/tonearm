@@ -6,13 +6,13 @@ import { RecordingLookup } from "./Acoustid";
 import { ArrowLeft } from "lucide-react";
 import { Button, TrackList, TrackRow } from "@tonearm/design";
 import {
-  ApiError,
   api,
   artworkUrl,
   formatLength,
   trackFormat,
   type AlbumDetail,
   type Track,
+  errorMessage,
 } from "../api";
 
 /** Cover, title and facts above a list of tracks: albums and album folders. */
@@ -81,7 +81,7 @@ export function AlbumView({
         if (live) setAlbum(a);
       },
       (e: unknown) => {
-        if (live) setError(e instanceof ApiError ? e.message : String(e));
+        if (live) setError(errorMessage(e));
       },
     );
     return () => {

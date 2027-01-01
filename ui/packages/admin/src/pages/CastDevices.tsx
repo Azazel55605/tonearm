@@ -23,7 +23,7 @@ import {
   type Receiver,
   type SavedReceiver,
 } from "@tonearm/design";
-import { api } from "../api";
+import { api, errorMessage } from "../api";
 import { SendspinSection } from "./Sendspin";
 import { TraceDialog, type Trace } from "./TraceDialog";
 
@@ -78,7 +78,7 @@ export function CastDevices() {
       await fn();
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -486,7 +486,7 @@ function AudioSettings({ receiver }: { receiver: SavedReceiver }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editor = `cast-audio-${id}`;
-  const failed = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const failed = (e: unknown) => setError(errorMessage(e));
   const toggle = () => {
     // Closing or reopening the editor invalidates both outstanding reads.
     const version = ++loadVersion.current;

@@ -1,4 +1,5 @@
 /** Integrations → Home Assistant: pairings, what each may do, and setting one up. */
+import { Link2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Checkbox, Dialog, EmptyState, Glass, TextField } from "@tonearm/design";
 import { api, errorMessage, formatDate } from "../api";
@@ -431,6 +432,7 @@ export function HomeAssistant() {
         {!pairings && !error && <p role="status">Loading…</p>}
         {pairings?.length === 0 && (
           <EmptyState
+            icon={<Link2 size={22} />}
             title="Not paired yet"
             body="Pair Home Assistant to use your players in dashboards and automations."
           />

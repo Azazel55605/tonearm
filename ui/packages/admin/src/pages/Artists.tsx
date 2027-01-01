@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MicVocal } from "lucide-react";
 import { AlbumCard, AlbumGrid, Button, EmptyState } from "@tonearm/design";
-import { ApiError, api, artworkUrl, type Artist, type ArtistDetail } from "../api";
+import { api, artworkUrl, type Artist, type ArtistDetail, errorMessage } from "../api";
 import { AlbumView } from "./AlbumView";
 
 function plural(n: number, one: string, many: string) {
@@ -35,7 +35,7 @@ export function Artists() {
         setNext(page.items.length && end < page.total ? end : null);
       },
       (e: unknown) => {
-        if (live) setError(e instanceof ApiError ? e.message : String(e));
+        if (live) setError(errorMessage(e));
       },
     );
     return () => {
@@ -57,9 +57,7 @@ export function Artists() {
   }, [next, loading, open]);
 
   const show = (id: number) => {
-    api
-      .artist(id)
-      .then(setOpen, (e: unknown) => setError(e instanceof ApiError ? e.message : String(e)));
+    api.artist(id).then(setOpen, (e: unknown) => setError(errorMessage(e)));
   };
 
   if (error) {
@@ -108,7 +106,13 @@ export function Artists() {
   }
   if (!artists) return null;
   if (artists.length === 0) {
-    return <EmptyState title="No artists yet" body="Scan a library folder to find them." />;
+    return (
+      <EmptyState
+        icon={<MicVocal size={22} />}
+        title="No artists yet"
+        body="Scan a library folder to find them."
+      />
+    );
   }
   return (
     <>
