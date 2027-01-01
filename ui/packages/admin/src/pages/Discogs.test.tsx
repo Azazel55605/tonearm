@@ -41,13 +41,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** jsdom has no toggle event of its own. */
 async function openPanel() {
-  const panel = (await screen.findByText("Discogs edition")).closest("details");
-  if (!panel) throw new Error("no panel");
-  panel.open = true;
-  fireEvent(panel, new Event("toggle"));
+  // Opening details already queues a toggle in jsdom. A second synthetic
+  // toggle can disable Search again just as the test presses it.
+  fireEvent.click(await screen.findByText("Discogs edition"));
   await screen.findByText(/Not matched/);
+  expect(api.integrations.discogsRelease).toHaveBeenCalledTimes(1);
 }
 
 it("connects with a masked token and warns before removing every match", async () => {

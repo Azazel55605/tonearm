@@ -275,66 +275,74 @@ export function App() {
     return (
       <>
         {backdrop}
-        <div className="admin-mobile">
-          <main className="admin-mobile__main">
-            {head}
-            {content}
-          </main>
-          <div className="admin-mobile__dock">
-            <TabBar label="Server">
-              {TABS.map((t) => (
-                <TabItem
-                  key={t.id}
-                  icon={PAGES.find((p) => p.id === t.id)?.icon}
-                  label={t.label}
-                  active={t.id === page}
-                  onSelect={() => go(t.id)}
-                />
-              ))}
-              <TabItem
-                icon={<Ellipsis size={18} />}
-                label="More"
-                active={inMore}
-                onSelect={() => setMore(true)}
-              />
-            </TabBar>
-          </div>
-          <Dialog
-            open={more}
-            onClose={() => setMore(false)}
-            title="More"
-            variant="sheet"
-            swipeToClose
-            className="admin-more"
-          >
-            <nav aria-label="More pages">
-              <ul role="list" className="ta-nav-list">
-                {PAGES.filter((p) => !TABS.some((t) => t.id === p.id)).map((p) => (
-                  <NavItem
-                    key={p.id}
-                    icon={p.icon}
-                    label={p.label}
-                    active={p.id === page}
-                    onSelect={() => go(p.id)}
-                  />
-                ))}
-              </ul>
-            </nav>
-            <div className="admin-more__account">
-              <span className="admin-account ta-secondary">Signed in as {me.username}</span>
-              <ul role="list" className="ta-nav-list">
-                <NavItem
-                  icon={<LogOut size={18} />}
-                  label="Sign out"
-                  onSelect={() => {
-                    setMore(false);
-                    void signOut();
-                  }}
-                />
-              </ul>
-            </div>
-          </Dialog>
-        </div>
+        <AppShell
+          sidebar={null}
+          compact={{
+            className: "admin-mobile",
+            mainClassName: "admin-mobile__main",
+            dock: (
+              <>
+                <div className="admin-mobile__dock">
+                  <TabBar label="Server">
+                    {TABS.map((t) => (
+                      <TabItem
+                        key={t.id}
+                        icon={PAGES.find((p) => p.id === t.id)?.icon}
+                        label={t.label}
+                        active={t.id === page}
+                        onSelect={() => go(t.id)}
+                      />
+                    ))}
+                    <TabItem
+                      icon={<Ellipsis size={18} />}
+                      label="More"
+                      active={inMore}
+                      onSelect={() => setMore(true)}
+                    />
+                  </TabBar>
+                </div>
+                <Dialog
+                  open={more}
+                  onClose={() => setMore(false)}
+                  title="More"
+                  variant="sheet"
+                  swipeToClose
+                  className="admin-more"
+                >
+                  <nav aria-label="More pages">
+                    <ul role="list" className="ta-nav-list">
+                      {PAGES.filter((p) => !TABS.some((t) => t.id === p.id)).map((p) => (
+                        <NavItem
+                          key={p.id}
+                          icon={p.icon}
+                          label={p.label}
+                          active={p.id === page}
+                          onSelect={() => go(p.id)}
+                        />
+                      ))}
+                    </ul>
+                  </nav>
+                  <div className="admin-more__account">
+                    <span className="admin-account ta-secondary">Signed in as {me.username}</span>
+                    <ul role="list" className="ta-nav-list">
+                      <NavItem
+                        icon={<LogOut size={18} />}
+                        label="Sign out"
+                        onSelect={() => {
+                          setMore(false);
+                          void signOut();
+                        }}
+                      />
+                    </ul>
+                  </div>
+                </Dialog>
+              </>
+            ),
+          }}
+        >
+          {head}
+          {content}
+        </AppShell>
       </>
     );
   }

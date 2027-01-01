@@ -46,6 +46,24 @@ export interface PeoplePage {
   limit: number;
 }
 
+export interface OriginStatus {
+  musicBrainz: boolean;
+  afterScans: boolean;
+  generation: number;
+  state: "idle" | "running" | "done" | "stopped";
+  total: number;
+  pending: number;
+  placed: number;
+  review: number;
+  failed: number;
+  skipped: number;
+  retryAt: number;
+  message: string | null;
+}
+
+export type OriginAction =
+  { action: "start" | "stop" } | { action: "afterScans"; enabled: boolean };
+
 export interface OnlineSources {
   musicBrainz: boolean;
   coverArt: boolean;
@@ -438,6 +456,9 @@ export function createApi(fetchImpl: Fetch = (...a) => fetch(...a)) {
   return {
     ...managementApi(request),
     musicMap: (query: MapQuery = {}) => request<MusicMap>("POST", "/discovery/map", query),
+    originStatus: () => request<OriginStatus>("GET", "/discovery/origin/placement"),
+    controlOrigins: (action: OriginAction) =>
+      request<OriginStatus>("POST", "/discovery/origin/placement", action),
     lookupOrigin: (query: OriginLookup) =>
       request<OriginPreview>("POST", "/discovery/origin/lookup", query),
     setOrigin: (edit: OriginEdit) => request<undefined>("PUT", "/discovery/origin", edit),

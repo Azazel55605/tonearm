@@ -68,6 +68,15 @@ unchanged. Music stored only on a phone or desktop stays local.
   In **Folders & scans → People**, an admin can look up a credited person
   by tagged artist ID or name.
   Name searches need admin confirmation before a profile is shared.
+- **[Artist origins](docs/phase-28.md#admin--folders--scans--artist-origins)** uses
+  MusicBrainz and [Open-Meteo](https://open-meteo.com/) with
+  [GeoNames](https://www.geonames.org/) data. In **Folders & scans → Artist origins**,
+  click **Place artists automatically** for a single library pass. The separate
+  **Place new artists after scans** option starts off. Both require MusicBrainz.
+  The server sends artist names or IDs, area IDs and place names to these services.
+  It preserves existing and deliberately removed pins. Review uncertain results
+  with **Place**. Check the suggested coordinates and source, then **Save place**.
+  The automatic pass continues when you close the dashboard.
 - **[Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API)**
   requests a front cover by release ID when the album lacks local art. If
   the exact cover is missing and a MusicBrainz release group is known, the

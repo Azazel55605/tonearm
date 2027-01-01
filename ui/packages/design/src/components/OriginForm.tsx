@@ -55,6 +55,7 @@ export function OriginForm({
   const missing = (bad: boolean, text: string) => (tried && bad ? text : undefined);
   const field = (key: keyof OriginDraft) => ({
     value: value[key],
+    disabled: busy,
     onChange: (e: { target: { value: string } }) => onChange({ ...value, [key]: e.target.value }),
   });
   return (

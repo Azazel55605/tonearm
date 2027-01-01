@@ -184,7 +184,7 @@ export function People() {
       </h2>
       <p className="ta-secondary">
         Everyone credited in your files. Confirm who someone is to show listeners their profile from
-        MusicBrainz. Names are only sent when you look one up.
+        MusicBrainz. Automatic map placement never changes these profiles.
       </p>
       <div className="admin-people__filters">
         <TextField

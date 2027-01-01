@@ -5,7 +5,7 @@ const about = (a: ArtistReference) =>
   [
     a.disambiguation,
     a.type,
-    a.area ?? a.country,
+    a.beginArea ? [a.beginArea, a.country].filter(Boolean).join(", ") : (a.area ?? a.country),
     a.begin && (a.end ? `${a.begin}–${a.end}` : `since ${a.begin}`),
   ]
     .filter(Boolean)

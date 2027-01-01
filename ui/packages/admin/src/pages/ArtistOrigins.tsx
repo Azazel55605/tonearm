@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -15,13 +15,23 @@ import {
   type OriginPreview,
   type PlaceHit,
 } from "@tonearm/design";
-import { api, errorMessage } from "../api";
+import { api, ApiError, errorMessage } from "../api";
 import { Candidate } from "./Candidate";
+import { OriginPlacement } from "./OriginPlacement";
 
 const PAGE = 50;
+type LookupOptions = Pick<OriginLookup, "musicBrainzId" | "place">;
 
 const placeText = (p: PlaceHit) =>
-  [p.name, p.admin1 !== p.name && p.admin1, p.country].filter(Boolean).join(", ");
+  [...new Set([p.name, p.admin1, p.country].filter(Boolean))].join(", ");
+
+const fromPlace = (p: PlaceHit, source: string) =>
+  originDraft({
+    label: placeText(p),
+    latitude: p.latitude,
+    longitude: p.longitude,
+    source,
+  });
 
 /** One artist's place. Lookups run only when asked, and nothing is saved until Save place. */
 function Review({ point, onSaved }: { point: ArtistPoint; onSaved: () => void }) {
@@ -29,26 +39,80 @@ function Review({ point, onSaved }: { point: ArtistPoint; onSaved: () => void })
   const [draft, setDraft] = useState(() => originDraft(origin));
   const [preview, setPreview] = useState<OriginPreview | null>(null);
   const [place, setPlace] = useState("");
+  const [searched, setSearched] = useState(false);
+  const [choice, setChoice] = useState<PlaceHit | null>(null);
+  const [placesOpen, setPlacesOpen] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  const [retry, setRetry] = useState<LookupOptions | null>(null);
+  const [activity, setActivity] = useState<"lookup" | "save" | null>(null);
+  const busy = activity !== null;
+  const form = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (choice) form.current?.scrollIntoView?.({ block: "nearest" });
+  }, [choice]);
+  const run = async (operation: "lookup" | "save", work: () => Promise<void>) => {
+    setRetry(null);
+    setActivity(operation);
     setError(null);
     try {
       await work();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setActivity(null);
     }
   };
-  const look = (more: Pick<OriginLookup, "musicBrainzId" | "place"> = {}) =>
-    void run(async () => setPreview(await api.lookupOrigin({ artistId, online: true, ...more })));
+  const look = (more: LookupOptions = {}, canRetry = true) =>
+    void run("lookup", async () => {
+      let result: OriginPreview;
+      try {
+        result = await api.lookupOrigin({ artistId, online: true, ...more });
+      } catch (e) {
+        if (!canRetry || !(e instanceof ApiError) || e.code !== "provider_error") throw e;
+        setRetry(more);
+        return;
+      }
+      const selected = result.selected;
+      setSearched(!!more.place);
+      setChoice(null);
+      setPreview(result);
+      const first = result.places[0];
+      setPlacesOpen(!first || (!selected && result.places.length > 1));
+      if (selected) {
+        const area = selected.beginArea || selected.area || "";
+        setPlace(area);
+        // Replace the whole draft together. An earlier pin's coordinates
+        // must never be attached to a different MusicBrainz artist.
+        setDraft(
+          first
+            ? fromPlace(first, selected.sourceUrl)
+            : originDraft({ label: area, source: selected.sourceUrl }),
+        );
+        setChoice(first ?? null);
+      } else if (more.place && first && result.places.length === 1) {
+        setDraft(fromPlace(first, draft.source));
+        setChoice(first);
+      }
+    });
+  // A prolonged provider outage can outlast the server's short retries.
+  // Never replay a save or replace edits made during the wait.
+  const resume = useEffectEvent((request: LookupOptions) => look(request, false));
+  useEffect(() => {
+    if (!retry) return;
+    const timer = window.setTimeout(() => resume(retry), 8000);
+    return () => window.clearTimeout(timer);
+  }, [retry]);
   const save = (next: OriginPin | null) =>
-    void run(async () => {
+    void run("save", async () => {
       await api.setOrigin({ artistId, artist, origin: next });
       onSaved();
     });
+  const choosePlace = (p: PlaceHit) => {
+    setRetry(null);
+    setPlacesOpen(false);
+    setChoice(p);
+    setDraft(fromPlace(p, preview?.selected?.sourceUrl ?? draft.source));
+  };
   const term = place.trim();
   const clues = originClues(point);
   return (
@@ -67,9 +131,25 @@ function Review({ point, onSaved }: { point: ArtistPoint; onSaved: () => void })
         </Button>
       </div>
       <p className="ta-secondary">
-        Sends the artist’s name or tagged ID to MusicBrainz, and the place they began in to
-        Open-Meteo. MusicBrainz must be on under Online metadata.
+        Sends the artist’s name or tagged ID to MusicBrainz and a place name or ID to Open-Meteo.
+        Only Save place updates the map.
       </p>
+      {activity === "lookup" && (
+        <p role="status">Looking up… Tonearm will retry if the service is busy.</p>
+      )}
+      {retry && (
+        <div className="admin-row admin-row--start">
+          <p role="status">The service is busy. Trying once more in a few seconds.</p>
+          <Button size="sm" onClick={() => setRetry(null)}>
+            Cancel retry
+          </Button>
+        </div>
+      )}
+      {error && (
+        <p className="admin-error" role="alert">
+          {error}
+        </p>
+      )}
       {preview && !preview.selected && preview.candidates.length > 0 && (
         <ul className="admin-people" role="list" aria-label="Possible artists">
           {preview.candidates.map((c) => (
@@ -88,74 +168,109 @@ function Review({ point, onSaved }: { point: ArtistPoint; onSaved: () => void })
           <Candidate artist={preview.selected} busy={busy} />
         </ul>
       )}
-      <form
-        className="admin-inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (term.length >= 2) look({ place: term });
-        }}
-      >
-        <TextField
-          label="Find a place"
-          value={place}
-          maxLength={128}
-          disabled={busy}
-          onChange={(e) => setPlace(e.target.value)}
-        />
-        <Button type="submit" disabled={busy || term.length < 2}>
-          Search
-        </Button>
-      </form>
-      {preview && preview.places.length > 0 && (
-        <ul className="admin-people" role="list" aria-label="Places">
-          {preview.places.map((p, i) => (
-            <li key={i} className="admin-person">
-              <div>
-                <p>{placeText(p)}</p>
-                <p className="ta-secondary">
-                  {p.latitude.toFixed(2)}, {p.longitude.toFixed(2)}
-                </p>
-              </div>
-              <Button
-                size="sm"
-                disabled={busy}
-                aria-label={`Use this place: ${placeText(p)}`}
-                onClick={() =>
-                  setDraft((d) => ({
-                    label: placeText(p),
-                    latitude: String(p.latitude),
-                    longitude: String(p.longitude),
-                    // A place search finds coordinates; it doesn't say where an artist is from.
-                    source: preview.selected ? preview.selected.sourceUrl : d.source,
-                  }))
-                }
-              >
-                Use this place
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {preview && !preview.places.length && (preview.selected || !preview.candidates.length) && (
-        <p role="status">
-          {preview.selected
-            ? "MusicBrainz doesn’t say where they began. Find a place or enter one below."
-            : "Nothing found. Find a place or enter one below."}
+      {preview?.warning && (
+        <p role="alert" className="admin-error">
+          {preview.warning}
         </p>
       )}
-      <OriginForm
-        value={draft}
-        onChange={setDraft}
-        busy={busy}
-        onSave={save}
-        onReset={origin ? () => save(null) : undefined}
+      {preview?.selected && !preview.selected.beginArea && (
+        <p role="status">
+          {preview.selected.area
+            ? "MusicBrainz only lists an associated area. Check where this artist began before saving."
+            : "MusicBrainz doesn’t say where they began. Find a place or enter one below."}
+        </p>
+      )}
+      {choice && (
+        <p role="status">
+          {preview?.selected && !preview.certain ? "Suggested place" : "Filled in"} ·{" "}
+          <strong>{placeText(choice)}</strong>. Check the details before saving.
+        </p>
+      )}
+      <details
+        className="admin-lookup"
+        key={preview?.selected?.id ?? (searched ? "search" : "manual")}
+        open={placesOpen}
+        onToggle={(e) => setPlacesOpen(e.currentTarget.open)}
       >
-        {error && (
-          <p className="admin-error" role="alert">
-            {error}
-          </p>
+        <summary>
+          {preview?.places.length
+            ? "Choose a place (" + preview.places.length + ")"
+            : "Find coordinates"}
+        </summary>
+        <form
+          className="admin-inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (term.length >= 2) look({ place: term });
+          }}
+        >
+          <TextField
+            label="Find a place"
+            value={place}
+            maxLength={128}
+            disabled={busy}
+            onChange={(e) => {
+              setRetry(null);
+              setPlace(e.target.value);
+            }}
+          />
+          <Button type="submit" disabled={busy || term.length < 2}>
+            Search
+          </Button>
+        </form>
+        {preview && preview.places.length > 0 && (
+          <ul className="admin-people" role="list" aria-label="Places">
+            {preview.places.map((p, i) => (
+              <li key={i} className="admin-person">
+                <div>
+                  <p>{placeText(p)}</p>
+                  <p className="ta-secondary">
+                    {p.latitude.toFixed(2)}, {p.longitude.toFixed(2)}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  aria-label={`Use this place: ${placeText(p)}`}
+                  aria-pressed={p === choice}
+                  onClick={() => choosePlace(p)}
+                >
+                  Use this place
+                </Button>
+              </li>
+            ))}
+          </ul>
         )}
-      </OriginForm>
+      </details>
+      {preview &&
+        !preview.warning &&
+        !preview.places.length &&
+        (searched ? (
+          <p role="status">No places found. Try another spelling or enter coordinates below.</p>
+        ) : preview.selected?.beginArea ? (
+          <p role="status">
+            No coordinates found for {preview.selected.beginArea}. Try another spelling or enter
+            them below.
+          </p>
+        ) : (
+          !preview.selected &&
+          !preview.candidates.length && (
+            <p role="status">No artists found. Find a place or enter one below.</p>
+          )
+        ))}
+      <div ref={form}>
+        <OriginForm
+          value={draft}
+          onChange={(next) => {
+            setRetry(null);
+            setDraft(next);
+            setChoice(null);
+          }}
+          busy={busy}
+          onSave={save}
+          onReset={origin ? () => save(null) : undefined}
+        />
+      </div>
       <p className="ta-secondary">
         Everyone using this library sees the place and its source. Places are looked up with{" "}
         <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
@@ -172,7 +287,7 @@ function Review({ point, onSaved }: { point: ArtistPoint; onSaved: () => void })
 }
 
 /** Where artists come from, for the music map. Starts with the ones nobody has placed. */
-export function ArtistOrigins() {
+export function ArtistOrigins({ revision = 0 }: { revision?: number } = {}) {
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const [unknownOnly, setUnknownOnly] = useState(true);
@@ -219,9 +334,14 @@ export function ArtistOrigins() {
         Artist origins
       </h2>
       <p className="ta-secondary">
-        Say where artists come from to put them on the music map in Discover. Enter a place yourself
-        or look one up. Nothing is looked up until you ask.
+        Put artists on the music map in Discover. Add places by hand or let the server look them up.
       </p>
+      <OriginPlacement
+        revision={revision}
+        onChanged={() => {
+          if (!open) void load(q, unknownOnly);
+        }}
+      />
       <div className="admin-people__filters">
         <TextField
           label="Search artists"

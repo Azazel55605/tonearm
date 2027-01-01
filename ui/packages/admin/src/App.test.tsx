@@ -736,3 +736,34 @@ it("saves UPnP compatibility settings and limits test playback to the selected i
   await screen.findByText(/Playback has changed/);
   expect(commands).toHaveLength(1);
 });
+
+it("keeps an artist origin draft open when changing between sidebar and tab layouts", async () => {
+  const media = Object.assign(new EventTarget(), { media: "", matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  fakeServer({
+    "GET /api/v1/setup": () => [200, { needed: false }],
+    "GET /api/v1/auth/me": () => [200, admin],
+    "GET /api/v1/scans": () => [200, []],
+    "POST /api/v1/discovery/map": () => [
+      200,
+      {
+        unknown: 1,
+        total: 1,
+        items: [{ artistId: 1, artist: "Tove", trackCount: 3, trackId: 1, origin: null }],
+      },
+    ],
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByText("Folders & scans"));
+  fireEvent.click(await screen.findByRole("button", { name: "Place Tove" }));
+  const place = screen.getByLabelText("Place");
+  fireEvent.change(place, { target: { value: "Bergen" } });
+  for (const compact of [true, false]) {
+    act(() => {
+      media.matches = compact;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(screen.getByDisplayValue("Bergen")).toBe(place);
+    expect(!!screen.queryByRole("button", { name: "More" })).toBe(compact);
+  }
+});

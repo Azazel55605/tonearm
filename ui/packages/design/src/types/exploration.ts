@@ -50,6 +50,8 @@ export interface OriginPreview {
   candidates: ArtistReference[];
   selected: ArtistReference | null;
   places: PlaceHit[];
+  certain?: boolean;
+  warning?: string | null;
 }
 
 export interface MusicProfile {

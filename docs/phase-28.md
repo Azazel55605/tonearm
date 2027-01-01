@@ -123,8 +123,8 @@ The app sends a typed place name to the [Open-Meteo geocoder](https://open-meteo
 and sends latitude and longitude rounded to 0.1° to the
 [forecast service](https://open-meteo.com/en/docs). It sends no Tonearm server
 token. The server's separate artist lookup can send an artist name or ID to
-[MusicBrainz](https://musicbrainz.org/doc/Artist) and a place name to the
-geocoder. It needs no listener location.
+[MusicBrainz](https://musicbrainz.org/doc/Artist), resolve the artist’s
+area ID there and send a place name or GeoNames ID to the geocoder. It needs no listener location.
 
 Show linked attribution near weather and place results, including
 [Open-Meteo](https://open-meteo.com/) and [GeoNames](https://www.geonames.org/).
@@ -185,6 +185,53 @@ const selection = await api.map({ artistId: point.artistId });
 `Scans.tsx`. It uses `api.musicMap` from `ui/packages/admin/src/api.ts`.
 Admins can enter coordinates and a source without enabling online lookup.
 
+With **Online metadata → MusicBrainz** enabled there are three ways to place artists.
+
+1. **Place → Look up** previews one artist. Selecting a match fills the
+   source, place and coordinates where available. Expand **Choose a place**
+   for alternatives. An associated area is marked for review when there is no
+   documented birthplace or formation area. Only **Save place** writes this draft.
+2. **Place artists automatically** starts one pass over the whole eligible
+   library, independent of the current list filter. Existing pins, manually
+   removed pins, excluded folders, ignored identities, conflicting tagged
+   identities and placeholder artists are skipped. A removed pin can be
+   restored by placing the artist manually.
+3. **Place new artists after scans** is off by default. A completed scan
+   checks newly eligible artists, changed identities and unfinished or failed
+   work. It skips unchanged review cases. Run a one-off pass to revisit those.
+
+The server checks confirmed People decisions and artist tags first. For
+untagged music, automatic placement requires a single exact name with a
+score of 100 in a complete search result. It never writes a People match.
+Placement requires a begin area. The service uses a unique exact place
+with a compatible country, or checks the area's linked GeoNames IDs
+against [Open-Meteo's geocoder](https://open-meteo.com/en/docs/geocoding-api).
+General areas, release countries and popularity alone cannot place an artist.
+A source links back to MusicBrainz. Review remaining artists under **Not on the map**.
+
+Closing admin or restarting the server preserves queued work. **Stop placement**
+stops the current pass. Turning off automatic scans stops scan-initiated work.
+Disabling MusicBrainz also stops active placement and clears the scan opt-in.
+A manual edit or removal made during lookup wins. The server rechecks identity
+and folder eligibility before publishing. Requests share the existing
+[MusicBrainz rate limit](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+with album enrichment. Brief failures retry with backoff. Longer outages
+pause the queue and show the next retry time. Temporary results stay in
+a bounded server memory cache for up to six hours.
+
+Admin controls use GET and POST on `/api/v1/discovery/origin/placement`.
+Both return the run state, scan preference, counts and retry information.
+`retryAt` uses Unix seconds. A second concurrent start returns 409.
+
+```ts
+await api.originStatus();
+await api.controlOrigins({ action: "start" });
+await api.controlOrigins({ action: "afterScans", enabled: true });
+await api.controlOrigins({ action: "stop" });
+```
+
+Per-artist preview and correction stay separate.
+
 ```ts
 const preview = await api.lookupOrigin({ artistId, online: true });
 const details = await api.lookupOrigin({ artistId, online: true, musicBrainzId: candidate.id });
@@ -195,10 +242,11 @@ await api.setOrigin({ artistId, artist, origin: null }); // Separate reset actio
 
 - `POST /api/v1/discovery/origin/lookup` is admin only and requires both
   server MusicBrainz enrichment and explicit `online: true`. Run on request,
-  never as a side effect of viewing a list. A known ID can return `selected`
-  directly. Otherwise present `candidates` with disambiguation and artist
-  links, even for one match. A selected artist's begin area can produce
-  `places`. A place override (2–128 characters) queries only the geocoder.
+  never as a side effect of viewing a list. A known ID or single exact match
+  can return `selected` directly. Otherwise present `candidates` with
+  disambiguation and artist links. The first of `places` pre-fills the draft.
+  Treat `certain: false` as a suggestion. Show `warning` when verification
+  failed. A place override (2–128 characters) queries only the geocoder.
   Empty results leave manual entry available. Preview does not save a pin
   or change the People identity.
 - `PUT /api/v1/discovery/origin` requires admin on the server. Send the exact

@@ -23,6 +23,7 @@ function duration(job: ScanJob): string {
 /** Starting a scan, metadata and history. `beside` shares the first row with the scan card. */
 export function Scans({ beside }: { beside?: ReactNode }) {
   const [jobs, setJobs] = useState<ScanJob[] | null>(null);
+  const [metadataRevision, setMetadataRevision] = useState(0);
   const [live, setLive] = useState<ScanProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -118,9 +119,9 @@ export function Scans({ beside }: { beside?: ReactNode }) {
         </Glass>
       </div>
 
-      <OnlineMetadata />
+      <OnlineMetadata onChange={() => setMetadataRevision((n) => n + 1)} />
       <People />
-      <ArtistOrigins />
+      <ArtistOrigins revision={metadataRevision} />
 
       <section className="admin-stack" aria-labelledby="scan-history">
         <h2 id="scan-history" className="ta-title">

@@ -68,9 +68,10 @@ export function Privacy() {
             weather off at any time.
           </p>
           <p>
-            For the music map, an administrator can opt in to look up an artist on MusicBrainz and
-            send a place name to Open-Meteo to find coordinates. Saved artist origins are visible to
-            people with access to that library.
+            For the music map, an administrator can look up individual artists, run a library pass
+            or opt into automatic placement after scans. The server sends artist names or IDs and
+            area IDs to MusicBrainz, and place names or GeoNames IDs to Open-Meteo. Saved artist
+            origins are visible to people with access to that library.
           </p>
 
           <h2 className="ta-title">Music cards</h2>

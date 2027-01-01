@@ -184,7 +184,7 @@ const sources = [
   ],
 ] as const;
 
-export function OnlineMetadata() {
+export function OnlineMetadata({ onChange }: { onChange?: () => void } = {}) {
   const [data, setData] = useState<EnrichmentSummary>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -193,6 +193,7 @@ export function OnlineMetadata() {
     setBusy(true);
     try {
       setData(await (options ? api.setEnrichment(options) : api.enrichment()));
+      if (options) onChange?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
