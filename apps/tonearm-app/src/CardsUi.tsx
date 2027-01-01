@@ -174,7 +174,9 @@ export function CardsScreen({
   const tools = useCardTools(android);
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null);
   const chosen = cards?.find((c) => c.id === menu?.id);
-  const chosenPreview = chosen && (detailsOf(chosen)?.preview ?? null);
+  // Only a completed preview can tell the editor that the music is missing.
+  const chosenPreview = chosen && detailsOf(chosen)?.preview;
+  const loadingPreview = chosenPreview === undefined;
   const printable = (cards ?? []).some((c) => detailsOf(c)?.preview);
   if (!host) return null;
   return (
@@ -270,7 +272,9 @@ export function CardsScreen({
                   {
                     label: "Print or export",
                     icon: <Printer size={16} />,
-                    ...(chosenPreview ? {} : { disabled: true, hint: "Not available" }),
+                    ...(chosenPreview
+                      ? {}
+                      : { disabled: true, hint: loadingPreview ? "Loading…" : "Not available" }),
                     onSelect: () => onPrint([chosen.id]),
                   },
                 ],
@@ -278,6 +282,7 @@ export function CardsScreen({
                   {
                     label: "Change card…",
                     icon: <Pencil size={16} />,
+                    ...(loadingPreview ? { disabled: true, hint: "Loading…" } : {}),
                     onSelect: () => host.edit(chosen, chosenPreview ?? null),
                   },
                   {

@@ -351,6 +351,30 @@ describe("making and changing a card", () => {
     );
   });
 
+  it("waits for the preview before deciding a card needs replacement music", async () => {
+    let finish!: (value: CardPreview) => void;
+    const pending = new Promise<CardPreview>((resolve) => (finish = resolve));
+    routes["GET jukebox/cards"] = () => [card("a")];
+    routes[`GET jukebox/cards/${id("a")}`] = () => pending;
+    host(list);
+    fireEvent.click(await screen.findByRole("button", { name: "More for Card a" }));
+    const change = () => screen.getByRole("menuitem", { name: /Change card/ });
+    expect(change()).toHaveProperty("disabled", true);
+    await act(async () => finish(preview(card("a"))));
+    fireEvent.click(change());
+    expect(await screen.findByLabelText("Label")).toHaveProperty("value", "Card a");
+  });
+
+  it("can still change the music when the preview is unavailable", async () => {
+    routes["GET jukebox/cards"] = () => [card("a")];
+    routes[`GET jukebox/cards/${id("a")}`] = () => new Error("Missing");
+    host(list);
+    await screen.findByText(/Album · Not available/);
+    fireEvent.click(screen.getByRole("button", { name: "More for Card a" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Change card/ }));
+    expect(await screen.findByText(/Choose something new/)).toBeTruthy();
+  });
+
   it("asks again when the card changed on another device", async () => {
     let revision = 1;
     const now = () =>
@@ -363,7 +387,8 @@ describe("making and changing a card", () => {
       return new Error("The card changed. Preview it again.");
     };
     host(list);
-    fireEvent.click(await screen.findByRole("button", { name: "More for Card a" }));
+    await screen.findByText(/Album · Night Drive/);
+    fireEvent.click(screen.getByRole("button", { name: "More for Card a" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Change card/ }));
     const editor = await screen.findByRole("dialog", { name: "Change card" });
     fireEvent.change(within(editor).getByLabelText("Label"), { target: { value: "Renamed" } });
