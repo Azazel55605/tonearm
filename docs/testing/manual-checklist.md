@@ -54,13 +54,13 @@ Build as described in [development.md](../development.md#desktop-and-mobile-app)
 open **Diagnostics** and record, per device: OS version, webview version, which
 features are supported, and the frame rate while scrolling the album grid.
 
-- [ ] Arch Linux. Download the release PKGBUILD, run `makepkg --verifysource`,
+- [X] Arch Linux. Download the release PKGBUILD, run `makepkg --verifysource`,
       then build and install it on a clean system. Start Tonearm from the
       desktop menu and check the version against the desktop release.
 - [X] Linux (WebKitGTK): the window opens, Diagnostics shows `linux · desktop` and
       the engine bridge shows a bit-perfect Signal Path.
 - [X] Linux: glass blur renders; the app stays smooth (note fps) on integrated graphics.
-- [ ] Linux, X11 and Wayland sessions both work.
+- [X] Linux, X11 and Wayland sessions both work.
 - [X] Android phone: the APK installs and opens; Diagnostics shows `android · aarch64`
       and the engine bridge works.
 - [X] Android: force-stop and reopen Tonearm several times with a saved server,
@@ -102,7 +102,7 @@ System WebView on older phones.
       away is reported as "Not found" rather than emptying the library.
 - [X] Streaming a hi-res track to a browser or `curl` with seeking (Range)
       plays and matches the file (`cmp`).
-- [ ] Apps or `avahi-browse -r _tonearm._tcp` see the server on the LAN with
+- [X] Apps or `avahi-browse -r _tonearm._tcp` see the server on the LAN with
       `network_mode: host`.
 - [X] Admin UI in Firefox, Chrome and Safari: setup, sign-in, add folder,
       scan with live progress, add/delete users, sign out.
@@ -119,9 +119,9 @@ in Firefox. Safari, network shares and mDNS are still to check.
       Choose…) scan together; each shows its own track count.
 - [X] Choose… opens folders on the server (the container's view in Docker)
       and adds the chosen one; hidden folders are not listed.
-- [ ] Excluding a subfolder (from the folder table or the Folders tab)
+- [X] Excluding a subfolder (from the folder table or the Folders tab)
       removes its albums at once; a full rescan keeps them out.
-- [ ] Include again, then scan: the music returns with the same album artwork.
+- [X] Include again, then scan: the music returns with the same album artwork.
 - [X] The Folders tab matches the layout on disk for a large library, including
       folder names with non-ASCII characters, and opens deep folders quickly.
 - [ ] Folders on a network share can be excluded and browsed.
@@ -137,9 +137,9 @@ accepted, without playing anything.
 - [X] Every sound card's `hw:` devices are listed, with names matching `aplay -l`.
 - [ ] A USB DAC opens at 44.1, 48, 88.2, 96, 176.4 and 192 kHz in 16 and
       24 bits; the reported rate and format match what was asked for.
-- [ ] Opening a `hw:` device that PipeWire or PulseAudio holds fails with a
+- [X] Opening a `hw:` device that PipeWire or PulseAudio holds fails with a
       message saying the device is in use, not a crash.
-- [ ] Playing a 24/96 FLAC album through the player to a `hw:` device: the
+- [X] Playing a 24/96 FLAC album through the player to a `hw:` device: the
       DAC's display (if it has one) shows 96 kHz, tracks join without clicks
       or gaps, and switching to a 44.1 kHz album changes the DAC's rate.
 - [X] Pausing and resuming doesn't skip or repeat audio; seeking is immediate.
@@ -169,7 +169,7 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
 - [ ] A CUE-split album plays each track from the right point.
 - [X] Stopping the server mid-track shows an error and the app recovers when
       the server is back.
-- [ ] Disconnect forgets the session (no `server.json` left).
+- [X] Disconnect forgets the session (no `server.json` left).
 - [X] Library → Folders: tiles show each folder's cover (its own album's, or
       one from inside); the list view shows small covers; the choice, the
       folder and the track order are remembered after a restart.
@@ -205,14 +205,14 @@ Run a server (`cargo run -p tonearm-server`, or the container), then
       Cancel preserves the original and OK saves a correction. Use Back to
       hide the keyboard without exiting setup. On older WebViews without
       native editing support, verify typing directly into the form.
-- [ ] With blank fields, move past the disabled Connect button and select
+- [X] With blank fields, move past the disabled Connect button and select
       Use without a server. On a fresh setup, sign in with the remote,
       including toggling the certificate checkbox. Check a failed login is
       easy to correct and holding OK does not submit twice.
 - [X] Scroll down several album rows, open an album, play it, then use Back
       to return to the same cover. Check navigation into the sidebar and
       player, seek, media keys, and Back from menus, pickers and dialogs.
-- [ ] Upload the signed AAB to Play internal testing. Check device compatibility,
+- [X] Upload the signed AAB to Play internal testing. Check device compatibility,
       install through Play and test an update from the same track.
 
 On the Android 16 Google TV emulator (x86-64, 1080p), the native editor
@@ -451,7 +451,7 @@ outline and the right arrow advanced playback by one second.
       row, the library title, browse tabs, source switch and tools share another,
       and nothing hides under a display cutout on either side. Open Now playing,
       an item menu and the filters, then rotate back to portrait mid-sheet.
-- [ ] On an Android tablet, check the sidebar layout with the player bar in both
+- [X] On an Android tablet, check the sidebar layout with the player bar in both
       orientations: system bars and cutouts stay clear, the back button leaves
       detail pages and Now playing, and a split-screen window narrower than a
       phone switches to the tab bar layout and back.
@@ -478,7 +478,7 @@ outline and the right arrow advanced playback by one second.
       track and position on the new device.
 - [X] Lyrics show in Now playing for tracks with embedded lyrics or a `.lrc`
       file next to them; synced lyrics follow the song.
-- [ ] On the server and in an Android device folder, put `01.song.LrC` beside
+- [X] On the server and in an Android device folder, put `01.song.LrC` beside
       `01.song.flac`. Rescan and verify the timed lyrics. Rename the sidecar
       to `01.song.lrc`, edit a line, then remove the sidecar. Verify that
       lyrics and search results follow each change after scanning.
@@ -566,7 +566,7 @@ outline and the right arrow advanced playback by one second.
 
 ### Receivers
 
-- [ ] Desktop: Output in the sidebar opens tabs for This device, Receivers and,
+- [X] Desktop: Output in the sidebar opens tabs for This device, Receivers and,
       when signed in, Tonearm Connect. This device lists only this computer's
       outputs. Phone: the Output tab lists the same destinations.
 - [X] Each receiver shows a status within a few seconds of opening the screen:
@@ -597,7 +597,7 @@ See the [control placement and call contract](../volume-and-tidal-ui.md).
       second controller. Check level and mute on the first. Try a turn of the
       slider followed immediately by a receiver switch. The new output should
       keep its level. Check the queue, playback position and history owner.
-- [ ] On Android, try the volume keys while casting to SYMFONISK with Tonearm
+- [X] On Android, try the volume keys while casting to SYMFONISK with Tonearm
       open, in the background and with the screen locked. Check 2-point steps,
       volume limits, pause and mute. Check the phone's media level is preserved
       and that the keys control local audio again after disconnect.
@@ -737,18 +737,18 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
       Cancel; Pause all stops it and Resume all continues.
 - [X] When it finishes, the album card and its tracks show the downloaded
       icon, and the menu offers Remove download.
-- [ ] Download a track of that album: it's done at once (already stored).
+- [X] Download a track of that album: it's done at once (already stored).
       Removing the album keeps that track marked.
-- [ ] Settings → Downloads → Storage limit 5 GB: downloading more than fits
+- [X] Settings → Downloads → Storage limit 5 GB: downloading more than fits
       says how much is needed and how much is left.
-- [ ] Manage downloads: sorting by size, Show tracks, Remove all (asks
+- [X] Manage downloads: sorting by size, Show tracks, Remove all (asks
       first). Downloads survive restarting the app.
 - [X] Phone: the header button, the panel as a sheet, and Settings →
       Downloads with "Download over Wi-Fi only".
 
 ## Streaming and offline playback
 
-- [ ] Download a parent folder. Add a track inside an existing child, a new
+- [X] Download a parent folder. Add a track inside an existing child, a new
       subfolder and a similarly named sibling outside the parent. Rescan.
       With the app visible, only the first two additions download within a
       minute. Repeat with **Sync downloads now** and after reconnecting.
@@ -762,7 +762,7 @@ waited for Wi-Fi and matched the original file's SHA-256 after completing.
       Switch apps, lock the screen and check several tracks finish. Interrupt
       Wi-Fi with Wi-Fi-only enabled, reconnect and check progress. Pause,
       resume and finish the queue. Verify the download service stops.
-- [ ] Keep favourite tracks and a mix offline. Change favourites, a smart
+- [X] Keep favourite tracks and a mix offline. Change favourites, a smart
       playlist rule and a saved playlist on a second client. Check the saved
       lists and verify a separately downloaded track survives removal.
 - [ ] Stream an original over Wi-Fi and MP3 over mobile data. Check Signal
@@ -886,11 +886,11 @@ Desktop:
 
 ## Visualizer
 
-- [ ] On PipeWire and ALSA `hw:` with a USB DAC, check that the spectrum, meters and scope follow audible transients. Pause and let the display settle, then seek across a loud-to-quiet transition and check for stale audio. A 1 kHz tone should peak in the 1 kHz band.
+- [X] On PipeWire and ALSA `hw:` with a USB DAC, check that the spectrum, meters and scope follow audible transients. Pause and let the display settle, then seek across a loud-to-quiet transition and check for stale audio. A 1 kHz tone should peak in the 1 kHz band.
 - [X] On Android, try system output and a USB DAC. Check smooth movement at 30 fps. Compare battery use over ten minutes of the same track with the visualizer open and closed, then background the app and check that only playback continues.
 - [ ] Play a clipping file and a clean master. Check the Clip indicator against each and compare true peak to sample peak on an inter-sample test tone.
 - [X] Open the visualizer during bit-perfect playback and confirm that Signal Path still reads Bit-perfect.
-- [ ] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
+- [X] Start casting with the visualizer open. Check for “Not available while casting” and a still glow. Switch back to this device and confirm live frames resume.
 - [X] Try Off, Subtle and Lively glow in both themes on desktop and phone. With reduced motion enabled, check for a still glow and four visualizer updates per second.
 - [X] On the phone, with Subtle and Lively glow, the light behind the cover spreads past the cover's sides into the background, like on desktop. Play for a few minutes, swipe between tracks and open the visualizer: no grey or blank blocks appear anywhere in the app.
 - [X] Desktop with Subtle and Lively glow: the cover lights the mini player and moves with the music. Turning off **Also in the mini player** leaves it without the glow. With the mini player hidden for a minute, CPU use matches the glow being off.
@@ -908,9 +908,9 @@ Desktop:
 
 ## Favourites, history and mixes
 
-- [ ] Favourite a server track, album and artist on the phone. Reopen Favourites on desktop with the same account and check all three. Switch to another account, then This device, and check that each has its own list.
+- [X] Favourite a server track, album and artist on the phone. Reopen Favourites on desktop with the same account and check all three. Switch to another account, then This device, and check that each has its own list.
 - [ ] Play downloaded server tracks in airplane mode past half their length or four minutes. Restart the app and reconnect. Check that History shows each play once at its original start time.
-- [ ] Load a queue on a server receiver and close the app. Control playback from another account. Only the account that loaded the queue should see the plays.
+- [X] Load a queue on a server receiver and close the app. Control playback from another account. Only the account that loaded the queue should see the plays.
 - [ ] Enable Pause history on one phone and load a new shared queue. Resume history on the phone and confirm that the receiver still records nothing until the queue is replaced. A second device on the same account should still record its own plays.
 - [ ] Cast directly from the app. Check that device tracks appear only in device history and server tracks only in the signed-in account. Confirm that pauses and seeks add no listening time.
 - [ ] Skip a track longer than 30 seconds three times within its first 30 seconds, with no counted play in the last 90 days. Check that it leaves the ready-made mixes. Play it past the counting threshold to make it eligible again.
@@ -981,7 +981,7 @@ See the [radio guide](../radio.md) for the controls on each platform.
 - [ ] Move a shuffled queue with repeat enabled to the phone and back, including a CUE track and duplicate entries. Check the same order, current entry and position. Try an unavailable output or missing file and check that the source keeps playing.
 - [ ] Enable the phone as an idle player. Load its first song from desktop. Verify the widget, Bluetooth media keys and lock screen. Lock the phone, let playback advance and recreate the app view. Check the queue, shuffle and repeat.
 - [X] Try a second account before and after enabling sharing. Check live control and revocation. Saved positions and alarms must stay private. Queue a device file and confirm the player disappears from Connect.
-- [ ] Listen for a few seconds, pause, then quit the source. Resume on the other device before the play counts in History. Exercise Pause history, Forget and a server restart. Verify a single History entry after a full play.
+- [C] Listen for a few seconds, pause, then quit the source. Resume on the other device before the play counts in History. Exercise Pause history, Forget and a server restart. Verify a single History entry after a full play.
 - [ ] Schedule a song and a queue on named outputs. Close the controller and check the time and output. Cancel one, disconnect the output for another and try an offline player. Confirm a missed start stays silent. Check the next occurrence of a repeating alarm.
 - [ ] With repeat off, try Stop, Play the queue again and Shuffle server library. Check that manual Stop and sleep timers for minutes, track and album prevent an automatic restart.
 - [X] With the same account on two devices and the phone idle, start music on the desktop. Within about 15 seconds the phone shows "Playing on <name>" with Control; choosing it connects. The notice doesn't return while that music keeps playing, comes back after pausing and playing again, and never appears while the phone plays or controls a player.
@@ -1045,35 +1045,35 @@ See the [shared listening screens and API](../shared-listening-ui.md).
 Use the [online metadata settings](../../README.md#online-metadata) with a
 small library containing tagged and untagged albums.
 
-- [ ] With all sources off, scan and play a track with no art or lyrics.
+- [X] With all sources off, scan and play a track with no art or lyrics.
       Confirm no external requests. Enable MusicBrainz and Cover Art Archive
       and verify existing albums start processing without another scan.
 - [ ] Compare an album with a tagged release ID, an unambiguous untagged
       album and two similar editions. Check local year and genre win, missing
       fields appear, and the ambiguous choice awaits review. Preview, select,
       correct by release URL, then restore local-only details.
-- [ ] Check an exact front cover and a release-group fallback on desktop,
+- [X] Check an exact front cover and a release-group fallback on desktop,
       phone, TV and a receiver. Check thumbnails and the album colours.
       Add a local cover, rescan, and check the local one wins after restart.
 - [X] Enable LRCLIB. Check timed scrolling, a plain text result and an
       instrumental. Put a matching sidecar next to a previously cached song,
       open it again, and confirm the local text wins. Test a new download
       offline and a Listening Room cast.
-- [ ] Block internet access. Check scanning and playback continue, cached
+- [X] Block internet access. Check scanning and playback continue, cached
       results remain, and the server retries temporary failures after reconnecting.
       Verify the music files and original tags are unchanged.
 - [ ] Check a regular listener can see results but cannot change sources or
       pick editions. Confirm changes survive a server restart and an unchanged
       full rescan.
-- [ ] With AcoustID off, scan an existing library for changes and rescan
+- [X] With AcoustID off, scan an existing library for changes and rescan
       device music. Compare Track details against a Picard-tagged FLAC,
       MP3 and M4A. Check IDs, label, ISRC, catalogue number, credits and
       partial ReplayGain. Verify that raw fingerprints stay private.
-- [ ] [Enable AcoustID](../../README.md#acoustid-recording-identification)
+- [X] [Enable AcoustID](../../README.md#acoustid-recording-identification)
       on the full or NVIDIA server. Check a tagged ID, a saved fingerprint
       and an untagged CUE album. Verify automatic lookup skips complete
       tracks and known recording IDs. Request one manually in a folder.
-- [ ] Approve a recording, search for its title and reopen Track details.
+- [X] Approve a recording, search for its title and reopen Track details.
       Undo it and check the file tags. Disable AcoustID mid-queue and
       verify requests stop. Forget the keys and restart the server.
 
@@ -1082,7 +1082,7 @@ small library containing tagged and untagged albums.
 - [X] Start with all providers off. Enable TuneIn in Providers, search for a
       local station and play it. Check AAC and MP3, including a station with
       redirects. Stop and close the panel and check that traffic stops.
-- [ ] Save a public TuneIn username. Check Presets and verify a second user
+- [X] Save a public TuneIn username. Check Presets and verify a second user
       cannot see the first user's profile. Disable TuneIn and try a new stream.
 - [ ] On TrueNAS, set TIDAL credentials and a catalogue country on the running
       container. Check search before linking and verify that playback stays unavailable.
@@ -1118,7 +1118,7 @@ small library containing tagged and untagged albums.
 
 After connecting the [app UI](../providers-app-ui.md), check both builds.
 
-- [ ] On a server with no scanned albums, open a provider collection. Search
+- [X] On a server with no scanned albums, open a provider collection. Search
       files only, then include online results. Check that failing one provider
       leaves file results and the other provider usable.
 - [X] Open a YouTube Music album, artist, liked songs and a multi-page playlist.
@@ -1130,7 +1130,7 @@ After connecting the [app UI](../providers-app-ui.md), check both builds.
 - [ ] Heart a song and a station. Confirm the same account on another device
       can play them from Favourites and History after a server restart.
       Check another account cannot retrieve their tracks, covers or lyrics.
-- [ ] Try shared and app-managed playback on a Google TV Streamer and
+- [X] Try shared and app-managed playback on a Google TV Streamer and
       SYMFONISK. Seek the song, change volume, skip and stop. Check cover
       and lyrics on a TV in shared Listening Room mode. Try live radio.
       Confirm receiver URLs are temporary and contain no upstream credentials.
@@ -1143,16 +1143,16 @@ After connecting the [app UI](../providers-app-ui.md), check both builds.
       from a provider album and from a search.
 - [X] Play a station and check Live in the player bar, mini player, Now playing
       and Listening Room, that Stop ends it, and that lyrics stay hidden.
-- [ ] Change YouTube Music quality and the TuneIn username in Settings, then
+- [X] Change YouTube Music quality and the TuneIn username in Settings, then
       unlink and remove them. Check the change shows on a second device.
-- [ ] Take the server offline and sign out: the Streaming option disappears
+- [X] Take the server offline and sign out: the Streaming option disappears
       from the library picker, and comes back once the server is reachable.
-- [ ] Resize the desktop window on Linux and Windows from full width down to
+- [X] Resize the desktop window on Linux and Windows from full width down to
       the phone layout and back. Between 721 and 1100 px the sidebar is an icon
       rail with tooltips, and also below 560 px tall; check the account footer
       when online, offline and signed out, and that nothing scrolls sideways.
       Repeat on an Android tablet in portrait.
-- [ ] Tile the desktop window to a quarter of the screen (for example in
+- [X] Tile the desktop window to a quarter of the screen (for example in
       Hyprland or Windows Snap) and open Now playing: the cover shrinks so the
       title stays visible, and the player bar stays on screen.
 
@@ -1234,7 +1234,7 @@ checks need the new picker or direct calls to the native commands.
       presets. Check variety over several minutes. Listen especially for
       clipping, repeated patterns, abrupt transitions, overly sharp crackles
       and whether the synthetic birds, crickets and crowd are convincing.
-- [ ] Start a fresh Mixer and add Fireplace. Compare with Fireplace on
+- [X] Start a fresh Mixer and add Fireplace. Compare with Fireplace on
       Sounds. Both should play only the fire. Explicitly add White noise,
       save and reopen to confirm that the selected noise is preserved.
 - [X] In Fireplace, turn down Fire intensity, Embers and Pop frequency.
@@ -1296,17 +1296,17 @@ checks need the new picker or direct calls to the native commands.
 - [X] In Vinyl, solo Dust pops and check the mark repeats once per turn
       at 33⅓, 45 and 78 rpm. Restore Crackle and Surface noise. Check the
       ticks remain distinct when comparing Fresh pressing with Old single.
-- [ ] At a fixed volume on headphones and phone speakers, compare Spaceship
+- [X] At a fixed volume on headphones and phone speakers, compare Spaceship
       presets. Listen for console notes on Bridge, moving machinery in
       Engine room and an uninterrupted, softer wash in Sleep pod.
 - [ ] Play a fireplace-only recipe. Add forest and original wind. Change
       the wood, time of day and wind settings, then preview and revert.
       Test a level sum above 100. Mute one row, save, reopen after restart,
       restore the level, change the seed and verify the blended cover.
-- [ ] With headphones compare green, blue and violet noise at low volume.
+- [X] With headphones compare green, blue and violet noise at low volume.
       Test binaural beats with left and right channels separate and confirm
       the headphone hint disappears when muted.
-- [ ] In Deep space, switch Style at a fixed level. Listen for slow chord
+- [X] In Deep space, switch Style at a fixed level. Listen for slow chord
       changes in Cinematic, low swells and distant signals in Dark, and
       both together in Hybrid. Check the bass stays present in mono.
       Compare Nebula, Dark matter and Slow orbit. Sweep Drift and seek
@@ -1344,7 +1344,7 @@ still need listening tests.
 - [ ] Change the output, then return to it after restarting. Check that the
       channel limit, EQ and crossfeed remain independent for each device.
       Play stereo music under Auto and 7.1 and confirm it stays stereo.
-- [ ] Open Sounds → Soundscapes. Play a combination, search by layer, open
+- [X] Open Sounds → Soundscapes. Play a combination, search by layer, open
       it for editing, and save a copy. Play a single sound on a surround
       route and check rear ambience. Verify binaural beats stay stereo.
 
@@ -1353,11 +1353,11 @@ still need listening tests.
       surround left and LFE individually. The supplied test announces
       the bass check through the centre before three quiet LFE pulses.
       Check the receiving device's PCM format and any bass management.
-- [ ] On the Google TV Streamer over HDMI, open Tonearm directly. Under
+- [X] On the Google TV Streamer over HDMI, open Tonearm directly. Under
       Ambient sound → Soundscapes, enable Auto surround and start Night train. Check
       the TV playback line, HDMI receiver, pause and seek. Reopen the app
       and check the preference. Try the same scene on a stereo route.
-- [ ] With an HDMI sink advertising stereo PCM and AC-3 5.1, use Auto and
+- [X] With an HDMI sink advertising stereo PCM and AC-3 5.1, use Auto and
       confirm **Modified · AC-3 5.1 · 48 kHz**. Check the active Tonearm
       track in `adb shell dumpsys media.audio_flinger` and the receiver's
       input display. Listen to the speaker identification file at low
@@ -1399,7 +1399,7 @@ output and light delay for each run. Start with one light at low brightness.
       ambient soundscape. Switch outputs, lock the phone and hide the desktop
       window. Confirm that only assigned lights respond and Signal Path is
       unchanged.
-- [ ] On desktop and phone, test a direct receiver separately from local
+- [X] On desktop and phone, test a direct receiver separately from local
       playback. Play a rhythmic track, compare delay at 0 and 500 ms, then
       seek, skip and pause. Tune smoothing. Confirm a live cast without PCM
       stays ambient.
@@ -1574,14 +1574,14 @@ Use a low listening level on the test output. Record the OS, model, route and
 Use the [Phase 22 setup and sample filenames](../album-materials.md#what-gets-indexed).
 Keep online sources off for the first two checks.
 
-- [ ] Upgrade an existing server and device library. Rescan normally, then
+- [X] Upgrade an existing server and device library. Rescan normally, then
       scan again unchanged. Confirm existing track IDs and playlists survive
       and tagged credits appear without an external request.
 - [ ] Open a two-disc album with a back image, embedded disc art, numbered
       scans (2 and 10), UTF-8 liner notes and a PDF on desktop and Android.
       Check page order, repeated embedded art, removed files, unsupported
       documents and folders excluded from the library.
-- [ ] Enable online cover art. Try an album with no local scans, a partial
+- [X] Enable online cover art. Try an album with no local scans, a partial
       archive, a different edition in the same release group and an outage.
       Verify provenance, local-first display, cached pages, usable empty states
       and no borrowing of pages between editions.
@@ -1596,7 +1596,7 @@ Keep online sources off for the first two checks.
       namesakes. Review, select, ignore and reset as admin. Confirm that an
       ordinary listener sees the shared profile and cannot see candidates or
       change decisions. Verify the original audio files remain unchanged.
-- [ ] Sync old downloads. Check that offline credits work with the extras
+- [X] Sync old downloads. Check that offline credits work with the extras
       switch off. Opt into one album, test Wi-Fi only, pause, a low budget and
       retry. Restart in offline mode and open the saved scans and PDF. Remove
       the extras while keeping the music, then remove the last saved song.
@@ -1648,7 +1648,7 @@ Keep online sources off for the first two checks.
 
 ## Personal library tools
 
-- [ ] Upgrade a populated server and device catalogue. Check the baseline
+- [X] Upgrade a populated server and device catalogue. Check the baseline
       versions, existing sharing settings and zero inbox backlog. Move a
       shared playlist to different folders on two accounts. Remove a folder
       and verify both still have the same music and permissions.
@@ -1660,7 +1660,7 @@ Keep online sources off for the first two checks.
       accented filenames, missing entries, duplicate filenames in separate
       roots, CUE offsets and a large list. Review ambiguous rows manually.
       Check exported text for absolute server paths and access tokens.
-- [ ] Create and merge tags on tracks, albums and shared playlists. Check
+- [X] Create and merge tags on tracks, albums and shared playlists. Check
       smart rules, revoking playlist access and a second account. On a
       small phone with the keyboard open try long names, many tags, a
       quoted search and removing chips. Match a phrase in timed and plain
@@ -1672,7 +1672,7 @@ Keep online sources off for the first two checks.
       changing tracks. Check the controls disappear on live and remote audio.
       Start a bookmark jump on a slow receiver and switch to another player
       already playing the same track. Its position should stay unchanged.
-- [ ] Publish and unpublish a track review and delete an album note. Check
+- [X] Publish and unpublish a track review and delete an album note. Check
       private text stays private across logins and device notes stay local.
 - [ ] Add a folder of music while Tonearm runs. Check digest counts, opening
       older groups, read progress on a second device and filtering all, one
@@ -1685,12 +1685,12 @@ Keep online sources off for the first two checks.
 - [ ] Upgrade a populated server. Confirm no services are linked and no
       existing history is submitted. Check that the [integration
       settings](../integrations.md) are separate across two signed-in users.
-- [ ] Link ListenBrainz with sharing off. Try a new account without picks
+- [C] Link ListenBrainz with sharing off. Try a new account without picks
       and one with recommendations that match MusicBrainz-tagged tracks.
       Turn sharing on. Check one counted server song, a skip, Pause history,
       a downloaded track, direct casting and a shared receiver with two
       controllers. Check the credited listener and duplicate counts.
-- [ ] Opt into device listens on a phone only. Play a local file offline,
+- [C] Opt into device listens on a phone only. Play a local file offline,
       restart and reconnect. Repeat after changing accounts and revoking
       sharing on desktop. Check that revoked plays stay private. Test a
       lost connection, token rejection, retry and disconnect.
@@ -1700,11 +1700,11 @@ Keep online sources off for the first two checks.
       network down and wait for an automatic refresh. Confirm account
       isolation and that URLs stay out of responses, logs and screenshots.
       Disable the provider, unsubscribe and verify access is revoked.
-- [ ] Connect Discogs in admin. Compare two editions, preview by number and
+- [C] Connect Discogs in admin. Compare two editions, preview by number and
       match one. Verify the app shows the correct track order, labels,
       credits and linked attribution. Clear the match, reconnect and
       disconnect. Verify a non-admin cannot change the settings or matches.
-- [ ] On a fresh desktop install, verify Discord sharing starts off and can
+- [C] On a fresh desktop install, verify Discord sharing starts off and can
       be enabled without entering an ID. Check a previously saved custom ID
       after upgrading and try **Advanced → Use default** with sharing off.
       Try desktop presence with Discord closed, then open it during playback.
@@ -1721,18 +1721,18 @@ Keep online sources off for the first two checks.
       scrollbar and play a track in the middle. Check the next track and
       the menu actions. On desktop check Tab and Shift+Tab at both edges
       of the visible rows and the position announced by a screen reader.
-- [ ] Open `/player` and the admin dashboard in the same browser with two
+- [X] Open `/player` and the admin dashboard in the same browser with two
       different accounts. Check deep-link refresh, sign-out in each direction,
       a stale second player tab, a password reset and an expired session.
       Verify the paired kiosk and shared guest links still work independently.
-- [ ] On desktop Chrome, Firefox and Safari, Android Chrome and iOS Safari,
+- [X] On desktop Chrome, Firefox and Safari, Android Chrome and iOS Safari,
       play an original file, a file needing conversion and a CUE album.
       Seek during and after buffering, skip rapidly, pause, lock the screen
       and resume. Test a blocked autoplay request and system-only volume.
-- [ ] Check automatic fallback and explicit quality with and without FFmpeg.
+- [X] Check automatic fallback and explicit quality with and without FFmpeg.
       Compare Signal Path and admin Now streaming, including FLAC and 320 kbps
       MP3. Verify that admin pause and stop reach the correct tab.
-- [ ] Browse nested folders, search, play an album, check artwork and lyrics.
+- [X] Browse nested folders, search, play an album, check artwork and lyrics.
       Try private, viewer and editor roles, unavailable entries and concurrent
       playlist reorders from two accounts.
 - [ ] Select an authorized Connect player, a Sendspin group, Chromecast and
@@ -1776,23 +1776,23 @@ Use the [UI handoff](../phase-28.md) for the controls and test inputs.
       namesakes and a performer with only a current base. Resize the window
       across the mobile breakpoint with a draft open. Confirm **Save place**
       writes exactly the displayed coordinates and source.
-- [ ] Start **Place artists automatically**, close admin and restart the
+- [X] Start **Place artists automatically**, close admin and restart the
       server during a lookup. Confirm it resumes and a manual pin, removed
       pin and excluded artist stay untouched. Check the second account's map.
-- [ ] Enable **Place new artists after scans**, scan a new artist, then
+- [X] Enable **Place new artists after scans**, scan a new artist, then
       scan again unchanged. Confirm no repeat work. Disable MusicBrainz
       during a pass. Confirm that work stops and the preference turns off.
-- [ ] Open the universe on an empty, partially analysed and large library.
+- [X] Open the universe on an empty, partially analysed and large library.
       Pick a neighbour, play it, refocus and return to the overview. Check
       the accessible list, phone sheet and TV D-pad navigation.
-- [ ] Compare the vinyl arm with pause, seek and repeat. Check missing
+- [X] Compare the vinyl arm with pause, seek and repeat. Check missing
       artwork, reduced motion and low power. Confirm hidden views stop
       rendering and release subscriptions.
 - [ ] Play the channel check over HDMI on Google TV and a multichannel
       interface. Compare each isolated speaker including LFE with the meter.
       Force a stereo downmix and verify that the previous style returns.
       Check a real 7.1 route separately. Leave untested routes open.
-- [ ] Compare Aurora off and on with a real desktop GPU. Measure frame
+- [X] Compare Aurora off and on with a real desktop GPU. Measure frame
       times and power, lost WebGL context, reduced motion and hidden tabs.
       Compare phone and TV battery or power before wider rollout. Run
       simultaneous Listening Room streams to Chromecast and UPnP. Check
