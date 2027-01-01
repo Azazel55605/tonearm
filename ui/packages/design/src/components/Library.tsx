@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { CircleArrowDown } from "lucide-react";
 import { cx, formatDuration } from "../util";
 import { Artwork } from "./Artwork";
@@ -115,6 +115,8 @@ export function AlbumGrid({ children, label }: { children: ReactNode; label: str
 }
 
 export interface TrackRowProps {
+  /** Absolute position and full size when only some list rows are mounted. */
+  position?: { index: number; total: number };
   artwork?: ReactNode;
   index?: number | undefined;
   title: string;
@@ -137,6 +139,7 @@ export interface TrackRowProps {
 }
 
 export function TrackRow({
+  position,
   artwork,
   index,
   title,
@@ -153,7 +156,12 @@ export function TrackRow({
 }: TrackRowProps) {
   const trigger = useMenuTrigger(onMenu);
   return (
-    <li className={cx("ta-track-row")} data-current={current || undefined}>
+    <li
+      className={cx("ta-track-row")}
+      data-current={current || undefined}
+      aria-posinset={position?.index}
+      aria-setsize={position?.total}
+    >
       <button
         type="button"
         className="ta-track-row__hit"
@@ -187,16 +195,18 @@ export function TrackRow({
 }
 
 export function TrackList({
+  ref,
   children,
   label,
   className,
 }: {
+  ref?: Ref<HTMLOListElement>;
   children: ReactNode;
   label: string;
   className?: string | undefined;
 }) {
   return (
-    <ol className={cx("ta-track-list", className)} role="list" aria-label={label}>
+    <ol ref={ref} className={cx("ta-track-list", className)} role="list" aria-label={label}>
       {children}
     </ol>
   );

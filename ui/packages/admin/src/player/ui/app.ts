@@ -1,21 +1,16 @@
 import { createContext, useContext } from "react";
+import type { Folder } from "../../api";
 import type { MenuPoint } from "@tonearm/design";
 import type { BrowserPlayer } from "../index";
 import type { Album, Artist, PlaylistSummary, Track } from "../client";
 import type { DataCache } from "./data";
 import type { Nav } from "./nav";
 
-export interface FolderPlace {
-  rootId: number;
-  settings?: { shuffle: boolean };
-  path: string;
-  name: string;
-}
 export type MenuTarget =
   | { kind: "track"; track: Track; play?: () => void; remove?: () => void }
   | { kind: "album"; album: Album }
   | { kind: "artist"; artist: Artist }
-  | { kind: "folder"; folder: FolderPlace }
+  | { kind: "folder"; folder: Folder }
   | { kind: "playlist"; playlist: PlaylistSummary };
 
 export type PlaylistStep =

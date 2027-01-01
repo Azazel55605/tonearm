@@ -13,7 +13,7 @@ import {
   TextField,
 } from "@tonearm/design";
 import type { Album, Artist } from "../client";
-import { useApp, useCompact, type FolderPlace } from "./app";
+import { useApp, useCompact } from "./app";
 import { useData, usePages } from "./data";
 import { useCollection } from "./Menu";
 import { BackButton, Head, Loading, More, Problem, TrackRows } from "./parts";
@@ -214,7 +214,7 @@ export function Tracks() {
       {data?.total === 0 && <NoMusic />}
       {data && data.total > 0 && (
         <>
-          <TrackRows label="Tracks" tracks={data.items} covers />
+          <TrackRows label="Tracks" tracks={data.items} total={data.total} covers />
           <More done={done} error={moreError} onMore={() => void next()} />
         </>
       )}
@@ -230,7 +230,7 @@ export function Folders({ root, path }: { root?: number | undefined; path?: stri
   );
   const open = (f: { rootId: number; path: string }) =>
     nav.go({ page: "folders", root: f.rootId, path: f.path });
-  const place: FolderPlace | null = data?.folder ?? null;
+  const place = data?.folder ?? null;
   return (
     <>
       {place && data ? (

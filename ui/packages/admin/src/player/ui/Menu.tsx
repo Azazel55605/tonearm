@@ -39,7 +39,10 @@ async function readTracks(
     case "playlist":
       return (await playlists.get(target.playlist.id)).entries.flatMap((e) => e.track ?? []);
     case "folder": {
-      const { rootId, path } = target.folder;
+      const { rootId, path, trackCount, settings } = target.folder;
+      // The listing counts the whole subtree. Only use it to rule out
+      // playback when the playback selection includes every subfolder.
+      if (playback && settings?.recursive !== false) checkQueueSize(trackCount);
       const all: Track[] = [];
       for (;;) {
         const page = await library.folderTracks(rootId, path, all.length, playback);

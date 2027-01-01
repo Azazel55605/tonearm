@@ -1,16 +1,9 @@
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { ArrowLeft, ListPlus, ListStart } from "lucide-react";
-import {
-  Artwork,
-  Button,
-  IconButton,
-  MenuButton,
-  TrackList,
-  TrackRow,
-  type MenuPoint,
-} from "@tonearm/design";
+import { Artwork, Button, IconButton, MenuButton, TrackRow, type MenuPoint } from "@tonearm/design";
 import type { Track } from "../client";
 import { useApp, useCompact, useCurrent } from "./app";
+import { TrackWindow } from "./TrackWindow";
 import { formatBadge } from "./text";
 
 export function Head({
@@ -121,20 +114,22 @@ export interface TrackRowsProps {
   queue?: { tracks: readonly Track[]; from: number };
   covers?: boolean;
   numbered?: boolean;
+  total?: number;
 }
 
-export function TrackRows({ label, tracks, queue, covers, numbered }: TrackRowsProps) {
+export function TrackRows({ label, tracks, queue, covers, numbered, total }: TrackRowsProps) {
   const app = useApp();
   const compact = useCompact();
   const current = useCurrent();
   return (
-    <TrackList label={label} className="player-tracks">
-      {tracks.map((t, i) => {
+    <TrackWindow label={label} tracks={tracks}>
+      {(t, i) => {
         const play = () => app.play(queue?.tracks ?? tracks, (queue?.from ?? 0) + i);
         const menu = (at: MenuPoint) => app.openMenu({ kind: "track", track: t, play }, at);
         return (
           <TrackRow
             key={t.id}
+            position={{ index: i + 1, total: total ?? tracks.length }}
             index={numbered ? (t.trackNumber ?? undefined) : i + 1}
             artwork={
               covers && (
@@ -176,7 +171,7 @@ export function TrackRows({ label, tracks, queue, covers, numbered }: TrackRowsP
             }
           />
         );
-      })}
-    </TrackList>
+      }}
+    </TrackWindow>
   );
 }

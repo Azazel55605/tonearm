@@ -227,6 +227,69 @@ describe("playing in this browser", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
+  it("keeps keyboard focus and the absolute play index when scrolling a large track list", async () => {
+    const items = Array.from({ length: 3000 }, (_, i) => track(i + 1, `Song ${i + 1}`));
+    routes["GET /tracks"] = () => [200, { items, total: 5000 }];
+    let top = 0;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains("player-tracks")) return new DOMRect(0, top, 800, 174000);
+      return new DOMRect(0, 0, 800, 58);
+    });
+    await open();
+    const opener = (await screen.findByText("Song 2")).closest("button");
+    const list = screen.getByRole("list", { name: "Tracks" });
+    const pane = list.closest(".player-pane__scroll");
+    if (!opener || !pane) throw new Error("Missing play button or scrolling pane.");
+    Object.defineProperty(pane, "clientHeight", { value: 700 });
+    act(() => opener.focus());
+    top = -58 * 2000;
+    fireEvent.scroll(pane);
+    expect(document.activeElement).toBe(opener);
+    expect(list.querySelectorAll(".ta-track-row").length).toBeLessThan(60);
+    expect(screen.queryByText("Song 100")).toBeNull();
+    const title = screen.getByText("Song 2002");
+    expect(title.closest("li")?.getAttribute("aria-posinset")).toBe("2002");
+    expect(title.closest("li")?.getAttribute("aria-setsize")).toBe("5000");
+    fireEvent.click(title);
+    await waitFor(() => expect(title.closest("button")?.getAttribute("aria-current")).toBe("true"));
+    click("Now playing");
+    fireEvent.click(await screen.findByRole("tab", { name: "Queue" }));
+    expect(await screen.findByText("998 tracks up next")).toBeTruthy();
+    expect(screen.getByText("Song 2003")).toBeTruthy();
+  });
+
+  it.each([true, false])(
+    "uses a folder size before loading a recursive queue only (recursive %s)",
+    async (recursive) => {
+      routes["GET /library/folders"] = () => [
+        200,
+        {
+          folder: {
+            name: "Huge",
+            path: "Huge",
+            rootId: 1,
+            trackCount: 15000,
+            settings: { recursive, shuffle: false },
+          },
+          tracks,
+          parents: [],
+          folders: [],
+        },
+      ];
+      routes["GET /library/folders/tracks"] = () => [200, tracks];
+      await open("/player/folders");
+      fireEvent.click(await screen.findByRole("button", { name: "Play folder" }));
+      if (recursive) {
+        expect((await screen.findByRole("alert")).textContent).toContain("10,000");
+      } else {
+        await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+      }
+      expect(requests.some((r) => r.key === "GET /library/folders/tracks")).toBe(!recursive);
+    },
+  );
+
   it("keeps the queue while pages change", async () => {
     await open();
     fireEvent.click(await screen.findByText("First Light"));
