@@ -6,7 +6,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::process::Command;
 use tonearm_cast::{Result, SegmentKind, VideoMode};
-use tonearm_core::tokens::{COLOR_ACCENT_DEFAULT, Rgba};
+use tonearm_core::tokens::Rgba;
 
 use super::{BATCH_SIZE, Display, Glow, Quality, SEGMENT_MS, Stream, dash};
 
@@ -277,7 +277,7 @@ fn filters(
             [columns]scale={width}:{height}:flags=neighbor,format=yuva420p[bars];\
             [reflection]vflip,scale=288:{reflection},format=rgba,colorchannelmixer=aa=0.24,scale={width}:{reflection}:flags=neighbor,format=yuva420p[mirror];\
             [base][bars]overlay={}:{}:eof_action=repeat[top];[top][mirror]overlay={}:{}:eof_action=repeat",
-            color(COLOR_ACCENT_DEFAULT),
+            color(stream.assets.accent),
             w * 6 / 13,
             h / 6,
             w * 6 / 13,
@@ -328,6 +328,7 @@ async fn panel_input(
         frames: (length * u64::from(fps)).div_ceil(1000),
         fps,
         screen,
+        accent: stream.assets.accent,
     };
     let input = stream.input.clone();
     Ok(Some(tokio::spawn(async move {

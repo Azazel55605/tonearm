@@ -18,13 +18,14 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::mpsc::{channel, sync_channel};
 
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex32};
 use resvg::tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, Path, PathBuilder, Pixmap,
     Point, Rect, SpreadMode, Stroke, Transform,
 };
-use tonearm_core::tokens::{COLOR_ACCENT_DEFAULT, COLOR_TEXT_PRIMARY, Rgba};
+use tonearm_core::tokens::{COLOR_TEXT_PRIMARY, Rgba};
 
 use super::{Input, Style};
 
@@ -273,12 +274,21 @@ fn pill(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
     b.finish()
 }
 
-/// Turns samples into frames. Its state after the warm-up matches the previous batch's.
-pub(super) struct Painter {
-    style: Style,
+/// 255 / alpha in 16.16 fixed point: dividing every translucent pixel took longer than painting.
+const STRAIGHT: [u32; 256] = {
+    let mut out = [0; 256];
+    let mut a = 1;
+    while a < 256 {
+        out[a] = (255 << 16) / a as u32;
+        a += 1;
+    }
+    out
+};
+
+/// What one frame shows.
+#[derive(Clone)]
+struct Moment {
     fps: u32,
-    canvas: Pixmap,
-    spectrum: Spectrum,
     /// The latest samples of each channel, at least `FFT` of them.
     sound: [Vec<f32>; 2],
     smoothed: [f32; BANDS],
@@ -292,14 +302,10 @@ pub(super) struct Painter {
     frame: u64,
 }
 
-impl Painter {
-    pub(super) fn new(style: Style, screen: u32, fps: u32, frame: u64) -> Option<Self> {
-        let (width, height) = size(screen);
-        Some(Self {
-            style,
+impl Moment {
+    fn new(fps: u32, frame: u64) -> Self {
+        Self {
             fps,
-            canvas: Pixmap::new(width, height)?,
-            spectrum: Spectrum::new(),
             sound: [vec![0.0; FFT], vec![0.0; FFT]],
             smoothed: [0.0; BANDS],
             peaks: [0.0; BANDS / 2],
@@ -308,14 +314,31 @@ impl Painter {
             levels: [-120.0; 2],
             past: VecDeque::new(),
             frame,
-        })
+        }
+    }
+}
+
+/// Measures the sound frame by frame. Its state after the warm-up matches the previous batch's.
+struct Listener {
+    style: Style,
+    spectrum: Spectrum,
+    now: Moment,
+}
+
+impl Listener {
+    fn new(style: Style, fps: u32, frame: u64) -> Self {
+        Self {
+            style,
+            spectrum: Spectrum::new(),
+            now: Moment::new(fps, frame),
+        }
     }
 
     /// Takes in one video frame of sound.
-    pub(super) fn listen(&mut self, pcm: &[u8]) {
-        let dt = 1.0 / self.fps as f32;
+    fn listen(&mut self, pcm: &[u8]) {
+        let dt = 1.0 / self.now.fps as f32;
         let frames = pcm.as_chunks::<4>().0;
-        for (c, channel) in self.sound.iter_mut().enumerate() {
+        for (c, channel) in self.now.sound.iter_mut().enumerate() {
             channel.extend(
                 frames
                     .iter()
@@ -326,8 +349,8 @@ impl Painter {
             let peak = db(recent.iter().fold(0.0_f32, |m, x| m.max(x.abs())));
             let rms =
                 (recent.iter().map(|x| x * x).sum::<f32>() / recent.len().max(1) as f32).sqrt();
-            self.levels[c] = peak;
-            let (hold, since) = &mut self.hold[c];
+            self.now.levels[c] = peak;
+            let (hold, since) = &mut self.now.hold[c];
             if peak >= *hold {
                 (*hold, *since) = (peak, 0.0);
             } else {
@@ -337,34 +360,44 @@ impl Painter {
                 }
             }
             // A VU meter reaches 99% of a step in 300 ms.
-            self.vu[c] += (rms - self.vu[c]) * (1.0 - (-dt * 4.605 / 0.3).exp());
+            self.now.vu[c] += (rms - self.now.vu[c]) * (1.0 - (-dt * 4.605 / 0.3).exp());
         }
-        self.frame += 1;
+        self.now.frame += 1;
         if matches!(
             self.style,
             Style::Curve | Style::Segments | Style::Spectrogram
         ) {
-            let now = self.spectrum.bands(&self.sound);
+            let now = self.spectrum.bands(&self.now.sound);
             // Bars fall by 60 dB per second and rise at once.
-            for (value, now) in self.smoothed.iter_mut().zip(now) {
+            for (value, now) in self.now.smoothed.iter_mut().zip(now) {
                 *value = now.max(*value + 60.0 / FLOOR_DB * dt);
             }
-            for (i, peak) in self.peaks.iter_mut().enumerate() {
-                let lit = self.smoothed[i * 2].max(self.smoothed[i * 2 + 1]);
+            for (i, peak) in self.now.peaks.iter_mut().enumerate() {
+                let lit = self.now.smoothed[i * 2].max(self.now.smoothed[i * 2 + 1]);
                 *peak = (*peak - 9.0 / SEGMENTS * dt).max(lit);
             }
             if self.style == Style::Spectrogram {
-                self.past.push_back(now.map(|v| (v * 255.0) as u8));
-                let keep = HISTORY_SECONDS as usize * self.fps as usize + 1;
-                while self.past.len() > keep {
-                    self.past.pop_front();
+                self.now.past.push_back(now.map(|v| (v * 255.0) as u8));
+                let keep = HISTORY_SECONDS as usize * self.now.fps as usize + 1;
+                while self.now.past.len() > keep {
+                    self.now.past.pop_front();
                 }
             }
         }
     }
+}
 
+/// Paints moments, each on its own, so several painters can share a batch.
+struct Painter {
+    style: Style,
+    accent: Rgba,
+    canvas: Pixmap,
+    now: Moment,
+}
+
+impl Painter {
     /// Paints the current frame as RGBA with straight alpha.
-    pub(super) fn paint(&mut self) -> &[u8] {
+    fn paint(&mut self) -> &[u8] {
         if self.style == Style::Spectrogram {
             self.spectrogram();
             return self.canvas.data();
@@ -380,10 +413,11 @@ impl Painter {
             Style::Bars | Style::Spectrogram => {}
         }
         for p in self.canvas.data_mut().as_chunks_mut::<4>().0 {
-            let a = u32::from(p[3]);
+            let a = p[3];
             if a != 0 && a != 255 {
+                let scale = STRAIGHT[usize::from(a)];
                 for c in &mut p[..3] {
-                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                    *c = ((u32::from(*c) * scale + 0x8000) >> 16).min(255) as u8;
                 }
             }
         }
@@ -428,7 +462,7 @@ impl Painter {
         for y in [0.25, 0.5, 0.75] {
             self.line((0.0, h * y), (w, h * y), &hairline, 1.0);
         }
-        let u = self.smoothed;
+        let u = self.now.smoothed;
         let point = |i: usize| {
             (
                 i as f32 / (BANDS - 1) as f32 * w,
@@ -450,12 +484,12 @@ impl Painter {
         area.line_to(w, h);
         area.line_to(0.0, h);
         area.close();
-        let light = gradient((0.0, 0.0), (0.0, h), COLOR_ACCENT_DEFAULT, [0.5, 0.03]);
+        let light = gradient((0.0, 0.0), (0.0, h), self.accent, [0.5, 0.03]);
         self.fill(area.finish(), &light);
         for (width, alpha) in [(9.0, 0.12), (3.0, 1.0)] {
             let mut line = PathBuilder::new();
             trace(&mut line);
-            self.stroke(line.finish(), &paint(COLOR_ACCENT_DEFAULT, alpha), width);
+            self.stroke(line.finish(), &paint(self.accent, alpha), width);
         }
     }
 
@@ -470,9 +504,9 @@ impl Painter {
         let mut off = PathBuilder::new();
         let mut marks = PathBuilder::new();
         for i in 0..columns {
-            let level = self.smoothed[i * 2].max(self.smoothed[i * 2 + 1]);
+            let level = self.now.smoothed[i * 2].max(self.now.smoothed[i * 2 + 1]);
             let count = (level * SEGMENTS).round() as usize;
-            let mark = (self.peaks[i] * SEGMENTS).round() as usize;
+            let mark = (self.now.peaks[i] * SEGMENTS).round() as usize;
             for (k, row) in lit.iter_mut().enumerate() {
                 let y = h - (k + 1) as f32 * tall;
                 let Some(cell) = Rect::from_xywh(i as f32 * step, y, step - 4.0, tall - 3.0) else {
@@ -491,7 +525,7 @@ impl Painter {
         self.fill(marks.finish(), &paint(COLOR_TEXT_PRIMARY, 0.7));
         for (k, row) in lit.into_iter().enumerate() {
             let alpha = 0.35 + 0.65 * k as f32 / SEGMENTS;
-            self.fill(row.finish(), &paint(COLOR_ACCENT_DEFAULT, alpha));
+            self.fill(row.finish(), &paint(self.accent, alpha));
         }
     }
 
@@ -504,7 +538,7 @@ impl Painter {
                 let value = f32::from(v) / 255.0;
                 // The loudest parts turn towards the text colour.
                 let hot = ((value - 0.7) / 0.2).clamp(0.0, 1.0);
-                let (a, b) = (COLOR_ACCENT_DEFAULT, COLOR_TEXT_PRIMARY);
+                let (a, b) = (self.accent, COLOR_TEXT_PRIMARY);
                 let blend =
                     |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * hot) as u8;
                 [
@@ -524,14 +558,16 @@ impl Painter {
                 (low, (low + 1).min(BANDS - 1), (band.fract() * 256.0) as u32)
             })
             .collect();
-        let span = HISTORY_SECONDS * u64::from(self.fps);
-        let newest = self.frame * w as u64 / span;
-        let oldest = self.frame - self.past.len() as u64;
+        let span = HISTORY_SECONDS * u64::from(self.now.fps);
+        let newest = self.now.frame * w as u64 / span;
+        let oldest = self.now.frame - self.now.past.len() as u64;
         let columns: Vec<Option<&[u8; BANDS]>> = (0..w)
             .map(|x| {
                 let column = (newest + x as u64 + 1).checked_sub(w as u64)?;
                 let at = (column * span / w as u64).checked_sub(oldest)? as usize;
-                self.past.get(at.min(self.past.len().checked_sub(1)?))
+                self.now
+                    .past
+                    .get(at.min(self.now.past.len().checked_sub(1)?))
             })
             .collect();
         let pixels = self.canvas.data_mut().as_chunks_mut::<4>().0;
@@ -547,19 +583,14 @@ impl Painter {
 
     fn meters(&mut self) {
         let [x, width, height, left, right] = METERS;
-        let light = gradient(
-            (x, 0.0),
-            (x + width, 0.0),
-            COLOR_ACCENT_DEFAULT,
-            [0.45, 1.0],
-        );
+        let light = gradient((x, 0.0), (x + width, 0.0), self.accent, [0.45, 1.0]);
         for (c, y) in [left, right].into_iter().enumerate() {
             self.fill(pill(x, y, width, height), &paint(COLOR_TEXT_PRIMARY, 0.08));
-            let level = meter_scale(self.levels[c]);
+            let level = meter_scale(self.now.levels[c]);
             if level > 0.0 {
                 self.fill(pill(x, y, (width * level).max(height), height), &light);
             }
-            let hold = meter_scale(self.hold[c].0);
+            let hold = meter_scale(self.now.hold[c].0);
             if hold > 0.0 {
                 let at = (x + width * hold).clamp(x + 4.0, x + width - 4.0);
                 self.line(
@@ -598,9 +629,9 @@ impl Painter {
                 let a = PI * (1.2 + 0.1 * f32::from(k));
                 self.line(on(a, r - 10.0), on(a, r), &scale, 2.0);
             }
-            self.stroke(arc(1.68, 1.8), &paint(COLOR_ACCENT_DEFAULT, 1.0), 5.0);
-            let tip = on(needle_angle(db(self.vu[c])), r + 4.0);
-            self.line((x, y), tip, &paint(COLOR_ACCENT_DEFAULT, 0.25), 8.0);
+            self.stroke(arc(1.68, 1.8), &paint(self.accent, 1.0), 5.0);
+            let tip = on(needle_angle(db(self.now.vu[c])), r + 4.0);
+            self.line((x, y), tip, &paint(self.accent, 0.25), 8.0);
             self.line((x, y), tip, &paint(COLOR_TEXT_PRIMARY, 1.0), 3.0);
             self.fill(
                 PathBuilder::from_circle(x, y, 8.0),
@@ -625,17 +656,17 @@ impl Painter {
                 .rev()
                 .find(|&i| s[i - 1] < 0.0 && s[i] >= 0.0)
         };
-        let start = crossing(&self.sound[0])
-            .or_else(|| crossing(&self.sound[1]))
+        let start = crossing(&self.now.sound[0])
+            .or_else(|| crossing(&self.now.sound[1]))
             .unwrap_or(latest);
-        for (c, (color, alpha)) in [(COLOR_ACCENT_DEFAULT, 1.0), (COLOR_TEXT_PRIMARY, 0.5)]
+        for (c, (color, alpha)) in [(self.accent, 1.0), (COLOR_TEXT_PRIMARY, 0.5)]
             .into_iter()
             .enumerate()
             .rev()
         {
             let trace = {
                 let mut b = PathBuilder::new();
-                for (i, v) in self.sound[c][start..start + SPAN]
+                for (i, v) in self.now.sound[c][start..start + SPAN]
                     .iter()
                     .step_by(2)
                     .enumerate()
@@ -664,14 +695,14 @@ impl Painter {
         for (from, to, alpha) in [(0, 1365, 0.18), (1365, 2730, 0.4), (2730, FFT, 0.85)] {
             let mut dots = PathBuilder::new();
             for i in (from..to).step_by(2) {
-                let (left, right) = (self.sound[0][i], self.sound[1][i]);
+                let (left, right) = (self.now.sound[0][i], self.now.sound[1][i]);
                 let (mid, side) = ((left + right) / SQRT_2, (left - right) / SQRT_2);
                 if let Some(dot) = Rect::from_xywh(x + side * r - 1.1, y - mid * r - 1.1, 2.2, 2.2)
                 {
                     dots.push_rect(dot);
                 }
             }
-            self.fill(dots.finish(), &paint(COLOR_ACCENT_DEFAULT, alpha));
+            self.fill(dots.finish(), &paint(self.accent, alpha));
         }
     }
 }
@@ -682,9 +713,20 @@ pub(super) struct Span {
     pub frames: u64,
     pub fps: u32,
     pub screen: u32,
+    /// The album's colour.
+    pub accent: Rgba,
+}
+
+/// Painters at work on one batch. They keep ahead of playback also on a small server, and leave
+/// cores for the encoder.
+fn painters() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(4))
 }
 
 /// Paints a batch into `out`. Ends early when the encoder stops reading.
+///
+/// One thread listens, as each frame builds on the last, and deals the moments out to the
+/// painters in turn. This one collects the pictures in the same order.
 pub(super) fn run(
     input: &Input,
     style: Style,
@@ -697,15 +739,71 @@ pub(super) fn run(
     let lead = warm * fps / 1000;
     let ms = warm + (span.frames * 1000).div_ceil(fps);
     let mut samples = Samples::open(input, begin, ms)?;
-    let mut painter = Painter::new(style, span.screen, span.fps, begin * fps / 1000)
-        .ok_or_else(|| io::Error::other("Empty visualizer."))?;
-    let mut pcm = vec![0; (RATE / span.fps) as usize * 4];
-    for frame in 0..lead + span.frames {
-        samples.read(&mut pcm)?;
-        painter.listen(&pcm);
-        if frame >= lead {
-            out.write_all(painter.paint())?;
+    let (width, height) = size(span.screen);
+    std::thread::scope(|scope| {
+        let mut moments = Vec::new();
+        let mut pictures = Vec::new();
+        for _ in 0..painters() {
+            let canvas =
+                Pixmap::new(width, height).ok_or_else(|| io::Error::other("Empty visualizer."))?;
+            let (moment, next) = sync_channel::<Moment>(2);
+            let (done, picture) = sync_channel::<Vec<u8>>(2);
+            // Painted buffers come back to be filled again.
+            let (spare, used) = channel::<Vec<u8>>();
+            moments.push(moment);
+            pictures.push((picture, spare));
+            let accent = span.accent;
+            scope.spawn(move || {
+                let mut painter = Painter {
+                    style,
+                    accent,
+                    canvas,
+                    now: Moment::new(0, 0),
+                };
+                for now in next {
+                    painter.now = now;
+                    let mut buffer = used.try_recv().unwrap_or_default();
+                    buffer.clear();
+                    buffer.extend_from_slice(painter.paint());
+                    if done.send(buffer).is_err() {
+                        return;
+                    }
+                }
+            });
         }
-    }
-    out.flush()
+        let listening = scope.spawn(move || -> io::Result<()> {
+            let mut listener = Listener::new(style, span.fps, begin * fps / 1000);
+            let mut pcm = vec![0; (RATE / span.fps) as usize * 4];
+            let mut painter = moments.iter().cycle();
+            for frame in 0..lead + span.frames {
+                samples.read(&mut pcm)?;
+                listener.listen(&pcm);
+                // A painter is gone once nobody reads its pictures.
+                if frame >= lead
+                    && let Some(painter) = painter.next()
+                    && painter.send(listener.now.clone()).is_err()
+                {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let mut written = Ok(());
+        for (picture, spare) in pictures.iter().cycle() {
+            // The painters stop after the last moment.
+            let Ok(buffer) = picture.recv() else { break };
+            written = out.write_all(&buffer);
+            if written.is_err() {
+                break;
+            }
+            let _ = spare.send(buffer);
+        }
+        // Lets painters and listener go when the encoder left early.
+        drop(pictures);
+        listening
+            .join()
+            .map_err(|_| io::Error::other("The visualizer stopped."))??;
+        written?;
+        out.flush()
+    })
 }

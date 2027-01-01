@@ -959,3 +959,155 @@ fn saved_displays_without_the_new_choices_keep_their_look() {
     .unwrap();
     assert!(text.contains(r#""visualizer":"meterBars","ambient":"screen""#));
 }
+
+fn plain_cover(colour: [u8; 3]) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(64, 64, image::Rgb(colour));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+#[test]
+fn the_visualizer_takes_the_covers_colour_as_the_apps_do() {
+    let accent = |cover: Option<Vec<u8>>| {
+        let mut scene = scene();
+        scene.cover = cover;
+        let c = scene
+            .render(Display::default(), 30_000, None)
+            .unwrap()
+            .accent;
+        [c.r, c.g, c.b]
+    };
+    let cover = plain_cover([200, 60, 40]);
+    let library = tonearm_library::artwork::inspect(&cover).unwrap().palette;
+    assert_eq!(library.unwrap().vibrant, "#c83c28");
+    assert_eq!(accent(Some(cover)), [200, 60, 40]);
+    // Nearly black would vanish in the dark room.
+    let [r, g, b] = accent(Some(plain_cover([10, 10, 60])));
+    assert!(r > 60 && g > 60 && b > r, "{r} {g} {b}");
+    let token = tonearm_core::tokens::COLOR_ACCENT_DEFAULT;
+    assert_eq!(accent(None), [token.r, token.g, token.b]);
+}
+
+#[tokio::test]
+async fn every_visualizer_style_is_drawn_in_the_albums_colour() {
+    let dir = tempfile::tempdir().unwrap();
+    let track = generated_source(&dir, BEAT);
+    for style in [
+        Style::Bars,
+        Style::Curve,
+        Style::Segments,
+        Style::Spectrogram,
+        Style::MeterBars,
+        Style::Needles,
+        Style::Waveform,
+        Style::Stereo,
+    ] {
+        let settings = Display {
+            mode: VideoMode::Visualizer,
+            visualizer: style,
+            glow: Glow::Off,
+            encoder: Encoder::Software,
+            ..Display::default()
+        };
+        let mut pixels = Vec::new();
+        for colour in [[220, 40, 30], [30, 200, 60]] {
+            let mut scene = scene();
+            scene.cover = Some(plain_cover(colour));
+            let stream = Stream::start(settings, &track, scene, SEGMENT_TIMEOUT, None)
+                .await
+                .unwrap();
+            let video = stream.segment(0).await.unwrap();
+            let file = dir.path().join("coloured.ts");
+            std::fs::write(&file, video).unwrap();
+            let filter = "select=eq(n\\,60),crop=576:368:590:116,scale=144:92";
+            pixels.push(extract(
+                &file,
+                &[
+                    "-vf",
+                    filter,
+                    "-frames:v",
+                    "1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-f",
+                    "rawvideo",
+                ],
+            ));
+        }
+        let strongest = |data: &[u8], of: usize, against: usize| {
+            data.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| i16::from(p[of]) - i16::from(p[against]))
+                .max()
+                .unwrap()
+        };
+        let (red, green) = (strongest(&pixels[0], 0, 1), strongest(&pixels[1], 1, 0));
+        assert!(red > 60 && green > 60, "{style:?}: {red} {green}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "a benchmark: run alone, optimized, with --nocapture"]
+async fn visualizer_styles_are_painted_well_ahead_of_playback() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = generated_source(
+        &dir,
+        "anoisesrc=color=pink:sample_rate=44100:duration=60:amplitude=0.6",
+    );
+    track.description.duration_ms = 60_000;
+    for style in [
+        Style::Bars,
+        Style::Curve,
+        Style::Segments,
+        Style::Spectrogram,
+        Style::MeterBars,
+        Style::Needles,
+        Style::Waveform,
+        Style::Stereo,
+    ] {
+        let span = panel::Span {
+            start_ms: 25_600,
+            frames: 1536,
+            fps: 60,
+            screen: 1920,
+            accent: tonearm_core::tokens::COLOR_ACCENT_DEFAULT,
+        };
+        let painted = std::time::Instant::now();
+        if style != Style::Bars {
+            let input = Input::File(track.path.clone());
+            tokio::task::spawn_blocking(move || {
+                panel::run(&input, style, &span, &mut std::io::sink())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        }
+        let painted = 25.6 / painted.elapsed().as_secs_f64();
+        let settings = Display {
+            mode: VideoMode::Visualizer,
+            quality: Quality::FullHd60,
+            bitrate: Bitrate::Maximum,
+            glow: Glow::Lively,
+            visualizer: style,
+            ..Display::default()
+        };
+        let stream = Stream::start(settings, &track, scene(), SEGMENT_TIMEOUT, None)
+            .await
+            .unwrap();
+        // A later batch, as in the middle of a track.
+        let started = std::time::Instant::now();
+        stream.segment(BATCH_SIZE).await.unwrap();
+        let first = started.elapsed().as_secs_f64();
+        for index in BATCH_SIZE + 1..BATCH_SIZE * 2 {
+            stream.segment(index).await.unwrap();
+        }
+        let all = 25.6 / started.elapsed().as_secs_f64();
+        assert!(all > 2.0, "{style:?} is encoded at {all:.1}x");
+        println!(
+            "{style:?}: painting {painted:.1}x, whole {all:.1}x, first segment {first:.2} s, {:?}",
+            stream.backend
+        );
+    }
+}

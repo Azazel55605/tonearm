@@ -11,7 +11,8 @@ use image::{
 use tempfile::TempDir;
 use tonearm_cast::VideoMode;
 use tonearm_core::tokens::{
-    COLOR_ACCENT_DEFAULT, COLOR_BASE_PLINTH_DEEP, COLOR_TEXT_PRIMARY, COLOR_TEXT_SECONDARY, Rgba,
+    COLOR_ACCENT_DEFAULT, COLOR_BASE_PLINTH, COLOR_BASE_PLINTH_DEEP, COLOR_TEXT_PRIMARY,
+    COLOR_TEXT_SECONDARY, Rgba,
 };
 
 use super::{super::dto::LyricLine, Display, Glow, Style, panel};
@@ -30,6 +31,8 @@ pub(super) struct Assets {
     split: bool,
     /// Ambient sound fills the screen instead of a cover.
     pub(super) screen: bool,
+    /// The colour of the visualizer: the cover's, as in the apps.
+    pub(super) accent: Rgba,
 }
 
 impl Assets {
@@ -83,6 +86,7 @@ impl Scene {
             dir: tempfile::tempdir()?,
             split: visualizer || !self.lines.is_empty(),
             screen: screen.is_some(),
+            accent: art.as_ref().map_or(COLOR_ACCENT_DEFAULT, accent),
         };
         if let Some(mix) = screen {
             let (w, h, _) = display.quality.dimensions();
@@ -337,6 +341,56 @@ fn timeline(ass: &mut String, duration: u64, waveform: &[u8]) {
         duration,
         &format!(r"{{\an7\move(309,628,969,628,0,{duration})\p1{primary}}}m 0 0 l 2 0 2 34 0 34"),
     );
+}
+
+/// The cover's vibrant colour, moved towards the text colour until it stands out from the dark
+/// room: the apps' `visibleArt`, from the same palette as the library's.
+fn accent(art: &RgbImage) -> Rgba {
+    let small = imageops::resize(art, 32, 32, FilterType::Triangle);
+    let pixels: Vec<[u8; 3]> = small.pixels().map(|p| p.0).collect();
+    let Some([r, g, b]) = tonearm_core::palette::extract(&pixels).and_then(|p| {
+        let hex = u32::from_str_radix(p.vibrant.strip_prefix('#')?, 16).ok()?;
+        let [_, rgb @ ..] = hex.to_be_bytes();
+        Some(rgb)
+    }) else {
+        return COLOR_ACCENT_DEFAULT;
+    };
+    visible(Rgba::new(r, g, b, 255))
+}
+
+fn visible(art: Rgba) -> Rgba {
+    let luminance = |c: Rgba| {
+        let [r, g, b] = [c.r, c.g, c.b].map(|v| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let back = luminance(COLOR_BASE_PLINTH);
+    let text = COLOR_TEXT_PRIMARY;
+    (0..=10_u16)
+        .map(|share| {
+            let mix = |a: u8, t: u8| {
+                let v = (u16::from(a) * (10 - share) + u16::from(t) * share + 5) / 10;
+                u8::try_from(v).unwrap_or(u8::MAX)
+            };
+            Rgba::new(
+                mix(art.r, text.r),
+                mix(art.g, text.g),
+                mix(art.b, text.b),
+                255,
+            )
+        })
+        // The least contrast for graphics in WCAG.
+        .find(|&c| {
+            let front = luminance(c);
+            (front.max(back) + 0.05) / (front.min(back) + 0.05) >= 3.0
+        })
+        .unwrap_or(text)
 }
 
 fn rgb(c: Rgba) -> Rgb<u8> {
