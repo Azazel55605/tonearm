@@ -191,6 +191,8 @@ pub struct Converter {
     frames_in: u64,
     frames_out: u64,
     quantizer: Quantizer,
+    /// Folding a generated scene to stereo, rather than recorded surround.
+    scene: bool,
 }
 
 impl std::fmt::Debug for Converter {
@@ -259,7 +261,15 @@ impl Converter {
             frames_in: 0,
             frames_out: 0,
             quantizer: Quantizer::new(to),
+            scene: false,
         })
+    }
+
+    /// Generated scenes have known, separate channels with peaks well below
+    /// full scale. Fold them at the level of their own stereo mix instead of
+    /// leaving 10 dB of headroom for correlated surround recordings.
+    pub fn set_scene(&mut self, scene: bool) {
+        self.scene = scene;
     }
 
     #[must_use]
@@ -364,7 +374,11 @@ impl Converter {
                     input[dst + 5] = r;
                 } else {
                     let common = input[src + 2] * SIDE + input[src + 3] * 0.5;
-                    let scale = 1. / (1.5 + SIDE + if n == 8 { 1. } else { SIDE });
+                    let scale = if self.scene {
+                        0.85
+                    } else {
+                        1. / (1.5 + SIDE + if n == 8 { 1. } else { SIDE })
+                    };
                     for ear in 0..2 {
                         let rear = if n == 8 {
                             input[src + 4 + ear].midpoint(input[src + 6 + ear])

@@ -184,7 +184,7 @@ impl Voice {
             channels,
             played,
             converter,
-            renderer: Renderer::new(mix.clone(), format).ok()?,
+            renderer: Renderer::new(mix.clone(), format).ok()?.endless(),
             next_block: at / BLOCK as u64 * BLOCK as u64,
             pending: Vec::with_capacity(BLOCK * channels),
             offset: usize::try_from(
@@ -276,6 +276,8 @@ mod tests {
         let mut layer = Overlay::default();
         layer.set(Some(Box::new(Mix::presets()[1].1.clone())), 40, false);
         layer.bind(Some(pcm(32_000)));
+        // Let the sound fade in first.
+        layer.process(&mut vec![0.; 64_000 * 2]);
         let mut pcm32 = vec![0.; 3200 * 2];
         layer.process(&mut pcm32);
         assert!(
@@ -289,7 +291,7 @@ mod tests {
         assert!(!layer.active());
         layer.bind(Some(pcm(48_000)));
         let voice = layer.voice.as_ref().unwrap();
-        assert_eq!(voice.played, 4800);
+        assert_eq!(voice.played, 96_000 + 4800);
         assert!(voice.converter.is_none());
     }
 }

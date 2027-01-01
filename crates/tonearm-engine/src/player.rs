@@ -473,6 +473,9 @@ impl Sink {
                 .transpose()?;
             self.source = source;
         }
+        if let Some(converter) = &mut self.converter {
+            converter.set_scene(true);
+        }
         Ok(())
     }
 
@@ -1289,6 +1292,13 @@ impl Engine {
         let (Some(sink), Some(track)) = (&mut self.sink, self.queue.get(self.index)) else {
             return;
         };
+        if let Some(converter) = &mut sink.converter {
+            converter.set_scene(match &track.source {
+                TrackSource::Ambient(_) => true,
+                TrackSource::Stream(stream) => stream.ambient(),
+                TrackSource::File(_) => false,
+            });
+        }
         let same_album = |i| {
             self.queue.get(i).is_some_and(|other: &TrackSpec| {
                 other.id != track.id && track.album_id.is_some() && other.album_id == track.album_id
@@ -3013,10 +3023,9 @@ mod stop_tests {
             channels: 2,
             ..from
         };
-        match Converter::new(from, to)
-            .unwrap()
-            .process(&Block::Int(pcm.to_vec()))
-        {
+        let mut converter = Converter::new(from, to).unwrap();
+        converter.set_scene(true);
+        match converter.process(&Block::Int(pcm.to_vec())) {
             Block::Int(pcm) => pcm,
             Block::Float(_) => panic!("expected integer PCM"),
         }
@@ -3029,6 +3038,43 @@ mod stop_tests {
                 .iter()
                 .zip(expected)
                 .all(|(a, b)| a.abs_diff(*b) <= 3)
+    }
+
+    /// A scene rendered by the server, as the app's stream opener marks it.
+    struct ServerScene(std::path::PathBuf);
+    struct SceneFile(std::fs::File);
+
+    impl std::io::Read for SceneFile {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl std::io::Seek for SceneFile {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    impl crate::StreamReader for SceneFile {
+        fn byte_len(&self) -> Option<u64> {
+            self.0.metadata().ok().map(|m| m.len())
+        }
+    }
+
+    impl crate::StreamOpener for ServerScene {
+        fn open(&self) -> tonearm_core::Result<Box<dyn crate::StreamReader>> {
+            Ok(Box::new(SceneFile(std::fs::File::open(&self.0).unwrap())))
+        }
+        fn extension(&self) -> Option<String> {
+            Some("wav".into())
+        }
+        fn describe(&self) -> String {
+            "Streamed from server".into()
+        }
+        fn ambient(&self) -> bool {
+            true
+        }
     }
 
     struct StereoOnly {
@@ -3260,10 +3306,47 @@ mod stop_tests {
                 pcm.truncate(FRAMES * 2);
                 pcm
             };
-            let server = play(TrackSpec::file("server", &path));
+            let server = play(TrackSpec {
+                source: TrackSource::Stream(Arc::new(ServerScene(path.clone()))),
+                ..TrackSpec::file("server", &path)
+            });
             let offline = play(ambient_track(&mix));
             assert!(server.iter().any(|x| x.abs() > 8));
             assert!(ends_close_to(&offline, &server), "{:?}", mix.layers());
+        }
+    }
+
+    #[test]
+    fn scenes_are_as_loud_folded_to_stereo_as_mixed_for_it() {
+        use tonearm_core::ambient::{Layout, Quality};
+        // Skip the fade-in.
+        const SKIP: usize = 2 * 2 * 48_000;
+        const COUNT: usize = 2 * 4 * 48_000;
+        let level = |mix: &Mix, layout| {
+            let mut mix = mix.clone();
+            mix.settings.scene.layout = layout;
+            mix.settings.quality = Quality::Standard;
+            let out = MemoryOutput::new();
+            let (mut player, _events) = engine(&out);
+            player.change_output(Box::new(StereoOnly {
+                out: out.clone(),
+                probe: false,
+                attempts: 0,
+            }));
+            player.load(vec![ambient_track(&mix)], 0, true);
+            while out.log().int.len() < SKIP + COUNT {
+                player.pump();
+            }
+            let pcm = &out.log().int[SKIP..SKIP + COUNT];
+            10. * pcm
+                .iter()
+                .map(|v| f64::from(*v).powi(2))
+                .sum::<f64>()
+                .log10()
+        };
+        for p in tonearm_core::ambient::soundscapes().into_iter().take(5) {
+            let difference = level(&p.mix, Layout::Auto) - level(&p.mix, Layout::Stereo);
+            assert!(difference.abs() < 3., "{}: {difference:.1} dB", p.name);
         }
     }
 
