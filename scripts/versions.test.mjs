@@ -72,6 +72,7 @@ function fixture(t, rustOnly = false) {
 test("sync separates shared code, server, web admin, site, desktop and Android versions", (t) => {
   const { read, run, json, save } = fixture(t);
   const oldLock = read("Cargo.lock");
+  const publishedArch = read("packaging/arch/tonearm/PKGBUILD");
   const stale = run("--check");
   assert.equal(stale.status, 1);
   assert.match(stale.stderr, /version:sync/);
@@ -90,7 +91,9 @@ test("sync separates shared code, server, web admin, site, desktop and Android v
   assert.equal(android.identifier, "com.tonearm.player");
   assert.equal(android.version, versions.mobile);
   assert.equal(android.bundle.android.versionCode, versions.androidVersionCode);
-  assert.match(read("packaging/arch/tonearm/PKGBUILD"), /^_version=3\.4\.5$/m);
+  assert.equal(read("packaging/arch/tonearm/PKGBUILD"), publishedArch);
+  assert.match(publishedArch, /^sha256sums=\('[0-9a-f]{64}'\)$/m);
+  assert.match(read("packaging/arch/tonearm-git/PKGBUILD"), /^pkgver=3\.4\.5\.r0\.g0000000$/m);
   assert.match(read("Cargo.toml"), /^version = "6\.7\.8"$/m);
   assert.match(read(app + "/Cargo.toml"), /^version = "3\.4\.5"$/m);
   assert.match(read("crates/tonearm-server/Cargo.toml"), /^version = "1\.2\.3"$/m);

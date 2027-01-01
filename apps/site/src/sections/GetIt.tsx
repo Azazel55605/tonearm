@@ -174,9 +174,17 @@ function Installers({ tag, files }: Release) {
 
 export const ReleaseSnapshot = createContext<Release | null>(null);
 
+function archRecipe(release: Release | null) {
+  if (release?.arch) return `${repo}/releases/download/${release.tag}/PKGBUILD`;
+  // The v0.1.5 tag predates the release asset. Its original recipe skips
+  // verification. The checked-in copy pins that archive's SHA-256.
+  return release?.tag === "v0.1.5" ? repoFile("packaging/arch/tonearm/PKGBUILD") : null;
+}
+
 function Downloads() {
   const snapshot = useContext(ReleaseSnapshot);
   const [release, setRelease] = useState(snapshot);
+  const recipe = archRecipe(release);
   useEffect(() => {
     const controller = new AbortController();
     void fetch(releasePath, { signal: controller.signal })
@@ -221,11 +229,7 @@ function Downloads() {
           <p className="ta-secondary">x86_64 and ARM64</p>
         </div>
         <div className="site-actions">
-          {release && (
-            <a href={`${repo}/blob/${release.tag}/packaging/arch/tonearm/PKGBUILD`}>
-              Release PKGBUILD
-            </a>
-          )}
+          {recipe && <a href={recipe}>Release PKGBUILD</a>}
           <a href={repoFile("packaging/arch/tonearm-git/PKGBUILD")}>Git PKGBUILD</a>
         </div>
       </div>

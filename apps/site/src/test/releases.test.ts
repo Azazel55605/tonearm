@@ -29,6 +29,7 @@ it("returns only finished installers from the public release and caches a single
       ...release,
       assets: [
         ...release.assets,
+        { name: "PKGBUILD", state: "uploaded" },
         { name: "Tonearm-latest.exe", state: "starter" },
         { name: "tonearm-0.1.0.aab", state: "uploaded" },
         { name: "tonearm-debug.apk", state: "uploaded" },
@@ -51,7 +52,7 @@ it("returns only finished installers from the public release and caches a single
     env,
   );
   expect(first.headers.get("Cache-Control")).toBe("public, max-age=600");
-  const expected = { tag: release.tag_name, files: release.assets.map((a) => a.name) };
+  const expected = { tag: release.tag_name, files: release.assets.map((a) => a.name), arch: true };
   expect(await first.json()).toEqual(expected);
   expect(await (await worker.fetch(new Request(url), env)).json()).toEqual(expected);
   expect(github).toHaveBeenCalledTimes(1);
@@ -87,6 +88,7 @@ it.each([403, 429, 503])(
     const path = `/${repository}/releases/download/${tag}`;
     const files = release.assets.map((a) => a.name.replace("0.1.0", "0.1.5"));
     const html = [
+      `<a href="${path}/PKGBUILD">Arch</a>`,
       ...files.map((file) => `<a href="${path}/${file}">Download</a>`),
       `<a href="${path}/tonearm-debug.apk">Debug</a>`,
       `<a href="${path}/tonearm-0.1.5.aab">Bundle</a>`,
@@ -104,7 +106,7 @@ it.each([403, 429, 503])(
     const response = await latestRelease();
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("public, max-age=600");
-    expect(await response.json()).toEqual({ tag, files });
+    expect(await response.json()).toEqual({ tag, files, arch: true });
     expect(github).toHaveBeenNthCalledWith(
       2,
       `${repo}/releases/latest`,

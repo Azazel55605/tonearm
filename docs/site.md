@@ -27,13 +27,16 @@ without installers leaves the built links in place.
 Both the build and the Worker try GitHub's releases API first. If that
 request fails, they check the public latest release redirect and read its
 asset list on github.com. Only the expected repository, stable version tags
-and known installer names are accepted. No GitHub token is required.
+and known asset names are accepted. No GitHub token is required.
 
 The Worker caches the release for ten minutes. Before the first release or
 while installers are missing it checks again after one minute. Vite serves
 the same endpoint during development and preview. If neither check finds a release, the
-page still links to GitHub Releases and source builds. The release PKGBUILD
-follows the displayed tag and the Git PKGBUILD follows main.
+page still links to GitHub Releases and source builds. An uploaded `PKGBUILD`
+sets the optional `arch` flag on the release response. The site links to that
+asset separately from the installers. For v0.1.5 it links to the
+[verified recipe](development.md#arch-linux) on `main`. The Git PKGBUILD
+always follows `main`.
 
 ## Deploy on Cloudflare Workers
 

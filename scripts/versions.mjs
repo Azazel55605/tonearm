@@ -114,7 +114,8 @@ function clients(v) {
   if (before.replaceAll("\r\n", "\n") !== output) {
     changes.set(android, output);
   }
-  replace("packaging/arch/tonearm/PKGBUILD", /^_version=\S+/m, "_version=" + v.desktop);
+  // The stable Arch recipe pins an already published archive. release.sh
+  // applies desktop and its matching checksum together after the tag exists.
   replace(
     "packaging/arch/tonearm-git/PKGBUILD",
     /^pkgver=\S+/m,

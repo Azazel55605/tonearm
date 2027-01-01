@@ -3,6 +3,7 @@ import { repo, repository } from "./links.ts";
 export interface Release {
   tag: string;
   files: string[];
+  arch?: boolean;
 }
 
 const stableTag = /^v\d+\.\d+\.\d+$/;
@@ -14,6 +15,12 @@ function isInstaller(name: unknown): name is string {
     /^tonearm[-_][a-z0-9._+-]+\.(?:deb|rpm|tar\.xz|exe|msi|apk)$/i.test(name) &&
     !/[-_]debug[.-]/i.test(name)
   );
+}
+
+function publicAssets(tag: string, names: unknown[]): Release {
+  const release: Release = { tag, files: names.filter(isInstaller) };
+  if (names.includes("PKGBUILD")) release.arch = true;
+  return release;
 }
 
 // Keep GitHub requests on the server. Only public, uploaded installer names
@@ -37,14 +44,10 @@ async function fromApi(): Promise<Release | null> {
   ) {
     throw new Error("Expected a stable version tag and assets");
   }
-  const files: string[] = [];
-  for (const asset of assets) {
-    const name = asset?.name;
-    if (asset?.state === "uploaded" && isInstaller(name)) {
-      files.push(name);
-    }
-  }
-  return { tag, files };
+  return publicAssets(
+    tag,
+    assets.filter((a) => a?.state === "uploaded").map((a) => a.name),
+  );
 }
 
 // Shared build and Worker IPs can lose access to the unauthenticated REST API.
@@ -71,10 +74,11 @@ async function fromReleasePage(): Promise<Release> {
   for (const [, href] of (await assets.text()).matchAll(/\shref="([^"]+)"/g)) {
     if (!href?.startsWith(path)) continue;
     const name = href.slice(path.length);
-    if (isInstaller(name)) files.add(name);
+    files.add(name);
   }
-  if (!files.size) throw new Error("No installer links found");
-  return { tag, files: [...files] };
+  const release = publicAssets(tag, [...files]);
+  if (!release.files.length) throw new Error("No installer links found");
+  return release;
 }
 
 export async function latestRelease(): Promise<Response> {

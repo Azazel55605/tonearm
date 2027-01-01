@@ -31,6 +31,8 @@ it("includes the published installers in the static page before the Worker respo
   const page = new DOMParser().parseFromString(renderPage("/", snapshot), "text/html");
   const links = Array.from(page.querySelectorAll<HTMLAnchorElement>("#get-it a"), (a) => a.href);
   expect(links).toContain(`${repo}/releases/tag/v0.1.5`);
+  expect(links).toContain(`${repo}/blob/main/packaging/arch/tonearm/PKGBUILD`);
+  expect(links).not.toContain(`${repo}/blob/v0.1.5/packaging/arch/tonearm/PKGBUILD`);
   for (const name of snapshot.files) {
     expect(links).toContain(`${repo}/releases/download/v0.1.5/${name}`);
   }
@@ -60,7 +62,9 @@ it("links to the available packages and both Arch recipes for a new release", as
   };
   const request = vi
     .fn()
-    .mockResolvedValue(Response.json({ tag: "v1.2.3", files: Object.values(packages) }));
+    .mockResolvedValue(
+      Response.json({ tag: "v1.2.3", files: Object.values(packages), arch: true }),
+    );
   vi.stubGlobal("fetch", request);
   render(withSnapshot);
   await screen.findByText("Release v1.2.3");
@@ -70,7 +74,7 @@ it("links to the available packages and both Arch recipes for a new release", as
     expect(link(`Download ${label}`)).toBe(`${repo}/releases/download/v1.2.3/${file}`);
   }
   expect(screen.queryByRole("link", { name: /Android/ })).toBeNull();
-  expect(link("Release PKGBUILD")).toBe(`${repo}/blob/v1.2.3/packaging/arch/tonearm/PKGBUILD`);
+  expect(link("Release PKGBUILD")).toBe(`${repo}/releases/download/v1.2.3/PKGBUILD`);
   expect(link("Git PKGBUILD")).toBe(`${repo}/blob/main/packaging/arch/tonearm-git/PKGBUILD`);
 });
 
@@ -83,6 +87,7 @@ it("does not invent links for missing packages", async () => {
   await screen.findByText("Release v1.1.0");
   expect(screen.getAllByRole("link", { name: /^Download / })).toHaveLength(1);
   expect(screen.queryByText("Windows")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Release PKGBUILD" })).toBeNull();
 });
 
 it("keeps the source links and all three server setups usable without GitHub", async () => {
