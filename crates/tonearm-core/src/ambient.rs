@@ -25,6 +25,8 @@ pub const RATE: u32 = 48_000;
 pub const HEADER: u64 = 44;
 pub const FRAME: u64 = 4;
 pub const BLOCK: usize = 512;
+/// Few enough that replaying a sound reuses its history entry and favourite.
+pub const TAKES: u32 = 16;
 const MASK: u64 = (1 << 51) - 1;
 const LOCAL: i64 = 1 << 52;
 
@@ -123,6 +125,21 @@ impl Mix {
     #[must_use]
     pub fn duration_ms(&self) -> u64 {
         u64::from(self.minutes) * 60_000
+    }
+
+    /// Seeds up to [`TAKES`] are picked by the app on each play, so a sound
+    /// doesn't always start the same way. Higher ones are a chosen variation
+    /// and stay, in this mix and its timeline. Take 0 clears earlier picks.
+    #[must_use]
+    pub fn with_take(mut self, take: u32) -> Self {
+        for mix in std::iter::once(&mut self.settings)
+            .chain(self.timeline.iter_mut().map(|key| &mut key.mix.settings))
+        {
+            if mix.seed <= TAKES {
+                mix.seed = take;
+            }
+        }
+        self
     }
 
     // Legacy v1 only. Advanced mixes use persistent snapshots.

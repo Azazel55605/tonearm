@@ -86,6 +86,10 @@ impl Voice<'_> {
             self.pressure(self.key(102 + self.ch as u64), 164., |t| {
                 0.084 * depth * (0.34 + 0.66 * drift(t * speed, 6.7, swell ^ 1))
             });
+            // A distant hiss above it, felt more than heard.
+            self.pressure(self.key(104 + self.ch as u64), 540., |t| {
+                0.011 * depth * drift(t * speed, 5.3, swell ^ 2)
+            });
             for (i, (hz, gain)) in [
                 (36.71, 0.083),
                 (54.85, 0.055),

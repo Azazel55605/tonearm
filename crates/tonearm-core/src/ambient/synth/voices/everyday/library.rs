@@ -104,9 +104,13 @@ impl Voice<'_> {
 
     pub(in super::super) fn library(&mut self, s: Library) {
         self.texture(1, 69.0..141., |_| 0.024 * pct(s.room));
-        self.tone(100., 0.022 * pct(s.room));
+        self.tone(100., 0.006 * pct(s.room));
+        self.pressure(self.key(20 + self.ch as u64), 310., |_| 0.006 * pct(s.room));
         if s.pages > 0 {
-            self.events(2, 8.7, 1.43, 0.95, |v, h| v.page_turn(h, pct(s.pages)));
+            // More pages also turn more often.
+            self.sporadic(2, 34. - 20. * pct(s.pages), 1.43, |v, h| {
+                v.page_turn(h, pct(s.pages));
+            });
         }
         if s.typing > 0 {
             // Short words with rests between them and an occasional longer

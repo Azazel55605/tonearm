@@ -38,7 +38,7 @@ impl Voice<'_> {
         }
         // Splits propagate along the grain in short, irregular runs. Gaps
         // inside a run are much shorter than those between separate logs.
-        self.events(34, 1. / (5.6 * amount * resin), 0.64, 0.99, |v, h| {
+        self.sporadic(34, 1. / (5.6 * amount * resin), 0.64, |v, h| {
             let count = 1 + (h.draw(3) * 6.) as u64;
             let strength = amount.sqrt() * (0.072 + 0.21 * h.draw(4).powi(2));
             let mut at = h.at;
@@ -66,7 +66,7 @@ impl Voice<'_> {
 
         let ash = pct(s.embers);
         if ash > 0. {
-            self.events(35, 0.49 / ash, 0.42, 0.98, |v, h| {
+            self.sporadic(35, 0.49 / ash, 0.42, |v, h| {
                 for tick in 0..(2 + (h.draw(3) * 7.) as u64) {
                     let at = h.at + h.draw(4 + tick) * 0.39;
                     let amp = ash * (0.017 + 0.095 * h.draw(16 + tick));
@@ -81,7 +81,7 @@ impl Voice<'_> {
             });
         }
         if s.pops > 0 {
-            self.events(36, 1. / (1.25 * pct(s.pops) * resin), 0.21, 0.98, |v, h| {
+            self.sporadic(36, 1. / (1.25 * pct(s.pops) * resin), 0.21, |v, h| {
                 let amp = 0.17 + 0.14 * h.draw(10);
                 v.fracture(h, amp, 1.65 * size);
                 v.snap(h.at + 0.002, size * 0.0012, amp * h.gain * 0.55);

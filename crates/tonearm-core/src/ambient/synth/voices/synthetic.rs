@@ -1,4 +1,4 @@
-use super::{TAU, Voice, band, drift, pct, roll};
+use super::{TAU, Voice, band, drift, pct, roll, upsample};
 use crate::ambient::catalogue::{Binaural, Bowls, Chimes, Chord, Drone, Green, Material};
 
 mod space;
@@ -10,43 +10,33 @@ impl Voice<'_> {
         let gain = 0.21 * self.level / (1. + side * side).sqrt();
         let seed = self.key(3);
         let envelope = |t| 1. - movement * drift(t, 3.8, seed) * 0.78;
-        let mut shaped = [0.; super::BLOCK];
-        let mut power = 0.;
-        for octave in 0..=self.scene.octaves {
-            let period = 1 << octave;
-            let coefficient = weight(period as f64);
-            if coefficient < 1e-6 {
-                continue;
-            }
-            power += coefficient * coefficient;
-            let key = self.key(10 + u64::from(octave));
-            band(
-                &mut shaped,
-                self.scene.frame,
-                period,
-                key,
-                coefficient,
-                true,
-            );
-            band(
-                &mut shaped,
-                self.scene.frame,
-                period,
-                key ^ 0x285e_c163,
-                coefficient * if self.ch == 0 { side } else { -side },
-                true,
-            );
-        }
+        let octaves = 0..=self.scene.octaves;
+        let weights = octaves.map(|i| (i, weight(f64::from(1u32 << i))));
+        let weights: Vec<_> = weights.filter(|(_, w)| *w >= 1e-6).collect();
+        let power: f64 = weights.iter().map(|(_, w)| w * w).sum();
         let norm = gain / power.sqrt().max(0.01);
-        let a = envelope(self.scene.start) * norm;
-        let step = (envelope(self.scene.end) * norm - a) / super::BLOCK as f64;
-        for (i, (dst, sample)) in self.out.iter_mut().zip(shaped).enumerate() {
-            *dst += sample * (a + step * i as f64);
-        }
+        let scene = self.scene;
+        let [early, late] = [scene.start, scene.end].map(|t| envelope(t) * norm);
+        let side = if self.ch == 0 { side } else { -side };
+        let keys = self.key(10);
+        upsample::add(
+            self.out,
+            scene.frame,
+            scene.ratio,
+            early,
+            late,
+            |bed, at| {
+                for (octave, w) in weights {
+                    let key = keys ^ u64::from(octave).wrapping_mul(0x632b_e59b_d9b4_e019);
+                    band(bed, at, 1 << octave, key, w, true);
+                    band(bed, at, 1 << octave, key ^ 0x285e_c163, w * side, true);
+                }
+            },
+        );
     }
 
     pub(super) fn green(&mut self, s: Green) {
-        let target = self.scene.rate / (4. * f64::from(s.centre));
+        let target = self.scene.base / (4. * f64::from(s.centre));
         let spread = 0.46 + pct(s.spread) * 1.69;
         self.spectrum(s.width, 0., |period| {
             let distance = (period / target).log2() / spread;
@@ -57,15 +47,11 @@ impl Voice<'_> {
     pub(super) fn bright_noise(&mut self, width: u8, movement: u8, violet: bool) {
         // Violet is the first difference of white. Blue combines independent
         // differenced octaves, rolling the amplitude off by 6 dB per octave.
-        // Keep the main octave in the audible range at high sample rates.
-        let reference = (self.scene.rate / 48_000.).log2().round().exp2();
         self.spectrum(width, pct(movement), |period| {
-            if period < reference {
-                (period / reference).powi(3)
-            } else if violet && period > reference {
+            if violet && period > 1. {
                 0.
             } else {
-                reference / period
+                1. / period
             }
         });
     }
@@ -95,6 +81,9 @@ impl Voice<'_> {
             (0.5, 0.09 * warmth),
             (3., 0.043 * (1. - warmth)),
             (4., 0.028 * (1. - warmth)),
+            // A thin halo, so the chord survives on a phone's speaker.
+            (6., 0.011 * (1.3 - warmth)),
+            (8., 0.008 * (1.3 - warmth)),
         ]
         .into_iter()
         .enumerate()
@@ -118,8 +107,8 @@ impl Voice<'_> {
             for (multiple, amp, decay) in [
                 (1., 0.137, 1.),
                 (1.004, 0.061, 0.97),
-                (2.71, 0.087 * bright, 0.54),
-                (5.16, 0.048 * bright, 0.34),
+                (2.71, 0.014 + 0.08 * bright, 0.54),
+                (5.16, 0.008 + 0.045 * bright, 0.34),
                 (8.27, 0.032 * bright, 0.13),
             ] {
                 v.ring(h.at, hz * multiple, sustain * decay, amp * gain);

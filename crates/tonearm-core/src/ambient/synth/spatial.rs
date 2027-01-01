@@ -1,7 +1,7 @@
 //! Position stereo sources before summing. The two-speaker path projects
 //! each source directly, so the surround mix never has to be decoded for
 //! headphones, a stereo receiver, or a Listening Room video.
-use super::{BLOCK, Mix, Plane, Scene, TAU, balance, drift, pct, roll, stereo, voices};
+use super::{BLOCK, Mix, Plane, Scene, TAU, balance, drift, each, headroom, pct, roll, stereo};
 use crate::ambient::{Position, Positions, Room, Soundscape};
 
 mod reflections;
@@ -100,7 +100,7 @@ fn collect<const N: usize>(
 ) {
     let clock = Scene::new(start, rate, mix.settings.seed);
     let s = &mix.settings;
-    let norm = 100. / f64::from(mix.total_level().max(100));
+    let norm = headroom(mix);
     let mut add = |id: &str, samples: &[Plane; 2]| {
         // Binaural beats require complete interaural separation, including
         // when they are mixed with a reverberant or moving sound.
@@ -172,36 +172,7 @@ fn collect<const N: usize>(
             }
         }
     };
-    s.layers.visit(|id, level, sound| {
-        let mut samples = [[0.; BLOCK]; 2];
-        voices::render(&clock, &mut samples, id, pct(level), sound);
-        add(id, &samples);
-    });
-    for (index, id, level, noise) in [
-        (0, "white", mix.white, s.white),
-        (1, "pink", mix.pink, s.pink),
-        (2, "brown", mix.brown, s.brown),
-    ] {
-        if level > 0 {
-            let mut samples = [[0.; BLOCK]; 2];
-            clock.coloured(&mut samples, index, level, noise);
-            add(id, &samples);
-        }
-    }
-    for (id, level) in [("ocean", mix.ocean), ("rain", mix.rain), ("wind", mix.wind)] {
-        if level == 0 {
-            continue;
-        }
-        let mut samples = [[0.; BLOCK]; 2];
-        for (ch, plane) in samples.iter_mut().enumerate() {
-            match id {
-                "ocean" => clock.ocean(plane, ch, pct(level), s.ocean),
-                "rain" => clock.rain(plane, ch, pct(level), s.rain),
-                _ => clock.wind(plane, ch, pct(level), s.wind),
-            }
-        }
-        add(id, &samples);
-    }
+    each(&clock, mix, &mut add);
 }
 
 // Smooth independent swells bring different layers forward. There is no
@@ -211,7 +182,11 @@ fn location(s: &Soundscape, pos: Position, seed: u64, time: f64) -> (f64, f64) {
     let phase = TAU * (cycle + roll(seed) + 0.18 * drift(cycle, 0.8, seed ^ 0x47));
     let swell = 0.5 + 0.34 * phase.sin() + 0.32 * (drift(cycle, 0.43, seed ^ 0x13) - 0.5);
     let angle = f64::from(pos.azimuth) + 100. * pct(pos.motion) * phase.cos();
-    (angle, 1. - 0.82 * pct(s.evolution) * swell)
+    // Evolution moves the balance around. Make up for what it takes away on
+    // average, so turning it up doesn't turn the scene down.
+    let depth = 0.82 * pct(s.evolution);
+    let average = (1. - 0.5 * depth).powi(2) + 0.5 * (0.34 * depth).powi(2);
+    (angle, (1. - depth * swell) / average.sqrt())
 }
 
 // Adjacent-speaker equal-power pan including the wrap across the back.

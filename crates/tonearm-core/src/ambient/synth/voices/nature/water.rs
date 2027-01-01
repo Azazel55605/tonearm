@@ -171,12 +171,18 @@ impl Voice<'_> {
             let eddies = current * drift(t, 0.42, side ^ 0xc36) + waves * swell(t);
             (0.004 + 0.048 * surface) * eddies
         });
+        // A trace of light water near the surface. It carries the sound on
+        // small speakers, which leave out nearly everything below it.
+        self.pressure(side ^ 0x9d5, 560. + 420. * surface, |t| {
+            let glint = current * drift(t, 0.31, side ^ 0x71) + waves * swell(t);
+            (0.0035 + 0.011 * surface) * glint
+        });
 
         let air = pct(s.bubbles);
         if air > 0. {
             // Bubbles escape in little clouds. The smaller bubbles at the
             // end are quieter, and the water damps the high partials first.
-            self.events(4, 0.44 + 1.23 * (1. - air), 1.12, 0.97, |v, h| {
+            self.sporadic(4, 0.44 + 1.23 * (1. - air), 1.12, |v, h| {
                 let count = 4 + (8. * h.draw(3)) as u64;
                 let centre =
                     (105. + 104. * surface + 144. * surface.powi(2)) * (0.78 + 0.56 * h.draw(4));
@@ -243,7 +249,7 @@ impl Voice<'_> {
         if s.drips > 0 {
             // Include the optional second drop and its reflection delay.
             let tail = Self::chamber_decay(echo) + 0.43;
-            self.events(4, f64::from(s.interval), tail, 0.89, |v, h| {
+            self.sporadic(4, f64::from(s.interval), tail, |v, h| {
                 let amp = 0.265 * pct(s.drips) * (0.61 + 0.48 * h.draw(4));
                 v.drip(h, amp, echo);
                 if h.draw(5) < 0.44 {

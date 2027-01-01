@@ -138,7 +138,7 @@ impl Voice<'_> {
         self.leaves(pct(s.leaves), depth, near);
         let birds = pct(s.birds);
         if birds > 0. {
-            self.events(4, 1. / (0.06 + birds * 0.82 * calls), 1.26, 0.94, |v, h| {
+            self.sporadic(4, 1. / (0.06 + birds * 0.82 * calls), 1.26, |v, h| {
                 let gain = 0.234 * birds * near;
                 v.song(h, hz, gain);
                 let reflection = Hit {
@@ -147,7 +147,7 @@ impl Voice<'_> {
                 };
                 v.song(reflection, hz, gain * depth * 0.19);
             });
-            self.events(5, 2.1 / (birds * calls), 1.2, 0.94, |v, h| {
+            self.sporadic(5, 2.1 / (birds * calls), 1.2, |v, h| {
                 v.song(h, hz * 1.24, 0.081 * birds * near);
             });
         }
@@ -170,8 +170,10 @@ impl Voice<'_> {
         if s.wildlife == 0 {
             return;
         }
-        // A long, rough descending cry carries over the valley.
-        self.events(4, 10., 3., 0.97, |v, h| {
+        // A long, rough descending cry carries over the valley. Birds of prey
+        // are rare. More wildlife brings them round a little more often.
+        let period = 75. - 45. * pct(s.wildlife);
+        self.sporadic(4, period, 3., |v, h| {
             let pitch = 975. + 448. * h.draw(3);
             let length = 0.41 + 0.38 * h.draw(4);
             for (delay, level) in [(0., 1.), (0.78, 0.36 * echo), (1.43, 0.19 * echo)] {
@@ -285,7 +287,7 @@ impl Voice<'_> {
         self.frogs(pct(s.frogs));
 
         if s.owls > 0 {
-            self.events(3, 19., 1.89, 0.89, |v, h| {
+            self.sporadic(3, 64. - 34. * pct(s.owls), 1.89, |v, h| {
                 let amp = 0.232 * pct(s.owls);
                 let hz = 322. + 88. * h.draw(3);
                 v.call(h, 0.34, [hz, hz * 1.29, hz * 1.05], amp, 0.36);

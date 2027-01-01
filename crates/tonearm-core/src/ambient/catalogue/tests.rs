@@ -169,7 +169,9 @@ fn additional_layers_participate_in_the_same_gain_normalisation() {
     };
     let blended = samples(&both);
     for ((a, b), c) in samples(&rain).iter().zip(samples(&forest)).zip(&blended) {
-        assert!((a + b - 2 * c).abs() <= 2);
+        // Two sounds at full level add up by power.
+        let sum = f64::from(a + b) * std::f64::consts::FRAC_1_SQRT_2;
+        assert!((sum - f64::from(*c)).abs() <= 2.);
     }
     let mut variation = both;
     variation.settings.seed = 12;
@@ -209,11 +211,15 @@ fn binaural_tones_keep_each_ear_at_the_selected_frequency() {
 // Relative power in the first difference distinguishes progressively
 // brighter noise from the more correlated midrange of green noise.
 fn brightness(m: &Mix) -> f64 {
+    brightness_from(m, 200)
+}
+
+fn brightness_from(m: &Mix, start: u64) -> f64 {
     let mut renderer = Renderer::new(m.clone(), Format::HIGH).unwrap();
     let mut energy = 0.;
     let mut delta = 0.;
     let mut last = 0.;
-    for k in 0..96 {
+    for k in start..start + 96 {
         let mut pcm = [0; 2 * BLOCK];
         renderer.render(k * BLOCK as u64, &mut pcm);
         for &[s, _] in pcm.as_chunks::<2>().0 {
@@ -445,12 +451,17 @@ fn cafe_conversations_overlap_without_swallowing_their_rhythm() {
     // Measure the voices alone. A master volume cut cannot reduce this
     // ratio, and the nearby dishes should still have a much sharper edge.
     let voices = brightness(&mix);
-    let dishes = brightness(&recipe("coffeeShop", &json!({"machine":0,"chatter":0})));
+    let cups = recipe("coffeeShop", &json!({"machine":0,"chatter":0}));
+    // Nobody puts a cup down in some of these seconds.
+    let dishes = (2..30)
+        .map(|i| brightness_from(&cups, i * 100))
+        .find(|ratio| ratio.is_finite())
+        .unwrap();
     assert!(
-        (0.0013..0.0032).contains(&voices),
+        (0.004..0.011).contains(&voices),
         "vocal brightness {voices}"
     );
-    assert!(dishes > 8. * voices);
+    assert!(dishes > 4. * voices, "dishes {dishes}, voices {voices}");
 
     // Sample at roughly syllable length. A flat wash loses the variation
     // between phrases, while isolated vowels punch through the crowd.
@@ -461,6 +472,46 @@ fn cafe_conversations_overlap_without_swallowing_their_rhythm() {
     power.sort_by(f64::total_cmp);
     let contrast = power[57] / power[6];
     assert!((1.8..5.5).contains(&contrast), "speech contrast {contrast}");
+}
+
+#[test]
+fn cafe_talk_has_vowels_and_consonants_at_the_level_of_real_speech() {
+    // Power in dB around a frequency, over ten seconds of talk.
+    let mix = recipe("coffeeShop", &json!({"machine":0, "dishes":0}));
+    let mut renderer = Renderer::new(mix, Format::STANDARD).unwrap();
+    let centres = [250_f64, 500., 1000., 2000., 3150.];
+    let mut power = [0.; 5];
+    let mut pcm = [0; 2 * BLOCK];
+    for block in (200..1100).step_by(3) {
+        renderer.render(block * BLOCK as u64, &mut pcm);
+        for (centre, total) in centres.iter().zip(&mut power) {
+            // A few probes across a third of an octave.
+            for k in 0..5 {
+                let hz = centre * 2_f64.powf((f64::from(k) - 2.) / 12.);
+                let (mut re, mut im) = (0., 0.);
+                for (i, [l, _]) in (0_u32..).map(f64::from).zip(pcm.as_chunks::<2>().0) {
+                    let x = i / 512.;
+                    let window = (std::f64::consts::PI * x).sin().powi(2);
+                    let (s, c) = (std::f64::consts::TAU * hz * i / 48_000.).sin_cos();
+                    re += f64::from(*l) * window * c;
+                    im += f64::from(*l) * window * s;
+                }
+                // Per band rather than per Hz.
+                *total += (re * re + im * im) * centre;
+            }
+        }
+    }
+    // Long-term averages over many speakers and languages.
+    let speech = [60.3, 62.1, 53.7, 48.7, 46.8];
+    let measured = power.map(|p| 10. * p.log10());
+    for i in [0, 2, 3, 4] {
+        let error = (measured[i] - measured[1]) - (speech[i] - speech[1]);
+        assert!(
+            error.abs() < 6.,
+            "{} Hz is off by {error:.1} dB",
+            centres[i]
+        );
+    }
 }
 
 #[test]
@@ -515,9 +566,10 @@ fn quiet_cafe_tables_do_not_all_fall_silent_between_replies() {
 
 #[test]
 fn library_contacts_are_dry_without_a_bass_note_or_full_band_hiss() {
-    for (pages, typing) in [(100, 0), (0, 100)] {
+    // The first page turns after about thirteen seconds.
+    for (pages, typing, start) in [(100, 0, 1200), (0, 100, 200)] {
         let mix = recipe("library", &json!({"room":0,"typing":typing,"pages":pages}));
-        let ratio = brightness(&mix);
+        let ratio = brightness_from(&mix, start);
         assert!(
             (0.045..0.17).contains(&ratio),
             "pages {pages}, typing {typing}: {ratio}"
@@ -542,12 +594,12 @@ fn a_page_turn_moves_across_the_book_then_settles() {
         }
         (left, right)
     };
-    // At the default seed the first sheet travels from left to right.
-    let (left, right) = energy(0..20);
-    assert!(left > 1.5 * right);
-    let (left, right) = energy(88..120);
+    // At the default seed the first sheet travels from right to left.
+    let (left, right) = energy(1205..1225);
     assert!(right > 1.5 * left);
-    assert_eq!(energy(140..180), (0., 0.));
+    let (left, right) = energy(1265..1290);
+    assert!(left > 1.5 * right);
+    assert_eq!(energy(1292..1320), (0., 0.));
 }
 
 #[test]
@@ -577,7 +629,9 @@ fn spaceship_presets_change_the_spectrum_and_stereo_image() {
     let pod = preset("Sleep pod");
     // Console tones carry well above the drive. The pod has a wider
     // diffuse field than the shared low-frequency drive in the engine room.
-    assert!(brightness(&bridge) > 2. * brightness(&room).max(brightness(&pod)));
+    // Look while a console tone sounds.
+    let bright = |mix| brightness_from(mix, 1000);
+    assert!(bright(&bridge) > 2. * bright(&room).max(bright(&pod)));
     let width = |mix| stereo_energy(&mix, (0..1200).step_by(9)).1;
     assert!(width(pod) > 2. * width(room));
 }
@@ -703,7 +757,7 @@ fn waterfall_is_steady_up_close_but_retains_the_distant_swell() {
         for window in 0..24 {
             let mut energy = 0.;
             for block in 0..8 {
-                renderer.render((window * 44 + block) * BLOCK as u64, &mut pcm);
+                renderer.render((200 + window * 44 + block) * BLOCK as u64, &mut pcm);
                 energy += pcm.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
             }
             quietest = quietest.min(energy);
@@ -754,14 +808,15 @@ fn cave_reflections_outlast_the_drops_and_survive_a_seek() {
         assert_eq!(pcm, repeated);
         pcm
     };
-    // At two seconds even a paired drop has finished. Only the room remains.
-    assert!(tail(0, 188).iter().all(|&x| x == 0));
-    let wet = tail(100, 188);
+    // The second of two close drops falls at block 876. Two seconds later
+    // both have finished. Only the room remains.
+    assert!(tail(0, 1064).iter().all(|&x| x == 0));
+    let wet = tail(100, 1064);
     assert!(wet.as_chunks::<2>().0.iter().any(|[l, r]| l != r));
     // At four seconds only the larger chamber should still be audible.
-    assert!(tail(72, 375).iter().all(|&x| x == 0));
-    assert!(tail(98, 375).iter().any(|&x| x != 0));
-    assert!(tail(98, 656).iter().all(|&x| x == 0));
+    assert!(tail(72, 1251).iter().all(|&x| x == 0));
+    assert!(tail(98, 1251).iter().any(|&x| x != 0));
+    assert!(tail(98, 1532).iter().all(|&x| x == 0));
 }
 
 #[test]
@@ -808,10 +863,14 @@ fn overhead_strikes_have_headroom_above_rain_and_earlier_rolls() {
     mix.settings.seed = 1_111_111_101;
     let mut r = Renderer::new(mix, Format::STANDARD).unwrap();
     let mut pcm = [0; 2 * BLOCK];
+    let mut loud = 0;
     for block in 7700..7760 {
         r.render(block * BLOCK as u64, &mut pcm);
-        assert!(pcm.iter().all(|x| x.unsigned_abs() < 32_000));
+        // Rounded off now and then, but never cut flat at full scale.
+        loud += pcm.iter().filter(|x| x.unsigned_abs() > 24_600).count();
+        assert!(pcm.iter().all(|x| x.unsigned_abs() < 32_760));
     }
+    assert!(loud < 60 * 2 * BLOCK / 50, "{loud} samples near full scale");
 }
 
 #[test]

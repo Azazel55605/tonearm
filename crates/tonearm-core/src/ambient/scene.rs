@@ -143,43 +143,43 @@ pub fn soundscapes() -> Vec<Preset> {
     };
     add("Forest at daybreak", Room::Dry, 30, 62, 155, |m| {
         layers!(m,
-            forest: Forest(18, 8, 24) { level: 58, time: Daylight::Dawn, birds: 76, leaves: 27 },
-            river: River(-64, 15, 0) { level: 34, flow: 25, turbulence: 18, bubbles: 12 },
+            forest: Forest(18, 8, 24) { level: 31, time: Daylight::Dawn, birds: 76, leaves: 27 },
+            river: River(-64, 15, 0) { level: 18, flow: 25, turbulence: 18, bubbles: 12 },
         );
-        m.wind = 15;
+        m.wind = 8;
         m.settings.scene.positions.wind = place(145, 38, 67);
     });
     add("Rain at the window", Room::Studio, 27, 38, 95, |m| {
-        m.rain = 50;
+        m.rain = 69;
         m.settings.rain.surface = Surface::Window;
         m.settings.scene.positions.rain = place(-48, 12, 0);
         layers!(m,
-            fireplace: Fireplace(32, 0, 0) { level: 46, pops: 22 },
-            thunderstorm: Thunderstorm(143, 35, 40) { level: 23, distance: 79, rain: 0, interval: 51 },
+            fireplace: Fireplace(32, 0, 0) { level: 63, pops: 22 },
+            thunderstorm: Thunderstorm(143, 35, 40) { level: 32, distance: 79, rain: 0, interval: 51 },
         );
     });
     add("Low tide", Room::Dry, 30, 52, 180, |m| {
-        m.ocean = 72;
+        m.ocean = 88;
         m.settings.ocean.interval = 14;
         m.settings.scene.positions.ocean = place(0, 5, 28);
-        m.wind = 22;
+        m.wind = 27;
         m.settings.scene.positions.wind = place(-125, 12, 62);
-        layers!(m, chimes: Chimes(113, 56, 9) { level: 17, activity: 9, pitch: 294 });
+        layers!(m, chimes: Chimes(113, 56, 9) { level: 21, activity: 9, pitch: 294 });
     });
     add("Night train", Room::Studio, 19, 36, 76, |m| {
-        m.rain = 24;
+        m.rain = 21;
         m.settings.rain.surface = Surface::Window;
         m.settings.scene.positions.rain = place(73, 16, 0);
         layers!(m,
-            train: Train(-14, 2, 0) { level: 70, speed: 73, tunnels: 46 },
-            city: City(-118, 54, 70) { level: 32, activity: 17 },
+            train: Train(-14, 2, 0) { level: 62, speed: 73, tunnels: 46 },
+            city: City(-118, 54, 70) { level: 28, activity: 17 },
         );
     });
     add("Last table", Room::Studio, 36, 46, 130, |m| {
         layers!(m,
-            coffee_shop: CoffeeShop(-41, 18, 4) { level: 56, crowd: 35, machine: 30 },
-            vinyl: Vinyl(37, 5, 0) { level: 27, crackle: 23 },
-            city: City(161, 52, 16) { level: 29, traffic: 16 },
+            coffee_shop: CoffeeShop(-41, 18, 4) { level: 74, crowd: 35, machine: 30 },
+            vinyl: Vinyl(37, 5, 0) { level: 36, crackle: 23 },
+            city: City(161, 52, 16) { level: 38, traffic: 16 },
         );
     });
     add("Lanterns by the pond", Room::Dry, 30, 71, 240, |m| {
@@ -191,71 +191,71 @@ pub fn soundscapes() -> Vec<Preset> {
     });
     add("Hidden chamber", Room::Cavern, 56, 53, 144, |m| {
         layers!(m,
-            cave: Cave(-65, 16, 22) { level: 47, resonance: 22, interval: 7 },
-            bowls: Bowls(18, 18, 8) { level: 32, interval: 19, pitch: 147 },
-            waterfall: Waterfall(135, 47, 0) { level: 28, height: 24 },
+            cave: Cave(-65, 16, 22) { level: 92, resonance: 22, interval: 7 },
+            bowls: Bowls(18, 18, 8) { level: 62, interval: 19, pitch: 147 },
+            waterfall: Waterfall(135, 47, 0) { level: 55, height: 24 },
         );
     });
     add("Beyond the airlock", Room::Hall, 42, 68, 96, |m| {
         layers!(m,
-            space: Space(6, 0, 26) { level: 67, style: SpaceStyle::Cinematic, shimmer: 76 },
-            spaceship: Spaceship(-136, 8, 0) { level: 37, pulses: 14, engine: 40 },
-            chimes: Chimes(96, 50, 87) { level: 12, activity: 5, pitch: 440 },
+            space: Space(6, 0, 26) { level: 45, style: SpaceStyle::Cinematic, shimmer: 76 },
+            spaceship: Spaceship(-136, 8, 0) { level: 25, pulses: 14, engine: 40 },
+            chimes: Chimes(96, 50, 87) { level: 8, activity: 5, pitch: 440 },
         );
     });
     add("Snowed in", Room::Studio, 18, 30, 170, |m| {
         layers!(m,
-            cabin: Cabin(23, 4, 0) { level: 62, fire: 72, weather: 10 },
-            snowstorm: Snowstorm(-120, 35, 38) { level: 40, shelter: 66, gusts: 49 },
+            cabin: Cabin(23, 4, 0) { level: 90, fire: 72, weather: 10 },
+            snowstorm: Snowstorm(-120, 35, 38) { level: 58, shelter: 66, gusts: 49 },
         );
     });
     add("Ridge above the falls", Room::Dry, 30, 47, 205, |m| {
         layers!(m,
-            waterfall: Waterfall(-42, 44, 0) { level: 46, distance: 83, spray: 11 },
-            mountain: Mountain(125, 10, 52) { level: 52, echo: 57, wildlife: 24 },
-            forest: Forest(34, 24, 11) { level: 26, leaves: 31, birds: 38 },
+            waterfall: Waterfall(-42, 44, 0) { level: 82, distance: 83, spray: 11 },
+            mountain: Mountain(125, 10, 52) { level: 92, echo: 57, wildlife: 24 },
+            forest: Forest(34, 24, 11) { level: 46, leaves: 31, birds: 38 },
         );
     });
     add("Beneath the ice", Room::Hall, 28, 54, 185, |m| {
         layers!(m,
-            underwater: Underwater(-9, 2, 34) { level: 66, depth: 81, bubbles: 12, waves: 26 },
-            drone: Drone(148, 29, 15) { level: 29, root: 73, warmth: 85, movement: 33 },
+            underwater: Underwater(-9, 2, 34) { level: 74, depth: 81, bubbles: 12, waves: 26 },
+            drone: Drone(148, 29, 15) { level: 33, root: 73, warmth: 85, movement: 33 },
         );
     });
     add("Coastal drive", Room::Dry, 30, 43, 74, |m| {
-        layers!(m, car: Car(0, 0, 0) { level: 68, speed: 51, rain: 0, engine: 27 });
-        m.ocean = 37;
+        layers!(m, car: Car(0, 0, 0) { level: 75, speed: 51, rain: 0, engine: 27 });
+        m.ocean = 41;
         m.settings.ocean.interval = 11;
         m.settings.scene.positions.ocean = place(92, 24, 21);
-        m.wind = 14;
+        m.wind = 15;
         m.settings.scene.positions.wind = place(-138, 30, 41);
     });
     add("Sunday reading", Room::Studio, 20, 33, 158, |m| {
         layers!(m,
-            library: Library(9, 0, 0) { level: 60, typing: 0, pages: 54 },
-            fireplace: Fireplace(-83, 21, 0) { level: 39, crackle: 48, pops: 12 },
-            vinyl: Vinyl(136, 25, 0) { level: 16, surface: 35, crackle: 18 },
+            library: Library(9, 0, 0) { level: 92, typing: 0, pages: 54 },
+            fireplace: Fireplace(-83, 21, 0) { level: 60, crackle: 48, pops: 12 },
+            vinyl: Vinyl(136, 25, 0) { level: 25, surface: 35, crackle: 18 },
         );
     });
     add("Red-eye flight", Room::Studio, 12, 24, 224, |m| {
         layers!(m,
-            airplane: Airplane(-97, 16, 5) { level: 69, air: 31, turbulence: 10 },
-            drone: Drone(96, 42, 19) { level: 21, root: 98, warmth: 72 },
+            airplane: Airplane(-97, 16, 5) { level: 76, air: 31, turbulence: 10 },
+            drone: Drone(96, 42, 19) { level: 23, root: 98, warmth: 72 },
         );
     });
     add("Storm over the harbour", Room::Dry, 30, 40, 100, |m| {
-        m.ocean = 55;
+        m.ocean = 76;
         m.settings.scene.positions.ocean = place(-21, 6, 22);
         layers!(m,
-            thunderstorm: Thunderstorm(119, 18, 46) { level: 43, interval: 36, rain: 27, roll: 87 },
-            city: City(-114, 55, 17) { level: 23, traffic: 11 },
+            thunderstorm: Thunderstorm(119, 18, 46) { level: 59, interval: 36, rain: 27, roll: 87 },
+            city: City(-114, 55, 17) { level: 32, traffic: 11 },
         );
     });
     add("Garden bells", Room::Hall, 29, 59, 195, |m| {
         layers!(m,
-            bowls: Bowls(18, 8, 0) { level: 36, pitch: 196, interval: 27, brightness: 29 },
-            chimes: Chimes(-94, 31, 31) { level: 21, pitch: 392, activity: 17 },
-            summer_night: SummerNight(154, 26, 22) { level: 40, breeze: 35, frogs: 9, owls: 12 },
+            bowls: Bowls(18, 8, 0) { level: 82, pitch: 196, interval: 27, brightness: 29 },
+            chimes: Chimes(-94, 31, 31) { level: 48, pitch: 392, activity: 17 },
+            summer_night: SummerNight(154, 26, 22) { level: 92, breeze: 35, frogs: 9, owls: 12 },
         );
     });
     list

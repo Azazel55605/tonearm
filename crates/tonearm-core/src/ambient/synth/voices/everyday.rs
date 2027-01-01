@@ -4,6 +4,7 @@ use crate::ambient::{Rain, Surface};
 mod coffee;
 mod library;
 mod spaceship;
+mod speech;
 mod vinyl;
 
 impl Voice<'_> {
@@ -43,9 +44,12 @@ impl Voice<'_> {
             let phase = TAU * roll(key);
             let fan_hz = 81. + 0.83 * side as f64;
             let position = if self.ch as u64 == side { 1. } else { 0.61 };
-            let thrust = |t| engine * position * (0.82 + 0.28 * drift(t, 6.7, key));
+            let thrust = |t| engine * position * (0.7 + 0.46 * drift(t, 6.7, key));
             let shaft = |t: f64| {
-                fan_hz * t + 0.89 * (0.56 * t + phase).sin() + 0.041 * (3.17 * t + phase).sin()
+                fan_hz * t
+                    + 0.89 * (0.56 * t + phase).sin()
+                    + 4.1 * (0.083 * t + 2. * phase).sin()
+                    + 0.041 * (3.17 * t + phase).sin()
             };
             for (multiple, amp) in [(1., 0.101), (2., 0.052), (3., 0.023), (7., 0.009)] {
                 self.oscillator(|t| multiple * shaft(t), |t| amp * thrust(t));
@@ -64,12 +68,12 @@ impl Voice<'_> {
         self.pressure(duct, 158., |t| 0.055 * air(t));
         self.pressure(nozzle, 345., |t| 0.042 * air(t));
         self.pressure(nozzle ^ 0x7b, 930., |t| {
-            air(t) * (0.008 + 0.006 * drift(t, 0.81, nozzle))
+            air(t) * (0.011 + 0.008 * drift(t, 0.81, nozzle))
         });
 
         let bumps = pct(s.turbulence);
         if bumps > 0. {
-            self.events(6, 8. - 6.4 * bumps, 2.32, 0.93, |v, h| {
+            self.sporadic(6, 8. - 6.4 * bumps, 2.32, |v, h| {
                 let pressure = |t| {
                     let age = t - h.at;
                     bumps * h.gain * smooth(age / 0.36) * smooth((2.3 - age) / 1.72)
@@ -97,12 +101,32 @@ impl Voice<'_> {
             0.063 * speed * (0.73 + 0.41 * drift(t, 0.29, road_key))
         });
         let engine = 32. + velocity * 0.46;
-        for (harmonic, amp) in [(1., 0.099), (2., 0.06), (3., 0.028)] {
-            self.oscillator(
-                |t| (t * engine + 2.1 * (t * 0.73).sin()) * harmonic,
-                |_| amp * pct(s.engine),
-            );
+        // The driver eases on and off over gentle slopes. Revs and load move
+        // together, a few percent over half a minute.
+        let slope = TAU * roll(road_key ^ 0x51);
+        let revs = |t: f64| {
+            t * engine
+                + 2.1 * (t * 0.73).sin()
+                + 9.3 * (t * 0.19 + slope).sin()
+                + 5.6 * (t * 0.31 + 2. * slope).sin()
+        };
+        let load = |t: f64| 0.84 + 0.2 * (t * 0.19 + slope).cos() + 0.1 * (t * 0.31).cos();
+        for (harmonic, amp) in [(1., 0.099), (2., 0.06), (3., 0.028), (6., 0.007)] {
+            self.oscillator(|t| revs(t) * harmonic, |t| amp * pct(s.engine) * load(t));
         }
+        // Air over the cabin and tyre hiss, mostly kept out by the glass.
+        let air = self.key(12 + self.ch as u64);
+        self.pressure(air, 610., |t| {
+            0.011 * speed * (0.7 + 0.6 * drift(t, 1.9, road_key ^ 0xa1))
+        });
+        // Seams and patches in the road: the front wheels, then the rear.
+        self.sporadic(10, 520. / velocity, 0.4, |v, h| {
+            let amp = h.gain * speed * (0.03 + 0.05 * h.draw(3).powi(2));
+            for (at, level) in [(h.at, 1.), (h.at + 9.7 / velocity, 0.8)] {
+                v.ring(at, 61. + 22. * h.draw(4), 0.034, amp * level);
+                v.burst(Hit { at, ..h }, 0.05, 640., 0.3 * amp * level);
+            }
+        });
         if s.surface == Road::Gravel {
             self.events(3, 2.1 / velocity, 0.12, 0.98, |v, h| {
                 v.burst(h, 0.053, 1050., 0.052);
@@ -168,28 +192,55 @@ impl Voice<'_> {
         self.texture(1, 68.0..284., |t| {
             0.076 * traffic * (0.61 + drift(t, 2.1, seed))
         });
-        self.events(2, 1. / (0.06 + traffic * 0.48), 6., 0.96, |v, h| {
+        self.sporadic(2, 1. / (0.06 + traffic * 0.48), 9., |v, h| {
+            // From a scooter to a bus: pitch, weight and how long it takes.
+            let size = h.draw(6);
+            let pace = 1.75 - 0.85 * size;
+            let middle = 4.5;
             let pass = |t: f64| {
                 let age = t - h.at;
-                let distance = 1. + (1.47 * (age - 3.)).powi(2);
-                pct(s.vehicles) * near * h.gain * smooth(age) * smooth(6. - age) / distance
+                let distance = 1. + (pace * (age - middle)).powi(2);
+                let ends = smooth(age / 1.5) * smooth((9. - age) / 1.5);
+                pct(s.vehicles) * near * h.gain * ends / distance
             };
-            v.texture(3, 160.0..(395. + 1060. * near), |t| 0.11 * pass(t));
-            let pitch = 98. + 107. * h.draw(5);
-            v.oscillator(
-                |t| {
-                    let x = t - h.at - 3.;
-                    pitch * (x - 0.086 * (1. + x * x).sqrt())
-                },
-                |t| pass(t) * 0.12,
-            );
+            let top = 395. + (1260. - 560. * size) * near;
+            v.texture(3, (190. - 80. * size)..top, |t| {
+                (0.085 + 0.045 * size) * pass(t)
+            });
+            let pitch = 168. - 94. * size + 24. * h.draw(5);
+            let cycles = |t: f64| {
+                let x = pace * (t - h.at - middle);
+                pitch * (x / pace - 0.05 * (1. + x * x).sqrt())
+            };
+            v.oscillator(cycles, |t| pass(t) * 0.085);
+            v.oscillator(|t| 2. * cycles(t), |t| pass(t) * 0.042);
         });
-        self.events(5, 15., 1.4, 0.86, |v, h| {
-            let amp = pct(s.activity) * h.gain * 0.038;
-            v.sweep(h.at, 0.53, 395., 386., amp);
-            v.sweep(h.at, 0.57, 494., 482., amp * 0.77);
-            v.sweep(h.at + 0.69, 0.21, 389., 382., amp * 0.65);
+        self.sporadic(5, 95. - 62. * pct(s.activity), 2.1, |v, h| {
+            v.horn(h, pct(s.activity) * (0.35 + 0.65 * near) * 0.05);
         });
+    }
+
+    /// Cars differ in pitch and in the interval of their two horns, and
+    /// drivers in patience. Most of it arrives off the walls.
+    fn horn(&mut self, h: Hit, amp: f64) {
+        let low = 310. + 130. * h.draw(3);
+        let interval = [1.19, 1.26, 1.34][(h.draw(4) * 3.) as usize];
+        let beeps = [1, 1, 2, 2, 3][(h.draw(5) * 5.) as usize];
+        let mut at = h.at;
+        for i in 0..beeps {
+            let long = if i + 1 == beeps { 0.5 } else { 0.1 };
+            let length = 0.14 + long * h.draw(7 + i);
+            for (root, level) in [(low, 1.), (low * interval, 0.8)] {
+                for (multiple, gain) in [(1., 1.), (2., 0.5), (3., 0.22)] {
+                    let hz = root * multiple;
+                    let level = amp * h.gain * level * gain;
+                    self.sweep(at, length, hz, hz * 0.992, level);
+                    let wall = at + 0.07 + 0.06 * h.draw(12 + self.ch as u64);
+                    self.sweep(wall, 1.5 * length, hz, hz * 0.99, 0.34 * level / multiple);
+                }
+            }
+            at += length + 0.08 + 0.1 * h.draw(16 + i);
+        }
     }
 
     pub(super) fn fan(&mut self, s: Fan) {
@@ -213,7 +264,7 @@ impl Voice<'_> {
         for (i, dst) in self.out.iter_mut().enumerate() {
             let t = (self.scene.frame + i as u64) as f64 / self.scene.rate;
             let pass = 1. + 0.34 * (TAU * t * blades).sin();
-            let air = 0.075 * wake(t) + 0.029 * pass * edge(t);
+            let air = 0.075 * wake(t) + 0.036 * pass * edge(t);
             *dst += self.level * flow * (start + slope * i as f64) * pass * air;
         }
         self.oscillator(|t| t * blades, |t| 0.047 * amp(t));
@@ -237,15 +288,28 @@ impl Voice<'_> {
             };
             hearth.fireplace(Fireplace::default());
         }
-        self.events(6, 7.3, 0.78, 0.95, |v, h| {
-            let amp = h.gain * pct(s.creaks);
-            let hz = 193. + h.draw(3) * 181.;
-            for n in 0..7 {
-                let at = h.at + f64::from(n) * 0.054;
-                let pitch = hz * (1. + f64::from(n) * 0.048);
-                v.ring(at, pitch, 0.054, 0.051 * amp);
-                v.sweep(at, 0.083, pitch * 2., pitch * 2.39, 0.026 * amp);
-            }
-        });
+        self.sporadic(6, 26., 2.2, |v, h| v.creak(h, pct(s.creaks)));
+    }
+
+    /// Wood sticks, then slips. The joint lets go in a run of little jerks
+    /// that speeds up or dies away, each with a slightly different pitch.
+    fn creak(&mut self, h: Hit, amount: f64) {
+        let hz = 178. + 205. * h.draw(3);
+        let count = 4 + (9. * h.draw(4)) as u64;
+        let bend = 0.34 * (h.draw(5) - 0.42);
+        let quicken = 0.5 + 1.1 * h.draw(6);
+        let mut at = h.at;
+        for n in 0..count {
+            let slip = h.detail(n, at - h.at);
+            let u = n as f64 / count as f64;
+            let swell = smooth((u + 0.2) / 0.45) * smooth((1.15 - u) / 0.6);
+            let amp = amount * slip.gain * swell * (0.35 + 0.65 * slip.draw(3));
+            let pitch = hz * (1. + bend * u) * (0.965 + 0.07 * slip.draw(4));
+            self.ring(at, pitch, 0.031, 0.056 * amp);
+            self.ring(at, pitch * 2.37, 0.014, 0.034 * amp);
+            self.burst(slip, 0.021, 2100., 0.026 * amp);
+            let gap = 0.03 + 0.085 * slip.draw(5).powi(2);
+            at += gap * (1. + (quicken - 1.) * u);
+        }
     }
 }

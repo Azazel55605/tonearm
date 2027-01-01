@@ -1,4 +1,4 @@
-use super::{Hit, TAU, Voice, drift, noise_band, pct, pressure_band, smooth};
+use super::{Hit, TAU, Voice, drift, noise_band, pct, pressure_band, smooth, whistle};
 use crate::ambient::catalogue::{Snowstorm, Thunderstorm};
 
 mod water;
@@ -115,9 +115,14 @@ impl Voice<'_> {
         self.texture(3, 720.0..2650., |t| {
             0.084 * pct(s.snow) * open * (0.22 + gust(t)) * (0.59 + drift(t, 0.06, seed ^ 0xe))
         });
-        self.oscillator(
-            |t| t * 480. + 23. * (t * 2.9).sin(),
-            |t| pct(s.gusts) * 0.021 * open * gust(t),
-        );
+        // The wind finds a gap now and then, and sings higher as it builds.
+        self.sporadic(4, 7.5, 6.8, |v, h| {
+            let span = 2.9 + 3.9 * h.draw(3);
+            let hz = 360. + 190. * h.draw(4);
+            let sing = |t: f64| whistle(t - h.at, span, hz, 0.35 + 0.35 * h.draw(5), h.key);
+            let amp = pct(s.gusts) * 0.046 * open * h.gain;
+            v.oscillator(|t| sing(t).0, |t| amp * sing(t).1 * (0.5 + 0.5 * gust(t)));
+            v.oscillator(|t| 2. * sing(t).0, |t| 0.1 * amp * sing(t).1);
+        });
     }
 }

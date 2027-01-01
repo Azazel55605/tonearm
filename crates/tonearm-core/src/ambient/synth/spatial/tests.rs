@@ -77,8 +77,8 @@ fn a_single_sound_fills_all_eight_speakers_and_seeks_identically() {
     mix.settings.scene.layout = Layout::Auto;
     let mut renderer = Renderer::new(mix.clone(), Format::STANDARD).unwrap();
     let mut pcm = [0; BLOCK * 8];
-    let last = 6 * BLOCK as u64;
-    for block in 0..=6 {
+    let last = 206 * BLOCK as u64;
+    for block in 200..=206 {
         renderer.render_71(block * BLOCK as u64, &mut pcm);
     }
     for speaker in 0..8 {

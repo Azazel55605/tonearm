@@ -1,13 +1,35 @@
 //! Random-access primitives for the additional layers. Phase and event
 //! envelopes use the absolute sample clock, including on an HTTP range seek.
-use super::{BLOCK, Plane, Scene, TAU, balance, band, drift, noise, pct, roll, smooth};
-use crate::ambient::catalogue::Values;
+use super::{
+    BLOCK, Plane, Scene, TAU, balance, band, drift, noise, pct, roll, smooth, upsample, whistle,
+};
+use crate::ambient::Rain;
+use crate::ambient::catalogue::{Thunderstorm, Values};
 mod bands;
 mod everyday;
 mod fire;
 mod nature;
 mod synthetic;
 use bands::{noise_band, pressure_band};
+
+/// The storm behind the rain, from the same source as a thunderstorm.
+pub(super) fn thunder(scene: &Scene, stereo: &mut [Plane; 2], level: f64, rain: Rain) {
+    let storm = Thunderstorm {
+        rain: 0,
+        intensity: rain.thunder,
+        distance: 40 + rain.distance / 2,
+        interval: 46,
+        roll: 62,
+        ..Thunderstorm::default()
+    };
+    render(
+        scene,
+        stereo,
+        "rainThunder",
+        level,
+        Values::Thunderstorm(storm),
+    );
+}
 
 pub(super) fn render(scene: &Scene, stereo: &mut [Plane; 2], id: &str, level: f64, sound: Values) {
     // Separate random sequences by wire name, independent of catalogue order.
@@ -164,6 +186,34 @@ impl Voice<'_> {
         }
     }
 
+    /// Make something without much treble at half the base rate, which takes
+    /// the same small effort at every output rate.
+    fn at_half_rate(&mut self, play: impl FnOnce(&mut Voice)) {
+        let scene = self.scene;
+        let rate = scene.base / 2.;
+        let (seed, ch, level) = (self.seed, self.ch, self.level);
+        let fill = |bed: &mut [f64], frame: u64| {
+            let start = (frame as f64 - upsample::LEAD as f64) / rate;
+            let part = Scene {
+                frame: frame.saturating_sub(upsample::LEAD),
+                rate,
+                start,
+                end: start + bed.len() as f64 / rate,
+                ..*scene
+            };
+            let mut out = [0.; BLOCK];
+            play(&mut Voice {
+                scene: &part,
+                out: &mut out,
+                seed,
+                ch,
+                level,
+            });
+            bed.copy_from_slice(&out[..bed.len()]);
+        };
+        upsample::add(self.out, scene.frame, 2 * scene.ratio, 1., 1., fill);
+    }
+
     fn tone(&mut self, hz: f64, amp: f64) {
         self.oscillator(|t| t * hz, |_| amp);
     }
@@ -179,6 +229,42 @@ impl Voice<'_> {
         play: impl FnMut(&mut Self, Hit),
     ) {
         self.events_after(stream, period, tail, jitter, 0., play);
+    }
+
+    /// Like `events`, for what happens when it happens. Some slots stay empty
+    /// and others hold two or three, so there are runs and long pauses.
+    fn sporadic(
+        &mut self,
+        stream: u64,
+        period: f64,
+        tail: f64,
+        mut play: impl FnMut(&mut Self, Hit),
+    ) {
+        let (start, stop) = (self.scene.start, self.scene.end);
+        // The counts below average 1.1 for each slot.
+        let period = 1.1 * period;
+        let first = ((start - tail) / period).floor() as i64;
+        let end = (stop / period).floor() as i64;
+        let seed = self.key(stream) ^ 0x91c3_77a5;
+        for slot in first..=end {
+            let slot_key = seed.wrapping_add((slot as u64).wrapping_mul(64));
+            let count = match roll(slot_key ^ 0x5bd1_e995_0000) {
+                x if x < 0.33 => 0,
+                x if x < 0.68 => 1,
+                x if x < 0.90 => 2,
+                _ => 3,
+            };
+            for i in 0..count {
+                let key = slot_key ^ (i + 1_u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let at = (slot as f64 + (i as f64 + roll(key)) / count as f64) * period;
+                if at >= stop || at + tail <= start {
+                    continue;
+                }
+                let pan = noise(key.wrapping_add(1)) * 0.77;
+                let gain = (0.56 + 0.44 * roll(key.wrapping_add(2))) * balance(self.ch, pan);
+                play(self, Hit { at, key, gain });
+            }
+        }
     }
 
     /// Move the lookup window back by one reflection's travel time. The
@@ -221,7 +307,7 @@ impl Voice<'_> {
         if first >= end {
             return;
         }
-        let mut t = (self.scene.frame + first as u64) as f64 / self.scene.rate - at;
+        let mut t = self.scene.start - at + first as f64 / self.scene.rate;
         for value in &mut self.out[first..end] {
             *value += scale * signal(t.max(0.));
             t += 1. / self.scene.rate;
