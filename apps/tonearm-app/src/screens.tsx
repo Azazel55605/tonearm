@@ -88,6 +88,7 @@ import {
   TrackList,
   TrackRow,
   AlbumGridSkeleton,
+  AlbumWindow,
   TrackListSkeleton,
 } from "@tonearm/design";
 import {
@@ -1075,10 +1076,11 @@ function AlbumPages({
           />
         )}
       </div>
-      <AlbumGrid label="Albums" arrive={`albums-${library.kind}`}>
-        {albums.map((a) => (
+      <AlbumWindow items={albums} label="Albums" arrive={`albums-${library.kind}`}>
+        {(a, position) => (
           <AlbumCard
             key={a.id}
+            position={position}
             title={a.title}
             artist={a.artist.name}
             artUrl={artUrl(a.artwork?.id, 384)}
@@ -1088,8 +1090,8 @@ function AlbumPages({
             onPlay={menu ? () => menu.play({ kind: "album", album: a }) : undefined}
             downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
           />
-        ))}
-      </AlbumGrid>
+        )}
+      </AlbumWindow>
       {moreButton}
     </>
   );
@@ -1113,10 +1115,11 @@ function ArtistsView({ onOpen, active }: { onOpen: (a: Artist) => void; active: 
   }
   return (
     <>
-      <AlbumGrid label="Artists" arrive={`artists-${library.kind}`}>
-        {data.items.map((a) => (
+      <AlbumWindow items={data.items} label="Artists" arrive={`artists-${library.kind}`}>
+        {(a, position) => (
           <AlbumCard
             key={a.id}
+            position={position}
             title={a.name}
             artist={plural(a.albumCount, "album", "albums")}
             artUrl={artUrl(a.artworkId, 384)}
@@ -1125,8 +1128,8 @@ function ArtistsView({ onOpen, active }: { onOpen: (a: Artist) => void; active: 
             onPlay={menu ? () => menu.play({ kind: "artist", artist: a }) : undefined}
             downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
           />
-        ))}
-      </AlbumGrid>
+        )}
+      </AlbumWindow>
       {moreButton}
     </>
   );

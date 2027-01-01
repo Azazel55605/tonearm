@@ -32,6 +32,8 @@ export interface AlbumCardProps {
   downloaded?: boolean;
   /** Artwork other than one cover, e.g. a playlist's `ArtMosaic`. */
   art?: ReactNode;
+  /** Its place among all cards when only some are mounted (`AlbumWindow`). */
+  position?: { index: number; total: number } | undefined;
 }
 
 /**
@@ -69,10 +71,16 @@ export function AlbumCard({
   onPlay,
   downloaded = false,
   art,
+  position,
 }: AlbumCardProps) {
   const trigger = useMenuTrigger(onMenu);
   return (
-    <div className="ta-album-card" role="listitem">
+    <div
+      className="ta-album-card"
+      role="listitem"
+      aria-posinset={position && position.index + 1}
+      aria-setsize={position?.total}
+    >
       {onMenu && (
         <MenuButton
           className="ta-album-card__more"
@@ -130,7 +138,9 @@ export function AlbumGrid({
   children,
   label,
   arrive,
+  ref,
 }: {
+  ref?: Ref<HTMLDivElement>;
   children: ReactNode;
   label: string;
   /** Names the page; the first time it opens, its first covers fade up one after the other. */
@@ -144,6 +154,7 @@ export function AlbumGrid({
   }, [arrive]);
   return (
     <div
+      ref={ref}
       className="ta-album-grid"
       role="list"
       aria-label={label}

@@ -554,6 +554,9 @@
   grid-template-columns: repeat(auto-fill, minmax(min(168px, calc(50% - var(--ta-space-3))), 1fr));
   column-gap: clamp(var(--ta-space-4), 3cqi, var(--ta-space-6));
   row-gap: var(--ta-space-8);
+  /* `AlbumWindow` swaps rows for empty space of the same height. Chromium would try to make up
+     for that by scrolling. */
+  overflow-anchor: none;
 }
 
 .ta-album-card {

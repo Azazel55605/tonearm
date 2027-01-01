@@ -19,6 +19,7 @@ export * from "./components/Form";
 export * from "./components/Glass";
 export * from "./components/ItemMenu";
 export * from "./components/Library";
+export * from "./components/AlbumWindow";
 export * from "./components/LevelMeter";
 export * from "./components/ListeningCharts";
 export * from "./components/Lyrics";
