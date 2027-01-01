@@ -304,9 +304,9 @@
 
 /* Small rewards --------------------------------------------------------------- */
 .ta-favourite[data-pop] svg {
-  animation: ta-pop var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid);
+  animation: ta-favourite-pop var(--ta-motion-duration-slow) var(--ta-motion-easing-liquid);
 }
-@keyframes ta-pop {
+@keyframes ta-favourite-pop {
   35% {
     transform: scale(1.35);
   }

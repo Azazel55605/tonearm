@@ -19,7 +19,7 @@ export function GraphicEq({ preset, onChange }: GraphicEqProps) {
       {preset.bands.map((b, i) => (
         <div key={`band${b.freqHz}`} className="ta-graphic-eq__band">
           <span className="ta-graphic-eq__gain ta-data" aria-hidden="true">
-            {formatDb(b.gainDb, false)}
+            {formatDb(b.gainDb, false).replace(/\.0$/, "")}
           </span>
           <input
             type="range"

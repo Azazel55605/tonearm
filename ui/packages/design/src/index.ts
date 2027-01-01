@@ -9,6 +9,7 @@ export * from "./components/Credits";
 export * from "./components/Details";
 export * from "./components/DeviceDrawing";
 export * from "./components/Dialog";
+export { Leaving } from "./leave";
 export * from "./components/Discogs";
 export * from "./components/Editions";
 export * from "./components/EmptyState";

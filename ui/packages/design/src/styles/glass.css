@@ -4,9 +4,11 @@
 /* Album colours ease from one track to the next (properties are registered in tokens.css). */
 :root,
 .ta-art {
+  /* Everything inside inherits these, so each new value restyles the whole page: on a 120 Hz phone
+     that took longer than a frame. A few steps look the same on tints this faint. */
   transition:
-    --ta-art-dominant var(--ta-motion-duration-art) var(--ta-motion-easing-standard),
-    --ta-art-vibrant var(--ta-motion-duration-art) var(--ta-motion-easing-standard);
+    --ta-art-dominant var(--ta-motion-duration-art) steps(6),
+    --ta-art-vibrant var(--ta-motion-duration-art) steps(6);
 }
 
 :root {
@@ -313,11 +315,13 @@
   transform: scale(calc(4 * var(--ta-immersive-scale)));
 }
 
+/* Steps, because each move makes the glass above it blur again. Colours this soft don't need
+   120 moves a second; about 15 look just as smooth. */
 .ta-immersive__field {
   position: absolute;
   inset: -25%;
   opacity: var(--ta-immersive-field-opacity);
-  animation: ta-drift var(--ta-immersive-drift) ease-in-out infinite alternate;
+  animation: ta-drift var(--ta-immersive-drift) steps(300) infinite alternate;
   animation-play-state: paused;
 }
 

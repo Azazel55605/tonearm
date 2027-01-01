@@ -783,7 +783,8 @@
   background: var(--ta-color-accent-default);
   transform: scaleY(var(--_from));
   transform-origin: 50% 100%;
-  animation: ta-eq var(--ta-motion-loop-meter) var(--ta-motion-easing-standard) infinite alternate;
+  /* Under a pixel a step. Without them these bars alone redrew the screen 120 times a second. */
+  animation: ta-eq var(--ta-motion-loop-meter) steps(6) infinite alternate;
 }
 .ta-eq > :nth-child(1) {
   --_from: 0.6;
@@ -1123,6 +1124,8 @@
 
 .ta-flyout {
   display: grid;
+  /* Long titles and device names shorten instead of widening the panel past its window. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ta-space-3);
   padding: var(--ta-space-4);
   border-radius: var(--ta-radius-lg);
@@ -1440,6 +1443,63 @@
   from {
     opacity: 0;
     transform: translateY(12px) scale(0.97);
+  }
+}
+
+/* The page behind dims and brightens with the dialog, instead of in a single frame. */
+.ta-dialog[open]::backdrop {
+  animation: ta-fade-in var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
+}
+@keyframes ta-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* What closed, on its way out (`leave.ts`): a copy that only fades and moves. Leaving is quicker
+   than arriving, because by then the eye is on what comes next. */
+[data-leaving][popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-inline-size: none;
+  max-block-size: none;
+  pointer-events: none;
+  animation: ta-leave var(--ta-motion-duration-fast) var(--ta-motion-easing-exit) forwards;
+}
+.ta-dialog[data-leaving] {
+  display: flex;
+  flex-direction: column;
+}
+.ta-dialog[data-leaving][data-variant="sheet"] {
+  translate: none;
+  animation: ta-leave-down var(--ta-motion-duration-base) var(--ta-motion-easing-exit) forwards;
+}
+.ta-dialog[data-leaving]::backdrop {
+  pointer-events: none;
+  animation: ta-leave var(--ta-motion-duration-base) var(--ta-motion-easing-standard) forwards;
+}
+@keyframes ta-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes ta-leave-down {
+  to {
+    opacity: 0;
+    transform: translateY(30%);
+  }
+}
+@media (min-width: 900px) {
+  .ta-dialog[data-leaving][data-variant="sheet"] {
+    animation-name: ta-leave-aside;
+  }
+}
+@keyframes ta-leave-aside {
+  to {
+    opacity: 0;
+    transform: translateX(20%);
   }
 }
 
@@ -1861,6 +1921,51 @@
   .ta-np-view,
   .ta-tabs__content {
     animation: none;
+  }
+}
+
+/* Play turns into pause (and back) instead of being swapped for it. */
+.ta-transport [data-variant="primary"] svg,
+.ta-mini-player > [aria-label="Play"] svg,
+.ta-mini-player > [aria-label="Pause"] svg {
+  animation: ta-swap var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+@keyframes ta-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ta-transport [data-variant="primary"] svg,
+  .ta-mini-player > [aria-label="Play"] svg,
+  .ta-mini-player > [aria-label="Pause"] svg {
+    animation: none;
+  }
+}
+
+/* Folded details open and close smoothly where the engine can measure them; elsewhere they snap. */
+@supports (interpolate-size: allow-keywords) and selector(::details-content) {
+  details {
+    interpolate-size: allow-keywords;
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    opacity: 0;
+    transition:
+      block-size var(--ta-motion-duration-base) var(--ta-motion-easing-standard),
+      opacity var(--ta-motion-duration-base) var(--ta-motion-easing-standard),
+      content-visibility var(--ta-motion-duration-base) allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  details::details-content {
+    transition: none;
   }
 }
 
@@ -3945,6 +4050,8 @@ button.ta-crumbs__item:hover {
 .ta-graphic-eq__gain,
 .ta-graphic-eq__freq {
   font-size: var(--ta-font-size-micro);
+  letter-spacing: -0.04em;
+  white-space: nowrap;
   color: var(--ta-color-text-secondary);
 }
 
@@ -3969,8 +4076,27 @@ button.ta-crumbs__item:hover {
 .ta-band-table tr[data-selected] td:first-child {
   color: var(--ta-color-accent-strong);
 }
+/* Columns share the width by need: every type's name fits, and the boxes never touch. */
+.ta-band-table table {
+  table-layout: fixed;
+  min-inline-size: 26rem;
+}
+.ta-band-table th:first-child {
+  inline-size: 2.25rem;
+}
+.ta-band-table th:nth-child(2) {
+  inline-size: 30%;
+}
+.ta-band-table th:last-child {
+  inline-size: 3rem;
+}
+.ta-band-table :is(th, td) {
+  padding-inline: var(--ta-space-1);
+}
 .ta-band-table__number .ta-input {
-  inline-size: 11ch;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: var(--ta-space-2);
   font-family: var(--ta-font-family-mono);
 }
 .ta-band-table > .ta-button {

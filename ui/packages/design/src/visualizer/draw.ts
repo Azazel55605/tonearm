@@ -49,13 +49,49 @@ export function meterScale(db: number) {
   return Math.min(1, 0.5 + ((db + 20) / 20) * 0.5);
 }
 
+const channels = (color: string) => {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color)?.[1];
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const fn = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(color);
+  return fn ? [Number(fn[1]), Number(fn[2]), Number(fn[3])] : null;
+};
+const luminance = (rgb: number[]) => {
+  const [r = 0, g = 0, b = 0] = rgb.map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** The least a bar stands out from the page: WCAG's contrast for graphics. */
+const MIN_CONTRAST = 3;
+
+/** The cover's colour, moved towards the text colour until it shows on the page: a white
+ * cover's bars would vanish on the light theme, and a black cover's on the dark one. */
+export function visibleArt(art: string, ground: string, text: string): string {
+  const [a, g, t] = [channels(art), channels(ground), channels(text)];
+  if (!a || !g || !t) return art;
+  const back = luminance(g);
+  for (let share = 0; share <= 1; share += 0.1) {
+    const mix = a.map((v, i) => Math.round(v + ((t[i] ?? v) - v) * share));
+    const front = luminance(mix);
+    const contrast = (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+    if (contrast >= MIN_CONTRAST) return share === 0 ? art : `rgb(${mix.join(", ")})`;
+  }
+  return text;
+}
+
 /** Reads token and art colours from the element's computed style. */
 export function readColors(el: Element): DrawColors {
   const css = getComputedStyle(el);
   const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  const text = v("--ta-color-text-primary", "white");
   return {
-    art: v("--ta-art-vibrant", v("--ta-color-accent-default", "gray")),
-    text: v("--ta-color-text-primary", "white"),
+    art: visibleArt(
+      v("--ta-art-vibrant", v("--ta-color-accent-default", "gray")),
+      v("--ta-color-base-plinth", ""),
+      text,
+    ),
+    text,
     muted: v("--ta-color-text-secondary", "gray"),
     line: v("--ta-color-line-hairline", "transparent"),
     mono: v("--ta-font-family-mono", "monospace"),

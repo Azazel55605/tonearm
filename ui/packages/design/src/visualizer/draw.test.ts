@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dbToUnit, draw, meterScale, newDrawState, type DrawColors } from "./draw";
+import { dbToUnit, draw, meterScale, newDrawState, type DrawColors, visibleArt } from "./draw";
 import { simulatedFrame } from "./simulated";
 import { VISUALIZER_STYLES } from "./types";
 
@@ -104,5 +104,20 @@ describe("renderers", () => {
     expect(meterScale(-120)).toBe(0);
     expect(meterScale(0)).toBe(1);
     expect(meterScale(-20)).toBeCloseTo(0.5, 5);
+  });
+});
+
+describe("visibleArt", () => {
+  const cream = "#e8e0cf";
+  const black = "#151412";
+  it("keeps colours that already show on the page", () => {
+    expect(visibleArt("#e8734a", black, "#f2ede4")).toBe("#e8734a");
+  });
+  it("darkens a pale cover on the light theme and lifts a dark one on the dark theme", () => {
+    expect(visibleArt("#ffffff", cream, "#1f1a14")).toMatch(/^rgb\((\d{1,2}|1[0-4]\d), /);
+    expect(visibleArt("rgb(10, 10, 12)", black, "#f2ede4")).toMatch(/^rgb\((9\d|1\d\d), /);
+  });
+  it("leaves colours it can't read alone", () => {
+    expect(visibleArt("gray", black, "white")).toBe("gray");
   });
 });

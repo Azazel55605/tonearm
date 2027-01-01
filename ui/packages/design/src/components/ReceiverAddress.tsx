@@ -20,6 +20,11 @@ export interface CastDisplay {
   encoder: "auto" | "software";
   bitrate?: "low" | "standard" | "high" | "ultra" | "maximum";
   glow?: "off" | "subtle" | "lively";
+  /** What the visualizer draws; bars when left out. */
+  visualizer?:
+    "bars" | "curve" | "segments" | "spectrogram" | "meterBars" | "needles" | "waveform" | "stereo";
+  /** Ambient sound as its cover or across the whole screen; the cover when left out. */
+  ambient?: "cover" | "screen";
 }
 export interface CastVideoOutput {
   delivery?: UpnpDelivery;

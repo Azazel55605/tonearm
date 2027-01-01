@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject, type TouchEvent } from "react";
 import { X } from "lucide-react";
 import { completesSwipe, finishSwipe } from "../useSwipe";
+import { Leaving } from "../leave";
 import { cx } from "../util";
 import { IconButton } from "./Button";
 
@@ -100,86 +101,91 @@ export function Dialog({
   }, [open]);
   useKeyboardRoom(ref, open);
   return (
-    <dialog
-      ref={ref}
-      className={cx("ta-dialog ta-glass", className)}
-      data-level="thick"
-      data-variant={variant}
-      data-swipe={swipeToClose || undefined}
-      onTouchStart={
-        swipeToClose
-          ? (e) => {
-              release();
-              const t = e.touches[0];
-              if (
-                e.touches.length === 1 &&
-                t &&
-                !scrolled(e.target as Element, e.currentTarget) &&
-                (e.target as Element).closest("dialog") === e.currentTarget &&
-                !(e.target as Element).closest("input, textarea, select, [data-no-swipe]")
-              ) {
-                start.current = {
-                  id: t.identifier,
-                  x: t.clientX,
-                  y: t.clientY,
-                  time: e.timeStamp,
-                  peak: 0,
-                };
+    <Leaving of={ref} open={open}>
+      <dialog
+        ref={ref}
+        className={cx("ta-dialog ta-glass", className)}
+        data-level="thick"
+        data-variant={variant}
+        data-swipe={swipeToClose || undefined}
+        onTouchStart={
+          swipeToClose
+            ? (e) => {
+                release();
+                const t = e.touches[0];
+                if (
+                  e.touches.length === 1 &&
+                  t &&
+                  !scrolled(e.target as Element, e.currentTarget) &&
+                  (e.target as Element).closest("dialog") === e.currentTarget &&
+                  !(e.target as Element).closest("input, textarea, select, [data-no-swipe]")
+                ) {
+                  start.current = {
+                    id: t.identifier,
+                    x: t.clientX,
+                    y: t.clientY,
+                    time: e.timeStamp,
+                    peak: 0,
+                  };
+                }
               }
-            }
-          : undefined
-      }
-      onTouchMove={
-        swipeToClose
-          ? (e) => {
-              const dy = distance(e);
-              if (start.current) {
-                e.currentTarget.toggleAttribute("data-dragging", start.current.peak > 0);
-                e.currentTarget.style.setProperty("--sheet-pull", `${dy}px`);
+            : undefined
+        }
+        onTouchMove={
+          swipeToClose
+            ? (e) => {
+                const dy = distance(e);
+                if (start.current) {
+                  e.currentTarget.toggleAttribute("data-dragging", start.current.peak > 0);
+                  e.currentTarget.style.setProperty("--sheet-pull", `${dy}px`);
+                }
               }
-            }
-          : undefined
-      }
-      onTouchEnd={
-        swipeToClose
-          ? (e) => {
-              const dy = distance(e);
-              const from = start.current;
-              const el = e.currentTarget;
-              if (from && completesSwipe(dy, from.peak, el.clientHeight, e.timeStamp - from.time)) {
-                finishSwipe(el, onClose);
+            : undefined
+        }
+        onTouchEnd={
+          swipeToClose
+            ? (e) => {
+                const dy = distance(e);
+                const from = start.current;
+                const el = e.currentTarget;
+                if (
+                  from &&
+                  completesSwipe(dy, from.peak, el.clientHeight, e.timeStamp - from.time)
+                ) {
+                  finishSwipe(el, onClose);
+                }
+                release();
               }
-              release();
-            }
-          : undefined
-      }
-      onTouchCancel={release}
-      aria-labelledby={titleId}
-      onClose={(e) => {
-        if (e.target !== e.currentTarget) return;
-        release();
-        ref.current?.removeAttribute("data-dismissed");
-        if (open) onClose();
-      }}
-      onCancel={(e) => {
-        if (e.target !== e.currentTarget) return;
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="ta-dialog__inner">
-        <header className="ta-dialog__header">
-          <h2 id={titleId} className="ta-title">
-            {title}
-          </h2>
-          <IconButton label="Close" icon={<X size={20} />} onClick={onClose} />
-        </header>
-        <div className="ta-dialog__body">{children}</div>
-        {actions && <footer className="ta-dialog__actions">{actions}</footer>}
-      </div>
-    </dialog>
+            : undefined
+        }
+        onTouchCancel={release}
+        aria-labelledby={titleId}
+        onClose={(e) => {
+          if (e.target !== e.currentTarget) return;
+          release();
+          ref.current?.removeAttribute("data-dismissed");
+          if (open) onClose();
+        }}
+        onCancel={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          onClose();
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="ta-dialog__inner">
+          <header className="ta-dialog__header">
+            <h2 id={titleId} className="ta-title">
+              {title}
+            </h2>
+            <IconButton label="Close" icon={<X size={20} />} onClick={onClose} />
+          </header>
+          <div className="ta-dialog__body">{children}</div>
+          {actions && <footer className="ta-dialog__actions">{actions}</footer>}
+        </div>
+      </dialog>
+    </Leaving>
   );
 }
