@@ -42,7 +42,8 @@ Run the live gallery with `pnpm --filter @tonearm/design dev`.
 | `regular` | Panels and cards | Default |
 | `thick` | Sidebar, player bar, tab bar, sheets, dialogs | Most blur |
 
-Desktop, mobile and the server admin have **Settings → Advanced materials**.
+Desktop and mobile have these under **Settings → Appearance → Advanced**, the
+server admin under **Settings → Theme and surfaces → Advanced**.
 Glass starts at 65% transparency. At 0% the tint is opaque. At 100% the tint
 is clear and the blurred backdrop and rim remain visible. Each overlapping pane
 filters the light behind it, including any glass beneath it.
@@ -85,7 +86,7 @@ The base tokens are the dark theme. `themes` in `tokens.json` holds partial
 overrides; the build writes each as a `:root[data-theme="…"]` block and runs
 the whole contrast check for it. The cream **light** theme washes what shows
 through glass toward white instead of darkening it, and uses dark grain.
-People choose Dark, Light or Match system under **Advanced materials**.
+People choose Dark, Light or Match system under **Theme and surfaces**.
 Components never pick colours per theme: anything theme-dependent is a token
 (`color.shadow.*`, `color.scrim`, `color.base.well`, `color.text.max`).
 

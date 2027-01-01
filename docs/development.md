@@ -49,6 +49,12 @@ versions such as `1.2.3` or `1.2.3-rc.1` for component releases.
 | `shared` | Default version inherited by the Rust library crates |
 | `crates` | Optional version overrides by Cargo name. For example, `"crates": { "tonearm-engine": "0.3.0" }` versions the engine independently. Remove an override to restore inheritance. |
 
+Raise `server`, `desktop` and `mobile` to a new major or minor version
+together. The apps tell people when theirs differs from the server's. Patch
+versions can move on their own. Tag an app release with the version in
+`desktop` and `mobile`: the optional update notice compares the newest GitHub
+release with the installed app.
+
 `pnpm build`, the app's `pnpm tauri` commands and `pnpm android:release`
 sync before building. Docker reads the manifest inside the build, including
 when building directly with Compose. For direct Cargo commands, run

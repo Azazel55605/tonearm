@@ -4,33 +4,81 @@
 [![Release app](https://github.com/Azazel55605/tonearm/actions/workflows/release-app.yml/badge.svg)](https://github.com/Azazel55605/tonearm/actions/workflows/release-app.yml)
 [![Release image](https://github.com/Azazel55605/tonearm/actions/workflows/release-image.yml/badge.svg)](https://github.com/Azazel55605/tonearm/actions/workflows/release-image.yml)
 
-A bit-perfect music player ecosystem: a self-hosted media server for your NAS
-or Linux box, plus native Rust-based desktop and mobile apps that play local
-files, stream from the server, and send audio to network renderers.
+A bit-perfect music player for your own library. The apps for Linux, Windows,
+Android and Android TV play files on the device, stream from a server you run
+yourself and send music to the speakers around your home.
 
-> **Status:** Phase 1 (server) complete: the server scans a library (tags,
-> CUE sheets, artwork), serves a documented REST API with search and
-> byte-exact streaming, and has a web admin for folders, scans and users.
-> The Linux and Android players browse the server library and stream original
-> tracks through the Rust engine. Android also supports background playback
-> and media controls on the lock screen. Both apps can cast server-library tracks
-> through a shared server receiver or directly from the app's network.
-> See [`docs/PLAN.md`](docs/PLAN.md) for the roadmap.
+![The desktop app: an album grid, with a track playing bit-perfect](docs/design/images/desktop.png)
 
-The project website lives in [`apps/site`](apps/site); see [`docs/site.md`](docs/site.md).
+## What it does
 
-![Desktop app concept: glass sidebar, album grid and player bar](docs/design/images/desktop.png)
+- **Bit-perfect playback.** PCM up to 32-bit / 384 kHz, from stereo to 7.1.
+  Tonearm changes the audio only when you ask for it or the output needs it.
+- **Signal Path.** A live report from the file to the output that says whether
+  the audio is untouched, and names each step that changes it.
+- **Your own server.** Runs in Docker. It scans tags, CUE sheets and artwork,
+  streams originals or MP3, and has accounts, backups, a web admin with search
+  and a [documented API](docs/development.md).
+- **Offline music.** Download albums, playlists or the whole library, or let
+  [dynamic downloads](docs/dynamic-downloads.md) keep a changing selection ready.
+- **Casting.** Chromecast and UPnP / DLNA receivers, including Sonos, with a
+  [picture and lyrics on the TV](#listening-room-on-chromecast).
+  [Tonearm Connect](#tonearm-connect) hands the queue to your other devices.
+- **Listening together.** [Rooms, collaborative playlists and guest
+  requests](docs/shared-listening-ui.md), and synchronized groups with
+  [Sendspin](docs/sendspin.md).
+- **Discovery that stays at home.** [Mixes, radio, recaps, a music map and
+  more](docs/discovery.md), worked out from your own library and history.
+- **Sound.** A parametric equalizer, crossfeed, [loudness
+  normalization](docs/loudness.md), crossfade and [smart fades](docs/smart-fades.md).
+- **Ambient sound.** [34 generated sounds](docs/ambient-soundscapes.md), from
+  rain and a forest at dawn to a coffee shop. They work without a server.
+- **Extras.** [Listening scenes](docs/listening-scenes.md), [music
+  cards](docs/music-cards.md), [Home Assistant](integrations/home-assistant/README.md),
+  [Govee lighting](docs/lighting.md), [streaming services and internet
+  radio](docs/providers.md), and a [player in the browser](docs/browser-player.md).
 
-## Highlights (planned)
+![Now playing, with the cover and the queue](docs/design/images/desktop-now-playing.png)
 
-- **Bit-perfect playback** as a first-class feature, with hi-res PCM up to
-  32-bit / 384 kHz and DSD.
-- **Signal Path** — a live, per-stage report (Source → Transport → Decoder →
-  Processing → Output) showing whether audio reaches the device unmodified.
-- **Self-hosted server** in Docker: library scanning, streaming with HTTP Range,
-  transcoding profiles, users and API tokens, full web admin UI, documented API.
-- **Casting** to UPnP/DLNA and Chromecast, with AirPlay planned.
-- **One design system** shared by the desktop app, mobile app and admin UI.
+Tonearm has no telemetry, no ads and no central account. Online lookups start
+off. That includes the check for new versions.
+
+## Get started
+
+**Only the app.** Get it for Windows or Linux from the
+[releases](https://github.com/Azazel55605/tonearm/releases), or use an
+[Arch package](packaging/arch). For Android phones and TVs, [build the
+APK](docs/development.md#android-app) for now. On first start, choose **On this device**, add a folder and play. You can skip the setup
+and open it later under **Settings → About**.
+
+**With a server.** Copy [`docker-compose.example.yml`](docker-compose.example.yml)
+to `docker-compose.yml`, set your music folder and start it:
+
+```sh
+docker compose up -d
+```
+
+Open `http://your-server:8350`, create the first account and add `/music`
+under **Folders & scans**. In the app, choose **On a Tonearm server** and enter
+the same address.
+
+Keep the server and the apps on the same release, such as 0.2.x. The app tells
+you when they don't match.
+
+| Image | For |
+|---|---|
+| `latest` | Most servers. Includes FFmpeg for conversion and TV pictures. |
+| `latest-slim` | Streaming original files only, without FFmpeg. |
+| `latest-nvidia` | TV pictures up to 4K with an [NVIDIA GPU](#nvidia-acceleration-in-docker). |
+
+## Status
+
+Tonearm is under active development and hasn't reached 1.0. Automated tests
+cover the engine, server and interface. Behaviour that depends on a particular
+DAC, phone, TV or receiver is tracked in the [device
+checklist](docs/testing/manual-checklist.md). DSD files, macOS, iOS and AirPlay
+aren't supported yet. The [plan](docs/PLAN.md) lists what came when and what's open. The
+source of the website is in [`apps/site`](apps/site).
 
 ## Music providers
 
@@ -331,7 +379,7 @@ App-hosted casting and known audio-only Cast receivers use audio only.
 
 Version tags publish the NVIDIA build for **Linux amd64** alongside the full
 and slim images. For TrueNAS Custom Apps, select
-`ghcr.io/azazel55605/tonearm:latest-nvidia` (or pin `0.1.5-nvidia`), assign
+`ghcr.io/azazel55605/tonearm:latest-nvidia` (or pin a version such as `0.1.5-nvidia`), assign
 the GPU and set `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility`. Keep your
 music and config mounts and network settings.
 
