@@ -15,7 +15,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { skipFocus } from "./skipFocus";
 import { dismissTvPopup, tvPopupOpen, watchTvPopups } from "./tvRemote";
 import { useCoverTheme } from "./appearance";
-import { analysisDetails, useAnalysis } from "./analysis";
+import { analysisDetails, useAnalysis, useChapterStarts } from "./analysis";
+import { flyToPlayer, watchPresses } from "./flyToPlayer";
+import { watchUnderGlass } from "./underGlass";
 import { ListeningRoom, useListeningRoom, ViewActions } from "./ListeningRoom";
 import { useMediaQuery } from "./useMediaQuery";
 import { defaultBindings, ShortcutSettings, useShortcuts } from "./Shortcuts";
@@ -729,7 +731,10 @@ function Connected({
     shuffleLibrary: own(routed.shuffleLibrary),
     enqueue: followingLive
       ? () => say(`Leave ${followed?.name ?? "the station"} to change the queue`)
-      : routed.enqueue,
+      : (tracks, where) => {
+          flyToPlayer(tracks[0]);
+          return routed.enqueue(tracks, where);
+        },
   };
   // Live preview changes a local ambient track playing here, never a receiver's.
   const castingTo = route.target?.device.name ?? null;
@@ -821,6 +826,8 @@ function Connected({
   useEffect(() => {
     document.documentElement.dataset.playback = p.playing ? "playing" : "paused";
   }, [p.playing]);
+  useEffect(() => watchPresses(), []);
+  useEffect(() => (narrow ? watchUnderGlass() : undefined), [narrow]);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
@@ -917,6 +924,7 @@ function Connected({
   // Live stations and ambient sound have no lyrics.
   const liveStation = !!streamed?.live || !!p.current?.ambient;
   const waveform = analysis?.status === "ready" ? analysis.waveform : undefined;
+  const chapterStarts = useChapterStarts(p.current);
   // Lyrics for the current track, from its tags or a .lrc file on the server.
   useEffect(() => {
     if (trackId === undefined || liveStation) return;
@@ -2591,6 +2599,7 @@ function Connected({
                 <MobileNowPlaying
                   viewActions={views}
                   loop={loop}
+                  chapters={chapterStarts}
                   trackMenu={trackMenu}
                   detailsExtra={personalDetails}
                   follow={followed}
@@ -2820,6 +2829,7 @@ function Connected({
                   visualizer={room ? undefined : visualizer}
                   waveform={waveform}
                   loop={loop?.markers}
+                  chapters={chapterStarts}
                   buffered={p.bufferedMs === null ? undefined : p.bufferedMs / 1000}
                   track={track}
                   favourite={p.current && !p.current.ambient ? currentHeart : undefined}

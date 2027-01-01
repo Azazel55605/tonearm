@@ -68,6 +68,20 @@ body {
   padding-block-end: max(env(safe-area-inset-bottom), var(--ta-space-2));
   pointer-events: none;
 }
+/* A thin line of light on the player's upper edge while a page passes beneath it. */
+.app-mobile__dock > .ta-mini-player::after {
+  content: "";
+  position: absolute;
+  inset: 0 var(--ta-space-5) auto;
+  block-size: 1px;
+  background: linear-gradient(90deg, transparent, var(--ta-color-text-secondary), transparent);
+  opacity: 0;
+  transition: opacity var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+  pointer-events: none;
+}
+:root[data-under-glass] .app-mobile__dock > .ta-mini-player::after {
+  opacity: 0.7;
+}
 .app-mobile__dock > * {
   pointer-events: auto;
 }
@@ -479,6 +493,8 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-album__art {
+  display: block;
+  overflow: hidden;
   inline-size: min(220px, 100%);
   aspect-ratio: 1;
   object-fit: cover;
@@ -491,6 +507,117 @@ html[data-tv] .app-connect .app-form {
   gap: var(--ta-space-2);
   min-inline-size: 0;
   flex: 1 1 16rem;
+}
+
+.app-album__art > * {
+  display: grid;
+  inline-size: 100%;
+  border-radius: inherit;
+}
+.app-album__art[data-round] {
+  border-radius: 50%;
+}
+
+/* The cover's own light behind it: one still gradient, darkened toward the page so the text on it
+   keeps its contrast. It reaches the edges of the page. */
+.app-hero {
+  position: relative;
+  isolation: isolate;
+}
+.app-hero .app-album {
+  margin-block-end: var(--ta-space-8);
+}
+.app-hero__wash {
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--app-page-start)) calc(-1 * var(--app-page-side))
+    calc(-1 * var(--ta-space-8));
+  background:
+    radial-gradient(
+      28rem 50% at 9rem 50%,
+      color-mix(in srgb, var(--ta-art-vibrant) 30%, transparent),
+      transparent
+    ),
+    linear-gradient(var(--ta-art-tint), transparent);
+  pointer-events: none;
+}
+
+/* Takes no room itself; the bar inside slides in once the header has scrolled away. */
+.app-slim {
+  position: sticky;
+  z-index: var(--ta-z-sticky);
+  /* Sticky boxes stop at the scroller's padding; this one goes up to its edge. */
+  inset-block-start: calc(-1 * var(--app-page-start));
+  block-size: 0;
+  pointer-events: none;
+}
+.app-slim__bar {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: calc(-1 * var(--app-page-side));
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+  padding: var(--app-slim-top, var(--ta-space-2)) var(--app-page-side) var(--ta-space-2);
+  background: color-mix(in srgb, var(--ta-color-base-plinth-raised), var(--ta-art-tint) 60%);
+  /* The lit edge of glass with the page passing beneath. */
+  border-block-end: 1px solid var(--ta-art-rim);
+  box-shadow: 0 var(--ta-space-2) var(--ta-space-6) var(--ta-color-shadow-soft, transparent);
+  opacity: 0;
+  translate: 0 -30%;
+  visibility: hidden;
+  transition:
+    opacity var(--ta-motion-duration-base) var(--ta-motion-easing-standard),
+    translate var(--ta-motion-duration-base) var(--ta-motion-easing-standard),
+    visibility 0s var(--ta-motion-duration-base);
+}
+.app-slim[data-shown] .app-slim__bar {
+  opacity: 1;
+  translate: 0 0;
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.app-slim__art {
+  flex: none;
+  overflow: hidden;
+  inline-size: var(--ta-space-10);
+  border-radius: var(--ta-radius-sm);
+}
+.app-slim__art > * {
+  display: grid;
+  inline-size: 100%;
+  border-radius: inherit;
+}
+.app-slim__art[data-round] {
+  border-radius: 50%;
+}
+.app-slim__title {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--ta-font-weight-semibold);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-slim__bar {
+    translate: none;
+    transition: none;
+  }
+}
+
+/* A cover on its way to the player, over everything else. */
+.app-flying {
+  position: fixed;
+  z-index: var(--ta-z-toast, 1000);
+  inset: 0 auto auto 0;
+  inline-size: 56px;
+  block-size: 56px;
+  object-fit: cover;
+  border-radius: var(--ta-radius-sm);
+  box-shadow: var(--ta-glass-shadow);
+  pointer-events: none;
 }
 
 .app-crumbs ol {
@@ -642,7 +769,7 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-folder svg,
-.app-device svg {
+.app-device > svg {
   flex: none;
   color: var(--ta-color-text-secondary);
 }
@@ -763,6 +890,16 @@ html[data-tv] .app-connect .app-form {
 .app-pane.app-pane--panes[data-covered] {
   translate: 0 -200vh;
 }
+/* Pages scroll right up to the edge here, so the glass rim is drawn over them, not behind. */
+.app-pane.app-pane--panes {
+  box-shadow:
+    inset 0 18px 32px -20px var(--ta-glass-inner-light),
+    inset 0 -1px 0 rgb(0 0 0 / 0.22);
+}
+.app-pane.app-pane--panes::before {
+  z-index: 3;
+  box-shadow: inset 0 1px 0 var(--ta-glass-specular);
+}
 .app-pane--panes::after {
   content: "";
   position: absolute;
@@ -783,6 +920,8 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-scroll {
+  --app-page-start: var(--ta-space-6);
+  --app-page-side: var(--ta-space-6);
   min-block-size: 0;
   overflow: auto;
   padding: var(--ta-space-6);
@@ -809,6 +948,9 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-scroll--detail > .app-scroll {
+  --app-page-start: calc(max(env(safe-area-inset-top), var(--ta-space-6)) + var(--ta-space-2));
+  --app-page-side: var(--ta-space-4);
+  --app-slim-top: max(env(safe-area-inset-top), var(--ta-space-2));
   block-size: 100%;
 }
 
@@ -1500,6 +1642,29 @@ html[data-tv] .app-connect .app-form {
   transition: stroke-dashoffset var(--ta-motion-duration-base) var(--ta-motion-easing-standard);
 }
 
+/* The tick draws itself inside the closed ring. */
+.app-dl-button__tick {
+  inline-size: 18px;
+  block-size: 18px;
+  fill: none;
+  stroke: var(--ta-color-text-primary);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  animation: app-tick var(--ta-motion-duration-slow) var(--ta-motion-easing-standard);
+}
+@keyframes app-tick {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-dl-button__tick {
+    animation: none;
+  }
+}
+
 .app-dl-button__dot {
   position: absolute;
   inset-block-start: 1px;
@@ -2152,6 +2317,12 @@ html[data-tv] .app-connect .app-form {
 }
 .app-you__totals dd {
   margin: 0;
+}
+.app-you__rhythm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--ta-space-8);
+  margin-block-end: var(--ta-space-8);
 }
 .app-you__tops {
   display: grid;

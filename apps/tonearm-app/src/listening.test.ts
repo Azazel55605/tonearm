@@ -5,8 +5,15 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => p,
 }));
 
-const { FavouriteStore, makeListeningApi, reportFavourites, groupByDay, dayLabel, ago } =
-  await import("./listening");
+const {
+  FavouriteStore,
+  makeListeningApi,
+  reportFavourites,
+  groupByDay,
+  dayLabel,
+  ago,
+  listeningRhythm,
+} = await import("./listening");
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -154,4 +161,35 @@ it("stores only the station definition and draws batches separately", async () =
     ["POST", "radio/next", { station, exclude: [-2], recent: [-3] }],
     ["DELETE", "radio/stations/abc"],
   ]);
+});
+
+describe("listeningRhythm", () => {
+  const now = new Date(2027, 0, 1, 15).getTime(); // a Friday
+  const at = (...d: [number, number, number, number]) => new Date(...d).getTime();
+
+  it("sorts hours into the last seven days and the hours of the week", () => {
+    const { bars, week } = listeningRhythm(
+      [
+        [at(2026, 11, 31, 23), 1000],
+        [at(2027, 0, 1, 9), 2000],
+        [at(2027, 0, 1, 10), 500],
+      ],
+      "week",
+      now,
+    );
+    expect(bars).toHaveLength(7);
+    expect(bars.slice(-2).map((b) => [b.name, b.ms])).toEqual([
+      ["Thursday 31 December", 1000],
+      ["Friday 1 January", 2500],
+    ]);
+    expect(week[3]?.[23]).toBe(1000);
+    expect(week[4]?.[9]).toBe(2000);
+  });
+
+  it("groups a year by month, across the turn of the year", () => {
+    const { bars } = listeningRhythm([[at(2026, 10, 30, 12), 700]], "year", now);
+    expect(bars).toHaveLength(12);
+    expect(bars.at(-1)?.name).toBe("January 2027");
+    expect(bars.find((b) => b.name === "November 2026")?.ms).toBe(700);
+  });
 });

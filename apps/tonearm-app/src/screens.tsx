@@ -3,6 +3,7 @@ import { SoundSection } from "./SoundSettings";
 import { tvTextField } from "./tvRemote";
 import { AndroidOutputSettings } from "./AndroidAudio";
 import type { CastRoute } from "./useCastPlayer";
+import { ItemHero } from "./ItemHero";
 import { OtherEditions } from "./OtherEditions";
 import { AlbumCredits, type PersonRef } from "./AlbumCredits";
 import { DiscogsEdition } from "./DiscogsEdition";
@@ -37,9 +38,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
-  Cast,
-  MonitorSpeaker,
   ChevronRight,
   Download,
   FolderOpen,
@@ -55,7 +53,6 @@ import {
   X,
   ListFilter,
   Server,
-  Speaker,
   Radio,
   Shuffle,
   HardDrive,
@@ -69,11 +66,14 @@ import {
   useMenuTrigger,
   type MenuPoint,
   AlbumGrid,
+  ArtMosaic,
   Breadcrumbs,
   Artwork,
   Button,
   Checkbox,
   EmptyState,
+  DeviceDrawing,
+  deviceKind,
   Dialog,
   Glass,
   IconButton,
@@ -1061,7 +1061,7 @@ function AlbumPages({
           />
         )}
       </div>
-      <AlbumGrid label="Albums">
+      <AlbumGrid label="Albums" arrive={`albums-${library.kind}`}>
         {albums.map((a) => (
           <AlbumCard
             key={a.id}
@@ -1071,6 +1071,7 @@ function AlbumPages({
             badge={formatBadge(a.format)}
             onOpen={() => onOpen(a)}
             onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+            onPlay={menu ? () => menu.play({ kind: "album", album: a }) : undefined}
             downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
           />
         ))}
@@ -1098,7 +1099,7 @@ function ArtistsView({ onOpen, active }: { onOpen: (a: Artist) => void; active: 
   }
   return (
     <>
-      <AlbumGrid label="Artists">
+      <AlbumGrid label="Artists" arrive={`artists-${library.kind}`}>
         {data.items.map((a) => (
           <AlbumCard
             key={a.id}
@@ -1107,6 +1108,7 @@ function ArtistsView({ onOpen, active }: { onOpen: (a: Artist) => void; active: 
             artUrl={artUrl(a.artworkId, 384)}
             onOpen={() => onOpen(a)}
             onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+            onPlay={menu ? () => menu.play({ kind: "artist", artist: a }) : undefined}
             downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
           />
         ))}
@@ -1133,15 +1135,39 @@ export const ArtistScreen = memo(function ArtistScreen({
   const summary = data ?? artist;
   const favourites = useFavourites();
   const artistHeart = favouriteOf(favourites, "artist", summary.id);
+  const play = menu ? () => menu.play({ kind: "artist", artist: summary }) : undefined;
+  // Nobody keeps pictures of artists, so their records stand in for them. Until those are
+  // known, the one cover that is.
+  const covers = (data?.albums ?? []).flatMap((a) => (a.artwork ? [a.artwork.id] : [])).slice(0, 4);
+  if (!covers.length && summary.artworkId !== null) covers.push(summary.artworkId);
   return (
     <>
-      <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
-        Back
-      </Button>
-      <Head label="Artist" title={summary.name}>
+      <ItemHero
+        label="Artist"
+        title={summary.name}
+        art={
+          <ArtMosaic
+            urls={covers.map((id) => artUrl(id, covers.length < 4 ? 384 : 256))}
+            seed={summary.name}
+          />
+        }
+        colours={artUrl(covers[0], 96)}
+        seed={summary.name}
+        round
+        playLabel={`Play ${summary.name}`}
+        onPlay={play}
+        onBack={onBack}
+      >
         <p className="ta-secondary">
           {plural(summary.albumCount, "album", "albums")} ·{" "}
           {plural(summary.trackCount, "track", "tracks")}
+        </p>
+        <div>
+          {play && (
+            <Button variant="primary" icon={<Play size={16} />} onClick={play}>
+              Play all
+            </Button>
+          )}
           {artistHeart && <FavouriteButton {...artistHeart} />}
           {menu && (
             <MenuButton
@@ -1149,8 +1175,8 @@ export const ArtistScreen = memo(function ArtistScreen({
               onMenu={(at) => menu.open({ kind: "artist", artist: summary }, at)}
             />
           )}
-        </p>
-      </Head>
+        </div>
+      </ItemHero>
       {error && <Problem message={error} />}
       {!data && !error && <AlbumGridSkeleton label="Loading albums…" />}
       <AlbumGrid label={`Albums by ${summary.name}`}>
@@ -1163,6 +1189,7 @@ export const ArtistScreen = memo(function ArtistScreen({
             badge={formatBadge(a.format)}
             onOpen={() => onOpenAlbum(a)}
             onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+            onPlay={menu ? () => menu.play({ kind: "album", album: a }) : undefined}
             downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
           />
         ))}
@@ -1545,6 +1572,7 @@ const FolderContents = memo(function FolderContents({
                     artUrl={artUrl(f.artworkId, 384)}
                     onOpen={() => open(f)}
                     onMenu={menu ? (at) => menu.open({ kind: "folder", folder: f }, at) : undefined}
+                    onPlay={menu ? () => menu.play({ kind: "folder", folder: f }) : undefined}
                     downloaded={folderSaved(marks, f)}
                   />
                 ))}
@@ -1667,62 +1695,65 @@ export const AlbumScreen = memo(function AlbumScreen({
   const length = minutes < 1 ? "under a minute" : `${minutes} min`;
   return (
     <>
-      <Button variant="ghost" icon={<ArrowLeft size={16} />} onClick={onBack} className="app-back">
-        Back
-      </Button>
-      <header className="app-album">
-        {a.artwork ? (
-          <img className="app-album__art" src={artUrl(a.artwork.id, mobile ? 384 : 512)} alt="" />
-        ) : (
-          <div className="app-album__art" aria-hidden="true" />
-        )}
-        <div className="app-album__text">
-          <span className="ta-label">Album</span>
-          <h1 className="ta-headline">{a.title}</h1>
-          <p className="ta-secondary">
-            {a.artist.name}
-            {a.year ? ` · ${a.year}` : ""} · {a.trackCount} tracks · {length}
-            {formatBadge(a.format) ? ` · ${formatBadge(a.format)}` : ""}
-          </p>
-          <div>
+      <ItemHero
+        label="Album"
+        title={a.title}
+        art={
+          <Artwork
+            src={artUrl(a.artwork?.id, mobile ? 384 : 512)}
+            seed={`${a.artist.name} — ${a.title}`}
+            alt=""
+          />
+        }
+        colours={artUrl(a.artwork?.id, 96)}
+        seed={`${a.artist.name} — ${a.title}`}
+        playLabel="Play album"
+        onPlay={tracks.length ? () => onPlay(tracks, 0) : undefined}
+        onBack={onBack}
+      >
+        <p className="ta-secondary">
+          {a.artist.name}
+          {a.year ? ` · ${a.year}` : ""} · {a.trackCount} tracks · {length}
+          {formatBadge(a.format) ? ` · ${formatBadge(a.format)}` : ""}
+        </p>
+        <div>
+          <Button
+            variant="primary"
+            icon={<Play size={16} />}
+            onClick={() => onPlay(tracks, 0)}
+            disabled={tracks.length === 0}
+          >
+            Play album
+          </Button>
+          {mobile && <ReaderButton album={readerAlbum(a)} compact />}
+          {onQueue && mobile && (
+            <IconButton
+              label="Add to queue"
+              icon={<ListPlus size={20} />}
+              onClick={() => onQueue(tracks, "end")}
+              disabled={tracks.length === 0}
+            />
+          )}
+          {onQueue && !mobile && (
             <Button
-              variant="primary"
-              icon={<Play size={16} />}
-              onClick={() => onPlay(tracks, 0)}
+              variant="ghost"
+              icon={<ListPlus size={16} />}
+              onClick={() => onQueue(tracks, "end")}
               disabled={tracks.length === 0}
             >
-              Play album
+              Add to queue
             </Button>
-            {mobile && <ReaderButton album={readerAlbum(a)} compact />}
-            {onQueue && mobile && (
-              <IconButton
-                label="Add to queue"
-                icon={<ListPlus size={20} />}
-                onClick={() => onQueue(tracks, "end")}
-                disabled={tracks.length === 0}
-              />
-            )}
-            {onQueue && !mobile && (
-              <Button
-                variant="ghost"
-                icon={<ListPlus size={16} />}
-                onClick={() => onQueue(tracks, "end")}
-                disabled={tracks.length === 0}
-              >
-                Add to queue
-              </Button>
-            )}
-            {!mobile && <ReaderButton album={readerAlbum(a)} />}
-            {albumHeart && <FavouriteButton {...albumHeart} />}
-            {menu && (
-              <MenuButton
-                label={`More for ${a.title}`}
-                onMenu={(at) => menu.open({ kind: "album", album: a }, at)}
-              />
-            )}
-          </div>
+          )}
+          {!mobile && <ReaderButton album={readerAlbum(a)} />}
+          {albumHeart && <FavouriteButton {...albumHeart} />}
+          {menu && (
+            <MenuButton
+              label={`More for ${a.title}`}
+              onMenu={(at) => menu.open({ kind: "album", album: a }, at)}
+            />
+          )}
         </div>
-      </header>
+      </ItemHero>
       <ItemTags item={{ kind: "album", id: a.id }} scope={scopeOf(a.id)} title={a.title} />
       {error && <Problem message={error} />}
       {!data && !error && <TrackListSkeleton label="Loading tracks…" />}
@@ -1824,6 +1855,7 @@ export function SearchResults({
                 artUrl={artUrl(a.artworkId, 384)}
                 onOpen={() => onOpenArtist(a)}
                 onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+                onPlay={menu ? () => menu.play({ kind: "artist", artist: a }) : undefined}
                 downloaded={marks.done.has(downloadKey({ kind: "artist", artist: a }))}
               />
             ))}
@@ -1843,6 +1875,7 @@ export function SearchResults({
                 badge={formatBadge(a.format)}
                 onOpen={() => onOpenAlbum(a)}
                 onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+                onPlay={menu ? () => menu.play({ kind: "album", album: a }) : undefined}
                 downloaded={marks.done.has(downloadKey({ kind: "album", album: a }))}
               />
             ))}
@@ -1936,7 +1969,7 @@ export function OutputHub({
       <ul className="app-devices app-output-hub" aria-label="Output">
         <li>
           <button type="button" className="app-device" onClick={onDevice}>
-            <Speaker size={20} aria-hidden="true" />
+            <DeviceDrawing kind={deviceKind(outputName)} />
             <span className="app-device__text">
               <span>This device</span>
               <span className="ta-tertiary">{outputName}</span>
@@ -1946,7 +1979,7 @@ export function OutputHub({
         </li>
         <li>
           <button type="button" className="app-device" onClick={onReceivers}>
-            <Cast size={20} aria-hidden="true" />
+            <DeviceDrawing kind="network" />
             <span className="app-device__text">
               <span>Receivers</span>
               <span className="ta-tertiary">{receiversText}</span>
@@ -1957,7 +1990,7 @@ export function OutputHub({
         {onConnect && (
           <li>
             <button type="button" className="app-device" onClick={onConnect}>
-              <MonitorSpeaker size={20} aria-hidden="true" />
+              <DeviceDrawing kind="computer" />
               <span className="app-device__text">
                 <span>Tonearm Connect</span>
                 <span className="ta-tertiary">Your other phones and computers</span>
@@ -2058,7 +2091,7 @@ export function OutputList({
             void choose(d.id);
           }}
         >
-          <Speaker size={18} aria-hidden="true" />
+          <DeviceDrawing kind={deviceKind(`${d.name} ${d.id}`)} active={selected} />
           <span className="app-device__text">
             <span>{d.name}</span>
             <span className="ta-data ta-tertiary">{d.id}</span>
@@ -2180,7 +2213,7 @@ export function OutputList({
     <div className="app-output__links">
       {onReceivers && (
         <button type="button" className="app-device app-receivers-link" onClick={onReceivers}>
-          <Cast size={18} aria-hidden="true" />
+          <DeviceDrawing kind="network" />
           <span className="app-device__text">
             <span>Receivers</span>
             <span className="ta-tertiary">Chromecast and UPnP / DLNA devices</span>
@@ -2190,7 +2223,7 @@ export function OutputList({
       )}
       {onConnect && (
         <button type="button" className="app-device app-connect-link" onClick={onConnect}>
-          <MonitorSpeaker size={18} aria-hidden="true" />
+          <DeviceDrawing kind="computer" />
           <span className="app-device__text">
             <span>Tonearm Connect</span>
             <span className="ta-tertiary">Your other phones and computers</span>
@@ -2231,7 +2264,10 @@ export function OutputList({
         {problem}
         {list && (
           <Glass as="section" className="app-output__current" aria-label="Output in use">
-            <Speaker size={20} aria-hidden="true" />
+            <DeviceDrawing
+              kind={deviceKind(castRoute?.target?.device.name ?? inUse?.name ?? "")}
+              active
+            />
             <span className="app-device__text">
               <span>{playingOn}</span>
               {kind && <span className="ta-tertiary">{kind}</span>}

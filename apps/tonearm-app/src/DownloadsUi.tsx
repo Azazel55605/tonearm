@@ -403,6 +403,19 @@ export function DownloadsButton() {
   ]
     .filter(Boolean)
     .join(", ");
+  // The ring closes into a tick once everything has arrived.
+  const busy = progress !== null;
+  const [was, setWas] = useState(busy);
+  const [done, setDone] = useState(false);
+  if (was !== busy) {
+    setWas(busy);
+    setDone(was && !s.paused && !failed);
+  }
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(false), 2000);
+    return () => clearTimeout(timer);
+  }, [done]);
   const r = 13;
   const circumference = 2 * Math.PI * r;
   return (
@@ -413,8 +426,14 @@ export function DownloadsButton() {
       onClick={() => open?.()}
       icon={
         <span className="app-dl-button__icon">
-          <Download size={18} />
-          {progress !== null && (
+          {done ? (
+            <svg viewBox="0 0 24 24" className="app-dl-button__tick">
+              <path d="m6 12.5 4 4 8-9" pathLength={1} />
+            </svg>
+          ) : (
+            <Download size={18} />
+          )}
+          {(progress !== null || done) && (
             <svg viewBox="0 0 30 30" className="app-dl-button__ring" aria-hidden="true">
               <circle cx="15" cy="15" r={r} className="app-dl-button__track" />
               <circle
@@ -423,7 +442,7 @@ export function DownloadsButton() {
                 r={r}
                 className="app-dl-button__progress"
                 strokeDasharray={circumference}
-                strokeDashoffset={circumference * (1 - progress)}
+                strokeDashoffset={circumference * (1 - (progress ?? 1))}
               />
             </svg>
           )}

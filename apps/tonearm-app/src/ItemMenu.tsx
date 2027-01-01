@@ -4,7 +4,9 @@ import {
   memo,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -108,6 +110,8 @@ export type MenuItem =
 
 export interface MenuApi {
   open: (item: MenuItem, at: MenuPoint) => void;
+  /** Does what the menu's Play does, for a button on the item itself. */
+  play: (item: MenuItem) => void;
   /** Phone layout: menus open as sheets and track rows show only "⋯". */
   narrow: boolean;
 }
@@ -996,7 +1000,9 @@ export function ItemMenuHost({
     (item: MenuItem, at: MenuPoint) => setMenu({ item, at, open: true }),
     [],
   );
-  const api = useMemo(() => ({ open, narrow }), [open, narrow]);
+  const playItem = useRef<(item: MenuItem) => void>(() => {});
+  const play = useCallback((item: MenuItem) => playItem.current(item), []);
+  const api = useMemo(() => ({ open, play, narrow }), [open, play, narrow]);
 
   const run = (failed: string, f: () => Promise<void>) => {
     f().catch((e: unknown) => setFailure({ title: failed, message: errorText(e) }));
@@ -1039,6 +1045,10 @@ export function ItemMenuHost({
   const activeLibrary = useLibrarySource();
   const library =
     menu?.item.kind === "track" && trackSource ? trackSource(menu.item.track.id) : activeLibrary;
+  useLayoutEffect(() => {
+    playItem.current = (item) =>
+      menuActions(item, allHandlers, run, () => {}, notDownloaded, library)[0]?.[0]?.onSelect();
+  });
   const shown = menu ? describe(menu.item) : null;
   const infoShown = info ? describe(info) : null;
 

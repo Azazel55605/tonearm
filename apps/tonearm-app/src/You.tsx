@@ -1,5 +1,5 @@
 /** The You tab and its pages: favourites, history, stats, Discover and smart playlists. */
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Blend,
   CalendarDays,
@@ -19,9 +19,12 @@ import {
   AlbumCard,
   AlbumGrid,
   Button,
+  CountUp,
   Dialog,
   EmptyState,
   IconButton,
+  ListeningBars,
+  ListeningHours,
   RankedList,
   ScrollRow,
   Segmented,
@@ -41,11 +44,20 @@ import {
   Artwork,
   TrackListSkeleton,
 } from "@tonearm/design";
-import { artUrl, errorText, formatBadge, type Album, type Artist, type Track } from "./bridge";
+import {
+  artUrl,
+  errorText,
+  formatBadge,
+  trackArt,
+  type Album,
+  type Artist,
+  type Track,
+} from "./bridge";
 import {
   ago,
   favouriteOf,
   groupByDay,
+  listeningRhythm,
   timeOfDay,
   useFavourites,
   type FavouriteKind,
@@ -544,6 +556,7 @@ export function FavouritesScreen({
               artUrl={artUrl(a.artwork?.id, 384)}
               onOpen={() => onAlbum(a)}
               onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+              onPlay={menu ? () => menu.play({ kind: "album", album: a }) : undefined}
             />
           ))}
         </AlbumGrid>
@@ -557,6 +570,7 @@ export function FavouritesScreen({
               artUrl={artUrl(a.artworkId, 384)}
               onOpen={() => onArtist(a)}
               onMenu={menu ? (at) => menu.open({ kind: "artist", artist: a }, at) : undefined}
+              onPlay={menu ? () => menu.play({ kind: "artist", artist: a }) : undefined}
             />
           ))}
         </AlbumGrid>
@@ -727,6 +741,7 @@ export function StatsScreen({
   const [period, setPeriod] = useState<Period>("week");
   const stats = useLoad<Stats>(api && (() => api.stats(period)), [api, period]);
   const s = stats.data;
+  const rhythm = useMemo(() => (s?.hours ? listeningRhythm(s.hours, s.period) : null), [s]);
   return (
     <>
       <ViewTools>
@@ -743,13 +758,37 @@ export function StatsScreen({
           <dl className="app-you__totals">
             <div>
               <dt className="ta-label">Listening time</dt>
-              <dd className="ta-headline">{listeningLength(s.listenedMs)}</dd>
+              <dd className="ta-headline">
+                <CountUp value={s.listenedMs} format={listeningLength} />
+              </dd>
             </div>
             <div>
               <dt className="ta-label">Plays</dt>
-              <dd className="ta-headline">{s.plays.toLocaleString("en")}</dd>
+              <dd className="ta-headline">
+                <CountUp value={s.plays} format={(n) => n.toLocaleString("en")} />
+              </dd>
             </div>
           </dl>
+          {rhythm && s.plays > 0 && (
+            <div className="app-you__rhythm" key={s.period}>
+              <ListeningBars
+                title={
+                  s.period === "all"
+                    ? "The last 12 months"
+                    : s.period === "year"
+                      ? "Listening by month"
+                      : "Listening by day"
+                }
+                bars={rhythm.bars}
+              />
+              <ListeningHours
+                title={
+                  s.period === "all" ? "Hours of the week, last 12 months" : "Hours of the week"
+                }
+                week={rhythm.week}
+              />
+            </div>
+          )}
           <div className="app-you__tops">
             <section aria-labelledby="top-artists">
               <h2 id="top-artists" className="ta-title">
@@ -760,6 +799,16 @@ export function StatsScreen({
                 items={s.artists.map((r) => ({
                   key: `${r.artist.id}`,
                   title: r.artist.name,
+                  art: (
+                    <span data-round="">
+                      <Artwork
+                        src={artUrl(r.artist.artworkId, 96)}
+                        seed={r.artist.name}
+                        alt=""
+                        size={44}
+                      />
+                    </span>
+                  ),
                   count: playsText(r.plays),
                   onOpen: () => onArtist(r.artist),
                 }))}
@@ -775,6 +824,14 @@ export function StatsScreen({
                   key: `${r.album.id}`,
                   title: r.album.title,
                   subtitle: r.album.artist.name,
+                  art: (
+                    <Artwork
+                      src={artUrl(r.album.artwork?.id, 96)}
+                      seed={`${r.album.artist.name} — ${r.album.title}`}
+                      alt=""
+                      size={44}
+                    />
+                  ),
                   count: playsText(r.plays),
                   onOpen: () => onAlbum(r.album),
                 }))}
@@ -790,6 +847,14 @@ export function StatsScreen({
                   key: `${r.track.id}`,
                   title: r.track.title,
                   subtitle: r.track.artist.name,
+                  art: (
+                    <Artwork
+                      src={trackArt(r.track, 96)}
+                      seed={`${r.track.artist.name} — ${r.track.album.name}`}
+                      alt=""
+                      size={44}
+                    />
+                  ),
                   count: playsText(r.plays),
                   onOpen: () => onPlay([r.track], 0),
                 }))}

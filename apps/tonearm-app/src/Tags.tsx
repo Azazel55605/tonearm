@@ -489,6 +489,7 @@ export function TagScreen({
                 artUrl={artUrl(a.artwork?.id, 384)}
                 onOpen={() => onAlbum(a)}
                 onMenu={menu ? (at) => menu.open({ kind: "album", album: a }, at) : undefined}
+                onPlay={menu ? () => menu.play({ kind: "album", album: a }) : undefined}
               />
             ))}
           </AlbumGrid>

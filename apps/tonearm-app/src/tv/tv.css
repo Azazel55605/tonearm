@@ -49,6 +49,40 @@ html[data-tv] body {
   display: block;
 }
 
+/* ---------- Album light ---------- */
+
+/* Two still gradients at most, the newer fading in over the older: nothing is blurred and only
+   opacity moves, which slow TV chips can afford. The colours are darkened toward the plinth, so
+   text stays as readable as without them. */
+.tv-light {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.tv-light > span {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      75% 85% at 85% 0%,
+      color-mix(in srgb, var(--ta-art-vibrant) 45%, var(--ta-color-base-plinth)),
+      transparent 75%
+    ),
+    radial-gradient(70% 80% at 10% 100%, var(--ta-art-tint), transparent 75%),
+    var(--ta-color-base-plinth);
+  animation: tv-light-in calc(var(--ta-motion-duration-art) * 1.5) var(--tv-ease);
+}
+@keyframes tv-light-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-light > span {
+    animation: none;
+  }
+}
+
 /* ---------- Rail ---------- */
 
 .tv-rail {
@@ -607,7 +641,7 @@ html[data-tv] .tv-tile[data-tv-focus] {
   flex: none;
 }
 .tv-collection__art {
-  inline-size: calc(var(--ta-space-16) * 2);
+  inline-size: 100%;
   margin-block-end: var(--ta-space-2);
   border-radius: var(--ta-radius-lg);
 }
@@ -617,7 +651,7 @@ html[data-tv] .tv-tile[data-tv-focus] {
     inline-size: var(--ta-space-16);
   }
   .tv-collection__art {
-    inline-size: var(--ta-space-20);
+    inline-size: calc(var(--ta-space-20) + var(--ta-space-8));
   }
 }
 .tv-collection__title {

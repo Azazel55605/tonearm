@@ -1,9 +1,11 @@
 /** Receivers: Chromecast and UPnP / DLNA devices this app plays on or controls. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChannelSetting } from "./SoundSettings";
-import { Cast, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   Button,
+  DeviceDrawing,
+  deviceKind,
   Dialog,
   ReceiverAddress,
   ReceiverControls,
@@ -312,7 +314,7 @@ export function ReceiversScreen({
               aria-current={e.connected || undefined}
               onClick={() => onOpen(e)}
             >
-              <Cast size={18} aria-hidden="true" />
+              <DeviceDrawing kind={deviceKind(e.target.device.name)} active={e.connected} />
               <span className="app-device__text">
                 <span>{e.target.device.name}</span>
                 <span className="ta-tertiary">{sourceText(e)}</span>

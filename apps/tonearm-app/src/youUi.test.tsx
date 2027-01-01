@@ -112,6 +112,7 @@ describe("Stats", () => {
         artists: [{ plays: 8, artist: { id: 1, name: "Kito & Rhee" } }],
         albums: [],
         tracks: [{ plays: 5, track: track(3) }],
+        hours: [[Date.now() - 3_600_000, 54_120_000]],
       }),
     );
     render(
@@ -124,10 +125,13 @@ describe("Stats", () => {
     );
     await flush();
     expect(send).toHaveBeenCalledWith("GET", "stats?period=week");
-    expect(screen.getByText("15 h 2 min")).toBeTruthy();
+    // Once for screen readers from the start, and once as the number that counts up.
+    expect(screen.getAllByText("15 h 2 min").length).toBeGreaterThan(0);
     expect(
       within(screen.getByRole("list", { name: "Top artists" })).getByText("8 plays"),
     ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Listening by day" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Hours of the week" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: "Month" }));
     await flush();
     expect(send).toHaveBeenCalledWith("GET", "stats?period=month");

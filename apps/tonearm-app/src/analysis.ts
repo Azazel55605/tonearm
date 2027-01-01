@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TrackDetailsData } from "@tonearm/design";
-import { trackAnalysis } from "./bridge";
+import { trackAnalysis, type Track } from "./bridge";
+import { chapters } from "./personal";
 
 type Analysis = Awaited<ReturnType<typeof trackAnalysis>>;
 
@@ -48,4 +49,30 @@ export function useAnalysis(id?: number) {
     };
   }, [id]);
   return current && current.id === id ? current.data : undefined;
+}
+
+/** Shorter music rarely has chapters, and looking for them opens the file. */
+const CHAPTERS_FROM_MS = 10 * 60_000;
+
+/** Where the chapters of a long track begin, in seconds, for the seek bar. */
+export function useChapterStarts(track: Track | null): number[] | undefined {
+  const id =
+    track && !track.provider && !track.ambient && track.durationMs >= CHAPTERS_FROM_MS
+      ? track.id
+      : null;
+  const [current, setCurrent] = useState<{ id: number; starts: number[] }>();
+  useEffect(() => {
+    if (id === null) return;
+    let live = true;
+    void chapters(id).then(
+      (list) => live && setCurrent({ id, starts: list.map((c) => c.positionMs / 1000) }),
+      () => {
+        // The plain seek bar will do.
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  return current && current.id === id ? current.starts : undefined;
 }

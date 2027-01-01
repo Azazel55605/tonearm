@@ -1,6 +1,6 @@
 /** Favourites, history, stats and mixes: one API for both libraries, and the favourites store. */
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
-import type { FavouriteState, SmartRules } from "@tonearm/design";
+import type { FavouriteState, ListeningBar, SmartRules } from "@tonearm/design";
 import {
   deviceSend,
   errorText,
@@ -46,6 +46,56 @@ export interface Stats {
   artists: { plays: number; artist: Artist }[];
   albums: { plays: number; album: Album }[];
   tracks: { plays: number; track: Track }[];
+  /** `[start of the hour, milliseconds listened]`, for the last year at most. Older servers leave
+   * it out. */
+  hours?: [number, number][] | undefined;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Listening sorted into days (or months, for a year and longer) and hours of the week, in the
+ * listener's own time zone. */
+export function listeningRhythm(
+  hours: [number, number][],
+  period: Period,
+  now = Date.now(),
+): { bars: ListeningBar[]; week: number[][] } {
+  const byMonth = period === "year" || period === "all";
+  const keyOf = (d: Date) =>
+    byMonth ? `${d.getFullYear()}-${d.getMonth()}` : `${d.toDateString()}`;
+  const sums = new Map<string, number>();
+  const week = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  for (const [at, ms] of hours) {
+    const d = new Date(at);
+    sums.set(keyOf(d), (sums.get(keyOf(d)) ?? 0) + ms);
+    const day = week[(d.getDay() + 6) % 7];
+    if (day) day[d.getHours()] = (day[d.getHours()] ?? 0) + ms;
+  }
+  const today = new Date(now);
+  const count = byMonth ? 12 : period === "month" ? 30 : 7;
+  const bars = Array.from({ length: count }, (_, i): ListeningBar => {
+    const back = count - 1 - i;
+    // Noon, so that a day is never skipped or doubled when the clocks change.
+    const d = byMonth
+      ? new Date(today.getFullYear(), today.getMonth() - back, 1)
+      : new Date(new Date(now).setHours(12, 0, 0, 0) - back * DAY_MS);
+    const say = (options: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-GB", options);
+    return {
+      key: keyOf(d),
+      ms: sums.get(keyOf(d)) ?? 0,
+      name: byMonth
+        ? say({ month: "long", year: "numeric" })
+        : say({ weekday: "long", day: "numeric", month: "long" }),
+      label: byMonth
+        ? say({ month: "short" })
+        : period === "week"
+          ? say({ weekday: "short" })
+          : back % 7 === 0
+            ? say({ day: "numeric", month: "short" })
+            : undefined,
+    };
+  });
+  return { bars, week };
 }
 export interface MixSummary {
   id: string;

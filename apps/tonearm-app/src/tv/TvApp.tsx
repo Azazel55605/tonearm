@@ -9,7 +9,8 @@ import { useTvBack } from "./back";
 import { TvProvider, type TvContextValue } from "./context";
 import { sectionLabel, type TvEntry, type TvRoute, type TvSection } from "./nav";
 import { TvNotice } from "./parts";
-import { setTvOffline } from "./library";
+import { setTvOffline, tvTrackArt } from "./library";
+import { TvBackdrop } from "./TvBackdrop";
 import { useTvPlayer } from "./player";
 import { TvCollectionPage } from "./TvCollection";
 import { TvAmbient } from "./TvAmbient";
@@ -320,6 +321,7 @@ export function TvApp() {
 
   return (
     <TvProvider value={value}>
+      {!fullScreen && <TvBackdrop playing={tvTrackArt(playback?.current, "list")} page={route} />}
       <div className="tv" data-full={fullScreen || undefined} key={`${epoch}-${scope}`}>
         {/* `app-scroll` tells the remote to keep Up and Down inside the page, so a
             move between rows never jumps across to the rail. */}
