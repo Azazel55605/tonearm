@@ -327,33 +327,42 @@ export function useServerReports(
   useEffect(() => {
     latest.current = { ...p, output };
   });
-  const send = useCallback(() => {
-    const s = latest.current;
-    if (!s.current || s.current.id < 0) return;
-    void server
-      .report({
-        trackId: s.current.id,
-        positionMs: Math.round(s.positionMs),
-        state: s.state,
-        output: s.output,
-        signalPath: s.signalPath.stages.length ? overallStatus(s.signalPath) : null,
-      })
-      .then((command) => {
-        // An admin paused or stopped this stream on the server.
-        if (command === "pause") void player.command("pause");
-        if (command === "stop") void player.command("stop");
-      })
-      .catch(() => {});
-  }, []);
-  const trackId = p.current?.id;
+  // Keep the final stop behind any report already in flight. Drop superseded
+  // heartbeats and commands intended for a stream the listener has left.
+  const tail = useRef(Promise.resolve());
+  const trackId = p.current && p.current.id > 0 && p.state !== "stopped" ? p.current.id : null;
   const pathKnown = p.signalPath.stages.length > 0;
   useEffect(() => {
     if (!enabled) return;
+    let live = true;
+    const send = () => {
+      tail.current = tail.current
+        .then(async () => {
+          if (!live) return;
+          const s = latest.current;
+          const command = await server.report(
+            trackId === null
+              ? null
+              : {
+                  trackId,
+                  positionMs: Math.round(s.positionMs),
+                  state: s.state,
+                  output: s.output,
+                  signalPath: s.signalPath.stages.length ? overallStatus(s.signalPath) : null,
+                },
+          );
+          if (live && trackId !== null && command) await player.command(command);
+        })
+        .catch(() => {});
+    };
     send();
-    if (p.state !== "playing") return;
-    const id = setInterval(send, REPORT_EVERY_MS);
-    return () => clearInterval(id);
-  }, [send, trackId, p.state, pathKnown, output, enabled]);
+    const id =
+      trackId !== null && p.state === "playing" ? setInterval(send, REPORT_EVERY_MS) : undefined;
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [trackId, p.state, pathKnown, output, enabled]);
 }
 
 /** Where playback was, saved so the next start can carry on. */

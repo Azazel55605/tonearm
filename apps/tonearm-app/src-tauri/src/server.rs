@@ -48,6 +48,9 @@ fn yes() -> bool {
 #[derive(Debug, Clone)]
 struct Connection {
     offline: Arc<AtomicBool>,
+    // Per login. Serialize reports separately from the connection and player
+    // locks so a final stop cannot overtake a pending heartbeat.
+    reported: Arc<std::sync::Mutex<Option<i64>>>,
     downloads: Arc<Downloads>,
     client: Client,
     user: User,
@@ -170,6 +173,7 @@ impl Server {
                     .with_token(s.token);
                 Some(Connection {
                     offline: Arc::default(),
+                    reported: Arc::default(),
                     downloads: Downloads::open(
                         &downloads_dir,
                         client.clone(),
@@ -297,6 +301,7 @@ impl Server {
         );
         let connection = Connection {
             offline: Arc::default(),
+            reported: Arc::default(),
             downloads,
             client,
             user,
@@ -419,19 +424,37 @@ impl Server {
     /// Tells the server what this app is playing, for its Now streaming page.
     /// The app's name and this device's name are added here.
     /// Returns what an admin asked this app to do (`pause` or `stop`), if anything.
-    pub fn report(&self, mut report: serde_json::Value) -> Result<Option<String>, String> {
-        if report["trackId"].as_i64().is_some_and(|id| id < 0) {
+    pub fn report(&self, report: Option<serde_json::Value>) -> Result<Option<String>, String> {
+        let conn = self.read().ok_or("Connect to a server first.")?;
+        let mut last = conn
+            .reported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let current = report
+            .filter(|r| r["trackId"].as_i64().is_some_and(|id| id > 0) && r["state"] != "stopped");
+        let retiring = current.is_none();
+        let mut body = if let Some(active) = current {
+            // A lost reply can still mean the server accepted the report.
+            *last = active["trackId"].as_i64();
+            active
+        } else if let Some(id) = *last {
+            // Never send the device library ID, position or output. A pending
+            // command on the old stream no longer controls the current player.
+            serde_json::json!({"trackId":id, "positionMs":0, "state":"stopped"})
+        } else {
+            return Ok(None);
+        };
+        body["traceId"] = self.trace().id().into();
+        body["app"] = app_name().into();
+        body["device"] = device_name().into();
+        let reply = conn
+            .client
+            .post_json("playback", &body)
+            .map_err(|e| e.to_string())?;
+        if retiring {
+            *last = None;
             return Ok(None);
         }
-        if let Some(obj) = report.as_object_mut() {
-            obj.insert("traceId".into(), self.trace().id().into());
-            obj.insert("app".into(), app_name().into());
-            obj.insert("device".into(), device_name().into());
-        }
-        let reply = self
-            .client()?
-            .post_json("playback", &report)
-            .map_err(|e| e.to_string())?;
         Ok(reply["command"].as_str().map(str::to_owned))
     }
 

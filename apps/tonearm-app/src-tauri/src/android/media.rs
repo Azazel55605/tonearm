@@ -74,12 +74,15 @@ impl Session {
         })
     }
 
+    fn reported_id(&self) -> Option<i64> {
+        if self.state == "stopped" {
+            return None;
+        }
+        self.ids.get(self.index)?.parse().ok().filter(|id| *id > 0)
+    }
+
     fn report(&self) -> Option<Value> {
-        let track_id = self
-            .current()
-            .and_then(|t| t["id"].as_i64())
-            .or(self.last_track_id)
-            .filter(|id| *id > 0)?;
+        let track_id = self.reported_id()?;
         Some(json!({
             "trackId": track_id, "positionMs": self.position, "state": self.state,
             "output": self.output, "signalPath": (!self.path.stages.is_empty()).then(|| self.path.overall()),
@@ -176,8 +179,11 @@ pub(super) fn start_reporting() {
     let _ = REPORT.set(tx);
     std::thread::spawn(move || {
         loop {
-            // Sleep until an engine event when there is no active media session.
-            let active = session().active;
+            // A device file needs no periodic reports, even with its screen off.
+            let active = {
+                let s = session();
+                s.active && s.reported_id().is_some()
+            };
             if active {
                 if rx.recv_timeout(Duration::from_secs(5)) == Err(RecvTimeoutError::Disconnected) {
                     return;
@@ -185,12 +191,9 @@ pub(super) fn start_reporting() {
             } else if rx.recv().is_err() {
                 return;
             }
-            let (report, connection_epoch) = {
+            let (report, connection_epoch, track_id) = {
                 let s = session();
-                (s.report(), s.connection_epoch)
-            };
-            let Some(report) = report else {
-                continue;
+                (s.report(), s.connection_epoch, s.reported_id())
             };
             let Some(state) = super::state() else {
                 continue;
@@ -198,8 +201,11 @@ pub(super) fn start_reporting() {
             let Ok(Some(cmd)) = state.server.report(report) else {
                 continue;
             };
-            let current_epoch = session().connection_epoch;
-            if current_epoch == connection_epoch && matches!(cmd.as_str(), "pause" | "stop") {
+            let current = {
+                let s = session();
+                s.connection_epoch == connection_epoch && s.reported_id() == track_id
+            };
+            if current && !state.cast_system.active() && matches!(cmd.as_str(), "pause" | "stop") {
                 control(&cmd, 0);
             }
         }
@@ -233,14 +239,13 @@ pub fn remember<'a>(tracks: impl Iterator<Item = &'a QueueTrack>, replace: bool)
     }
 }
 
-pub fn reset() -> Option<Value> {
+pub fn reset() {
     super::auto::invalidate();
     if let Some(s) = super::state() {
         super::auto::forget(s);
     }
     let mut s = session();
     s.state = "stopped";
-    let report = s.report();
     s.connection_epoch += 1;
     s.active = false;
     s.last_track_id = None;
@@ -261,7 +266,6 @@ pub fn reset() -> Option<Value> {
     });
     drop(s);
     publish(&json!({"type":"state","state":"stopped"}));
-    report
 }
 
 pub fn snapshot() -> Option<Value> {
@@ -580,13 +584,14 @@ pub fn event(event: &PlayerEvent) -> bool {
             refresh_heart();
         }
     }
-    if matches!(
+    if (matches!(
         event,
         PlayerEvent::Track { .. }
             | PlayerEvent::State { .. }
             | PlayerEvent::SignalPath { .. }
             | PlayerEvent::QueueEnded
-    ) && let Some(tx) = REPORT.get()
+    ) || matches!(event, PlayerEvent::Queue { ids, .. } if ids.is_empty()))
+        && let Some(tx) = REPORT.get()
     {
         let _ = tx.try_send(());
     }

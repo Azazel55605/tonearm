@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { emptyPath, initialPlayer, reduce } from "./usePlayer";
-import type { Track } from "./bridge";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import {
+  emptyPath,
+  initialPlayer,
+  reduce,
+  useServerReports,
+  type PlaybackState,
+} from "./usePlayer";
+import { player, server, type Track } from "./bridge";
 
 const track = (id: number): Track => ({
   id,
@@ -41,6 +48,56 @@ const path = {
     },
   ],
 };
+
+describe("Now streaming", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function useReports({ id, state }: { id: number | null; state: PlaybackState }) {
+    useServerReports({ ...initialPlayer, current: id === null ? null : track(id), state }, "DAC");
+  }
+
+  it.each(["playing", "paused"] as const)(
+    "retires a %s stream without reporting device music",
+    async (state) => {
+      vi.useFakeTimers();
+      const report = vi.spyOn(server, "report").mockResolvedValue(null);
+      const { rerender } = renderHook(useReports, { initialProps: { id: 8, state } });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ trackId: 8, state }));
+      rerender({ id: -8, state });
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(report).toHaveBeenLastCalledWith(null);
+      expect(report).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("orders retirement after the in-flight report and ignores its command after the switch", async () => {
+    let resolve!: (command: "stop") => void;
+    const pending = new Promise<"stop">((done) => {
+      resolve = done;
+    });
+    const command = vi.spyOn(player, "command").mockResolvedValue(undefined);
+    const report = vi.spyOn(server, "report").mockResolvedValue(null).mockReturnValueOnce(pending);
+    const { rerender } = renderHook(useReports, { initialProps: { id: 9, state: "playing" } });
+    await act(async () => {});
+    rerender({ id: -2, state: "playing" });
+    expect(report).toHaveBeenCalledTimes(1);
+    await act(async () => resolve("stop"));
+    expect(report).toHaveBeenLastCalledWith(null);
+    expect(command).not.toHaveBeenCalled();
+    report.mockResolvedValueOnce("pause");
+    rerender({ id: 10, state: "playing" });
+    await act(async () => {});
+    expect(command).toHaveBeenCalledWith("pause");
+    rerender({ id: null, state: "stopped" });
+    await act(async () => {});
+    expect(report).toHaveBeenLastCalledWith(null);
+  });
+});
 
 describe("player state", () => {
   it("uses Connect metadata only once the engine confirms a queue, including repeats", () => {

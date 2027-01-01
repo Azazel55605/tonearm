@@ -309,11 +309,10 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
             s.tv.clear();
             s.tv_art.clear();
             s.playback().load(Vec::new(), 0, false, 0);
-            if let Some(report) = android::reset() {
-                let _ = s.server.report(report);
-            }
+            android::reset();
         }
         s.playback().send(tonearm_engine::Command::Stop);
+        let _ = s.server.report(None);
         s.sendspin.disable()?;
         s.weather.clear();
         s.server.disconnect();
@@ -433,7 +432,7 @@ async fn api_send(
 #[tauri::command]
 async fn report_playback(
     app: tauri::AppHandle,
-    report: serde_json::Value,
+    report: Option<serde_json::Value>,
 ) -> Result<Option<String>, String> {
     blocking(app, move |s| s.server.report(report)).await
 }

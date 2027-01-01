@@ -495,6 +495,41 @@ fn mp3_stream_cache_and_download_have_separate_lifetimes_and_report_conversion()
 }
 
 #[test]
+fn device_music_retires_playing_and_paused_streams_immediately() {
+    let lib = Library::new();
+    let track = lib.scan("stream.flac", 87);
+    let streams = || lib.server.get("streams").unwrap();
+    let send = |id: i64, state: &str| {
+        lib.server
+            .report(Some(
+                json!({"trackId": id, "positionMs": 120, "state": state}),
+            ))
+            .unwrap()
+    };
+    let mut previous = Value::Null;
+    for state in ["playing", "paused"] {
+        send(track["id"].as_i64().unwrap(), state);
+        let live = streams();
+        assert_eq!(live[0]["state"], state);
+        assert_ne!(live[0]["id"], previous);
+        previous = live[0]["id"].clone();
+        let path = format!("streams/{}/command", previous.as_str().unwrap());
+        lib.server
+            .client()
+            .unwrap()
+            .post_json(&path, &json!({"command":"pause"}))
+            .unwrap();
+        assert_eq!(send(-34, "playing"), None);
+        assert_eq!(streams(), json!([]));
+        assert_eq!(send(-35, "paused"), None);
+        assert_eq!(streams(), json!([]));
+    }
+    send(track["id"].as_i64().unwrap(), "playing");
+    lib.server.report(None).unwrap();
+    assert_eq!(streams(), json!([]));
+}
+
+#[test]
 fn car_browses_the_server_and_only_finished_downloads_when_offline() {
     let lib = Library::new();
     let track = lib.scan("Pop & Rock/Live/song.flac", 72);

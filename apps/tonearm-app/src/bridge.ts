@@ -305,15 +305,19 @@ export const server = {
   /** A request that changes something on the server, e.g. a playlist. */
   send: <T>(method: SendMethod, path: string, body?: unknown) =>
     invoke<T>("api_send", { method, path, body: body ?? null }),
-  /** What this app is playing, for the server's Now streaming page. */
-  report: (report: {
-    trackId: number;
-    positionMs: number;
-    state: "playing" | "paused" | "stopped";
-    output: string;
-    signalPath: string | null;
-    /** Returns what an admin asked this app to do, if anything. */
-  }) => invoke<"pause" | "stop" | null>("report_playback", { report }),
+  /**
+   * Returns a pending admin command. Pass null to close the previous server
+   * stream without disclosing local playback.
+   */
+  report: (
+    report: {
+      trackId: number;
+      positionMs: number;
+      state: "playing" | "paused" | "stopped";
+      output: string;
+      signalPath: string | null;
+    } | null,
+  ) => invoke<"pause" | "stop" | null>("report_playback", { report }),
 };
 
 type Get = <T>(path: string) => Promise<T>;
