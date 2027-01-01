@@ -117,6 +117,33 @@ queued snapshot contains sound settings only and cannot poll or locate anyone.
 Session consent also resets on connection changes. Don't persist searches,
 coordinates or grants in presets, names, storage, URLs or diagnostics.
 
+### Weather outside
+
+**Sounds → Weather outside** makes a whole soundscape from the weather and keeps
+it in step with the forecast and the sun while it plays. It is the one place
+that asks for the forecast repeatedly. `weather.live` in `ambientTimeline.ts`
+is its interface, and `weather_live.rs` runs it in the app rather than in the
+web view, so it goes on with the screen off.
+
+- The dialog sends nothing. Search and **Play** grant what they need for the
+  session, and say so. It follows the device's location or a chosen town.
+- While its own track plays on this device, it asks Open-Meteo every 20 minutes,
+  or 5 minutes after a failure. Paused, stopped, on another output or behind
+  another track, it asks for nothing. Offline it follows the last forecast.
+- The location is read once at Play. **Check now** reads it again. There is no
+  background location.
+- The track holds only sound settings: how it sounds now and the changes planned
+  for the coming hours. New plans replace those without a jump. The place is
+  only in memory and never in status events.
+- A track is at most six hours long, so Play queues four copies.
+- Turning the weather off, withdrawing the location it uses or changing servers
+  ends it. **Stop following** does too, and the sound goes on as it is.
+- Other outputs and TV don't follow the weather yet. They get a mild day without
+  the weather, unless **Allow on receivers, rooms and other players** is on.
+
+`tonearm-core`'s `ambient::weather` turns weather, time of day and a listening
+place into a mix. It is pure and has the tests for what sounds when.
+
 ### External services
 
 The app sends a typed place name to the [Open-Meteo geocoder](https://open-meteo.com/en/docs/geocoding-api)

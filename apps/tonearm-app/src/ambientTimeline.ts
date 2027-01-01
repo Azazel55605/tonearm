@@ -1,7 +1,8 @@
 /** Editing helpers. Keep location, consent and the unmodified mix separate. */
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { PlaceHit } from "@tonearm/design";
-import type { AmbientKeyframe, AmbientMix } from "./bridge";
+import type { AmbientKeyframe, AmbientMix, AmbientPreset, Track } from "./bridge";
 
 export const MAX_CHANGES = 24;
 
@@ -48,6 +49,35 @@ type WeatherMix =
       applied: false;
       reason: "off" | "consentOrOffline" | "locationUnavailable" | "forecastUnavailable";
     };
+
+export type LiveListening = "outside" | "window";
+export interface Sky {
+  /** WMO code. */
+  code: number;
+  temperature: number;
+  precipitation: number;
+  wind: number;
+  gusts: number;
+}
+/** What the app follows now. It never has the place. */
+export interface LiveWeather {
+  /** The track it belongs to. */
+  id: number;
+  listening: LiveListening;
+  device: boolean;
+  part: "night" | "dawn" | "day" | "dusk";
+  sky: Sky;
+  checkedAt: number;
+  /** The last check didn't get an answer. */
+  failed: boolean;
+  hours: { at: number; sky: Sky }[];
+}
+interface LiveStart {
+  track: Track;
+  /** The same kind of sound without the weather, for outputs where it isn't allowed. */
+  plain: AmbientPreset;
+  status: LiveWeather;
+}
 
 function desktopLocation() {
   return new Promise<GeolocationCoordinates | null>((resolve) => {
@@ -107,4 +137,41 @@ export const weather = {
     return invoke<PlaceHit[]>("weather_places", { query, version });
   },
   resolve,
+  /** A soundscape that keeps following the weather, run by the app itself. */
+  live: {
+    /** Asks for nothing that's already allowed. Call only when the listener presses Play. */
+    start: async (location: Location, listening: LiveListening): Promise<LiveStart> => {
+      const device = location === "device";
+      let s = await consent();
+      if (!s.consent.enabled || (device && !s.consent.deviceLocation))
+        s = await consent({
+          enabled: true,
+          deviceLocation: device || s.consent.deviceLocation,
+          sharedRooms: s.consent.sharedRooms,
+        });
+      const point = device ? (s.android ? null : await desktopLocation()) : location;
+      const request = {
+        version: s.version,
+        device,
+        latitude: point?.latitude ?? null,
+        longitude: point?.longitude ?? null,
+        listening,
+      };
+      return invoke<LiveStart>("weather_live_start", { request });
+    },
+    get: () => invoke<LiveWeather | null>("weather_live_get"),
+    onChange: (cb: (s: LiveWeather | null) => void) =>
+      listen<LiveWeather | null>("weather-live", (e) => cb(e.payload)),
+    listenFrom: (listening: LiveListening) =>
+      invoke<LiveWeather | null>("weather_live_listen", { listening }),
+    /** Asks again now, from where the device is now if it follows that. */
+    refresh: async (device: boolean) => {
+      const point = device && !(await consent()).android ? await desktopLocation() : null;
+      await invoke("weather_live_refresh", {
+        latitude: point?.latitude ?? null,
+        longitude: point?.longitude ?? null,
+      });
+    },
+    stop: () => invoke("weather_live_stop"),
+  },
 };

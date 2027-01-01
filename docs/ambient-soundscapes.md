@@ -11,6 +11,10 @@ the layers in the mixer. Try **Night train** for movement behind you,
 The All category includes the combinations, and search matches both their
 names and the sounds inside them. Save a copy to keep your adjustments.
 
+- **Weather outside**, above the sounds, follows the real weather where you are
+  or in a town you choose. Rain, wind, thunder and snow come and go with the
+  forecast, birds start at dawn and crickets take over on warm nights. Leave it
+  on all day. Choose **Outside** or **By the window**.
 - Expand **Room and motion** to choose a speaker layout, the acoustic space,
   reverb, evolution and cycle length. Evolution slowly brings different
   layers forward. The cycle sets the approximate pace. The levels and

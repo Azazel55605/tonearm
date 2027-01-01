@@ -3427,6 +3427,67 @@ button.app-podcasts__open {
   gap: var(--ta-space-4);
   min-inline-size: 0;
 }
+/* Weather outside: one row above the single sounds, since it's a whole day rather than a sound. */
+.app-live-weather {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-4);
+  inline-size: 100%;
+  padding: var(--ta-space-3) var(--ta-space-4);
+  border: 1px solid var(--ta-color-line-hairline);
+  border-radius: var(--ta-radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.app-live-weather:hover {
+  background: var(--ta-color-line-hairline);
+}
+.app-live-weather:focus-visible,
+.app-live-weather[data-playing] {
+  outline: 2px solid var(--ta-color-accent-default);
+  outline-offset: 2px;
+}
+.app-live-weather__icon {
+  display: grid;
+  flex: none;
+}
+.app-live-weather__text {
+  display: grid;
+  gap: var(--ta-space-1);
+  min-inline-size: 0;
+}
+.app-live-weather__name {
+  font-weight: var(--ta-font-weight-medium);
+}
+.app-live-weather__form {
+  display: grid;
+  gap: var(--ta-space-4);
+}
+.app-live-weather__choice {
+  display: grid;
+  justify-items: start;
+  gap: var(--ta-space-2);
+}
+.app-live-weather__form p {
+  margin: 0;
+}
+.app-live-weather__hours {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app-live-weather__hours > li {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: calc(1.25 * var(--ta-space-16)) minmax(0, 1fr) auto;
+  gap: var(--ta-space-3);
+  padding-block: var(--ta-space-2);
+  border-block-end: 1px solid var(--ta-color-line-hairline);
+}
 /* Category on the left, search on the right, as in the library header. */
 .app-ambient-sounds__toolbar {
   display: flex;
@@ -5230,6 +5291,9 @@ button.app-podcasts__open {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ta-space-2) var(--ta-space-3);
+}
+.app-weather__search svg {
+  flex: none;
 }
 .app-weather__search {
   display: flex;

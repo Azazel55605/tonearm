@@ -210,7 +210,7 @@ pub fn ambient_track(
 }
 
 /// A different start for each play, never the same twice in a row.
-fn next_take() -> u32 {
+pub(crate) fn next_take() -> u32 {
     use std::sync::atomic::{AtomicU32, Ordering};
     static LAST: AtomicU32 = AtomicU32::new(0);
     let micros = std::time::SystemTime::now()

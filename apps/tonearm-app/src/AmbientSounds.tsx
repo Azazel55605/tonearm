@@ -46,6 +46,7 @@ import { setApplied, useAmbientCatalogue, usePreview } from "./ambientHooks";
 import { SoundEditor, soundSettings, withSoundSettings } from "./AmbientControls";
 import { soundCover, type CategoryFilter } from "./AmbientPicker";
 import { SaveAsDialog, playingRecipe } from "./AmbientNow";
+import { LiveWeatherCard } from "./LiveWeather";
 
 const FILTERS = [
   { value: "all" as const, label: "All" },
@@ -57,6 +58,7 @@ function SoundsGrid({
   defaults,
   current,
   local,
+  castingTo = null,
   narrow = false,
   sleepTimer,
   onPlay,
@@ -67,6 +69,7 @@ function SoundsGrid({
   defaults: AmbientSettings;
   current: Track | null;
   local: boolean;
+  castingTo?: string | null | undefined;
   narrow?: boolean | undefined;
   sleepTimer?: ReactNode;
   onPlay: (tracks: Track[], start: number) => void;
@@ -248,6 +251,7 @@ function SoundsGrid({
   const editingLive = !!editing && editing.id === liveId;
   return (
     <div className="app-ambient-sounds">
+      <LiveWeatherCard current={current} castingTo={castingTo} onPlay={onPlay} />
       <div ref={toolbar} className="app-ambient-sounds__toolbar">
         <Segmented label="Category" options={filters} value={category} onChange={setCategory} />
         {narrow ? (
@@ -436,6 +440,8 @@ export function AmbientSounds(props: {
   current: Track | null;
   /** The current track plays on this device, so changes can be heard live. */
   local: boolean;
+  /** Where playback goes, when it isn't this device. */
+  castingTo?: string | null | undefined;
   /** Phones: search opens from an icon. */
   narrow?: boolean | undefined;
   sleepTimer?: ReactNode;

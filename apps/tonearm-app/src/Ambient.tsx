@@ -944,6 +944,7 @@ export function AmbientPanel({ current = null, dsd = false, ...props }: PanelPro
             <AmbientSounds
               current={current}
               local={local}
+              castingTo={props.castingTo}
               narrow={props.narrow}
               sleepTimer={props.sleepTimer}
               onPlay={props.onPlay}

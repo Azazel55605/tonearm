@@ -2,6 +2,7 @@
 //! send login credentials or include request URLs in errors.
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use tonearm_core::ambient::weather::{Outlook, Sky};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Place {
@@ -123,6 +124,100 @@ pub fn forecast(lat: f64, lon: f64) -> Option<Vec<Conditions>> {
         .collect();
     (hours.len() == 7 && hours.iter().all(|h| h.valid())).then_some(hours)
 }
+
+const MEASURES: &str = "weather_code,temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m";
+
+#[derive(Deserialize)]
+struct Current {
+    time: u64,
+    /// Seconds the amount of rain covers.
+    interval: u16,
+    weather_code: u8,
+    temperature_2m: f32,
+    precipitation: f32,
+    wind_speed_10m: f32,
+    wind_gusts_10m: Option<f32>,
+}
+#[derive(Deserialize)]
+struct Hours {
+    time: Vec<u64>,
+    weather_code: Vec<u8>,
+    temperature_2m: Vec<f32>,
+    precipitation: Vec<f32>,
+    wind_speed_10m: Vec<f32>,
+    // Not every model has gusts.
+    wind_gusts_10m: Vec<Option<f32>>,
+}
+#[derive(Deserialize)]
+struct Report {
+    current: Current,
+    hourly: Hours,
+}
+
+impl Report {
+    fn outlook(self) -> Option<Outlook> {
+        let c = self.current;
+        let now = Sky {
+            code: c.weather_code,
+            temperature: c.temperature_2m,
+            precipitation: c.precipitation * 3600. / f32::from(c.interval.max(1)),
+            wind: c.wind_speed_10m,
+            gusts: c.wind_gusts_10m.unwrap_or(c.wind_speed_10m),
+        };
+        let h = self.hourly;
+        let hours: Vec<_> = h
+            .time
+            .into_iter()
+            .zip(h.weather_code)
+            .zip(h.temperature_2m)
+            .zip(h.precipitation)
+            .zip(h.wind_speed_10m)
+            .zip(h.wind_gusts_10m)
+            .map(
+                |(((((time, code), temperature), precipitation), wind), gusts)| {
+                    let gusts = gusts.unwrap_or(wind);
+                    let sky = Sky {
+                        code,
+                        temperature,
+                        precipitation,
+                        wind,
+                        gusts,
+                    };
+                    (time, sky)
+                },
+            )
+            .filter(|(time, _)| *time > c.time)
+            .collect();
+        let ordered = hours.windows(2).all(|w| w[0].0 < w[1].0);
+        (now.valid() && !hours.is_empty() && ordered && hours.iter().all(|h| h.1.valid()))
+            .then_some(Outlook {
+                at: c.time,
+                now,
+                hours,
+            })
+    }
+}
+
+/// The weather now and for the next half day, for a sound that follows it.
+#[must_use]
+pub fn outlook(lat: f64, lon: f64) -> Option<Outlook> {
+    if !valid(lat, lon) {
+        return None;
+    }
+    let report: Report = get(
+        "https://api.open-meteo.com/v1/forecast",
+        &[
+            ("latitude", &format!("{lat:.1}")),
+            ("longitude", &format!("{lon:.1}")),
+            ("current", MEASURES),
+            ("hourly", MEASURES),
+            ("forecast_hours", "13"),
+            ("timeformat", "unixtime"),
+        ],
+    )?;
+    report.outlook()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +237,22 @@ mod tests {
         let p = places.iter().find(|p| p.name == "Berlin").expect("city");
         let hours = forecast(p.latitude, p.longitude).expect("forecast response");
         assert_eq!(hours.len(), 7);
+        let outlook = outlook(p.latitude, p.longitude).expect("outlook response");
+        assert!(outlook.hours.len() >= 12);
+    }
+
+    #[test]
+    fn reads_rain_as_an_hourly_rate_and_skips_hours_already_measured() {
+        let report = r#"{"current":{"time":1798831800,"interval":900,"weather_code":61,
+            "temperature_2m":3.8,"precipitation":0.3,"wind_speed_10m":17.5,"wind_gusts_10m":40.7},
+            "hourly":{"time":[1798830000,1798833600,1798837200],"weather_code":[3,61,80],
+            "temperature_2m":[4.4,3.0,2.2],"precipitation":[0.0,1.4,1.3],
+            "wind_speed_10m":[17.4,17.2,18.1],"wind_gusts_10m":[37.1,null,38.9]}}"#;
+        let parse = |text: &str| serde_json::from_str::<Report>(text).unwrap().outlook();
+        let outlook = parse(report).unwrap();
+        assert!((outlook.now.precipitation - 1.2).abs() < 0.001);
+        assert_eq!(outlook.hours.len(), 2);
+        assert!((outlook.hours[0].1.gusts - 17.2).abs() < 0.001);
+        assert!(parse(&report.replace('-', "").replace("3.8", "380")).is_none());
     }
 }

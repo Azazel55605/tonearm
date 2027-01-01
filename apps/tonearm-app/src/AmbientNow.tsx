@@ -38,6 +38,7 @@ import { HEADPHONES_NOTE, MixRow, SoundEditor } from "./AmbientControls";
 import { PositionEditor } from "./AmbientScene";
 import { TimelineList, TimelineStrip, progressText } from "./TimelineEditor";
 import { editableOf, plainOf } from "./ambientPlain";
+import { LiveWeatherNow, useLiveWeather } from "./LiveWeather";
 
 /** The recipe a track plays: kept changes first, then its own, without the weather. */
 export function playingRecipe(track: Track): AmbientMix | undefined {
@@ -383,6 +384,8 @@ export function AmbientNowSettings({
 }) {
   const { catalogue, error, reload } = useAmbientCatalogue();
   const recipe = playingRecipe(track);
+  const live = useLiveWeather();
+  if (local && live?.id === track.id) return <LiveWeatherNow live={live} />;
   if (error)
     return (
       <p className="app-error" role="alert">

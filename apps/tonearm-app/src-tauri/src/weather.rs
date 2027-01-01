@@ -16,7 +16,11 @@ pub struct Consent {
     shared_rooms: bool,
 }
 #[derive(Default)]
-pub struct Weather(Mutex<(u64, Consent)>);
+pub struct Weather {
+    consent: Mutex<(u64, Consent)>,
+    /// The soundscape that keeps following the weather.
+    pub live: crate::weather_live::Live,
+}
 impl Weather {
     pub fn clear(&self) {
         self.consent(Some(Consent::default()));
@@ -25,12 +29,15 @@ impl Weather {
     }
     fn consent(&self, next: Option<Consent>) -> (u64, Consent) {
         let mut v = self
-            .0
+            .consent
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(c) = next {
             v.0 = v.0.wrapping_add(1);
             v.1 = if c.enabled { c } else { Consent::default() };
+            if !v.1.enabled || (!v.1.device_location && self.live.uses_device()) {
+                self.live.stop();
+            }
         }
         *v
     }
@@ -53,7 +60,7 @@ pub fn weather_consent(state: State<'_, AppState>, next: Option<Consent>) -> Val
     json!({"version":version,"consent":consent,"android":cfg!(target_os="android"),"offline":state.server.info().is_some_and(|s|s.offline_mode)})
 }
 
-fn allowed(s: &AppState, version: u64, device: bool, shared: bool) -> bool {
+pub(crate) fn allowed(s: &AppState, version: u64, device: bool, shared: bool) -> bool {
     s.weather.allowed(version, device, shared) && !s.server.info().is_some_and(|x| x.offline_mode)
 }
 
@@ -89,13 +96,20 @@ pub struct Request {
     longitude: Option<f64>,
 }
 
-fn location(req: &Request) -> Option<(f64, f64)> {
+/// The place to ask about. Only Android reads the device's location here.
+pub(crate) fn location(
+    device: bool,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+) -> Option<(f64, f64)> {
+    #[cfg(not(target_os = "android"))]
+    let _ = device;
     #[cfg(target_os = "android")]
-    if req.device {
+    if device {
         let place = crate::android::weather_location().ok()?;
         return Some((place["latitude"].as_f64()?, place["longitude"].as_f64()?));
     }
-    Some((req.latitude?, req.longitude?))
+    Some((latitude?, longitude?))
 }
 
 fn react(mix: &mut Mix, hour: Conditions, strength: u8) {
@@ -170,7 +184,9 @@ pub async fn weather_mix(
         if !check() {
             return fallback("consentOrOffline");
         }
-        let Some((lat, lon)) = location(&request).filter(|_| check()) else {
+        let Some((lat, lon)) =
+            location(request.device, request.latitude, request.longitude).filter(|_| check())
+        else {
             return fallback("locationUnavailable");
         };
         let now = std::time::SystemTime::now()

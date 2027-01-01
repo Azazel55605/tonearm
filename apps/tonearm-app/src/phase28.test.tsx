@@ -10,10 +10,17 @@ vi.mock("@tauri-apps/api/core", () => ({
     onmessage: unknown = null;
   },
 }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
+const events = new Map<string, (e: { payload: unknown }) => void>();
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, cb: (e: { payload: unknown }) => void) => {
+    events.set(name, cb);
+    return Promise.resolve(() => undefined);
+  },
+}));
 Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
 
 const { AmbientMixer } = await import("./Ambient");
+const { AmbientSounds } = await import("./AmbientSounds");
 const { AmbientNowSettings } = await import("./AmbientNow");
 const { resetAmbientCatalogue } = await import("./ambientHooks");
 const cues = await import("./ambientCues");
@@ -345,5 +352,108 @@ describe("explore", () => {
     const list = await screen.findByRole("list", { name: "Artists" });
     fireEvent.click(within(list).getByRole("button", { name: "Play Tove" }));
     await waitFor(() => expect(onPlay).toHaveBeenCalledWith([{ id: -5 }, { id: -4 }], 0));
+  });
+});
+
+describe("weather outside", () => {
+  const sky = { code: 61, temperature: 8.6, precipitation: 1, wind: 12, gusts: 20 };
+  const hour = Date.now() + 3_600_000;
+  const status = {
+    id: -9,
+    listening: "outside",
+    device: false,
+    part: "dusk",
+    sky,
+    checkedAt: Date.now(),
+    failed: false,
+    hours: [
+      { at: hour, sky },
+      { at: hour + 3_600_000, sky: { ...sky, code: 2 } },
+    ],
+  };
+  const made = {
+    track: { id: -9, title: "Weather outside", ambient: { ...base, wind: 77 } },
+    plain: { name: "Weather outside", mix: base },
+    status,
+  };
+  const sounds = (props: Partial<Parameters<typeof AmbientSounds>[0]> = {}) => {
+    const onPlay = vi.fn();
+    render(<AmbientSounds current={null} local onPlay={onPlay} onOpenMixer={vi.fn()} {...props} />);
+    return onPlay;
+  };
+
+  // The card's dialog comes before the single sounds' own.
+  const play = () =>
+    screen.getAllByRole("button", { name: "Play", hidden: true })[0] as HTMLElement;
+
+  it("asks first, then plays a day of the chosen town's weather", async () => {
+    answer({ weather_live_start: () => made });
+    const onPlay = sounds();
+    fireEvent.click(await screen.findByRole("button", { name: /^Weather outside/ }));
+    fireEvent.click(screen.getByLabelText("A town"));
+    // Opening and choosing send nothing and allow nothing.
+    expect(consent.enabled).toBe(false);
+    expect(play()).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Town or city"), { target: { value: "Oslo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search", hidden: true }));
+    fireEvent.click(await screen.findByRole("button", { name: /Oslo, Norway/, hidden: true }));
+    fireEvent.click(screen.getByLabelText("By the window"));
+    fireEvent.click(play());
+    await waitFor(() => expect(onPlay).toHaveBeenCalled());
+    expect(consent).toEqual({ enabled: true, deviceLocation: false, sharedRooms: false });
+    expect(calls("weather_live_start")).toEqual([
+      {
+        request: { version, device: false, latitude: 59.9, longitude: 10.7, listening: "window" },
+      },
+    ]);
+    expect((onPlay.mock.calls[0]?.[0] as Track[]).map((t) => t.id)).toEqual([-9, -9, -9, -9]);
+    // Other outputs get the sound without the weather until that's allowed.
+    expect(plainOf(-9)).toEqual(made.plain);
+  });
+
+  it("doesn't play after the dialog was closed while it was asking", async () => {
+    let reply: (v: unknown) => void = () => undefined;
+    answer({ weather_live_start: () => new Promise((r) => (reply = r)) });
+    const onPlay = sounds();
+    fireEvent.click(await screen.findByRole("button", { name: /^Weather outside/ }));
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: {
+        getCurrentPosition: (ok: (p: unknown) => void) =>
+          ok({ coords: { latitude: 1, longitude: 2 } }),
+      },
+    });
+    fireEvent.click(play());
+    await waitFor(() => expect(calls("weather_live_start")).toHaveLength(1));
+    expect(consent.deviceLocation).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", hidden: true }));
+    await act(async () => reply(made));
+    expect(onPlay).not.toHaveBeenCalled();
+    expect(calls("weather_live_stop")).toHaveLength(1);
+  });
+
+  it("stays on this device", async () => {
+    answer();
+    sounds({ local: false, castingTo: "Kitchen" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Weather outside/ }));
+    screen.getByText(/only on this device for now/);
+    expect(play()).toHaveProperty("disabled", true);
+  });
+
+  it("shows what it follows in Now playing until it stops", async () => {
+    answer({ weather_live_get: () => status });
+    render(<AmbientNowSettings track={made.track as unknown as Track} local onPlay={vi.fn()} />);
+    await screen.findByRole("heading", { name: "Rain · 9 °C · Dusk" });
+    screen.getByText(/^Cloudy from about/);
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await screen.findByRole("button", { name: "Checking…" });
+    await waitFor(() => expect(calls("weather_live_refresh")).toHaveLength(1));
+    await act(async () => events.get("weather-live")?.({ payload: { ...status, failed: true } }));
+    screen.getByText(/forecast isn’t available right now/);
+    screen.getByRole("button", { name: "Check now" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop following" }));
+    expect(calls("weather_live_stop")).toHaveLength(1);
+    await act(async () => events.get("weather-live")?.({ payload: null }));
+    expect(screen.queryByText(/^Cloudy from about/)).toBeNull();
   });
 });

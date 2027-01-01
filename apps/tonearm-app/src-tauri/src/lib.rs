@@ -53,6 +53,7 @@ mod updates;
 mod visualizer;
 mod volume;
 mod weather;
+mod weather_live;
 #[cfg(any(test, target_os = "android"))]
 mod widget_signal;
 
@@ -741,6 +742,7 @@ fn start_playback(
             }
             history::engine_event(s, &e);
             s.lighting.event(&e);
+            s.weather.live.event(&e);
             if let Some(app) = &handle {
                 sleep::engine_event(app, s, &e);
             }
@@ -1315,6 +1317,11 @@ pub fn run() {
             weather::weather_consent,
             weather::weather_places,
             weather::weather_mix,
+            weather_live::weather_live_get,
+            weather_live::weather_live_listen,
+            weather_live::weather_live_refresh,
+            weather_live::weather_live_start,
+            weather_live::weather_live_stop,
             ambient::ambient_get,
             ambient::ambient_inspect,
             ambient::ambient_preview,

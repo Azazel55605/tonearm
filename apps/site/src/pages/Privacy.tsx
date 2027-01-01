@@ -109,6 +109,11 @@ export function Privacy() {
             weather off at any time.
           </p>
           <p>
+            The Weather outside soundscape follows the forecast while it plays. During that time
+            Tonearm sends the same rounded coordinates to Open-Meteo about every 20 minutes. It
+            reads your location when you press Play or Check now, never in the background.
+          </p>
+          <p>
             For the music map, an administrator can look up individual artists, run a library pass
             or opt into automatic placement after scans. The server sends artist names or IDs and
             area IDs to MusicBrainz, and place names or GeoNames IDs to Open-Meteo. Saved artist

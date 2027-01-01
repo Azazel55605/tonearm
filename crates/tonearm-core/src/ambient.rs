@@ -12,6 +12,7 @@ mod scene;
 mod settings;
 mod synth;
 mod timeline;
+pub mod weather;
 pub use catalogue::{Layers, Positions, sounds};
 pub use presets::layer_presets;
 pub use scene::{Layout, Position, Room, Soundscape, soundscapes};
