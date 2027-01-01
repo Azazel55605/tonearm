@@ -142,7 +142,8 @@ impl Library {
         )?;
         // The shared mix/radio queries use this view. Only server folders can opt out.
         migration.execute_batch(
-            "CREATE VIEW IF NOT EXISTS discovery_exclusions AS SELECT NULL AS id WHERE 0;",
+            "CREATE VIEW IF NOT EXISTS discovery_exclusions AS SELECT NULL AS id WHERE 0;
+             CREATE VIEW IF NOT EXISTS discovery_tracks AS SELECT * FROM listening_tracks;",
         )?;
         if version < 13 {
             migration.execute_batch(include_str!("personal.sql"))?;

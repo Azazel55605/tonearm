@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use sqlx::{QueryBuilder, SqliteConnection};
 
 use crate::favourites::catalog_items;
-use crate::rules::{self, Row, TIE_BREAK, daily_seed, push_base, push_random};
+use crate::rules::{self, Row, TIE_BREAK, daily_seed, push_random, push_stats};
 use crate::{Catalog, DAY_MS, Error, Kind, Scope, smart};
 
 /// Tracks skipped 3+ times in 90 days without a counted play in that time are left out.
@@ -113,7 +113,15 @@ async fn rows(
     now: i64,
 ) -> Result<Vec<Row>, Error> {
     let mut qb = QueryBuilder::new("");
-    push_base(&mut qb, owner, now);
+    push_stats(&mut qb, owner, now);
+    qb.push(" SELECT t.id,t.duration_ms,t.artwork_id FROM ");
+    // Mixes that require a play can start with this listener's history,
+    // leaving unplayed tracks out of both the join and the sort.
+    if matches!(def.id, "on-repeat" | "most-played" | "rediscover") {
+        qb.push("s0 s JOIN discovery_tracks t ON t.id=s.track_id WHERE ");
+    } else {
+        qb.push("discovery_tracks t LEFT JOIN s0 s ON s.track_id=t.id WHERE ");
+    }
     qb.push(NOT_SKIPPED)
         .push(" AND t.id NOT IN (SELECT id FROM discovery_exclusions)");
     if !def.filter.is_empty() {
@@ -125,11 +133,13 @@ async fn rows(
         qb.push_bind(now - days * DAY_MS);
     }
     if let Some(a) = artist {
-        qb.push(" AND (t.artist_id = ");
-        qb.push_bind(a);
-        qb.push(" OR t.album_artist_id = ");
-        qb.push_bind(a);
-        qb.push(")");
+        // Each side can use its own artist index. IN also handles the common
+        // case where the same artist is credited on both track and album.
+        qb.push(" AND t.id IN (SELECT id FROM discovery_tracks WHERE artist_id=")
+            .push_bind(a)
+            .push(" UNION ALL SELECT id FROM discovery_tracks WHERE album_artist_id=")
+            .push_bind(a)
+            .push(")");
     }
     qb.push(" ORDER BY ");
     match def.order {
@@ -162,7 +172,7 @@ async fn favourite_artists(
     Ok(sqlx::query_as(
         "SELECT a.id, a.name FROM favourites f JOIN listening_artists a ON a.id=f.item_id
          WHERE f.user_id=? AND f.kind='artist'
-         ORDER BY (SELECT count(*) FROM plays p JOIN listening_tracks t ON t.id=p.track_id
+         ORDER BY (SELECT count(*) FROM plays p JOIN discovery_tracks t ON t.id=p.track_id
                    WHERE p.user_id=f.user_id AND p.counted=1
                      AND (t.artist_id=a.id OR t.album_artist_id=a.id)) DESC,
                   f.added_at DESC

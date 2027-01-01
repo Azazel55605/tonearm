@@ -259,11 +259,12 @@ pub async fn list_folders(
     folders.sort_by_key(|f| f.name.to_lowercase());
 
     let rows: Vec<TrackRow> = sqlx::query_as(
-        "SELECT td.* FROM track_details td JOIN files f ON f.id = td.file_id
-         WHERE f.dir = ?
+        "SELECT td.* FROM track_details td
+         WHERE td.root_id = ? AND td.dir = ?
          ORDER BY td.album_title COLLATE NOCASE, td.album_id, COALESCE(td.disc_number, 1),
                   COALESCE(td.track_number, 1000000), td.start_ms, td.path",
     )
+    .bind(root_id)
     .bind(&prefix)
     .fetch_all(&state.db)
     .await?;
@@ -346,9 +347,9 @@ pub async fn folder_tracks(
         None
     };
     let rows: Vec<TrackRow> = sqlx::query_as(
-        "SELECT td.* FROM track_details td JOIN files f ON f.id = td.file_id
-         WHERE f.root_id = ? AND f.dir >= ? AND f.dir < ? AND (? OR f.dir=?)
-         ORDER BY f.dir, CASE WHEN ? THEN td.path END COLLATE NOCASE,td.album_title COLLATE NOCASE, td.album_id,
+        "SELECT td.* FROM track_details td
+         WHERE td.root_id = ? AND td.dir >= ? AND td.dir < ? AND (? OR td.dir=?)
+         ORDER BY td.dir, CASE WHEN ? THEN td.path END COLLATE NOCASE,td.album_title COLLATE NOCASE, td.album_id,
                   COALESCE(td.disc_number, 1), COALESCE(td.track_number, 1000000),
                   td.start_ms, td.path, td.id
          LIMIT ? OFFSET ?",

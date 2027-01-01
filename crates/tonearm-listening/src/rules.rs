@@ -279,10 +279,9 @@ pub(crate) fn validate(r: &SmartRules) -> Result<Vec<Cond>, Error> {
     r.rules.iter().map(check).collect()
 }
 
-/// Starts `WITH s0 … SELECT t.id, t.duration_ms, t.artwork_id FROM listening_tracks t … WHERE `.
-/// `s` has per-track `plays`, `plays30`, `plays90`, `last_played` and `skips` (90 days);
+/// `s0` has per-track `plays`, `plays30`, `plays90`, `last_played` and `skips` (90 days);
 /// `fav` lists favourite track ids.
-pub(crate) fn push_base(qb: &mut QueryBuilder<Sqlite>, owner: i64, now: i64) {
+pub(crate) fn push_stats(qb: &mut QueryBuilder<Sqlite>, owner: i64, now: i64) {
     qb.push("WITH listener(id) AS (SELECT ").push_bind(owner).push("), s0 AS (SELECT track_id, sum(counted) AS plays, sum(CASE WHEN counted=1 AND started_at>=");
     qb.push_bind(now - 30 * DAY_MS);
     qb.push(" THEN 1 ELSE 0 END) AS plays30, sum(CASE WHEN counted=1 AND started_at>=");
@@ -295,7 +294,6 @@ pub(crate) fn push_base(qb: &mut QueryBuilder<Sqlite>, owner: i64, now: i64) {
     qb.push(" AND track_id IS NOT NULL GROUP BY track_id), fav AS (SELECT item_id FROM favourites WHERE user_id=");
     qb.push_bind(owner);
     qb.push(" AND kind='track' AND item_id IS NOT NULL)");
-    qb.push(" SELECT t.id, t.duration_ms, t.artwork_id FROM listening_tracks t LEFT JOIN s0 s ON s.track_id=t.id WHERE ");
 }
 
 fn push_cond(qb: &mut QueryBuilder<Sqlite>, c: &Cond, now: i64) {
@@ -455,7 +453,8 @@ pub(crate) async fn tracks(
     let conds = validate(r)?;
     check_tags(db, owner, r).await?;
     let mut qb = QueryBuilder::new("");
-    push_base(&mut qb, owner, now);
+    push_stats(&mut qb, owner, now);
+    qb.push(" SELECT t.id, t.duration_ms, t.artwork_id FROM listening_tracks t LEFT JOIN s0 s ON s.track_id=t.id WHERE ");
     push_conds(&mut qb, &conds, r.r#match, now);
     push_order(&mut qb, r.sort, daily_seed(now));
     if let Some(limit) = r.limit {

@@ -41,3 +41,5 @@ CREATE TABLE IF NOT EXISTS smart_playlists (
 CREATE INDEX IF NOT EXISTS smart_playlists_user ON smart_playlists (user_id, updated_at DESC);
 
 CREATE VIEW IF NOT EXISTS discovery_exclusions AS SELECT NULL AS id WHERE 0;
+-- The server supplies a slimmer projection with the same discovery fields.
+CREATE VIEW IF NOT EXISTS discovery_tracks AS SELECT * FROM listening_tracks;

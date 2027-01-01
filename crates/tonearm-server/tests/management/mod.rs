@@ -1,3 +1,5 @@
+mod scale;
+
 use super::*;
 use std::fs;
 
@@ -851,5 +853,86 @@ async fn album_material_avoids_generic_documents_in_a_mixed_music_folder() {
         )
         .await;
         assert_eq!(list["items"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn health_pages_match_overview_and_folder_exclusions_respect_boundaries() {
+    let s = Server::new().await;
+    for (i, path) in ["Jazz", "Jazz/Live", "Jazz0", "Jazz 🎷"].iter().enumerate() {
+        let dir = s.music.join(path);
+        fs::create_dir_all(&dir).unwrap();
+        testing::write_flac(
+            &dir.join("one.flac"),
+            &tags("Same title", "Artist", path, 1),
+            44_100,
+            16,
+            44_100,
+            None,
+        );
+        if i == 0 {
+            fs::write(dir.join("broken.flac"), b"broken").unwrap();
+        }
+    }
+    let admin = setup(&s).await;
+    let get = async |query: &str| {
+        request(&s, &admin, "GET", &format!("library/health?{query}"), None).await
+    };
+    let all = get("").await;
+    let info = get("groupBy=severity").await;
+    assert_eq!(all["total"], info["findings"]);
+    for group in info["items"].as_array().unwrap() {
+        let severity = group["filter"]["severity"].as_str().unwrap();
+        let page = get(&format!("severity={severity}")).await;
+        assert_eq!(page["total"], group["count"]);
+        assert!(page["items"].as_array().unwrap().iter().any(|f| f["kind"]
+            == group["example"]["kind"]
+            && f["path"] == group["example"]["path"]));
+    }
+    let missing = get("kind=missingArtwork&limit=2").await;
+    assert_eq!(missing["total"], 4);
+    let next = get("kind=missingArtwork&limit=2&offset=2").await;
+    let id = &missing["items"][0]["id"];
+    assert_eq!(next["total"], 4);
+    assert!(missing["items"][1]["id"].as_str().unwrap() < next["items"][0]["id"].as_str().unwrap());
+    assert_eq!(
+        get("kind=missingArtwork&groupBy=severity&path=Jazz").await["findings"],
+        2
+    );
+    request(
+        &s,
+        &admin,
+        "PUT",
+        "library/health/dismiss",
+        Some(json!({"id":id,"dismissed":true})),
+    )
+    .await;
+    assert_eq!(
+        get("kind=missingArtwork&groupBy=severity").await["findings"],
+        3
+    );
+    assert_eq!(
+        get("kind=missingArtwork&dismissed=true").await["items"][0]["id"],
+        *id
+    );
+    let root = &missing["items"][0]["rootId"];
+    for (path, expected) in [("Jazz", 2), ("", 0)] {
+        let settings = json!({"rootId":root,"path":path,"description":"","artworkId":null,"playOrder":"album","recursive":true,"shuffle":false,"excludedFromDiscovery":true});
+        request(
+            &s,
+            &admin,
+            "PUT",
+            "library/folders/settings",
+            Some(settings),
+        )
+        .await;
+        let page = request(&s, &admin, "POST", "discovery/map", Some(json!({}))).await;
+        let universe = request(&s, &admin, "POST", "discovery/universe", Some(json!({}))).await;
+        assert_eq!(universe["coverage"]["total"], expected);
+        if expected > 0 {
+            assert_eq!(page["items"][0]["trackCount"], expected);
+        } else {
+            assert_eq!(page["total"], 0);
+        }
     }
 }

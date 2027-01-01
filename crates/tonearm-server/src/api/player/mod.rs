@@ -217,11 +217,23 @@ async fn tracks(
 ) -> ApiResult<Json<Page<Track>>> {
     p.require(identity::Scope::Read)?;
     let (offset, limit) = q.resolve();
-    let total = sqlx::query_scalar("SELECT COUNT(*) FROM track_details")
+    let total = sqlx::query_scalar("SELECT COUNT(*) FROM tracks")
         .fetch_one(&s.db)
         .await?;
     let rows: Vec<library::TrackRow> = sqlx::query_as(
-        "SELECT * FROM track_details ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?",
+        // Match enriched_tracks.title. Merge two narrow title indexes first,
+        // then look up only the page the browser will display.
+        "WITH identified AS MATERIALIZED (
+             SELECT m.track_id id,m.title FROM recording_matches m
+             JOIN recording_tags g ON g.track_id=m.track_id
+             WHERE m.title IS NOT NULL AND g.missing_title
+         ), page AS MATERIALIZED (
+             SELECT id,title COLLATE NOCASE AS name FROM tracks WHERE id NOT IN (SELECT id FROM identified)
+             UNION ALL SELECT id,title COLLATE NOCASE FROM identified
+             ORDER BY name,id LIMIT ? OFFSET ?
+         )
+         SELECT t.* FROM page p CROSS JOIN track_details t ON t.id=p.id
+         ORDER BY p.name COLLATE NOCASE,p.id",
     )
     .bind(limit)
     .bind(offset)

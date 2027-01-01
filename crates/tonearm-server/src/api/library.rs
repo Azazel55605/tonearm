@@ -600,16 +600,16 @@ pub fn fts_query(input: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
-async fn search_ids(state: &AppState, kind: &str, fts: &str, limit: i64) -> ApiResult<Vec<i64>> {
-    Ok(sqlx::query_scalar(
-        "SELECT ref_id FROM search WHERE search MATCH ? AND kind = ? ORDER BY bm25(search, 0, 0, 10, 1) LIMIT ?",
+// Rank the prefix matches once. Each kind keeps its own top results even
+// when another kind accounts for every high-scoring row in the library.
+const SEARCH: &str = "
+    WITH hits AS MATERIALIZED (
+        SELECT kind, ref_id, bm25(search, 0, 0, 10, 1) AS score
+        FROM search WHERE search MATCH ?1
     )
-    .bind(fts)
-    .bind(kind)
-    .bind(limit)
-    .fetch_all(&state.db)
-    .await?)
-}
+    SELECT kind, ref_id FROM (SELECT * FROM hits WHERE kind='artist' ORDER BY score LIMIT ?2)
+    UNION ALL SELECT kind, ref_id FROM (SELECT * FROM hits WHERE kind='album' ORDER BY score LIMIT ?2)
+    UNION ALL SELECT kind, ref_id FROM (SELECT * FROM hits WHERE kind='track' ORDER BY score LIMIT ?2)";
 
 /// Searches artists, albums and tracks.
 #[utoipa::path(get, path = "/search", tag = "library", params(SearchQuery),
@@ -630,23 +630,33 @@ pub async fn search(
         }));
     };
 
-    let artist_ids = search_ids(&state, "artist", &fts, limit).await?;
-    let mut artists = Vec::new();
-    for id in artist_ids {
-        let row: Option<ArtistRow> = sqlx::query_as("SELECT * FROM artist_summaries WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await?;
-        artists.extend(row.map(Artist::from));
-    }
-    let albums = albums_by_ids(&state, &search_ids(&state, "album", &fts, limit).await?).await?;
+    let hits: Vec<(String, i64)> = sqlx::query_as(SEARCH)
+        .bind(fts)
+        .bind(limit)
+        .fetch_all(&state.db)
+        .await?;
+    let ids = |kind: &str| {
+        hits.iter()
+            .filter(|(k, _)| k == kind)
+            .map(|(_, id)| *id)
+            .collect::<Vec<_>>()
+    };
+    let artists: Vec<ArtistRow> = sqlx::query_as(
+        "SELECT a.* FROM json_each(?) j CROSS JOIN artist_summaries a ON a.id=j.value ORDER BY j.key",
+    )
+    .bind(sqlx::types::Json(ids("artist")))
+    .fetch_all(&state.db)
+    .await?;
+    let artists = artists.into_iter().map(Artist::from).collect();
+    let albums = albums_by_ids(&state, &ids("album")).await?;
     let admin = p.role == Role::Admin;
-    let mut tracks = Vec::new();
-    for id in search_ids(&state, "track", &fts, limit).await? {
-        if let Ok(row) = track_row(&state, id).await {
-            tracks.push(track_dto(row, admin));
-        }
-    }
+    let tracks: Vec<TrackRow> = sqlx::query_as(
+        "SELECT t.* FROM json_each(?) j CROSS JOIN track_details t ON t.id=j.value ORDER BY j.key",
+    )
+    .bind(sqlx::types::Json(ids("track")))
+    .fetch_all(&state.db)
+    .await?;
+    let tracks = tracks.into_iter().map(|t| track_dto(t, admin)).collect();
     Ok(Json(SearchResults {
         artists,
         albums,

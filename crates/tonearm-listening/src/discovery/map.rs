@@ -83,11 +83,11 @@ pub(super) async fn page(db: &mut SqliteConnection, scope: Scope, m: Map) -> Res
     let mut result: Json<Value> = sqlx::query_scalar(
       "WITH eligible AS (
            SELECT t.artist_id, min(t.id) AS track, count(*) AS tracks, max(t.artwork_id) AS art
-           FROM listening_tracks t
+           FROM discovery_tracks t
            WHERE t.duration_ms>0 AND t.id NOT IN (SELECT id FROM discovery_exclusions)
             AND (?1 IS NULL OR t.artist_id=?1)
            GROUP BY t.artist_id
-       ), matched AS (
+       ), matched AS MATERIALIZED (
            SELECT a.id,a.name,t.track,t.tracks,t.art,o.latitude,o.longitude,o.label,o.source
            FROM eligible t JOIN listening_artists a ON a.id=t.artist_id
            LEFT JOIN artist_origins o ON o.artist_key=a.key
@@ -102,12 +102,14 @@ pub(super) async fn page(db: &mut SqliteConnection, scope: Scope, m: Map) -> Res
              'origin',CASE WHEN p.label IS NOT NULL THEN json_object('label',p.label,
                  'latitude',p.latitude,'longitude',p.longitude,'source',p.source) END)
              ORDER BY p.name COLLATE NOCASE,p.id))
-       FROM page p LEFT JOIN discovery_hints h ON h.artist_id=p.id")
+       FROM page p LEFT JOIN (
+           SELECT * FROM discovery_hints WHERE artist_id IN (SELECT id FROM page)
+       ) h ON h.artist_id=p.id")
        .bind(artist).bind(m.q.trim()).bind(m.unknown_only).bind(limit).bind(m.offset).bind(sign)
        .fetch_one(&mut *db).await?;
     if let Some(id) = artist {
         let ids: Vec<i64> = sqlx::query_scalar(
-           "SELECT id*? FROM listening_tracks WHERE artist_id=? AND duration_ms>0
+           "SELECT id*? FROM discovery_tracks WHERE artist_id=? AND duration_ms>0
            AND id NOT IN (SELECT id FROM discovery_exclusions) ORDER BY album_id,disc,number,id LIMIT 500"
         )
            .bind(sign).bind(id).fetch_all(db).await?;

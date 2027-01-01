@@ -659,60 +659,53 @@ impl Scanner {
 fn plan_dirs(plans: &[(i64, Vec<FoundFile>, scan::Changes)]) -> Vec<DirWork> {
     let mut dirs_total = Vec::new();
     for (root_id, found, changes) in plans {
-        let mut by_dir: BTreeMap<PathBuf, Vec<FoundFile>> = BTreeMap::new();
-        for f in found {
-            if let Some(d) = f.path.parent() {
-                by_dir.entry(d.to_path_buf()).or_default().push(f.clone());
-            }
+        if changes.is_empty() {
+            continue;
         }
-        let mut affected: HashSet<PathBuf> = HashSet::new();
+        // Group removals once. Comparing every affected folder against the
+        // full list of missing paths gets expensive after a subtree moves.
+        let mut by_dir = BTreeMap::<&Path, DirWork>::new();
+        let new_work = |dir: &Path| DirWork {
+            root_id: *root_id,
+            dir: dir.to_owned(),
+            ..DirWork::default()
+        };
         for f in changes.added.iter().chain(&changes.changed) {
-            if let Some(d) = f.path.parent() {
-                affected.insert(d.to_path_buf());
+            if let Some(dir) = f.path.parent() {
+                by_dir.entry(dir).or_insert_with(|| new_work(dir));
             }
         }
-        for p in &changes.removed {
-            if let Some(d) = p.parent() {
-                affected.insert(d.to_path_buf());
+        for path in &changes.removed {
+            if let Some(dir) = path.parent() {
+                by_dir
+                    .entry(dir)
+                    .or_insert_with(|| new_work(dir))
+                    .removed
+                    .push(path.clone());
             }
         }
-        let mut affected: Vec<PathBuf> = affected.into_iter().collect();
-        affected.sort();
-        let added: HashSet<&PathBuf> = changes.added.iter().map(|f| &f.path).collect();
-        let changed: HashSet<&PathBuf> = changes.changed.iter().map(|f| &f.path).collect();
-        for dir in affected {
-            let files = by_dir.remove(&dir).unwrap_or_default();
-            let audio_added = files
-                .iter()
-                .filter(|f| f.kind == FileKind::Audio && added.contains(&f.path))
-                .count();
-            let audio_changed = files
-                .iter()
-                .filter(|f| f.kind == FileKind::Audio && changed.contains(&f.path))
-                .count();
-            let removed_here: Vec<PathBuf> = changes
-                .removed
-                .iter()
-                .filter(|p| p.parent() == Some(dir.as_path()))
-                .cloned()
-                .collect();
-            dirs_total.push(DirWork {
-                root_id: *root_id,
-                dir,
-                inspect: files
-                    .iter()
-                    .filter(|f| {
-                        f.kind == FileKind::Audio
-                            && (added.contains(&f.path) || changed.contains(&f.path))
-                    })
-                    .map(|f| f.path.clone())
-                    .collect(),
-                files,
-                removed: removed_here,
-                audio_added,
-                audio_changed,
-            });
+        let added: HashSet<&Path> = changes.added.iter().map(|f| f.path.as_path()).collect();
+        let changed: HashSet<&Path> = changes.changed.iter().map(|f| f.path.as_path()).collect();
+        for file in found {
+            let Some(work) = file.path.parent().and_then(|d| by_dir.get_mut(d)) else {
+                continue;
+            };
+            // Include unchanged siblings (covers and CUE sheets in particular)
+            // but only inspect the audio files that are still present and new
+            // or changed after a second, cross-root walk.
+            work.files.push(file.clone());
+            if file.kind == FileKind::Audio {
+                if added.contains(file.path.as_path()) {
+                    work.audio_added += 1;
+                } else if changed.contains(file.path.as_path()) {
+                    work.audio_changed += 1;
+                } else {
+                    continue;
+                }
+                work.inspect.push(file.path.clone());
+            }
         }
+        dirs_total.extend(by_dir.into_values());
     }
     dirs_total
 }
@@ -739,6 +732,7 @@ impl ArtChoice {
     }
 }
 
+#[derive(Default)]
 struct DirWork {
     root_id: i64,
     inspect: Vec<PathBuf>,
@@ -1073,4 +1067,55 @@ async fn remove_files(tx: &mut Transaction<'_, Sqlite>, work: &DirWork) -> Resul
     }
 
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_groups_removals_and_keeps_only_affected_siblings() {
+        let file = |path: &str| FoundFile {
+            path: path.into(),
+            kind: FileKind::of(Path::new(path)).unwrap(),
+            mtime: 1,
+            size: 10,
+        };
+        let found = vec![
+            file("a/new.flac"),
+            file("a/edit.flac"),
+            file("a/cover.jpg"),
+            file("b/keep.flac"),
+        ];
+        let changes = scan::Changes {
+            added: vec![found[0].clone()],
+            changed: vec![found[1].clone()],
+            removed: std::iter::once(PathBuf::from("a/gone.flac"))
+                .chain((0..1000).flat_map(|i| {
+                    (0..10).map(move |j| PathBuf::from(format!("gone-{i}/{j}.flac")))
+                }))
+                .collect(),
+            unchanged: 2,
+        };
+        let work = plan_dirs(&[(7, found, changes)]);
+        assert_eq!(work.len(), 1001);
+        assert_eq!(work[0].dir, Path::new("a"));
+        assert_eq!(work[0].removed, [Path::new("a/gone.flac")]);
+        assert_eq!(work[0].files.len(), 3);
+        assert_eq!(
+            work[0].inspect,
+            [Path::new("a/new.flac"), Path::new("a/edit.flac")]
+        );
+        assert_eq!((work[0].audio_added, work[0].audio_changed), (1, 1));
+        for w in &work[1..] {
+            assert_eq!(w.root_id, 7);
+            assert_eq!(w.files.len(), 0);
+            assert_eq!(w.removed.len(), 10);
+            assert!(
+                w.removed
+                    .iter()
+                    .all(|p| p.parent() == Some(w.dir.as_path()))
+            );
+        }
+    }
 }

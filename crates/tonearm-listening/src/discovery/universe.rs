@@ -2,7 +2,8 @@
 //! Stream the index once. Only the displayed points enter the pairwise pass.
 use super::{Deserialize, Error, Json, Scope, SqliteConnection, Value, invalid, json, select};
 use futures_util::TryStreamExt;
-use std::collections::{BTreeMap, BTreeSet};
+use sqlx::Row;
+use std::collections::BTreeSet;
 use tonearm_core::smart_fade::Profile;
 
 #[derive(Debug, Default, Deserialize)]
@@ -111,39 +112,51 @@ pub(super) async fn build(
         None
     };
     let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM listening_tracks WHERE duration_ms>0
+        "SELECT count(*) FROM discovery_tracks WHERE duration_ms>0
          AND id NOT IN (SELECT id FROM discovery_exclusions)",
     )
     .fetch_one(&mut *db)
     .await?;
-    let mut rows = sqlx::query_as::<_, Node>(
-        "SELECT t.id,t.title,t.artist,t.artist_id,t.album_id,t.artwork_id,a.profile
-         FROM listening_tracks t JOIN discovery_audio a ON t.id=a.track_id WHERE t.duration_ms>0
-         AND nullif(a.profile,'null') IS NOT NULL AND t.id NOT IN (SELECT id FROM discovery_exclusions)"
-    ).fetch(db);
-    let mut keep = BTreeMap::new();
+    // The seed only needs IDs. Decode profiles during selection only for
+    // a focused search, and fetch full metadata only for the retained rows.
+    let mut rows = sqlx::query(
+        "SELECT a.track_id,CASE WHEN ? THEN a.profile END
+         FROM discovery_audio a CROSS JOIN discovery_tracks t ON t.id=a.track_id
+         WHERE a.profile IS NOT NULL AND a.profile<>'null' AND t.duration_ms>0
+         AND t.id NOT IN (SELECT id FROM discovery_exclusions)",
+    )
+    .bind(focus.is_some())
+    .fetch(&mut *db);
+    let mut keep = BTreeSet::new();
     let mut analysed = 0_i64;
-    while let Some(node) = rows.try_next().await? {
+    while let Some(row) = rows.try_next().await? {
         analysed += 1;
-        let priority = focus.as_ref().map_or_else(
-            || scatter(node.id, req.seed),
-            |(id, p)| {
-                if *id == node.id {
-                    -1
-                } else {
-                    distance(p, &node.profile)
-                }
-            },
-        );
-        let rank = (priority, node.id);
-        if keep.len() < limit || keep.last_key_value().is_some_and(|(key, _)| rank < *key) {
-            keep.insert(rank, node);
+        let id = row.try_get::<i64, _>(0)?;
+        let priority = match &focus {
+            None => scatter(id, req.seed),
+            Some((key, _)) if *key == id => -1,
+            Some((_, p)) => distance(p, &row.try_get::<Json<Profile>, _>(1)?.0),
+        };
+        let rank = (priority, id);
+        if keep.len() < limit || keep.last().is_some_and(|key| rank < *key) {
+            keep.insert(rank);
             if keep.len() > limit {
                 keep.pop_last();
             }
         }
     }
-    let (nodes, edges) = graph(&keep.into_values().collect::<Vec<_>>(), scope);
+    drop(rows);
+    let ids: Vec<_> = keep.into_iter().map(|(_, id)| id).collect();
+    let selected: Vec<Node> = sqlx::query_as(
+        "SELECT t.id,t.title,t.artist,t.artist_id,t.album_id,t.artwork_id,a.profile
+         FROM json_each(?) j CROSS JOIN listening_tracks t ON t.id=j.value
+         JOIN discovery_audio a ON a.track_id=t.id
+         WHERE a.profile IS NOT NULL AND a.profile<>'null' ORDER BY j.key",
+    )
+    .bind(Json(ids))
+    .fetch_all(db)
+    .await?;
+    let (nodes, edges) = graph(&selected, scope);
     Ok(
         json!({"nodes":nodes,"edges":edges,"coverage":{"total":total,"analysed":analysed},"focus":req.track_id}),
     )

@@ -528,3 +528,61 @@ async fn tab_targets_are_private_independent_and_accept_native_commands() {
     );
     assert_eq!(s.get(&endpoint, &owner).await.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn browser_pages_follow_enriched_titles_and_search_limits_each_kind() {
+    let s = Server::new().await;
+    let host = connect::login(&s, true, "admin").await;
+    for (number, name) in [(1, "Echo East"), (2, "Echo West"), (3, "Echo North")] {
+        testing::write_flac(
+            &s.music.join(format!("{number}.flac")),
+            &tags(name, name, name, number),
+            44_100,
+            16,
+            44_100,
+            None,
+        );
+    }
+    s.call(
+        "POST",
+        "/api/v1/library/roots",
+        Some(&host),
+        Some(json!({"path":s.music})),
+        &[],
+    )
+    .await;
+    s.scan(&host).await;
+    let tab = Browser::sign_in(&s, "admin").await;
+    let results = tab.get("search?q=echo&limit=2").await;
+    for kind in ["artists", "albums", "tracks"] {
+        let hits = results[kind].as_array().unwrap();
+        assert_eq!(hits.len(), 2, "{results}");
+        assert_ne!(hits[0]["id"], hits[1]["id"]);
+    }
+    let db = tonearm_server::db::open(&s.dir.path().join("config/tonearm.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "UPDATE recording_tags SET missing_title=1 WHERE track_id IN (SELECT id FROM tracks WHERE title='Echo West');
+         INSERT OR REPLACE INTO recording_matches(track_id,status,title)
+         SELECT id,'selected','echo east' FROM tracks WHERE title='Echo West';"
+    ).execute(&db).await.unwrap();
+    let expected: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM track_details ORDER BY title COLLATE NOCASE,id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let first = tab.get("tracks?offset=0&limit=2").await;
+    let last = tab.get("tracks?offset=2&limit=2").await;
+    assert_eq!(first["total"], 3);
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["title"], "Echo North");
+    assert_eq!(
+        json!([
+            first["items"][0]["id"],
+            first["items"][1]["id"],
+            last["items"][0]["id"]
+        ]),
+        json!(expected)
+    );
+}
