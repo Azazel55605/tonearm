@@ -20,6 +20,7 @@ import {
   ImmersiveBackdrop,
   LyricsView,
   TextField,
+  Turntable,
   artStyle,
   useCoverPalette,
   useReducedMotion,
@@ -189,14 +190,9 @@ export function Kiosk() {
       </header>
       {!active ? (
         <div className="kiosk-setup">
-          <div className="kiosk-deck" aria-hidden="true">
-            <div className="kiosk-record">
-              <span>
-                <AudioLines />
-              </span>
-            </div>
-            <i />
-          </div>
+          <Turntable className="kiosk-deck">
+            <AudioLines />
+          </Turntable>
           <form className="kiosk-form" onSubmit={submit}>
             <div className="ta-label">Browser player</div>
             <h1>{session ? session.name : "Pair this browser"}</h1>

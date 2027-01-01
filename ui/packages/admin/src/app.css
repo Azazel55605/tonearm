@@ -94,6 +94,46 @@ body {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+.admin-card__list > .admin-stream {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.admin-stream__text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+.admin-stream__text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What arrived last, faint enough behind the first cards to stay a texture. */
+.admin-overview {
+  position: relative;
+  isolation: isolate;
+}
+.admin-overview__covers {
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--ta-space-20) * 2) calc(-1 * var(--ta-space-8)) auto;
+  display: flex;
+  block-size: calc(var(--ta-space-20) * 5);
+  overflow: hidden;
+  opacity: 0.22;
+  /* Still, so it is blurred once. No hard edges: it ends in the page on every side. */
+  filter: blur(var(--ta-space-3));
+  mask-image: radial-gradient(closest-side, #000 30%, transparent);
+  pointer-events: none;
+}
+.admin-overview__covers > img {
+  flex: 1 0 calc(var(--ta-space-20) * 2);
+  min-inline-size: 0;
+  object-fit: cover;
+}
+
 /* One row of covers, however many fit. */
 .admin-recent .ta-album-grid {
   grid-template-rows: auto;

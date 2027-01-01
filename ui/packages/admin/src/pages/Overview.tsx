@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
-import { AlbumCard, AlbumGrid, Glass, StatusBadge } from "@tonearm/design";
+import { AlbumCard, AlbumGrid, Artwork, Glass, LevelMeter, StatusBadge } from "@tonearm/design";
 import versions from "../../../../../versions.json";
 import { FilePath } from "../FilePath";
 import type { Page } from "../usePage";
@@ -147,8 +147,16 @@ export function Overview({ onGo }: { onGo: (page: Page) => void }) {
       ? null
       : attention;
 
+  const covers = (d.recent?.items ?? []).flatMap((a) => (a.artwork ? [a.artwork.url] : []));
   return (
-    <div className="admin-stack">
+    <div className="admin-stack admin-overview">
+      {covers.length > 3 && (
+        <div className="admin-overview__covers" aria-hidden="true">
+          {covers.slice(0, 8).map((url) => (
+            <img key={url} src={`${url}?size=256`} alt="" loading="lazy" decoding="async" />
+          ))}
+        </div>
+      )}
       {stats?.tracks === 0 ? (
         <Glass as="section" className="admin-card" aria-label="Library">
           <p className="ta-title">No music yet</p>
@@ -191,12 +199,28 @@ export function Overview({ onGo }: { onGo: (page: Page) => void }) {
               {streams.length > 0 && (
                 <ul className="admin-card__list" role="list">
                   {streams.slice(0, 3).map((s) => (
-                    <li key={s.id}>
-                      <span>{s.track.title}</span>
-                      <span className="ta-secondary">
-                        {s.user} · {s.castTo ?? s.client.device}
-                        {s.state === "paused" && " · Paused"}
+                    <li key={s.id} className="admin-stream" data-state={s.state}>
+                      <Artwork
+                        src={s.track.artUrl}
+                        seed={`${s.track.artist} — ${s.track.album}`}
+                        alt=""
+                        size={48}
+                      />
+                      <span className="admin-stream__text">
+                        <span>{s.track.title}</span>
+                        <span className="ta-secondary">
+                          {s.user} · {s.castTo ?? s.client.device}
+                          {s.state === "paused" && " · Paused"}
+                        </span>
+                        <span className="ta-session__progress" aria-hidden="true">
+                          <span
+                            style={{
+                              width: `${s.track.durationSec ? Math.min(100, (s.positionSec / s.track.durationSec) * 100) : 0}%`,
+                            }}
+                          />
+                        </span>
                       </span>
+                      {s.state === "playing" && <LevelMeter />}
                     </li>
                   ))}
                 </ul>
