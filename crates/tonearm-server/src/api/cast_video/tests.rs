@@ -449,13 +449,37 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
             .unwrap(),
     );
     let req = axum::extract::Request::new(axum::body::Body::empty());
-    let body = dlna::response(&stream, Delivery::Ts, &req)
-        .unwrap()
-        .into_body()
-        .collect()
-        .await
-        .unwrap()
-        .to_bytes();
+    let response = dlna::response(&stream, Delivery::Ts, &req).unwrap();
+    assert_eq!(response.status(), 200);
+    let length = response.headers()["content-length"].to_str().unwrap();
+    let length = length.parse::<usize>().unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    // Like a file: the promised length, and any part of it on request.
+    assert_eq!(body.len(), length);
+    for (range, first, last) in [
+        ("bytes=0-", 0, length - 1),
+        ("bytes=1000-2999", 1000, 2999),
+        ("bytes=-500", length - 500, length - 1),
+    ] {
+        let req = axum::extract::Request::builder()
+            .header("range", range)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = dlna::response(&stream, Delivery::Ts, &req).unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(
+            response.headers()["content-range"],
+            format!("bytes {first}-{last}/{length}")
+        );
+        let part = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(part.len(), last - first + 1, "{range}");
+    }
+    let req = axum::extract::Request::builder()
+        .header("range", format!("bytes={length}-"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = dlna::response(&stream, Delivery::Ts, &req).unwrap();
+    assert_eq!(response.status(), 416);
     let file = dir.path().join("stream.ts");
     std::fs::write(&file, &body).unwrap();
     let result = Command::new("ffmpeg")

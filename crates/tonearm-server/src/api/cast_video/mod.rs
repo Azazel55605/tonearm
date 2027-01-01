@@ -25,6 +25,8 @@ use tonearm_cast::upnp::{Delivery, Limits};
 // 96 frames at 30 fps, 192 at 60 fps, and exactly 150 AAC packets at 48 kHz.
 // This keeps fresh encoders aligned on both sides of a batch boundary.
 const SEGMENT_MS: u64 = 3200;
+/// Matches `-b:a` in the encoder.
+const AUDIO_KBPS: u64 = 256;
 const BATCH_SIZE: u64 = 8;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -498,6 +500,13 @@ impl Video for Stream {
 
     fn duration_ms(&self) -> u64 {
         self.duration_ms
+    }
+    fn padded_segment(&self) -> Option<u64> {
+        // Video and audio with a tenth to spare for the container. A segment
+        // can exceed this briefly, but the encoder's rate limit evens it out.
+        let kbps =
+            u64::from(self.settings.quality.bitrate_kbps(self.settings.bitrate)) + AUDIO_KBPS;
+        Some((kbps * SEGMENT_MS / 8 * 11 / 10).next_multiple_of(188))
     }
     fn mode(&self) -> VideoMode {
         self.settings.mode

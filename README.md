@@ -302,9 +302,11 @@ With a compatible receiver, select **4K · 60 fps** and **Auto** to try
 [NVIDIA hardware encoding](#nvidia-acceleration-in-docker). Check the active
 resolution, format and encoder in admin or Signal Path after starting a track.
 
-The receiver must accept progressive HTTP streaming without a fixed file
-length. Time seeks start on 3.2-second keyframes. Arbitrary byte seeks
-aren't available for generated video. If video preparation fails or the
+MPEG-TS is served like a file, with a fixed length and byte ranges. To make
+that possible while it is still being encoded, it is padded to a constant rate
+slightly above the selected bitrate. For MP4 the receiver must accept
+progressive HTTP streaming without a fixed length, which can stall on some
+players. Time seeks start on 3.2-second keyframes. If video preparation fails or the
 receiver rejects startup, Tonearm tries audio. A TV can also report playback
 while showing a blank screen. In that case select another format or
 **Audio only** and restart the track. These features control renderers and

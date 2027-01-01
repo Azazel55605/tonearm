@@ -299,7 +299,18 @@ async fn progressive_video_time_seek_and_rejected_video_fallback() {
         let bytes = s
             .call("GET", &url, None, None, &[("range", "bytes=0-")])
             .await;
-        assert_eq!(bytes.status, StatusCode::OK);
+        // A transport stream is served like a file, remuxed MP4 as it comes.
+        let file = delivery == "ts";
+        if file {
+            assert_eq!(bytes.status, StatusCode::PARTIAL_CONTENT);
+            assert_eq!(
+                meta.headers[header::CONTENT_LENGTH],
+                bytes.body.len().to_string()
+            );
+        } else {
+            assert_eq!(bytes.status, StatusCode::OK);
+            assert!(!meta.headers.contains_key(header::CONTENT_LENGTH));
+        }
         let streams = inspect(&bytes.body);
         assert_eq!(streams[0]["codec_name"], codec, "{streams}");
         assert_eq!(streams[1]["codec_name"], "aac");
@@ -321,7 +332,11 @@ async fn progressive_video_time_seek_and_rejected_video_fallback() {
             s.call("GET", &url, None, None, &[("range", "bytes=100-")])
                 .await
                 .status,
-            StatusCode::RANGE_NOT_SATISFIABLE
+            if file {
+                StatusCode::PARTIAL_CONTENT
+            } else {
+                StatusCode::RANGE_NOT_SATISFIABLE
+            }
         );
         send(&s, &token, &session, json!({"command":{"type":"stop"}})).await;
         assert_eq!(
