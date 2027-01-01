@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   Cast,
@@ -28,6 +28,7 @@ import {
   Sidebar,
   TabBar,
   TabItem,
+  TextField,
   generatedCover,
   type StreamSession,
 } from "@tonearm/design";
@@ -49,6 +50,7 @@ import { TraceDialog, type Trace } from "./pages/TraceDialog";
 import { useMediaQuery } from "./useMediaQuery";
 import { usePage, type Page } from "./usePage";
 import { pollWhileVisible } from "./poll";
+import { findPlaces, showPlace, type Place } from "./adminSearch";
 
 interface PageInfo {
   id: Page;
@@ -145,6 +147,76 @@ function LiveStreams() {
   );
 }
 
+/** List items: a search over every page, and its results in place of the page list while something is typed. */
+function PageSearch({
+  children,
+  onOpen,
+}: {
+  /** The page list. */
+  children: ReactNode;
+  onOpen: (place: Place) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const found = findPlaces(query, PAGES);
+  const open = (place: Place) => {
+    setQuery("");
+    onOpen(place);
+  };
+  return (
+    <>
+      <li>
+        <form
+          role="search"
+          className="admin-search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (found[0]) open(found[0]);
+          }}
+        >
+          <TextField
+            label="Search the admin"
+            hideLabel
+            type="search"
+            placeholder="Search"
+            autoComplete="off"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || !query) return;
+              // Clears the search first; the next press closes the sheet.
+              e.preventDefault();
+              e.stopPropagation();
+              setQuery("");
+            }}
+          />
+        </form>
+      </li>
+      {!query.trim() ? (
+        children
+      ) : found.length ? (
+        found.map((place) => {
+          const page = PAGES.find((p) => p.id === place.page);
+          return (
+            <li key={`${place.page}-${place.label}`}>
+              <button type="button" className="admin-search__result" onClick={() => open(place)}>
+                <span aria-hidden="true">{page?.icon}</span>
+                <span>
+                  <span>{place.label}</span>
+                  {page && page.label !== place.label && (
+                    <span className="ta-secondary">{page.label}</span>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })
+      ) : (
+        <li className="admin-search__none ta-secondary">Nothing matches “{query.trim()}”.</li>
+      )}
+    </>
+  );
+}
+
 type Session =
   | { kind: "loading" }
   | { kind: "setup" }
@@ -157,6 +229,22 @@ export function App() {
   const [page, setPage] = usePage();
   const [more, setMore] = useState(false);
   const compact = useMediaQuery(COMPACT);
+  const searching = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => searching.current?.(), []);
+  const openPlace = (place: Place) => {
+    searching.current?.();
+    setMore(false);
+    setPage(place.page);
+    if (PAGES.some((p) => p.id === place.page && p.label === place.label)) {
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    // The page opens with the address, just after this.
+    const wait = setTimeout(() => {
+      searching.current = showPlace(place);
+    }, 50);
+    searching.current = () => clearTimeout(wait);
+  };
   const current = PAGES.find((p) => p.id === page);
   const signedIn = session.kind === "signed-in";
   useEffect(() => {
@@ -313,15 +401,17 @@ export function App() {
                 >
                   <nav aria-label="More pages">
                     <ul role="list" className="ta-nav-list">
-                      {PAGES.filter((p) => !TABS.some((t) => t.id === p.id)).map((p) => (
-                        <NavItem
-                          key={p.id}
-                          icon={p.icon}
-                          label={p.label}
-                          active={p.id === page}
-                          onSelect={() => go(p.id)}
-                        />
-                      ))}
+                      <PageSearch onOpen={openPlace}>
+                        {PAGES.filter((p) => !TABS.some((t) => t.id === p.id)).map((p) => (
+                          <NavItem
+                            key={p.id}
+                            icon={p.icon}
+                            label={p.label}
+                            active={p.id === page}
+                            onSelect={() => go(p.id)}
+                          />
+                        ))}
+                      </PageSearch>
                     </ul>
                   </nav>
                   <div className="admin-more__account">
@@ -370,15 +460,17 @@ export function App() {
               </>
             }
           >
-            {PAGES.map((p) => (
-              <NavItem
-                key={p.id}
-                icon={p.icon}
-                label={p.label}
-                active={p.id === page}
-                onSelect={() => setPage(p.id)}
-              />
-            ))}
+            <PageSearch onOpen={openPlace}>
+              {PAGES.map((p) => (
+                <NavItem
+                  key={p.id}
+                  icon={p.icon}
+                  label={p.label}
+                  active={p.id === page}
+                  onSelect={() => setPage(p.id)}
+                />
+              ))}
+            </PageSearch>
           </Sidebar>
         }
       >
