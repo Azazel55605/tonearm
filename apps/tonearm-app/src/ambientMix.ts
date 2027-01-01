@@ -283,9 +283,19 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
+/** Seeds up to this are picked anew for each play. Keep in step with `TAKES` in Rust. */
+const TAKES = 16;
+
+/** The variation someone chose, or 0 when each play picks one. */
+export const chosenSeed = (seed: number | undefined) => (seed && seed > TAKES ? seed : 0);
+
+const withoutTake = (settings: AmbientMix["settings"]) =>
+  settings?.seed === undefined ? settings : { ...settings, seed: chosenSeed(settings.seed) };
+
 /**
  * The same sound: levels, length and settings, with left-out settings as
- * defaults. Key order, a missing and an empty `layers` map don't matter.
+ * defaults. Key order, a missing and an empty `layers` map don't matter, nor
+ * does the variation an automatic play picked.
  */
 export function sameMix(
   a: AmbientMix,
@@ -295,12 +305,19 @@ export function sameMix(
 ) {
   const settings = (m: AmbientMix) =>
     defaults
-      ? canonical(complete(defaults, m.settings, sounds))
-      : canonical({ ...m.settings, layers: m.settings?.layers ?? {} });
+      ? canonical(withoutTake(complete(defaults, m.settings, sounds)))
+      : canonical({ ...withoutTake(m.settings), layers: m.settings?.layers ?? {} });
+  const cues = (m: AmbientMix) =>
+    canonical(
+      (m.timeline ?? []).map((cue) => ({
+        ...cue,
+        mix: { ...cue.mix, settings: withoutTake(cue.mix.settings) },
+      })),
+    );
   return (
     LAYERS.every(([k]) => (a[k] ?? 0) === (b[k] ?? 0)) &&
     (a.minutes ?? DEFAULT_MINUTES) === (b.minutes ?? DEFAULT_MINUTES) &&
-    canonical(a.timeline ?? []) === canonical(b.timeline ?? []) &&
+    cues(a) === cues(b) &&
     settings(a) === settings(b)
   );
 }
@@ -395,7 +412,8 @@ export function newSeed(
   random = () => crypto.getRandomValues(new Uint32Array(1))[0] ?? 0,
 ) {
   let seed = random() >>> 0;
-  if (seed === current) seed = (seed + 1) % (SEED_MAX + 1);
+  if (seed <= TAKES) seed += TAKES + 1;
+  if (seed === current) seed = seed < SEED_MAX ? seed + 1 : seed - 1;
   return seed;
 }
 

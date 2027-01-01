@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import type { AmbientSettings } from "./bridge";
 import { destination, timelineAt, weather } from "./ambientTimeline";
-import { sameMix } from "./ambientMix";
+import { chosenSeed, newSeed, sameMix } from "./ambientMix";
 import { makeDiscoveryApi } from "./discovery";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -77,4 +78,18 @@ it("falls back to the untouched recipe after a denied desktop location request",
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("ignores the variation a play picked, but not one someone chose", () => {
+  const take = (seed: number) => {
+    const settings = { seed } as unknown as AmbientSettings;
+    return { ocean: 50, settings, timeline: [{ atSec: 9, mix: { rain: 5, settings } }] };
+  };
+  expect(sameMix(take(0), take(7), null)).toBe(true);
+  expect(sameMix(take(0), take(94), null)).toBe(false);
+  expect(chosenSeed(16)).toBe(0);
+  expect(chosenSeed(94)).toBe(94);
+  // The button always picks a variation that stays.
+  expect(newSeed(0, () => 5)).toBeGreaterThan(16);
+  expect(newSeed(22, () => 5)).not.toBe(22);
 });

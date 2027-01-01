@@ -60,7 +60,8 @@ pub fn ambient_save(
     state: tauri::State<'_, AppState>,
     preset: Preset,
 ) -> Result<Vec<Preset>, String> {
-    let preset = preset.checked()?;
+    let mut preset = preset.checked()?;
+    preset.mix = preset.mix.with_take(0);
     let _guard = state
         .ambient
         .lock()
@@ -174,6 +175,14 @@ pub fn ambient_preview(
     if let Some(value) = mix.as_deref() {
         value.validate()?;
     }
+    // An edit changes the sound that's playing, not its variation.
+    let mix = match mix {
+        Some(mix) => {
+            let playing = state.device.ambient_preset(id).map_err(|e| e.to_string())?;
+            Some(Box::new(mix.with_take(playing.mix.settings.seed)))
+        }
+        None => None,
+    };
     state
         .playback()
         .send(tonearm_engine::Command::PreviewAmbient {
@@ -184,13 +193,33 @@ pub fn ambient_preview(
 }
 
 #[tauri::command]
-pub fn ambient_track(state: tauri::State<'_, AppState>, preset: Preset) -> Result<Value, String> {
-    let checked = preset.checked()?;
+pub fn ambient_track(
+    state: tauri::State<'_, AppState>,
+    preset: Preset,
+    keep_take: Option<bool>,
+) -> Result<Value, String> {
+    let mut checked = preset.checked()?;
+    if !keep_take.unwrap_or(false) {
+        checked.mix = checked.mix.with_take(next_take());
+    }
     let id = state
         .device
         .remember_ambient(&checked)
         .map_err(|e| e.to_string())?;
     metadata(id, checked)
+}
+
+/// A different start for each play, never the same twice in a row.
+fn next_take() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let micros = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.subsec_micros());
+    let last = LAST.load(Ordering::Relaxed);
+    let take = (last + micros % (ambient::TAKES - 1)) % ambient::TAKES + 1;
+    LAST.store(take, Ordering::Relaxed);
+    take
 }
 
 pub(crate) fn metadata(id: i64, Preset { name, mix }: Preset) -> Result<Value, String> {
@@ -251,6 +280,25 @@ mod tests {
         assert_eq!(track["format"]["channels"], 6);
         assert_eq!(track["format"]["bitrateKbps"], 6912);
         assert_eq!(track["fileSize"], 92_u64 + 48_000 * 18 * 3600 * 6);
+    }
+
+    #[test]
+    fn each_play_gets_another_take_but_a_chosen_variation_stays() {
+        let mut last = 0;
+        for _ in 0..200 {
+            let take = next_take();
+            assert!((1..=ambient::TAKES).contains(&take));
+            assert_ne!(take, last);
+            last = take;
+        }
+        let timeline = ambient::timelines().remove(0).mix;
+        let played = timeline.clone().with_take(7);
+        assert_eq!(played.settings.seed, 7);
+        assert!(played.timeline.iter().all(|k| k.mix.settings.seed == 7));
+        assert_eq!(played.with_take(0), timeline.clone().with_take(0));
+        let mut chosen = timeline;
+        chosen.settings.seed = 94;
+        assert_eq!(chosen.with_take(3).settings.seed, 94);
     }
 
     struct Reader(Wave);

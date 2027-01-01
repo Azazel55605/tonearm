@@ -28,6 +28,7 @@ import {
   CATEGORIES,
   DEFAULT_MINUTES,
   canonical,
+  chosenSeed,
   complete,
   findSounds,
   levelsOf,
@@ -168,7 +169,7 @@ function SoundsGrid({
       const playingSettings = complete(defaults, recipe.settings, defs);
       setSettings((s) =>
         withSoundSettings(
-          { ...s, seed: playingSettings.seed },
+          { ...s, seed: chosenSeed(playingSettings.seed) },
           entry.id,
           soundSettings(playingSettings, entry.id),
         ),

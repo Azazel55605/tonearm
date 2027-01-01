@@ -748,7 +748,9 @@ export const ambient = {
   save: (preset: AmbientPreset) => invoke<AmbientPreset[]>("ambient_save", { preset }),
   remove: (name: string) => invoke<AmbientPreset[]>("ambient_delete", { name }),
   /** A track for this device or a direct receiver. */
-  track: (preset: AmbientPreset) => invoke<Track>("ambient_track", { preset }),
+  /** Each call picks a new variation unless the mix has a chosen one. `keepTake` keeps the last pick. */
+  track: (preset: AmbientPreset, keepTake = false) =>
+    invoke<Track>("ambient_track", { preset, ...(keepTake && { keepTake }) }),
 };
 
 /** Plays of this device's queue are recorded by the app; it needs each track's text and length. */

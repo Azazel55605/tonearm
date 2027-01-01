@@ -59,6 +59,7 @@ import {
   qualityLabel,
   qualityName,
   rateText,
+  chosenSeed,
   sameMix,
   sceneOf,
   withScene,
@@ -472,7 +473,9 @@ export function AmbientMixer({
             New variation
           </Button>
           <span className="ta-tertiary">
-            Variation {settings.seed.toLocaleString()} · new timing and texture, same settings
+            {chosenSeed(settings.seed)
+              ? `Always plays variation ${settings.seed.toLocaleString()}`
+              : "Starts differently each time you play it"}
           </span>
         </div>
       )}
@@ -698,7 +701,9 @@ export function AmbientMixer({
                   "Options",
                   `${minutes ?? "?"} min`,
                   quality && qualityName[quality],
-                  settings && `Variation ${settings.seed.toLocaleString()}`,
+                  settings &&
+                    chosenSeed(settings.seed) > 0 &&
+                    `Variation ${settings.seed.toLocaleString()}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}

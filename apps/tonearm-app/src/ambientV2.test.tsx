@@ -678,9 +678,9 @@ describe("ambient mixer", () => {
     expect(screen.getByRole("combobox", { name: "Sample rate" })).toBeTruthy();
     expect(await screen.findByText("Higher quality uses more processing power.")).toBeTruthy();
     expect(screen.getByText(/1.04 GB for the full length/)).toBeTruthy();
-    const seedBefore = screen.getByText(/^Variation/).textContent;
+    const seedBefore = screen.getByText(/^(Starts differently|Always plays)/).textContent;
     fireEvent.click(button("New variation"));
-    expect(screen.getByText(/^Variation/).textContent).not.toBe(seedBefore);
+    expect(screen.getByText(/^Always plays variation/).textContent).not.toBe(seedBefore);
   });
 
   it("keeps the six on an older app and passes on sounds it can't edit", async () => {

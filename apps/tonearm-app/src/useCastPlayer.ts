@@ -53,7 +53,7 @@ export async function forTarget(t: Target, tracks: Track[]): Promise<Track[]> {
     tracks.map(async (track) => {
       if (!needsPreparation(track)) return track;
       const plain = await plainForRoom(track.id);
-      if (t.kind === "direct") return plain ? ambient.track(plain) : track;
+      if (t.kind === "direct") return plain ? ambient.track(plain, true) : track;
       const mix = plain?.mix ?? track.ambient;
       // An existing server snapshot needs no conversion while sharing is allowed.
       if (!mix) return track;
