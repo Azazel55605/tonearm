@@ -173,6 +173,19 @@ describe("Album reader", () => {
     await screen.findByRole("img", { name: "Booklet, page 2 of 2" });
   });
 
+  it("does not start a PDF worker for a file that arrives after the reader closed", async () => {
+    let finish: (data: number[]) => void = () => {};
+    const pending = new Promise<number[]>((resolve) => (finish = resolve));
+    const read = vi.fn(() => pending);
+    bytes = read;
+    lists = { [LOCAL]: async () => list([item("p", { mime: "application/pdf" })]) };
+    const view = render(<AlbumReader album={{ ...album, artworkId: null }} onClose={() => {}} />);
+    await waitFor(() => expect(read).toHaveBeenCalledWith("p"));
+    view.unmount();
+    await act(async () => finish([1, 2, 3]));
+    expect(openPdf).not.toHaveBeenCalled();
+  });
+
   it("releases a page that arrives after the reader closed", async () => {
     const close = vi.fn();
     let opened: (b: unknown) => void = () => {};

@@ -20,7 +20,16 @@ export default defineConfig({
     outDir: "dist",
     target: "es2022",
     // TV boots directly into its own document in the main window.
-    rollupOptions: {
+    rolldownOptions: {
+      // Keep PDF.js independently cacheable when the booklet controls change.
+      // Both the reader adapter and the legacy runtime stay off the startup path.
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "pdfjs-runtime", test: /[\\/]pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs$/ },
+          ],
+        },
+      },
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         tv: resolve(import.meta.dirname, "tv.html"),

@@ -214,15 +214,22 @@ function useMaterial(
   const [state, setState] = useState<{ key: string; value?: Loaded; error?: string }>({ key: "" });
   const read = useEffectEvent(async (live: () => boolean): Promise<[Loaded, () => void] | null> => {
     if (isFront(page)) return null;
-    const blob = await albumMaterial(albumId, page);
-    if (!live()) return null;
-    if (page.mime === "text/plain") return [{ text: await blob.text() }, () => {}];
     if (page.mime === "application/pdf") {
-      const [{ openPdf }, data] = await Promise.all([import("./pdf"), blob.arrayBuffer()]);
+      // Load the reader while native code reads the file. A slow download
+      // must not start a PDF worker if the listener has already moved on.
+      const [{ openPdf }, blob] = await Promise.all([
+        import("./pdf"),
+        albumMaterial(albumId, page),
+      ]);
+      if (!live()) return null;
+      const data = await blob.arrayBuffer();
       if (!live()) return null;
       const book = await openPdf(data, maxPixels);
       return [{ book }, book.close];
     }
+    const blob = await albumMaterial(albumId, page);
+    if (!live()) return null;
+    if (page.mime === "text/plain") return [{ text: await blob.text() }, () => {}];
     const url = URL.createObjectURL(blob);
     return [{ image: url }, () => URL.revokeObjectURL(url)];
   });
