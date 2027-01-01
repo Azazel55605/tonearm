@@ -157,20 +157,31 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
           {playback.output && <span className="tv-now__output">{playback.output}</span>}
         </p>
         {follow?.live ? <LiveBar detail={follow.name} /> : !live && <Progress track={track} />}
-        <Transport
-          size="lg"
-          playing={playing}
-          live={live}
-          follow={follow}
-          onPlayPause={() => void act(tvPlayer.transport(playing ? "pause" : "play"))}
-          onStop={() => void act(tvPlayer.transport("stop"))}
-          onPrevious={() => void act(tvPlayer.transport("previous"))}
-          onNext={() => void act(tvPlayer.transport("next"))}
-          shuffle={playback.shuffle}
-          onShuffle={() => void act(tvPlayer.modes({ shuffle: !playback.shuffle }))}
-          repeat={playback.repeat}
-          onRepeat={() => void act(tvPlayer.modes({ repeat: nextRepeat[playback.repeat] }))}
-        />
+        <div className="tv-now__playback">
+          <Transport
+            size="lg"
+            playing={playing}
+            live={live}
+            follow={follow}
+            onPlayPause={() => void act(tvPlayer.transport(playing ? "pause" : "play"))}
+            onStop={() => void act(tvPlayer.transport("stop"))}
+            onPrevious={() => void act(tvPlayer.transport("previous"))}
+            onNext={() => void act(tvPlayer.transport("next"))}
+            shuffle={playback.shuffle}
+            onShuffle={() => void act(tvPlayer.modes({ shuffle: !playback.shuffle }))}
+            repeat={playback.repeat}
+            onRepeat={() => void act(tvPlayer.modes({ repeat: nextRepeat[playback.repeat] }))}
+          />
+          <button
+            type="button"
+            id="tv-now-room"
+            className="tv-icon-button"
+            aria-label="Open listening room"
+            onClick={() => push({ name: "room" })}
+          >
+            <Expand aria-hidden="true" size={22} />
+          </button>
+        </div>
         <div className="tv-now__views">
           {follow && (
             <button
@@ -208,15 +219,6 @@ export function TvNowPlaying({ onBack }: { onBack: () => void }) {
             Queue
           </button>
           <TvScenesButton />
-          <button
-            type="button"
-            id="tv-now-room"
-            className="tv-icon-button"
-            aria-label="Open listening room"
-            onClick={() => push({ name: "room" })}
-          >
-            <Expand aria-hidden="true" size={22} />
-          </button>
         </div>
         {playback.radio && <TvRadioControls />}
         {playback.next && (

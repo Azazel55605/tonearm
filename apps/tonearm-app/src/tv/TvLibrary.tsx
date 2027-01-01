@@ -233,6 +233,7 @@ export function TvLibrary({ session }: { session: ServerInfo | null }) {
   };
   return (
     <div className="tv-page tv-library">
+      <h1 className="tv-page__title">Library</h1>
       <div className="tv-tabs" role="tablist" aria-label="Library">
         {tabs
           .filter(({ id }) => id !== "downloads" || session)

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ErrorBoundary } from "@tonearm/design";
 import { Home, Library, ListMusic, Radio, Search, Settings, Sparkles, Waves } from "lucide-react";
 import { errorText, server, type ServerInfo } from "../bridge";
 import { DeviceStore, DeviceStoreProvider } from "../device";
@@ -66,6 +67,23 @@ function focusWhenReady(id: string | undefined, done: () => void) {
   };
   frame = requestAnimationFrame(attempt);
   return () => cancelAnimationFrame(frame);
+}
+
+/** In place of a page that failed. The remote needs something to hold on to. */
+function TvFailure({ onRetry }: { onRetry: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), []);
+  return (
+    <div className="tv-page" role="alert">
+      <h1 className="tv-page__title">This page stopped working</h1>
+      <p className="tv-hint">Music keeps playing. Try again, or press Back.</p>
+      <div>
+        <button ref={button} type="button" className="tv-pill" data-tv-default onClick={onRetry}>
+          Try again
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function TvApp() {
@@ -310,7 +328,9 @@ export function TvApp() {
             <TvNotice>Offline mode is on. Play downloads or music stored on this TV.</TvNotice>
           )}
           {problem && <TvNotice>Playback isn’t available: {problem}</TvNotice>}
-          <DeviceStoreProvider value={usingDevice ? device : null}>{page}</DeviceStoreProvider>
+          <ErrorBoundary resetKey={route} fallback={(retry) => <TvFailure onRetry={retry} />}>
+            <DeviceStoreProvider value={usingDevice ? device : null}>{page}</DeviceStoreProvider>
+          </ErrorBoundary>
         </main>
         {/* After the page in the DOM, so when the remote loses focus and falls back to the
             first control, it lands on the page instead of opening the rail. */}

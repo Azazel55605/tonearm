@@ -118,7 +118,7 @@ export function TvDiscover() {
   const starts = order.find(Boolean);
   return (
     <div className="tv-page tv-scroll">
-      <h1 className="tv-visually-hidden">Discover</h1>
+      <h1 className="tv-page__title">Discover</h1>
       {!picks.length && <p className="tv-empty">{emptyText({})}</p>}
       {picks.map(({ value, label, entries }, row) => (
         <TvRow key={value} title={label} id={tvId("discover", value)}>

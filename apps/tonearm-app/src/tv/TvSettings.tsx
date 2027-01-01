@@ -678,13 +678,13 @@ export function TvSettings({
                   : "Use downloads and music on this TV. Turn off to reconnect to your server."
               }
               selected={!!session.offlineMode}
-              initial={!!session.offlineMode}
+              initial
               onSelect={onToggleOffline}
             />
           </div>
         </Section>
       )}
-      {(!session || session.offlineMode) && <TvDeviceFolders />}
+      {(!session || session.offlineMode) && <TvDeviceFolders initial />}
       <TvScenes />
       <Output />
       <Glow />

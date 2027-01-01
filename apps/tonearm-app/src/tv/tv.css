@@ -598,6 +598,10 @@ html[data-tv] .tv-tile[data-tv-focus] {
   /* The primary action's ring sits outside it; leave room for it on every side. */
   padding: var(--ta-space-3);
   margin: calc(-1 * var(--ta-space-3));
+  /* More below fades out, and the last action scrolls clear of the fade. */
+  padding-block-end: var(--ta-space-8);
+  scroll-padding-block-end: var(--ta-space-8);
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--ta-space-8)), transparent);
 }
 .tv-collection__head > * {
   flex: none;
@@ -606,6 +610,15 @@ html[data-tv] .tv-tile[data-tv-focus] {
   inline-size: calc(var(--ta-space-16) * 2);
   margin-block-end: var(--ta-space-2);
   border-radius: var(--ta-radius-lg);
+}
+/* Smaller covers make room for all the actions, and for the names under Home's first row. */
+@media (max-height: 600px) {
+  .tv-hero__art {
+    inline-size: var(--ta-space-16);
+  }
+  .tv-collection__art {
+    inline-size: var(--ta-space-20);
+  }
 }
 .tv-collection__title {
   margin: 0;
@@ -866,6 +879,12 @@ html[data-tv] .tv-search__field[data-tv-focus] {
 }
 .tv-now .ta-transport {
   justify-content: start;
+}
+/* Full screen sits at the far end of this row, so the views below fit on one line. */
+.tv-now__playback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 .tv-now__views {
   display: flex;
