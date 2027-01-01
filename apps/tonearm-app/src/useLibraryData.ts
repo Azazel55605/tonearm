@@ -114,3 +114,13 @@ export function useLibraryData<T>(key: string, load: () => Promise<T>, group = k
   const current = last?.cache === cache && last.group === group ? last : undefined;
   return { data: cache?.peek<T>(key) ?? current?.data, error: current?.error };
 }
+
+/**
+ * Counts changes to a library from the first revision heard. What loaded while the revision was
+ * still unknown is that revision, so hearing it is no reason to load everything again.
+ */
+export function useRevision(revision: number | undefined) {
+  const [first, setFirst] = useState(revision);
+  if (first === undefined && revision !== undefined) setFirst(revision);
+  return revision === undefined ? 0 : revision - (first ?? revision);
+}

@@ -296,16 +296,18 @@ const startOfDay = (ms: number) => {
   return d.getTime();
 };
 
-/** "Today", "Yesterday", "Mon 7 Dec", or "Sun 7 Dec 2025" in another year. */
+/** "Today", "Yesterday", or the day in the device's own style, with the year if it's another one. */
 export function dayLabel(ms: number, now = Date.now()): string {
   const days = Math.round((startOfDay(now) - startOfDay(ms)) / DAY);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   const d = new Date(ms);
-  const label = d
-    .toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
-    .replace(",", "");
-  return d.getFullYear() === new Date(now).getFullYear() ? label : `${label} ${d.getFullYear()}`;
+  return d.toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }),
+  });
 }
 
 export function groupByDay(plays: Play[], now = Date.now()): { label: string; plays: Play[] }[] {
@@ -320,7 +322,7 @@ export function groupByDay(plays: Play[], now = Date.now()): { label: string; pl
 }
 
 export const timeOfDay = (ms: number) =>
-  new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 /** "Just now", "5 min ago", "2 h ago", "3 days ago". */
 export function ago(ms: number, now = Date.now()): string {

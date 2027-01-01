@@ -135,6 +135,7 @@ export function Settings({
   onBack?: (() => void) | undefined;
 }) {
   const [query, setQuery] = useState("");
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [matches, setMatches] = useState<SettingsMatch[]>([]);
   const root = useRef<HTMLDivElement>(null);
   const open = categories.find((c) => c.id === category) ?? (narrow ? undefined : categories[0]);
@@ -257,9 +258,11 @@ export function Settings({
     </nav>
   );
 
-  // Every category stays mounted, hidden while another shows, so the search can read it and
-  // each card keeps what it loaded.
-  const panes = categories.map((c) => (
+  // A category is built when it's first opened and then stays, hidden while another shows, so
+  // each card keeps what it loaded. The search reads the page, so it builds them all.
+  const wanted = categories.filter((c) => searching || c.id === open?.id || seen.has(c.id));
+  if (wanted.some((c) => !seen.has(c.id))) setSeen(new Set(wanted.map((c) => c.id)));
+  const panes = wanted.map((c) => (
     <div
       key={c.id}
       className="app-settings__category-pane"
@@ -267,10 +270,8 @@ export function Settings({
       hidden={searching || open?.id !== c.id}
     >
       {!narrow && (
-        <header className="app-settings__category-head">
-          <h2 className="ta-headline">{c.label}</h2>
-          <p className="ta-secondary">{c.summary}</p>
-        </header>
+        // The list beside it shows which category this is, and the first card often repeats it.
+        <h2 className="ta-visually-hidden">{c.label}</h2>
       )}
       {c.content}
     </div>

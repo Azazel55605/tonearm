@@ -91,11 +91,21 @@ describe("favourites", () => {
 
 describe("history days", () => {
   const now = new Date(2026, 11, 12, 15, 0).getTime();
+  // Dates follow the device, so the tests do too.
+  const day = (d: Date, year?: "numeric") =>
+    d.toLocaleDateString(undefined, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(year && { year }),
+    });
   it("name days plainly", () => {
     expect(dayLabel(new Date(2026, 11, 12, 9).getTime(), now)).toBe("Today");
     expect(dayLabel(new Date(2026, 11, 11, 23).getTime(), now)).toBe("Yesterday");
-    expect(dayLabel(new Date(2026, 11, 7, 9).getTime(), now)).toBe("Mon 7 Dec");
-    expect(dayLabel(new Date(2025, 11, 7, 9).getTime(), now)).toBe("Sun 7 Dec 2025");
+    expect(dayLabel(new Date(2026, 11, 7, 9).getTime(), now)).toBe(day(new Date(2026, 11, 7)));
+    expect(dayLabel(new Date(2025, 11, 7, 9).getTime(), now)).toBe(
+      day(new Date(2025, 11, 7), "numeric"),
+    );
   });
 
   it("group plays newest first", () => {
@@ -110,7 +120,7 @@ describe("history days", () => {
     );
     expect(groups.map((g) => [g.label, g.plays.length])).toEqual([
       ["Today", 2],
-      ["Thu 10 Dec", 1],
+      [day(new Date(2026, 11, 10)), 1],
     ]);
   });
 

@@ -8,6 +8,7 @@ import {
   creditRole,
   groupCredits,
   type PersonProfile,
+  TrackListSkeleton,
 } from "@tonearm/design";
 import { personRecordings, type PersonRecordings } from "./albumMaterials";
 import { CopyLink } from "./Attribution";
@@ -184,11 +185,7 @@ export function PersonScreen({
         )}
       </Head>
       {error && <Problem message={error} />}
-      {!data && !error && (
-        <p role="status" className="ta-secondary">
-          Loading recordings…
-        </p>
-      )}
+      {!data && !error && <TrackListSkeleton label="Loading recordings…" />}
       {data && (
         <div className="app-person" data-profile={data.profile ? "" : undefined}>
           <div className="app-person__recordings">

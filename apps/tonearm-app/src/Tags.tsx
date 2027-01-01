@@ -13,6 +13,7 @@ import {
   SelectField,
   TextField,
   TrackList,
+  TrackListSkeleton,
 } from "@tonearm/design";
 import { albumById, artUrl, errorText, trackById, type Album, type Track } from "./bridge";
 import { shuffled, useItemMenu } from "./ItemMenu";
@@ -452,11 +453,7 @@ export function TagScreen({
       </div>
       {!api && <p className="ta-secondary">Connect to the server to see what has this tag.</p>}
       {tagged.error && <Problem message={tagged.error} />}
-      {tagged.loading && (
-        <p role="status" className="ta-secondary">
-          Loading…
-        </p>
-      )}
+      {tagged.loading && <TrackListSkeleton label="Loading…" />}
       {empty && (
         <EmptyState
           icon={<Tag size={22} />}

@@ -26,7 +26,7 @@ export const QUEUE_NAME_LENGTH = 80;
 
 /** A name that says when, so saving takes one press. */
 export const suggestedQueueName = (now = new Date()) =>
-  `Queue, ${now.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+  `Queue, ${now.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
 
 /** What a saved queue holds and where it continues. */
 export function describeSession(s: SavedSession, now = Date.now()) {

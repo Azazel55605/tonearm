@@ -117,12 +117,21 @@ export function useReceivers(
     };
     load();
     void checkFound(foundRef.current);
-    const savedTimer = setInterval(load, SAVED_EVERY_MS);
-    const checkTimer = setInterval(() => void checkFound(foundRef.current), CHECK_EVERY_MS);
+    // Nobody sees a hidden window, so it stops asking and catches up when it's shown again.
+    const check = () => void checkFound(foundRef.current);
+    const savedTimer = setInterval(() => !document.hidden && load(), SAVED_EVERY_MS);
+    const checkTimer = setInterval(() => !document.hidden && check(), CHECK_EVERY_MS);
+    const shown = () => {
+      if (document.hidden) return;
+      load();
+      check();
+    };
+    document.addEventListener("visibilitychange", shown);
     return () => {
       live = false;
       clearInterval(savedTimer);
       clearInterval(checkTimer);
+      document.removeEventListener("visibilitychange", shown);
     };
   }, [watching, checkFound, serverAvailable]);
 

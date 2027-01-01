@@ -217,6 +217,7 @@ export function CardsScreen({
       {!cards && !error && <p role="status">Loading your cards…</p>}
       {cards?.length === 0 && (
         <EmptyState
+          icon={<QrCode size={22} />}
           title="No music cards yet"
           body="Make one here, or choose Make music card in the menu of an album, a playlist, a station or a scene."
         />

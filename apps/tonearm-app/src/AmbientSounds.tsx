@@ -6,7 +6,15 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ListPlus, Play, Save, Search, SlidersHorizontal, Undo2, X } from "lucide-react";
-import { Button, Dialog, IconButton, Segmented, SelectField, TextField } from "@tonearm/design";
+import {
+  Button,
+  Dialog,
+  IconButton,
+  Segmented,
+  SelectField,
+  TextField,
+  AlbumGridSkeleton,
+} from "@tonearm/design";
 import {
   ambient,
   errorText,
@@ -440,7 +448,7 @@ export function AmbientSounds(props: {
         {error}
       </p>
     );
-  if (!catalogue) return <p className="ta-secondary">Loading sounds…</p>;
+  if (!catalogue) return <AlbumGridSkeleton label="Loading sounds…" />;
   if (!catalogue.defaults)
     return (
       <p className="ta-secondary">Update the app to play single sounds. The mixer still works.</p>

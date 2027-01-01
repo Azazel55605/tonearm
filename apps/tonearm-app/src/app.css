@@ -201,14 +201,6 @@ body {
 .app-settings__category-pane .app-stacks {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
 }
-.app-settings__category-head {
-  display: grid;
-  gap: var(--ta-space-1);
-  margin-block-end: var(--ta-space-1);
-}
-.app-settings__category-head > * {
-  margin: 0;
-}
 .app-settings__empty {
   display: flex;
   align-items: center;
@@ -822,6 +814,8 @@ html[data-tv] .app-connect .app-form {
 
 .app-back {
   margin-block-end: var(--ta-space-4);
+  /* The arrow, not the button's invisible edge, lines up with the page. */
+  margin-inline-start: calc(-1 * var(--ta-space-5) + var(--ta-space-1));
 }
 
 .app-library-tabs .ta-tabs__panel {
@@ -846,6 +840,18 @@ html[data-tv] .app-connect .app-form {
 
 .app-order {
   min-inline-size: 11rem;
+}
+/* The label sits beside its menu, so sorting shares the line with the count. */
+.app-toolbar:has(> .app-order) {
+  align-items: center;
+}
+.app-toolbar > .app-order {
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.app-toolbar > .app-order > .ta-field__label {
+  flex: none;
 }
 
 .app-segmented {
@@ -912,23 +918,10 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-row-actions {
+  position: relative;
   display: inline-flex;
   gap: var(--ta-space-1);
-  opacity: 0;
-  transition: opacity var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
 }
-
-/* Shown on hover and keyboard focus; always on touch screens. */
-.ta-track-row:is(:hover, :focus-within) .app-row-actions {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .app-row-actions {
-    opacity: 1;
-  }
-}
-
 /* Compact mobile library. Controls keep their touch area as the artwork grid tightens. */
 .app-mobile .app-library-head {
   display: grid;
@@ -1245,6 +1238,10 @@ html[data-tv] .app-connect .app-form {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.25rem), 1fr));
   gap: var(--ta-space-4) var(--ta-space-2);
 }
+/* Three covers across leave no room for a name and a format. The name stays. */
+.app-mobile .ta-album-card__badge {
+  display: none;
+}
 .app-mobile .ta-album-card__hit {
   gap: var(--ta-space-1);
 }
@@ -1261,18 +1258,36 @@ html[data-tv] .app-connect .app-form {
   flex: none;
   gap: var(--ta-space-1);
 }
+/* The cover beside the title, with the buttons on a row of their own below both. */
 .app-mobile .app-album {
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--ta-space-3);
-  margin-block-end: var(--ta-space-3);
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-rows: 1fr auto auto 1fr;
+  gap: var(--ta-space-1) var(--ta-space-4);
+  margin-block-end: var(--ta-space-4);
 }
 .app-mobile .app-album__art {
-  inline-size: min(28%, 8rem);
+  grid-row: 1 / 5;
+  inline-size: 100%;
 }
 .app-mobile .app-album__text {
+  display: contents;
+}
+.app-mobile .app-album__text > * {
+  grid-column: 2;
+}
+.app-mobile .app-album__text > :first-child {
+  align-self: end;
+}
+.app-mobile .app-album__text > div {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--ta-space-2);
+  margin-block-start: var(--ta-space-3);
+}
+.app-mobile .app-album__text > div > .ta-button[data-variant="primary"] {
   flex: 1;
-  gap: var(--ta-space-1);
 }
 .app-mobile .app-album__text p,
 .app-mobile .app-toolbar p {
@@ -1282,6 +1297,10 @@ html[data-tv] .app-connect .app-form {
   gap: var(--ta-space-2);
   grid-template-columns: 1.4rem minmax(0, 1fr) auto;
   padding-inline: var(--ta-space-1);
+}
+.app-mobile .ta-track-row__hit[data-cover] {
+  gap: var(--ta-space-3);
+  grid-template-columns: 40px minmax(0, 1fr) auto;
 }
 .app-mobile .ta-track-row__format {
   display: none;
@@ -1697,7 +1716,7 @@ html[data-tv] .app-connect .app-form {
 }
 
 .app-spin {
-  animation: app-spin 1.2s linear infinite;
+  animation: app-spin var(--ta-motion-loop-busy) linear infinite;
 }
 
 @keyframes app-spin {
@@ -3052,8 +3071,13 @@ button.app-podcasts__open {
 /* Phones: Play stays in reach, just above the tab bar. */
 .app-mobile .app-ambient__playbar {
   position: sticky;
-  inset-block-end: calc(var(--app-dock-height) + var(--ta-space-2));
+  /* Measured from the page's padding, which already clears the tab bar. */
+  inset-block-end: calc(-1 * var(--ta-space-2));
   z-index: 1;
+  /* The options scroll behind it. Glass would let their text show through. */
+  background-color: var(--ta-ground);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .app-ambient__actions {
   display: flex;
@@ -3109,10 +3133,15 @@ button.app-podcasts__open {
   /* Room for focus rings on the rows. */
   margin-inline: calc(-1 * var(--ta-focus-room));
   padding-inline: var(--ta-focus-room);
+  /* The page has a scrollbar right beside it. Here the sounds fading out say there are more. */
+  scrollbar-width: none;
+  padding-block-end: var(--ta-space-8);
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--ta-space-8)), transparent);
 }
 /* In the phone sheet the sheet itself scrolls. */
 .app-ambient-sheet .app-ambient-picker__list {
   overflow: visible;
+  mask-image: none;
 }
 .app-ambient-sheet.ta-dialog {
   block-size: 88dvh;
@@ -3356,8 +3385,10 @@ button.app-podcasts__open {
 .app-ambient__panel > .ta-field {
   max-inline-size: calc(5 * var(--ta-space-16));
 }
-.app-mobile .app-provider-tabs > .ta-tabs__list {
-  scrollbar-width: none;
+/* The page is the one thing that scrolls. A scrolling panel inside it showed a second
+   scrollbar and kept Play from staying above the tab bar. */
+.app-ambient-tabs > .ta-tabs__panel {
+  overflow: visible;
 }
 
 /* Radio stations and the end-of-queue balance. */
@@ -3591,12 +3622,6 @@ button.app-podcasts__open {
   margin-block: var(--ta-space-6) var(--ta-space-3);
 }
 /* The cover takes the track number's place. */
-.app-picks .ta-track-row__hit {
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-}
-.app-picks .ta-track-row__index {
-  display: none;
-}
 /* Discover has two labelled actions, too wide to sit beside the title on phones. */
 .app-mobile .app-you-head:has(.app-library-head__tools > :nth-child(2)) {
   grid-template-columns: minmax(0, 1fr);
@@ -3713,10 +3738,25 @@ button.app-podcasts__open {
   margin-inline-start: auto;
 }
 .app-mix-why > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ta-space-1);
+  border-radius: var(--ta-radius-xs);
   color: var(--ta-color-text-secondary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  list-style: none;
   cursor: pointer;
+}
+.app-mix-why > summary::-webkit-details-marker {
+  display: none;
+}
+.app-mix-why > summary:hover {
+  color: var(--ta-color-text-primary);
+}
+.app-mix-why > summary > svg {
+  transition: rotate var(--ta-motion-duration-fast) var(--ta-motion-easing-standard);
+}
+.app-mix-why[open] > summary > svg {
+  rotate: 90deg;
 }
 .app-mix-why > ul {
   margin: var(--ta-space-1) 0 0;
@@ -5016,4 +5056,23 @@ button.app-podcasts__open {
 }
 .app-explore > .ta-segmented {
   justify-self: start;
+}
+
+/* Favourites: the kinds on the left and the buttons on the right, on two lines where narrow. */
+.app-favourites__bar,
+.app-favourites__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ta-space-3);
+}
+.app-favourites__bar {
+  justify-content: space-between;
+  margin-block-end: var(--ta-space-4);
+}
+.app-favourites__actions {
+  gap: var(--ta-space-2);
+}
+.app-mobile .app-favourites__actions .ta-button {
+  padding-inline: var(--ta-space-3);
 }

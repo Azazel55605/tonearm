@@ -47,7 +47,15 @@ describe("Settings", () => {
       "page",
     );
     expect(shown(screen.getByLabelText("At the end of the queue"))).toBe(true);
-    expect(shown(screen.getByLabelText(/Pause history/))).toBe(false);
+    // The others aren't built until they're opened or searched.
+    expect(screen.queryByLabelText(/Pause history/)).toBeNull();
+  });
+
+  it("keeps a category it has opened, so its cards keep what they loaded", () => {
+    const { rerender } = render(<Settings categories={categories} onCategory={() => undefined} />);
+    rerender(<Settings categories={categories} category="privacy" onCategory={() => undefined} />);
+    expect(shown(screen.getByLabelText(/Pause history/))).toBe(true);
+    expect(shown(screen.getByLabelText("At the end of the queue"))).toBe(false);
   });
 
   it("finds settings in every category by label, hint, card or keyword", () => {

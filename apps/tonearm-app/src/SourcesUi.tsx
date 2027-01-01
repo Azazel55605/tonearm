@@ -32,7 +32,7 @@ import { useMediaQuery } from "./useMediaQuery";
 
 /** Matches the design system's icon-rail sidebar (components.css, App shell). */
 export const sidebarRailQuery =
-  "(min-width: 721px) and (max-width: 1100px), (min-width: 721px) and (max-height: 560px)";
+  "(min-width: 761px) and (max-width: 1100px), (min-width: 761px) and (max-height: 560px)";
 
 export type SourceChoice = "server" | "device" | "streaming";
 

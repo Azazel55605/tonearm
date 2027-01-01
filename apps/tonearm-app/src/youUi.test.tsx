@@ -81,7 +81,7 @@ describe("History", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear history", hidden: true }));
     await flush();
     expect(send).toHaveBeenCalledWith("DELETE", "plays");
-    expect(screen.getByText("No plays yet. What you play shows up here.")).toBeTruthy();
+    expect(screen.getByText("No plays yet")).toBeTruthy();
   });
 
   it("says when history is paused", async () => {

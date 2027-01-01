@@ -452,7 +452,9 @@ describe("Podcasts", () => {
       />,
     );
     const known = (await screen.findByText("Harbour")).closest("li") as HTMLElement;
-    expect(known.textContent).toContain("Ada · 3 Nov 2026");
+    expect(known.textContent).toContain(
+      `Ada · ${new Date(2026, 10, 3).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`,
+    );
     expect(known.textContent).toContain("3:20");
     expect(screen.getByText("Lantern").closest("li")?.textContent).not.toContain("0:00");
     screen.getByText("Podcast");

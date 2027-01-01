@@ -1,6 +1,6 @@
 /** Streaming → Podcasts: subscriptions, and searching their episodes. */
 import { useEffect, useState } from "react";
-import { Plus, Settings2 } from "lucide-react";
+import { Plus, Settings2, Podcast } from "lucide-react";
 import {
   Artwork,
   Button,
@@ -11,6 +11,7 @@ import {
   TextField,
   type IntegrationStatus,
   type PodcastSubscription,
+  AlbumGridSkeleton,
 } from "@tonearm/design";
 import { artUrl } from "./bridge";
 import { integrations } from "./integrations";
@@ -225,7 +226,7 @@ export function PodcastsHome({
         </Button>
       </div>
     ) : (
-      <p className="ta-secondary app-provider-note">Loading…</p>
+      <AlbumGridSkeleton label="Loading podcasts…" count={6} />
     );
   const { feeds } = state.data.podcasts;
   const full = feeds.length >= MAX_FEEDS;
@@ -281,6 +282,7 @@ export function PodcastsHome({
         </>
       ) : (
         <EmptyState
+          icon={<Podcast size={22} />}
           title="No podcasts yet"
           body="Add a podcast by its feed link. Your subscriptions are only on your account."
           action={add}

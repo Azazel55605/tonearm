@@ -40,6 +40,8 @@ import {
   SelectField,
   TextField,
   type QueueItem,
+  AlbumGridSkeleton,
+  TrackListSkeleton,
 } from "@tonearm/design";
 import { artUrl, trackArt, errorText, onDevice, server, type Track } from "./bridge";
 import { downloadKey, useDownloadMarks, useDownloadStore, useDownloads } from "./downloads";
@@ -732,8 +734,10 @@ export function PlaylistsScreen({
         onClick={() => actions.create(scope)}
         disabled={!editable}
         title={editable ? undefined : NEEDS_SERVER}
+        aria-label="New playlist"
       >
-        New playlist
+        {/* The full name would push the page's title aside on a phone. */}
+        {mobile ? "New" : "New playlist"}
       </Button>
       {tools &&
         (mobile ? (
@@ -807,11 +811,7 @@ export function PlaylistsScreen({
         </p>
       )}
       {error && <Problem message={error} />}
-      {!list && !error && (
-        <p role="status" className="ta-secondary">
-          Loading playlists…
-        </p>
-      )}
+      {!list && !error && <AlbumGridSkeleton label="Loading playlists…" />}
       {list?.length === 0 && (
         <EmptyState
           icon={<ListMusic size={28} />}
@@ -1149,13 +1149,10 @@ export function PlaylistScreen({
       </header>
       <ItemTags item={{ kind: "playlist", id: p.id }} scope={scope} title={p.name} />
       {error && <Problem message={error} />}
-      {!data && !error && (
-        <p role="status" className="ta-secondary">
-          Loading tracks…
-        </p>
-      )}
+      {!data && !error && <TrackListSkeleton label="Loading tracks…" />}
       {data && items.length === 0 && (
         <EmptyState
+          icon={<ListMusic size={22} />}
           title="This playlist is empty"
           body={
             canEdit(p)

@@ -41,6 +41,8 @@ import {
   Cast,
   MonitorSpeaker,
   ChevronRight,
+  Download,
+  FolderOpen,
   ListPlus,
   ListStart,
   Folder,
@@ -84,6 +86,8 @@ import {
   TextField,
   TrackList,
   TrackRow,
+  AlbumGridSkeleton,
+  TrackListSkeleton,
 } from "@tonearm/design";
 import {
   artUrl,
@@ -113,6 +117,30 @@ import {
 } from "./useLibraryData";
 import { useLibrarySource } from "./sources";
 import { ViewTitle } from "./Views";
+
+/** An empty library says what fills it, which depends on where its music comes from. */
+function LibraryEmpty({ what }: { what: "albums" | "artists" }) {
+  const { kind } = useLibrarySource();
+  if (kind === "offline")
+    return (
+      <EmptyState
+        icon={<Download size={24} />}
+        title="Nothing downloaded yet"
+        body="The server can't be reached, so only downloads show here. Keep an album or playlist offline while you're connected."
+      />
+    );
+  return (
+    <EmptyState
+      icon={<FolderOpen size={24} />}
+      title={`No ${what} yet`}
+      body={
+        kind === "device"
+          ? "Add a music folder on this device in Settings, under Library."
+          : "Add a music folder on the server's admin page, then scan it."
+      }
+    />
+  );
+}
 
 export function Problem({ message }: { message: string }) {
   const marks = useDownloadMarks();
@@ -195,7 +223,7 @@ export function trackRows(
         (onQueue || menu) && (
           <span className="app-row-actions">
             {onQueue && !menu?.narrow && (
-              <>
+              <span className="ta-row-quick">
                 <IconButton
                   size="sm"
                   label={`Play ${t.title} next`}
@@ -208,7 +236,7 @@ export function trackRows(
                   icon={<ListPlus size={16} />}
                   onClick={() => onQueue([t], "end")}
                 />
-              </>
+              </span>
             )}
             {menu && (
               <MenuButton
@@ -836,7 +864,7 @@ function MobileLibrary({
         <div className="app-library-actions">
           {connection}
           {downloadsButton}
-          {!empty && view !== "artists" && (
+          {!empty && !results && view !== "artists" && (
             <IconButton
               label="Library filters"
               icon={<SlidersHorizontal size={20} />}
@@ -867,7 +895,8 @@ function MobileLibrary({
       {sourcePicker && <div className="app-source-row">{sourcePicker}</div>}
       {notice}
       {empty}
-      <div className="app-browse-tabs" ref={bar} hidden={!!empty} {...tabSwipe}>
+      {/* Results come from the whole library, so the tabs say nothing about them. */}
+      <div className="app-browse-tabs" ref={bar} hidden={!!empty || !!results} {...tabSwipe}>
         <TabList base={base} label="Browse by" value={view} onChange={choose} tabs={tabs} />
       </div>
       <div className="app-browse-viewport" hidden={!!empty} {...pageSwipe}>
@@ -1007,19 +1036,9 @@ function AlbumPages({
   const albums = data?.items ?? [];
   const total = data?.total ?? null;
   if (error) return <Problem message={error} />;
-  if (!data)
-    return (
-      <p role="status" className="ta-secondary">
-        Loading albums…
-      </p>
-    );
+  if (!data) return <AlbumGridSkeleton label="Loading albums…" />;
   if (total === 0) {
-    return (
-      <EmptyState
-        title="No albums yet"
-        body="Add a music folder in the server's admin page and scan it."
-      />
-    );
+    return <LibraryEmpty what="albums" />;
   }
   return (
     <>
@@ -1073,14 +1092,9 @@ function ArtistsView({ onOpen, active }: { onOpen: (a: Artist) => void; active: 
     library.artists(offset, PAGE),
   );
   if (error) return <Problem message={error} />;
-  if (!data)
-    return (
-      <p role="status" className="ta-secondary">
-        Loading artists…
-      </p>
-    );
+  if (!data) return <AlbumGridSkeleton label="Loading artists…" />;
   if (data.items.length === 0) {
-    return <EmptyState title="No artists yet" body="Scan a music folder on the server first." />;
+    return <LibraryEmpty what="artists" />;
   }
   return (
     <>
@@ -1138,11 +1152,7 @@ export const ArtistScreen = memo(function ArtistScreen({
         </p>
       </Head>
       {error && <Problem message={error} />}
-      {!data && !error && (
-        <p role="status" className="ta-secondary">
-          Loading albums…
-        </p>
-      )}
+      {!data && !error && <AlbumGridSkeleton label="Loading albums…" />}
       <AlbumGrid label={`Albums by ${summary.name}`}>
         {data?.albums.map((a) => (
           <AlbumCard
@@ -1487,9 +1497,7 @@ const FolderContents = memo(function FolderContents({
   const problem = error ? (
     <Problem message={error} />
   ) : !data && role === "current" ? (
-    <p role="status" className="ta-secondary">
-      Loading folder…
-    </p>
+    <TrackListSkeleton label="Loading folder…" />
   ) : null;
   const tracks = data ? orderTracks(data.tracks, place.order) : [];
   const trackTiles = mobile && place.layout === "tiles";
@@ -1519,7 +1527,11 @@ const FolderContents = memo(function FolderContents({
       {data && (
         <>
           {data.folders.length === 0 && tracks.length === 0 && (
-            <EmptyState title="No music here" body="Nothing in this folder has been indexed yet." />
+            <EmptyState
+              icon={<FolderOpen size={22} />}
+              title="No music here"
+              body="Nothing in this folder has been indexed yet."
+            />
           )}
 
           {data.folders.length > 0 &&
@@ -1682,7 +1694,15 @@ export const AlbumScreen = memo(function AlbumScreen({
               Play album
             </Button>
             {mobile && <ReaderButton album={readerAlbum(a)} compact />}
-            {onQueue && (
+            {onQueue && mobile && (
+              <IconButton
+                label="Add to queue"
+                icon={<ListPlus size={20} />}
+                onClick={() => onQueue(tracks, "end")}
+                disabled={tracks.length === 0}
+              />
+            )}
+            {onQueue && !mobile && (
               <Button
                 variant="ghost"
                 icon={<ListPlus size={16} />}
@@ -1705,11 +1725,7 @@ export const AlbumScreen = memo(function AlbumScreen({
       </header>
       <ItemTags item={{ kind: "album", id: a.id }} scope={scopeOf(a.id)} title={a.title} />
       {error && <Problem message={error} />}
-      {!data && !error && (
-        <p role="status" className="ta-secondary">
-          Loading tracks…
-        </p>
-      )}
+      {!data && !error && <TrackListSkeleton label="Loading tracks…" />}
       <TrackList label={`Tracks on ${a.title}`}>
         {trackRows(
           tracks,
@@ -2259,5 +2275,18 @@ export function OutputList({
         </div>
       </div>
     </>
+  );
+}
+
+/** The small cover that stands in for the number in lists from many albums. */
+export function TrackCover({ track }: { track: Track }) {
+  return (
+    <Artwork
+      src={trackArt(track, 96)}
+      seed={`${track.albumArtist.name} — ${track.album.name}`}
+      alt=""
+      size={40}
+      loading="lazy"
+    />
   );
 }

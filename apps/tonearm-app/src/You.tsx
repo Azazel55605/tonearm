@@ -37,6 +37,9 @@ import {
   trackCount,
   type MatchCount,
   type SmartRules,
+  AlbumGridSkeleton,
+  Artwork,
+  TrackListSkeleton,
 } from "@tonearm/design";
 import { artUrl, errorText, formatBadge, type Album, type Artist, type Track } from "./bridge";
 import {
@@ -67,7 +70,7 @@ import type { Station } from "./radio";
 import { PicksSection, RecipesSection, type DiscoverActions } from "./Discover";
 import { StationsSection } from "./Stations";
 import { ViewTools } from "./Views";
-import { Head, Problem } from "./screens";
+import { Head, Problem, TrackCover } from "./screens";
 import { shuffled, useItemMenu } from "./ItemMenu";
 
 type PlayTracks = (tracks: Track[], start: number) => void;
@@ -381,11 +384,16 @@ export function DiscoverScreen({
       {api && discover?.listenBrainz}
       <h2 className="ta-title app-discover__title">Mixes</h2>
       {!api && !mixes.data?.length ? (
-        <p className="ta-secondary">No downloaded mixes</p>
+        <EmptyState
+          icon={<Download size={22} />}
+          title="No downloaded mixes"
+          body="Keep a mix offline while you're connected to play it without the server."
+        />
       ) : mixes.error ? (
         <Problem message={mixes.error} />
       ) : mixes.data?.length === 0 ? (
         <EmptyState
+          icon={<Blend size={22} />}
           title="No mixes yet"
           body="Play some music, add favourites or make a smart playlist."
         />
@@ -420,10 +428,10 @@ export function DiscoverScreen({
 
 // Favourites ------------------------------------------------------------------
 
-const EMPTY: Record<FavouriteKind, string> = {
-  track: "No favourite tracks yet. Select the heart on a track to add it.",
-  album: "No favourite albums yet. Select the heart on an album to add it.",
-  artist: "No favourite artists yet. Select the heart on an artist to add it.",
+const EMPTY: Record<FavouriteKind, { title: string; body: string }> = {
+  track: { title: "No favourite tracks yet", body: "Select the heart on a track to add it." },
+  album: { title: "No favourite albums yet", body: "Select the heart on an album to add it." },
+  artist: { title: "No favourite artists yet", body: "Select the heart on an artist to add it." },
 };
 
 export function FavouritesScreen({
@@ -463,27 +471,20 @@ export function FavouritesScreen({
   return (
     <>
       <PageHead title="Favourites" picker={picker} />
-      <Segmented
-        label="Favourites"
-        options={[
-          { value: "track", label: "Tracks" },
-          { value: "album", label: "Albums" },
-          { value: "artist", label: "Artists" },
-        ]}
-        value={kind}
-        onChange={setKind}
-      />
-      {kind === "track" && items.data && (
-        <div className="app-actions">
-          <KeepOffline title="Favourite tracks" tracks={list as Track[]} />
-        </div>
-      )}
-      {items.error && <Problem message={items.error} />}
-      {items.data && list.length === 0 ? (
-        <p className="ta-secondary">{EMPTY[kind]}</p>
-      ) : kind === "track" ? (
-        <>
-          <div className="app-actions">
+      {/* One row: what is shown, then what to do with it, the most used first. */}
+      <div className="app-favourites__bar">
+        <Segmented
+          label="Favourites"
+          options={[
+            { value: "track", label: "Tracks" },
+            { value: "album", label: "Albums" },
+            { value: "artist", label: "Artists" },
+          ]}
+          value={kind}
+          onChange={setKind}
+        />
+        {kind === "track" && list.length > 0 && (
+          <div className="app-favourites__actions">
             <Button
               variant="primary"
               icon={<Play size={16} />}
@@ -497,11 +498,26 @@ export function FavouritesScreen({
             >
               Shuffle
             </Button>
+            <KeepOffline title="Favourite tracks" tracks={list as Track[]} />
           </div>
+        )}
+      </div>
+      {items.error && <Problem message={items.error} />}
+      {!items.data && !items.error ? (
+        kind === "track" ? (
+          <TrackListSkeleton label="Loading favourites…" />
+        ) : (
+          <AlbumGridSkeleton label="Loading favourites…" />
+        )
+      ) : items.data && list.length === 0 ? (
+        <EmptyState icon={<Heart size={22} />} {...EMPTY[kind]} />
+      ) : kind === "track" ? (
+        <>
           <TrackList label="Favourite tracks">
             {(list as Track[]).map((t, i, all) => (
               <TrackRow
                 key={t.id}
+                artwork={<TrackCover track={t} />}
                 title={t.title}
                 artist={t.artist.name}
                 durationSec={t.durationMs / 1000}
@@ -618,8 +634,13 @@ export function HistoryScreen({
         </p>
       )}
       {error && <Problem message={error} />}
+      {api && next === undefined && !error && <TrackListSkeleton label="Loading history…" />}
       {next !== undefined && plays.length === 0 && (
-        <p className="ta-secondary">No plays yet. What you play shows up here.</p>
+        <EmptyState
+          icon={<HistoryIcon size={22} />}
+          title="No plays yet"
+          body="What you play shows up here."
+        />
       )}
       {groupByDay(plays).map((g) => (
         <section key={g.label} className="app-you__day" aria-label={g.label}>
@@ -628,6 +649,13 @@ export function HistoryScreen({
             {g.plays.map((p) => (
               <TrackRow
                 key={p.id}
+                artwork={
+                  p.track ? (
+                    <TrackCover track={p.track} />
+                  ) : (
+                    <Artwork seed={p.title} alt="" size={40} />
+                  )
+                }
                 title={p.track?.title ?? p.title}
                 artist={
                   p.track

@@ -5,7 +5,7 @@
  * folders. See docs/providers-app-ui.md and docs/phase-12-providers.md.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Play, Radio, Search as SearchIcon, Shuffle } from "lucide-react";
+import { Play, Radio, Search as SearchIcon, Shuffle, ListMusic } from "lucide-react";
 import {
   AlbumCard,
   AlbumGrid,
@@ -17,6 +17,8 @@ import {
   Tabs,
   TextField,
   TrackList,
+  AlbumGridSkeleton,
+  TrackListSkeleton,
 } from "@tonearm/design";
 import { artUrl, errorText, type Track } from "./bridge";
 import { useItemMenu } from "./ItemMenu";
@@ -91,7 +93,7 @@ function ArdNotice() {
   );
 }
 
-const longDate = new Intl.DateTimeFormat("en-GB", {
+const longDate = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
   year: "numeric",
@@ -346,6 +348,7 @@ function ProviderBrowse({
   if (!pages.loading && !pages.items.length && !pages.next)
     return (
       <EmptyState
+        icon={<ListMusic size={22} />}
         title={empty?.title ?? "Nothing here yet"}
         body={empty?.body ?? `${place.title} is empty on ${providerName[place.provider]}.`}
       />
@@ -360,7 +363,12 @@ function ProviderBrowse({
         qualityPage={place.kind === "quality"}
         {...play}
       />
-      {pages.loading && <p className="ta-secondary app-provider-note">Loading…</p>}
+      {pages.loading &&
+        (pages.items.length ? (
+          <AlbumGridSkeleton label="Loading streaming services…" count={6} />
+        ) : (
+          <TrackListSkeleton label="Loading…" />
+        ))}
       {pages.error && pages.items.length > 0 && (
         <p className="app-error" role="alert">
           {pages.error}
@@ -497,6 +505,7 @@ function ProviderHome({
   if (!roots.length)
     return (
       <EmptyState
+        icon={<SearchIcon size={22} />}
         title="Nothing to browse"
         body={`Search to find music on ${providerName[provider]}.`}
       />

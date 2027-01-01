@@ -18,6 +18,7 @@ import {
   Shuffle,
   Trash2,
   Undo2,
+  Waves,
 } from "lucide-react";
 import {
   Button,
@@ -580,6 +581,7 @@ export function AmbientMixer({
           </h2>
           {empty ? (
             <EmptyState
+              icon={<Waves size={22} />}
               title="No sounds yet"
               body="Add a sound to start a mix. Nothing plays until you press Play."
               action={addButton}

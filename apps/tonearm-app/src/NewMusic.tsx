@@ -1,7 +1,15 @@
 /** New music: what scans added, grouped by arrival, and the settings for it. */
 import { useEffect, useId, useState } from "react";
 import { CheckCheck, ChevronDown, Inbox as InboxIcon } from "lucide-react";
-import { Button, Checkbox, EmptyState, Glass, TrackList, trackCount } from "@tonearm/design";
+import {
+  Button,
+  Checkbox,
+  EmptyState,
+  Glass,
+  TrackList,
+  trackCount,
+  TrackListSkeleton,
+} from "@tonearm/design";
 import { errorText, type Track } from "./bridge";
 import { useDownloadMarks } from "./downloads";
 import { useItemMenu } from "./ItemMenu";
@@ -112,11 +120,7 @@ export function InboxScreen({
       </ViewTools>
       {!api && <p className="ta-secondary">Connect to the server to see what’s new in it.</p>}
       {error && <Problem message={error} />}
-      {inbox.loading && (
-        <p role="status" className="ta-secondary">
-          Loading…
-        </p>
-      )}
+      {inbox.loading && <TrackListSkeleton label="Loading…" />}
       {data && data.roots?.length === 0 && (
         <p className="ta-secondary">
           No folders are being followed.{" "}
@@ -237,11 +241,7 @@ function Group({
         )}
       </div>
       <div id={`${id}-tracks`} hidden={!open}>
-        {first.loading && (
-          <p role="status" className="ta-secondary">
-            Loading tracks…
-          </p>
-        )}
+        {first.loading && <TrackListSkeleton label="Loading tracks…" />}
         {(first.error ?? failed) && <Problem message={first.error ?? failed ?? ""} />}
         {tracks.length > 0 && (
           <TrackList label={`Added ${title}`}>

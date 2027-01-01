@@ -250,6 +250,7 @@ export function SceneSettings({ narrow }: { narrow: boolean }) {
       )}
       {view.scenes.length === 0 ? (
         <EmptyState
+          icon={<SlidersHorizontal size={22} />}
           title="No scenes yet"
           body="A scene sets the volume, sound, lights, ambient sound and sleep timer together."
         />

@@ -9,6 +9,8 @@ import {
   Shuffle,
   SlidersHorizontal,
   X,
+  ChevronRight,
+  Blend,
 } from "lucide-react";
 import {
   Button,
@@ -329,7 +331,10 @@ function Why({ entry }: { entry: MixPreview["entries"][number] }) {
       {first && <span className="ta-secondary">{first}</span>}
       {(rest.length > 0 || measured) && (
         <details className="app-mix-why">
-          <summary>Why this track?</summary>
+          <summary>
+            <ChevronRight size={14} aria-hidden="true" />
+            Why this track?
+          </summary>
           <ul>
             {entry.reasons.map((r) => (
               <li key={r}>{r}</li>
@@ -381,7 +386,8 @@ export function MixTracks({
       below: (
         <div className="app-mix-below">
           <Why entry={entry} />
-          {transition && (
+          {/* With fades off it would say so on every row; the slider above says it once. */}
+          {transition && transition.reason !== "off" && (
             <span className="app-mix-transition ta-tertiary">
               <span className="ta-visually-hidden">Into the next track: </span>
               {transitionText(transition)}
@@ -542,7 +548,11 @@ export function MixBuilder({
             </div>
           )}
           {preview && !preview.entries.length && !missing && (
-            <EmptyState title="Nothing fits yet" body={emptyText(recipe)} />
+            <EmptyState
+              icon={<Blend size={22} />}
+              title="Nothing fits yet"
+              body={emptyText(recipe)}
+            />
           )}
           {preview && preview.entries.length > 0 && (
             <>

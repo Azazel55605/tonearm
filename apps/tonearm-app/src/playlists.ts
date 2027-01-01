@@ -230,6 +230,16 @@ export class PlaylistStore {
     this.emit();
   }
 
+  private opening = new Map<PlaylistScope, Promise<void>>();
+  /** For views as they open: several at once share one request. After a change, use `refresh`. */
+  ensure(scope: PlaylistScope) {
+    const running = this.opening.get(scope);
+    if (running) return running;
+    const request = this.refresh(scope).finally(() => this.opening.delete(scope));
+    this.opening.set(scope, request);
+    return request;
+  }
+
   async load(scope: PlaylistScope, id: string) {
     try {
       const p = await this.api(scope).get(id);
@@ -431,7 +441,7 @@ export function usePlaylists(scope: PlaylistScope): ScopeState {
     store ? store.scope(scope) : empty,
   );
   useEffect(() => {
-    void store?.refresh(scope);
+    void store?.ensure(scope);
   }, [store, scope]);
   return state;
 }

@@ -289,9 +289,16 @@ export type PlayerEvent =
   | { type: "modes"; shuffle: boolean; repeat: "off" | "all" | "one" }
   | { type: "output"; id: string };
 
-/** Errors from commands arrive as plain strings. */
+/**
+ * Errors from commands arrive as plain strings, and our own checks throw a plain `Error` with a
+ * sentence to show. Anything else is a fault in the app: its text means nothing to a listener,
+ * so it goes to the console and a general message is shown.
+ */
 export function errorText(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.";
+  if (typeof e === "string") return e;
+  if (e instanceof Error && e.constructor === Error) return e.message;
+  console.error(e);
+  return "Something went wrong. Try again.";
 }
 
 export type SendMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";

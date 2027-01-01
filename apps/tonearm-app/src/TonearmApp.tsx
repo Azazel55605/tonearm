@@ -127,6 +127,7 @@ import {
   Blocks,
   ShieldCheck,
   Waves,
+  Cast,
 } from "lucide-react";
 import {
   AmbientBackdrop,
@@ -135,6 +136,7 @@ import {
   MaterialSettings,
   Dialog,
   EmptyState,
+  ErrorBoundary,
   Glass,
   LightingSettings,
   MiniPlayer,
@@ -281,7 +283,7 @@ import { ListenBrainzPicks } from "./ListenBrainzPicks";
 import { ProviderScreen, StreamingScreen, StreamingSettings } from "./Streaming";
 import { usePlayer, useResume, useServerReports, type Player } from "./usePlayer";
 
-import { BrowseCache, LibraryCache, folderKey, parentFolders } from "./useLibraryData";
+import { BrowseCache, LibraryCache, folderKey, parentFolders, useRevision } from "./useLibraryData";
 
 type Screen =
   | { kind: "library" }
@@ -392,6 +394,7 @@ const nothingPlaying: NowPlayingTrack = {
   artist: "Choose an album or track",
   album: "",
   durationSec: 0,
+  idle: true,
 };
 
 /** A live station shows what it's playing, with the station name kept beside it. */
@@ -525,9 +528,10 @@ const QueueList = memo(function QueueList({
     });
     return {
       history: queue.slice(0, index).map(item),
+      current: queue[index] && item(queue[index], index),
       upNext: [],
       context: {
-        label: "your queue",
+        label: "",
         items: queue.slice(index + 1).map((t, k) => item(t, index + 1 + k)),
       },
     };
@@ -551,7 +555,11 @@ const QueueList = memo(function QueueList({
       {...handlers}
       emptyState={
         queue.length === 0 && (
-          <EmptyState title="The queue is empty" body="Play an album or a track to fill it." />
+          <EmptyState
+            icon={<ListMusic size={22} />}
+            title="The queue is empty"
+            body="Play an album or a track to fill it."
+          />
         )
       }
       tools={local && <QueueSessions tracks={queue.length} narrow={narrow} />}
@@ -782,11 +790,13 @@ function Connected({
   const sleepTimer = useSleepTimer();
   const sleepState = sleepTimer?.state;
   const sleepChoose = sleepTimer?.choose;
-  const sleepButton = useMemo(
+  const [sleepButton, sleepGlass] = useMemo(
     () =>
-      sleepState && sleepChoose ? (
-        <SleepTimer state={sleepState} onChoose={sleepChoose} sheet={narrow} />
-      ) : undefined,
+      (["ghost", "glass"] as const).map((variant) =>
+        sleepState && sleepChoose ? (
+          <SleepTimer state={sleepState} onChoose={sleepChoose} sheet={narrow} variant={variant} />
+        ) : undefined,
+      ),
     [sleepState, sleepChoose, narrow],
   );
   // Screens opened from another (an album from the library or search) stack up,
@@ -798,16 +808,19 @@ function Connected({
   if (caches.source !== source) setCaches({ source, cache: new LibraryCache() });
   // Setting state while rendering re-renders at once, so the old cache is never committed.
   const browseCache = caches.cache;
-  const deviceRevision = useDevice().catalogRevision ?? 0;
+  const deviceRevision = useRevision(useDevice().catalogRevision);
   const downloads = useDownloadStore();
-  const serverRevision = useSyncExternalStore(
-    downloads.subscribe,
-    () => downloads.getSnapshot().generation ?? 0,
+  const serverRevision = useRevision(
+    useSyncExternalStore(downloads.subscribe, () => downloads.getSnapshot().generation),
   );
   useLayoutEffect(() => {
     if (source.kind === "device") browseCache.refresh(deviceRevision);
     if (source.kind === "server") browseCache.refresh(serverRevision);
   }, [browseCache, deviceRevision, serverRevision, source.kind]);
+  // The level meter of the playing row rests while the music does.
+  useEffect(() => {
+    document.documentElement.dataset.playback = p.playing ? "playing" : "paused";
+  }, [p.playing]);
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [nowOpen, setNowOpen] = useState(false);
   const [view, setView] = useRemembered<LibraryView>("tonearm.library.view", "albums");
@@ -1145,7 +1158,7 @@ function Connected({
   const [stationSaving, setStationSaving] = useState<StationEditing | null>(null);
   const [smartDeleting, setSmartDeleting] = useState<{ id: string; name: string } | null>(null);
   const saveMix = useStable((name: string, tracks: Track[]) => {
-    const date = new Date().toLocaleDateString("en-GB", {
+    const date = new Date().toLocaleDateString(undefined, {
       day: "numeric",
       month: "short",
       year: "numeric",
@@ -1521,6 +1534,7 @@ function Connected({
     if (!entry) {
       return receivers.loaded ? (
         <EmptyState
+          icon={<Cast size={22} />}
           title="This receiver is no longer listed"
           body="It may have been removed in the server admin. Go back to see the receivers."
         />
@@ -1644,6 +1658,21 @@ function Connected({
         {node}
       </>
     );
+  // A page that fails shows a message in its place; the player and the other pages go on.
+  const guarded = (entry: Screen, node: ReactNode) => (
+    <ErrorBoundary
+      resetKey={entry}
+      action={
+        entry !== stack[0] && (
+          <Button variant="ghost" onClick={back}>
+            Back
+          </Button>
+        )
+      }
+    >
+      {node}
+    </ErrorBoundary>
+  );
   const discoverPage = (kind: (typeof VIEWS.discover)[number], node: ReactNode) => (
     <Views
       key="discover"
@@ -1682,9 +1711,9 @@ function Connected({
     </Views>
   );
   // Phones reach these from the Output tab, which lists them with their state.
-  const outputPage = (kind: (typeof VIEWS.output)[number], node: ReactNode) =>
+  const outputPage = (entry: Screen, kind: (typeof VIEWS.output)[number], node: ReactNode) =>
     narrow ? (
-      node
+      withBack(entry, node)
     ) : (
       <Views
         key="output"
@@ -1813,6 +1842,7 @@ function Connected({
       <ArtistScreen artist={screen.artist} onOpenAlbum={openAlbum} onBack={back} />
     ) : screen.kind === "devices" ? (
       outputPage(
+        screen,
         "devices",
         <DevicesScreen
           scenes={!narrow && <ScenesPanel narrow={narrow} onEdit={editScenes} />}
@@ -1835,6 +1865,7 @@ function Connected({
       />
     ) : screen.kind === "receivers" ? (
       outputPage(
+        screen,
         "receivers",
         <ReceiversScreen
           receivers={receivers}
@@ -1843,9 +1874,10 @@ function Connected({
         />,
       )
     ) : screen.kind === "receiver" ? (
-      receiverEntry(screen.key)
+      withBack(screen, receiverEntry(screen.key))
     ) : screen.kind === "connect" ? (
       outputPage(
+        screen,
         "connect",
         <ConnectScreen
           route={route}
@@ -1866,7 +1898,10 @@ function Connected({
         <Problem message="Shared listening needs the server. Connect to it to open the room." />
       )
     ) : screen.kind === "connect-player" ? (
-      <ConnectPlayerScreen key={screen.id} id={screen.id} route={route} volume={volume} />
+      withBack(
+        screen,
+        <ConnectPlayerScreen key={screen.id} id={screen.id} route={route} volume={volume} />,
+      )
     ) : screen.kind === "you" ? (
       <YouScreen
         title={
@@ -2098,19 +2133,22 @@ function Connected({
         onBack={back}
       />
     ) : screen.kind === "downloads" ? (
-      <DownloadsPage android={android} onPlay={actions.playTracks} />
+      withBack(screen, <DownloadsPage android={android} onPlay={actions.playTracks} />)
     ) : screen.kind === "ambient" ? (
-      <AmbientScreen
-        key={JSON.stringify(screen.preset ?? null)}
-        initial={screen.preset}
-        sleepTimer={sleepButton}
-        onPlay={actions.playTracks}
-        playing={ambientPlaying}
-        castingTo={castingTo}
-        narrow={narrow}
-        current={p.current}
-        dsd={dsd}
-      />
+      withBack(
+        screen,
+        <AmbientScreen
+          key={JSON.stringify(screen.preset ?? null)}
+          initial={screen.preset}
+          sleepTimer={sleepButton}
+          onPlay={actions.playTracks}
+          playing={ambientPlaying}
+          castingTo={castingTo}
+          narrow={narrow}
+          current={p.current}
+          dsd={dsd}
+        />,
+      )
     ) : screen.kind === "settings" ? (
       <Settings
         narrow={narrow}
@@ -2344,7 +2382,9 @@ function Connected({
         inert={screen.kind !== "library"}
         aria-hidden={screen.kind !== "library"}
       >
-        {libraryEl}
+        <ErrorBoundary title="The library stopped working" resetKey={source}>
+          {libraryEl}
+        </ErrorBoundary>
       </div>
       {narrow
         ? stack.map((entry, i) =>
@@ -2356,13 +2396,13 @@ function Connected({
                 inert={i !== stack.length - 1}
                 aria-hidden={i !== stack.length - 1}
               >
-                <div className="app-scroll">{renderScreen(entry)}</div>
+                <div className="app-scroll">{guarded(entry, renderScreen(entry))}</div>
               </div>
             ),
           )
         : screen.kind !== "library" && (
             <div className="app-scroll ta-enter" key={stack.length}>
-              {renderScreen(screen)}
+              {guarded(screen, renderScreen(screen))}
             </div>
           )}
     </>
@@ -2819,7 +2859,7 @@ function Connected({
                   loop={loop}
                   trackMenu={trackMenu}
                   detailsExtra={personalDetails}
-                  sleepTimer={sleepButton}
+                  sleepTimer={sleepGlass}
                   visualizer={room ? undefined : visualizer}
                   track={track}
                   favourite={p.current && !p.current.ambient ? currentHeart : undefined}
@@ -3026,8 +3066,12 @@ function Stores({
   useEffect(() => {
     void favourites.refresh("device").catch(() => undefined);
     if (!monitor) return;
+    // The monitor also reports checks that start and end; only coming online needs a new copy.
+    let before: string | null = null;
     const update = () => {
       const { status } = monitor.getSnapshot();
+      if (status === before) return;
+      before = status;
       favourites.setOffline(status === "offline" || status === "signedOut");
       if (status === "online") void favourites.refresh("server").catch(() => undefined);
     };
