@@ -52,8 +52,8 @@ Treat the key as a password. It belongs only in Home Assistant's configuration.
 From this directory, in a Python 3.14 virtual environment, run
 
 ```sh
-python -m pip install homeassistant==2026.12.4 pytest pytest-asyncio
-python -m pytest -q
+python -m pip install -r requirements-test.txt
+python -m pytest -q -o asyncio_default_fixture_loop_scope=function tests
 ```
 
 The tests exercise the setup flow, polling, media player and button services

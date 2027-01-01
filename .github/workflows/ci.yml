@@ -58,6 +58,46 @@ jobs:
       # Unit tests only: the golden tests need flac and ffmpeg.
       - run: cargo test -p tonearm-engine --lib --locked
 
+  android:
+    name: Android app (ARM64 and x86_64 JVM tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install Android toolchain
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" \
+            "build-tools;37.0.0" "ndk;30.0.16248370" "cmake;4.1.2"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - run: ./scripts/test-android.sh
+
+  integrations:
+    name: USB clock, card reader and Home Assistant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: USB packet timing and gain
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror apps/tonearm-app/src-tauri/gen/android/app/src/test/cpp/usb_clock_test.cpp -o "$RUNNER_TEMP/usb-clock"
+          "$RUNNER_TEMP/usb-clock"
+      - name: Paired reader
+        run: python -m unittest discover -s integrations/reader -v
+      - name: Home Assistant integration on loopback
+        working-directory: integrations/home-assistant
+        run: |
+          python -m pip install -r requirements-test.txt
+          python -m pytest -q -o asyncio_default_fixture_loop_scope=function tests
+
   security:
     name: Dependency security
     uses: ./.github/workflows/security.yml
