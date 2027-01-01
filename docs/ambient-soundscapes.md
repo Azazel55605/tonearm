@@ -1,5 +1,7 @@
 # Soundscapes
 
+See the [Phase 28 handoff](phase-28.md) for timelines, weather and spatial metering.
+
 ## Try a scene
 
 On desktop or a phone, open **Ambient sound → Sounds → Soundscapes**.

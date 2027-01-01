@@ -1689,3 +1689,42 @@ Keep online sources off for the first two checks.
 - [ ] Through the deployed HTTPS reverse proxy, test a large high-resolution
       album, a slow connection and an interrupted range request. Check the
       player cookie scope and verify that no credentials appear in media URLs.
+
+## Phase 28 soundscapes and visuals
+
+Use the [UI handoff](../phase-28.md) for the controls and test inputs.
+
+- [ ] Play **A passing storm** locally, on a direct receiver and on a
+      server receiver. Seek to 15, 24, 43 and 54 seconds. Listen for jumps
+      or dropouts. Reopen a saved timeline, move a sound across the rear
+      speakers, edit a room, preview and revert. Check an existing static
+      preset and the old blended covers.
+- [ ] Start with weather off. Check that opening the mixer makes no weather
+      or location request. Search a town, try the optional current fix,
+      deny or revoke while pending, go offline and disconnect. Check plain
+      playback every time. Try Android with location disabled, an actual
+      phone and a TV with no location provider.
+- [ ] Switch from headphones to a shared room with room permission off.
+      Confirm the base mix is used. Grant room permission explicitly and
+      retry. Inspect a saved preset and the queued track for any place,
+      latitude or longitude. Check for new requests during playback.
+- [ ] On device and server, play an unmapped artist. Verify that excluded
+      folders stay hidden. Check an admin correction, an ambiguous lookup,
+      a rejected preview and a reset from a second account. Verify a
+      non-admin cannot change the server pin or request online lookup.
+- [ ] Open the universe on an empty, partially analysed and large library.
+      Pick a neighbour, play it, refocus and return to the overview. Check
+      the accessible list, phone sheet and TV D-pad navigation.
+- [ ] Compare the vinyl arm with pause, seek and repeat. Check missing
+      artwork, reduced motion and low power. Confirm hidden views stop
+      rendering and release subscriptions.
+- [ ] Play the channel check over HDMI on Google TV and a multichannel
+      interface. Compare each isolated speaker including LFE with the meter.
+      Force a stereo downmix and verify that the previous style returns.
+      Check a real 7.1 route separately. Leave untested routes open.
+- [ ] Compare Aurora off and on with a real desktop GPU. Measure frame
+      times and power, lost WebGL context, reduced motion and hidden tabs.
+      Compare phone and TV battery or power before wider rollout. Run
+      simultaneous Listening Room streams to Chromecast and UPnP. Check
+      encode time, dropped frames and receiver buffering at the same video
+      settings, including hardware encoding.

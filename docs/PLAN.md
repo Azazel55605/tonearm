@@ -675,23 +675,28 @@ before claiming support. Existing Govee control remains independent.
 
 ### Phase 28 — Soundscapes and visual experiments
 
-- [ ] **Soundscape timelines.** Sequence [ambient mixes](ambient-soundscapes.md)
-      and interpolate layers, positions and room settings over time. Offer
-      weather reactions only after explicit consent to location processing.
-      Allow a manually chosen place, revocation and a weather-free fallback.
-      Never use a listener's location for a shared room without permission.
-- [ ] **Discovery views.** Add a music map for documented artist origins
-      and a music universe based on Phase 21's audio similarity. Link points
-      to playable selections. Keep unknown origins visible in a list.
-- [ ] **Visualizer.** Add a vinyl style with sleeve art, rotating record and
-      playback-linked tonearm. Support reduced motion and a lightweight fallback.
-- [ ] **[Spatial visualizer](roadmap-options.md#spatial-visualizer).** Offer
-      this style only during measured surround playback. Use the actual layout
-      after routing and downmix. Hide it on stereo and restore the previous
-      available style when the track or route changes to stereo.
-- [ ] **[Shader effects](roadmap-options.md#shader-effects), low priority.**
-      Prototype one audio-reactive GPU effect and measure its impact on frame
-      time, power and server video streaming before adding more styles.
+- [x] **[Soundscape timelines](phase-28.md#soundscape-timeline).** Render up
+      to 24 timed changes in layers, positions and rooms. Support saved
+      recipes, direct playback, server streams and three editable starters.
+- [x] **[Weather](phase-28.md#weather).** Manual search and optional current
+      location with revocable session consent, a separate shared-room
+      choice and weather-free fallback. Keep coordinates out of recipes.
+- [x] **[Discovery data](phase-28.md#discover).** Map documented origins
+      with admin review and opt-in lookup. Keep unmapped artists playable.
+      Build a music universe from Phase 21 profiles on server and device.
+- [x] **[Visualizer primitives](phase-28.md#now-playing--visualizer).**
+      Playback-linked vinyl with reduced motion and a lightweight fallback.
+      Measure the routed 5.1 or 7.1 PCM levels for the spatial style and
+      fall back to the previous style when measurements disappear.
+- [x] **[Shader prototype](phase-28.md#aurora-experiment).** One experimental
+      WebGL2 effect with initial software frame, power and concurrent video
+      measurements. Keep the existing server video renderer.
+- [x] **[Screens](phase-28.md).** Timeline editor and weather choices,
+      Discover map and universe, artist origin review, vinyl and spatial
+      styles, opt-in desktop Aurora.
+- [ ] **[Device checks](testing/manual-checklist.md#phase-28-soundscapes-and-visuals).**
+      Check location permissions, surround routing, GPU and battery costs
+      and receiver streaming before expanding the effects.
 
 ## 5. Design language
 Dark, calm, understated, technical. Warm near-black base (around `#141312`),

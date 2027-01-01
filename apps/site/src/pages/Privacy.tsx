@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { Link } from "react-router";
 import { repo } from "../links";
 
-const updated = "30 December 2026";
+const updated = "31 December 2026";
 
 export function Privacy() {
   return (
@@ -57,6 +57,21 @@ export function Privacy() {
               album and duration to find missing lyrics. These lookups are off by default.
             </li>
           </ul>
+
+          <h2 className="ta-title">Weather and the music map</h2>
+          <p>
+            Weather is off by default. If you enable it, Tonearm sends your place search or
+            coordinates rounded to a tenth of a degree to{" "}
+            <a href="https://open-meteo.com/">Open-Meteo</a>. Using your current location is
+            optional. Tonearm asks for a single fix and keeps coordinates out of saved mixes and
+            shared queues. Using weather in a shared room requires separate permission. You can turn
+            weather off at any time.
+          </p>
+          <p>
+            For the music map, an administrator can opt in to look up an artist on MusicBrainz and
+            send a place name to Open-Meteo to find coordinates. Saved artist origins are visible to
+            people with access to that library.
+          </p>
 
           <h2 className="ta-title">Music cards</h2>
           <p>

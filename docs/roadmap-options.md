@@ -121,10 +121,10 @@ low-frequency effects channel separately. In 7.1, show side and rear pairs.
 Hide the style for mono, stereo and downmixed output to stereo, even on a
 surround-capable receiver. Switch back to the last available style.
 
-The [current analysis tap](../crates/tonearm-engine/src/analysis/tap.rs)
-keeps two channels. Add lightweight peak and average level measurements per
-channel after routing and before any AC-3 encoding. Label the measurement
-point. It describes the signal Tonearm sends. It cannot verify the speakers
+The [analysis tap](../crates/tonearm-engine/src/analysis/tap.rs) keeps
+stereo PCM and, for [spatial subscribers](phase-28.md#spatial), lightweight
+peak and average levels per channel after routing and before any AC-3
+encoding. Label the measurement point. It describes the signal Tonearm sends. It cannot verify the speakers
 in the room or reconstruct exact object positions from ordinary music.
 For generated soundscapes, a separate overlay could show the source positions
 already known to the renderer. Check the display with one channel active at
