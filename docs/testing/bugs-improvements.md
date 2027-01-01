@@ -1,33 +1,127 @@
-# Bugs and Improvements
+# Tonearm 2.0 audit
 
----
+The first pass against `e1d7fcc` used disposable libraries, generated audio, a local Linux server, Chromium and isolated native tests. The seven P1 cases have since passed local regression checks. Their original reproduction steps remain below. The other findings are open.
 
-## Bugs / Issues
+[7 locally verified fixes](#p1--playback-and-data-integrity) · [11 workflow issues](#p2--browsing-downloads-and-integrations) · [Performance](#performance--measured-locally) · [5 compatibility and cleanup items](#p3--compatibility-and-release-cleanup) · [Code review](#code-review--needs-a-targeted-runtime-test) · [Original checks](#what-passed-in-the-original-audit) · [Next tests](#next-test-sessions-before-20)
 
-### Server
+**Next step** — Repeat the [playback checks](manual-checklist.md#playback-continuity-and-diagnostics) on installed builds and a copy of the TrueNAS catalogue. A check mark here means the local reproduction passed.
 
--
+- **P1** — Suggested release blockers. Each case below has a reproduction and a condition for closing it.
+- **P2** — Reproduced functional gaps that affect particular workflows, library sizes or file layouts.
+- **P3** — Compatibility and cleanup. Performance measurements, code review findings and outstanding device tests have separate sections.
+- Evidence labels distinguish server API tests, native Rust tests, real web pages in Chromium and app screens with a simulated native bridge. Source links refer to the audited revision. Use the [release test plan](release-2.0.md) and [manual checklist](manual-checklist.md) for subsequent runs.
 
-### Desktop
+## P1 · Playback and data integrity
 
--
+### Fixes and regression evidence
 
-### Mobile
+- **ID-01 to ID-03** — The [allocator](../../crates/tonearm-server/migrations/20270109000000_track_identity.sql) keeps existing IDs and advances only on a new insertion. New additions on upgraded catalogues start above the legacy range. The [native regression](../../apps/tonearm-app/src-tauri/src/offline_tests.rs#L109) verifies an unavailable saved ID, correct audio, a separate manual pin and two preserved history titles. The [upgrade test](../../crates/tonearm-server/tests/upgrade.rs) checks existing links. A separate test against the previous schema exercised browser playback and a server restart after deleting the last track. A historical misattribution already saved under another title cannot be reconstructed reliably.
+- **ID-04** — The [browser regression](../../ui/packages/admin/src/player/ui/PlayerApp.test.tsx#L200) checks list refresh and queue preservation. In Chromium the new row appeared on return after 31.5 seconds and requested the new ID.
+- **CTL-01 and CTL-02** — [Admin controls](../../crates/tonearm-server/tests/api.rs#L1369) now use an opaque handle for each stream. Login and app instance separate identical display names. Reports, commands and list reads all expire stale sessions. A live test waited 48 seconds without polling. A new report with the same login and trace received no old Stop and the old handle returned 404.
+- **DL-01** — [Download tests](../../apps/tonearm-app/src-tauri/src/offline_tests.rs#L192) cover failed replacement, offline restart, an exact-fit storage limit, older originals, individual pins and automatic MP3 conversion. A confirmed rescan changes the source digest even with fixed file size and timestamp. The worker keeps the old verified file during transfer. An upgraded client can verify legacy originals locally. Legacy converted downloads may need one refresh. See SCAN-03 for changes the incremental scanner misses and DL-02 for lyrics-only edits.
 
--
+### Reused track IDs
 
----
+**Shared reproduction for ID-01 through ID-04.** In a disposable server library, scan at least two files. Find the track with the highest ID and prepare the state described in each test. Move that file completely out of the library, finish a scan, then add a different recording under a different name and run a second scan. Check the titles, paths and IDs. The new recording inherited the deleted row's ID. This is a different case from restoring a file at its old path.
 
-## Improvements
+The server [track table](../../crates/tonearm-server/migrations/20261207000000_initial.sql#L101) uses an SQLite integer primary key that can be reused. Several clients treat that number as a permanent identity. Retest each path with existing saved data as well as a fresh installation.
 
-### Server
+- [x] **ID-01 · Connect can resume an unrelated track.** _Server API._ Save a one-track queue at 10.6 seconds with `POST /connect/resume`. After the two scans, the saved queue still contained ID 2 and the old position. Resolving it through `/cast/queue/tracks?ids=2` returned the replacement. The [native session restore path](../../apps/tonearm-app/src-tauri/src/connect/sessions.rs#L536) also resolves IDs, so include saved sessions and undo in the retest. **Pass when** a missing item is skipped or shown as unavailable and the replacement never inherits its playback position.
+- [x] **ID-02 · A manual download plays under another song's title even online.** _Native Rust with a real server._ Download the highest-ID song individually, perform the two scans, force download sync and open the new track. Its title was “new”, but the [native reader](../../apps/tonearm-app/src-tauri/src/server.rs#L679) opened the saved `one.flac` and returned the old audio bytes. **Pass when** the new recording plays its own audio and the original manual copy remains separately identifiable.
+- [x] **ID-03 · Offline listens get credited to the replacement.** _Server API._ Record one listen before removal. Hold a second listen with the original title, artist and album until after replacement, then submit it to `POST /plays`. The first correctly became unavailable with the old title. The delayed one was recorded against “Unrelated”. [History ingestion](../../crates/tonearm-listening/src/plays.rs#L36) prefers the current row. **Pass when** both listens retain the original attribution, including in statistics and exports.
+- [x] **ID-04 · The browser keeps an obsolete track list and requests different audio.** _Chromium, /player._ Open Tracks, switch to Artists, perform the scans, wait more than 30 seconds and return. The list still showed “Track 3”. Selecting it kept that title on screen while requesting `player/tracks/3/audio` for “Replacement”. A page reload showed the new list. [Paged data](../../ui/packages/admin/src/player/ui/data.ts#L97) reads its own cached rows again even when stale. **Pass when** revisiting a changed library refreshes stale rows without losing the queue. Check Artists and Albums through the same hook, including additions without ID reuse.
 
--
+### Stream control
 
-### Desktop
+These cases concern **Now streaming** in server admin. They use the [playback report and command API](../../crates/tonearm-server/src/api/playback.rs#L250), separate from Connect target selection.
 
--
+- [x] **CTL-01 · Two devices with the same name share one control slot.** _Server API, two logins._ Report different tracks and trace IDs for the same account and device name `Desk`. Only the second appeared in `GET /streams`. Pause it, then have the first client report first. The first client received Pause and the second got nothing. A stopped report from the first also removed the second's row. **Pass when** both sessions remain independently visible and controllable even with identical display names.
+- [x] **CTL-02 · A pending Stop can reach a later session.** _Server API._ Report a playing stream, post Stop, disconnect before the next report and leave the streams list closed. Wait 48 seconds, then report a different track and trace ID under the same device name. The new session received Stop. The 45-second playing timeout is checked when [listing streams](../../crates/tonearm-server/src/api/playback.rs#L111), while the report path takes the pending command immediately. **Pass when** a command expires with its intended session even if no admin page polls the list.
 
-### Mobile
+### Saved audio
 
--
+- [x] **DL-01 · A corrected file can stay stale online and offline.** _Native Rust with a real server._ Download a folder, replace a three-second stereo WAV with a different tone of the same size and path, run a full scan and force sync. The app returned the old bytes online and again after an offline restart. This case keeps the same track ID throughout. Check the [download comparison](../../apps/tonearm-app/src-tauri/src/downloads.rs#L175) and [sync worker](../../apps/tonearm-app/src-tauri/src/downloads/sync.rs#L484). **Pass when** a confirmed replacement reaches the saved copy even at equal size and the old copy stays playable until the replacement succeeds.
+
+## P2 · Browsing, downloads and integrations
+
+### Desktop, mobile and admin
+
+- [ ] **LIB-01 · The Artists list ends after 500 names.** _Admin in Chromium, desktop and phone layouts with a simulated bridge._ Seed 750 artists across 7,500 tracks and scroll to the end. [Admin](../../ui/packages/admin/src/pages/Artists.tsx#L19) stopped at 500. Both [app layouts](../../apps/tonearm-app/src/screens.tsx#L1056) requested only `artists?offset=0&limit=500`. The server still had the other 250. **Pass when** every artist is reachable by browsing in each layout, without requiring the user to know the missing name. Include the device library in the retest.
+- [ ] **LIB-02 · Ordinary folder names containing consecutive dots are rejected.** _Native Rust._ Scan `Wait.../one.flac`. The direct folder API returned one track. Sending the same request through [Server::get](../../apps/tonearm-app/src-tauri/src/server.rs#L330) returned “That path isn't allowed.” The check examines the whole request including its query. **Pass when** legitimate names and search terms containing ellipses work while path validation stays intact.
+- [ ] **DL-02 · Old downloaded lyrics hide updated server lyrics.** _Native Rust._ In DL-01, also change the matching LRC from “Original test” to “Revised test”. After full scan and forced sync the raw server returned the revision. The online app still returned the old text because [saved lyrics take precedence](../../apps/tonearm-app/src-tauri/src/server.rs#L334). **Pass when** edits and deletions propagate to the downloaded copy. Repeat with just the sidecar changed.
+- [ ] **HIST-01 · One future-dated listen holds up the whole pending batch.** _Server API and native code review._ Send a valid listen and one an hour ahead. The server returned 422 and recorded neither. [Validation](../../crates/tonearm-listening/src/plays.rs#L23) allows five minutes of skew. The [native outbox](../../apps/tonearm-app/src-tauri/src/history.rs#L297) keeps sending all pending plays for that account together. **Pass when** valid plays sync once despite a bad clock, with a clear outcome for the invalid row. Check reconnect after correcting the phone clock.
+
+### Server scanner and metadata
+
+- [ ] **SCAN-01 · Album year and genre survive tag corrections.** _Server API and SQLite._ Use a one-track album tagged 1999 and Folk. Retag to 2025 and Rock, run a full scan, then retag to 2026 and Jazz and scan again. The track reflected both changes. The album API still returned 1999 and Folk. The [album update](../../crates/tonearm-server/src/scanner.rs#L785) only fills empty values. **Pass when** the album follows the corrected tags and deliberate overrides remain intact.
+- [ ] **SCAN-02 · Removing the only local cover leaves a stale album image.** _Server and SQLite._ Scan a folder with `cover.jpg`, no embedded images and no online artwork. Remove the JPEG, then run incremental and full scans. The album still referenced the old artwork ID. [Artwork linking](../../crates/tonearm-server/src/scanner.rs#L558) skips an empty choice. **Pass when** the old file stops being the active cover, with any valid fallback or manual selection preserved.
+- [ ] **SCAN-03 · Fast same-size edits are invisible to incremental scans.** _Server API and SQLite._ Rewrite a 705,766-byte WAV with new tags and audio. Set modification times 600 ms apart in the same whole second. The incremental scan reported zero updates and the library revision stayed unchanged. A full scan read the edits. See [file change detection](../../crates/tonearm-library/src/scan.rs#L51). **Pass when** an incremental scan detects this edit on a filesystem that provides subsecond times. This happens before the download comparison in DL-01.
+
+### Browser player
+
+- [ ] **WEB-01 · Playing a large folder breaks Connect reporting.** _Chromium, /player._ Seed 10,010 tracks under a root with a playable first file. Choose **Play folder**. The tab fetched offsets 0, 5,000 and 10,000. Audio started, then the tab submitted the entire queue three times in about nine seconds. Each report returned HTTP 400 “Invalid player state.” [Connect caps queues at 10,000](../../crates/tonearm-cast/src/connect.rs#L7) and the [browser retries](../../ui/packages/admin/src/player/connect.ts#L208) as though the server were unreachable. **Pass when** playback and remote controls agree on the queue or show a clear limit before playback. Test 9,999, 10,000 and 10,001 entries and check that invalid reports stop.
+- [ ] **WEB-02 · Play folder ignores the shuffle default.** _Chromium._ Put six tracks in a folder and one in a child folder. Turn shuffle on and recursion off. **Play folder** produced a Connect snapshot with the six direct IDs in order and `shuffle=false`. **Pass when** the [saved playback defaults](../library-management.md#folders-and-scans) apply once to the complete queue and an explicit choice takes priority.
+- [ ] **WEB-03 · Add to playlist silently omits subfolders.** _Chromium._ With the same settings, the folder showed seven tracks. **Add to playlist** offered six. The [menu](../../ui/packages/admin/src/player/ui/Menu.tsx#L23) uses the [playback-only query](../../ui/packages/admin/src/player/client.ts#L228) for all actions. The ordinary endpoint returned all seven. **Pass when** adding the folder includes all seven, as specified by the [app contract](../../apps/tonearm-app/src/bridge.ts#L346), while Play still respects recursion.
+
+### Android TV
+
+- [ ] **TV-01 · A clean TV profile can enter an empty device library with no way to populate it.** _Built TV UI with a simulated native bridge and directional keys._ Choose **Use music on this device** on the [connection page](../../apps/tonearm-app/src/tv/TvConnect.tsx#L98). Home says “No music yet”. In [Settings](../../apps/tonearm-app/src/tv/TvSettings.tsx#L652) the library section offers a server connection, with no folder picker or scan. **Pass when** the local-only route has a usable setup path on supported TVs or clearly explains the prerequisite before entry. Verify folder permissions and persistence with a real remote.
+
+## Performance · Measured locally
+
+**Use these as baselines for a repeat test.** The server was a debug build on loopback. SQLite had 100,000 synthetic tracks in 10,000 folders with 10,000 albums and artists, one credit per track, and no artwork, lyrics or analysis. Each time is the median of three sequential requests. Missing data deliberately makes library health a heavy workload. Production NAS latency, actual audio underruns and memory limits remain unmeasured.
+
+| ID | Operation | Observed | What to check next |
+| --- | --- | --- | --- |
+| PERF-01 | Library health grouped by severity, then filtered to 100 missing covers | 4,190 ms and 2,883 ms | The [health query](../../crates/tonearm-server/src/api/maintenance/health.sql#L3) builds a full library snapshot. Time a filter change while a scan and playback run together. |
+| PERF-02 | Open root, then request the first 5,000 playback tracks | 517 ms for 738 kB, then 975 ms for 4.95 MB | Count pages and time to first audio on phone Wi-Fi. The browser builds the complete folder queue before starting. Include WEB-01. |
+| PERF-03 | Broad search matching every title, limited to 20 results | 515 ms | Compare a rare match with a short common term. Measure typing latency and concurrent requests on a slow connection. |
+| PERF-04 | Mixes, music map and universe | 774 ms, 433 ms and 284 ms | Compare cold and warm runs with real listens, artist locations and audio analysis. |
+| Baseline | First 100 artists, first 100 albums, library stats | 10 ms, 95 ms and 63 ms | Rerun alongside the slower operations to distinguish general server load from individual queries. |
+
+- [ ] **PERF-05 · Browser track rows accumulate during scrolling.** _Built /player in Chromium._ With 5,000 tracks, repeatedly scroll to the end of the current list. At 100 loaded rows there were 3,617 DOM elements. At 3,000 rows there were 105,117. The browser recorded 90 main-thread long tasks in about 16 seconds, the longest 326 ms. See [row rendering](../../ui/packages/admin/src/player/ui/parts.tsx#L126) and [pagination](../../ui/packages/admin/src/player/ui/data.ts#L111). **Retest** with steady scrolling, keyboard navigation, queue changes and playback on a low-memory phone. DOM growth alone does not establish a memory leak.
+
+## P3 · Compatibility and release cleanup
+
+- [ ] **SCAN-04 · Mixed-case lyric extensions are inconsistent.** _Server API on Linux._ Rename a matching sidecar from `.lrc` to `.Lrc` and then `.LRC`. The lyrics endpoint returned 200, 404 and 200 respectively. Full rescan also missed `.Lrc`. Compare the [server scanner](../../crates/tonearm-server/src/scanner/changes.rs#L67) with [device matching](../../apps/tonearm-app/src-tauri/src/device/storage.rs#L27). Decide which case variants both libraries should accept.
+- [ ] **DOC-01 · The public privacy page omits several optional integrations.** The [site](../../apps/site/src/pages/Privacy.tsx#L42) says play history stays on the server. [ListenBrainz sharing](../integrations.md#listenbrainz) can send server plays and opted-in device listens. Reconcile this wording and the list of destinations with Discord presence, Discogs, AcoustID fingerprints and private podcast subscriptions. This is a documentation discrepancy. Consent and revocation tests with real accounts remain open.
+- [ ] **DOC-02 · Setup instructions contain obsolete references.** The [TV handoff](../android-tv-ui.md) describes a temporary re-export although the TV shell exists. The [manual checklist](manual-checklist.md#app-skeleton-on-devices) links to a removed heading in [development](../development.md#desktop-and-mobile-app). The [NVIDIA setup example](../../README.md#nvidia-acceleration-in-docker) still uses a 0.1.0 pin. Verify the intended example against the published image before a release.
+- [ ] **PKG-01 · The tagged Arch recipe skips the archive checksum.** The [release PKGBUILD](../../packaging/arch/tonearm/PKGBUILD#L16) still has `sha256sums=('SKIP')` and mentions a manual `updpkgsums` step. Check the actual release tarball and ensure the distributed recipe contains its matching checksum.
+- [ ] **CI-01 · Some working tests sit outside the main CI run.** [Current CI](../../.github/workflows/ci.yml) covers Rust, Windows checks, dependency checks, UI and Docker. It does not exercise the app's two Android unit-test variants, the USB clock test, the [reader](../../integrations/reader/test_reader.py) or [Home Assistant](../../integrations/home-assistant/tests/test_integration.py). The generic Gradle `testDebugUnitTest` run here only exercised dependencies. Use the actual variant task names below when verifying coverage.
+
+## Code review · Needs a targeted runtime test
+
+- [ ] **TV-02 · Offline mode points to a missing control.** [TV Streaming](../../apps/tonearm-app/src/tv/TvStreaming.tsx#L242) directs the listener to disable offline mode in Settings. The TV screen has no corresponding switch, and [the shell](../../apps/tonearm-app/src/tv/TvApp.tsx#L118) selects the device library in that state. Start with a retained offline profile, verify access to existing downloads and check whether the remote can get the TV online without signing out.
+- [ ] **CTL-03 · Switching from server music to device music may leave an old admin stream.** [Native reporting](../../apps/tonearm-app/src/usePlayer.ts#L322) returns early for a missing track or a negative ID. Test switching while playing and paused, then watch Now streaming until the normal 45-second or 15-minute timeout. A completed switch should retire the original stream immediately.
+- [ ] **PERF-06 · Native resume still serializes the whole queue in the web view.** The native restore guard skips one effect, but the [save effect](../../apps/tonearm-app/src/usePlayer.ts#L409) still writes the entire queue to local storage on a five-second position grid. Profile large queues, storage quota failures and restart on Android. No measured audio dropout is attributed to this path.
+- [ ] **CLEAN-01 · Check unused bridge surface and build warnings.** [mini_toggle](../../apps/tonearm-app/src-tauri/src/desktop/mod.rs#L263) is registered with no in-tree UI caller found. The [mini-player bridge](../../apps/tonearm-app/src/miniBridge.ts#L56) uses `mini_show`. Cargo also warned twice about `tempfile` in [tonearm-library](../../crates/tonearm-library/Cargo.toml#L24), which has both fixture and test uses. Vite flagged a 500.08 kB PDF chunk. Check feature combinations and first booklet load before classifying these as dead code or startup costs.
+
+## What passed in the original audit
+
+| Area | Evidence and limits |
+| --- | --- |
+| Rust | Formatting and workspace Clippy passed. `cargo test --workspace --locked` passed 699 tests with 10 ignored by default. Four of those passed separately using a private D-Bus session, a silent PipeWire sink, the public Berlin weather example and a public artist placement example. |
+| Web and app code | Token checks covered 15,294 contrast pairs. Version checks, lint, type checks and production web builds passed. The suites passed 240 design, 517 app, 112 admin and 42 site tests, plus four version-script tests. |
+| Android and USB | 35 JVM tests passed on each of `:app:testArm64DebugUnitTest` and `:app:testX86_64DebugUnitTest`. Both variants exercise the same suite. The host USB clock test passed. No APK was installed in this run. |
+| Recovery | A backup preview and restore to a fresh directory preserved playlist entries. Database integrity and foreign keys passed. A server killed partway through a separate 1,251-track scan marked the interrupted job failed, recovered all 1,251 on restart and kept the playlist. A replacement empty mount preserved the library and raised a warning that cleared on reattachment. |
+| Library and permissions | Confirmed folder move review and relinking, playlist unavailability and relinking at the original path, a stale playlist edit returning 409, and isolation of a private playlist from another account. Valid prefix and suffix ranges returned 206 and invalid ranges returned 416. |
+| Browser and kiosk | Played generated audio in muted Chromium. A paired kiosk accepted load, pause, seek, play, next, volume and stop. It rejoined after disconnect and returned to pairing after revocation. These checks cover state and requests. Audible sync remains a hardware check. |
+| Native app | Three extra Rust probes in a disposable copy exercised the actual download worker, source reader and request bridge against a temporary server. They reproduced issues above. Their code was kept outside the project. Desktop, phone and TV screen checks used the built UI with simulated native commands. |
+| Integrations | Four reader tests and one Home Assistant integration test passed locally. The latter used a local fixture and emitted six dependency warnings. No live home automation or personal service accounts were used. |
+
+## Next test sessions before 2.0
+
+These are coverage gaps. Keep them separate from the issue count. Record the server and app commits, device, route, media format, expected and actual behaviour and a redacted diagnostics timeline for each new failure.
+
+1. **Real library and recovery.** Upgrade a disposable copy of the TrueNAS database and read-only mounts from the last published version. Compare accounts, folder rules, artwork, CUE offsets, manual map pins, saved queues and playlist versions. Restore with the matching image. Repeat the ID and download cases after a folder move, a remount and a rollback.
+2. **Phone and desktop continuity.** Lock Android for 30 minutes during high-rate playback and downloads. Change networks, interrupt a folder refresh, restart offline and reconnect. Verify manual pins, the shared dynamic budget, charging limits, offline booklets, lyrics, bookmarks and queued plays. Test LDAC, direct USB, DAC removal, headphone resume, scenes, timers, alarms, widget, lock screen, tray and mini player.
+3. **Shared playback and audio quality.** Run two accounts and identically named players. Test handoff, revoke control during playback, votes, multi-room drift, queue edits, crossfade, normalization and Signal Path. Check Sonos, Cast, UPnP and Sendspin. On the TV verify actual HDMI channel order, stereo fallback and AC-3. Run 1080p60 and 4K60 reactive video with Govee, scans and map placement for 30 minutes. Both NVENC tests remain open.
+4. **Personal data and services.** Test revoking ListenBrainz, Discord, online metadata and weather during an active request. Verify account separation, private podcast links, history pause, manual origin corrections, card ownership, QR/NFC routing and reader revocation. The four remaining opt-in service tests cover public radio/archive sources, ORF/ARD replays, combined metadata services and an authorized YouTube Music sample.
+5. **Discovery and daily use.** Exercise endless mixes, smart rules, provider queues, playlist collaboration, lyric search, chapters, A–B loops, credits, PDF booklets, map placement, long soundscape timelines and visualizers on a real library. Compare mobile, desktop, browser and TV where supported. Record cold launch, battery, memory and recovery after an overnight run.
+6. **Distribution and accessibility.** Update a signed Android install without clearing data. Repeat on TV with the remote and Android Auto with the DHU. Test Windows and Linux packages, keyboard-only navigation, screen readers, large text, reduced motion, narrow screens and rotation. Verify clean installation and upgrade of the Home Assistant integration.
+
+### Known scope boundaries
+
+- [Browser playback](../browser-player.md#outputs) currently omits local tab listening history. Its [documented exclusions](../browser-player.md#server-contract) also cover external provider playback, offline downloads and native DSP. Decide whether browser listening should contribute to stats before advertising parity.
+- [TIDAL](../providers.md#tidal) still depends on application credentials and device access. Account-only full-track playback remains unresolved.
+- [Home Assistant Marketplace validation](../PLAN.md#phase-24--home-assistant-and-music-cards), [advanced audio](../PLAN.md#phase-11--advanced-audio) and [candidate hardware integrations](../PLAN.md#phase-26--additional-integrations) remain separate roadmap work.

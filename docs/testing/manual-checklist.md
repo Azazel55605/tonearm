@@ -1391,6 +1391,22 @@ output and light delay for each run. Start with one light at low brightness.
 
 ## Playback continuity and diagnostics
 
+- [ ] On a disposable server, save a queue partway through the highest-ID
+      track and download it individually. Play it offline on a phone. Remove
+      the original, finish a scan, restart the server, then add a different
+      recording under a different name and rescan. Reconnect. Check that the
+      new song has a fresh ID, the old queue reports the missing track, the
+      pin still plays the original and the delayed listen has the old title.
+      In a browser revisit Tracks after 30 seconds and check the new row.
+- [ ] Sign into two devices with the same display name. Pause one from Now
+      streaming, then stop the other. Check independent control. Disconnect
+      a playing device before it can receive a Stop, close admin for more
+      than 45 seconds, then reconnect. The expired Stop must stay cleared.
+- [ ] Replace a downloaded WAV with different audio of the same size, keeping
+      the filename and timestamp. Run a full scan. Interrupt download sync
+      and verify the prior copy still plays offline. Finish sync, restart
+      offline and listen for the new version. Repeat with an automatic MP3
+      download and confirm a second unchanged scan causes no repeat transfer.
 - [ ] On desktop, phone and TV, save a shuffled queue with duplicate tracks,
       repeat and a nonzero position. Close while playing and reopen. Check
       the order, current occurrence, position and silence until Play. Reopen
