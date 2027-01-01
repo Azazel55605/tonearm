@@ -61,6 +61,80 @@ describe("item menu", () => {
     expect(document.activeElement?.textContent).toBe("Play");
   });
 
+  describe("in the top layer", () => {
+    const proto = HTMLElement.prototype as Partial<HTMLElement>;
+    const modal = HTMLDialogElement.prototype.showModal;
+    afterEach(() => {
+      cleanup();
+      delete proto.showPopover;
+      delete proto.hidePopover;
+      HTMLDialogElement.prototype.showModal = modal;
+    });
+    // jsdom has neither; `open` stands in for showing, so items can take focus.
+    const support = () => {
+      proto.showPopover = vi.fn(function (this: HTMLElement) {
+        this.setAttribute("open", "");
+      });
+      proto.hidePopover = vi.fn(function (this: HTMLElement) {
+        this.removeAttribute("open");
+      });
+      return (HTMLDialogElement.prototype.showModal = vi.fn());
+    };
+    const menu = (open: boolean, onClose = () => {}) => (
+      <>
+        <button type="button">Album</button>
+        <ItemMenu
+          open={open}
+          onClose={onClose}
+          title="Slow Signal"
+          groups={actions()}
+          at={{ x: 10, y: 10, touch: false }}
+        />
+      </>
+    );
+
+    it("never makes the page inert, and gives the focus back", () => {
+      const showModal = support();
+      const { rerender } = render(menu(false));
+      const album = screen.getByRole("button", { name: "Album" });
+      album.focus();
+      rerender(menu(true));
+      expect(proto.showPopover).toHaveBeenCalledOnce();
+      expect(showModal).not.toHaveBeenCalled();
+      expect(document.activeElement?.textContent).toBe("Play");
+      rerender(menu(false));
+      expect(proto.hidePopover).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(album);
+    });
+
+    it("keeps Tab inside and closes on Escape or a click outside", () => {
+      support();
+      const onClose = vi.fn();
+      render(menu(true, onClose));
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey: true });
+      expect(document.activeElement?.textContent).toBe("Info");
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab" });
+      expect(document.activeElement?.textContent).toBe("Play");
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole("dialog", { name: "Slow Signal" }));
+      expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    it("is modal over another open dialog, which would otherwise block it", () => {
+      const showModal = support();
+      render(
+        <>
+          <dialog open />
+          {menu(true)}
+        </>,
+      );
+      expect(showModal).toHaveBeenCalledOnce();
+      expect(proto.showPopover).not.toHaveBeenCalled();
+    });
+  });
+
   it("opens as a sheet with the item's subtitle on touch", () => {
     render(
       <ItemMenu

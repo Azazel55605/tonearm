@@ -1,5 +1,7 @@
 import {
   Fragment,
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   type KeyboardEvent,
@@ -144,10 +146,12 @@ export interface ItemMenuProps {
   sheet?: boolean;
 }
 
+const enabledItems = (el: HTMLElement) => [
+  ...el.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)"),
+];
+
 function moveFocus(e: KeyboardEvent<HTMLElement>) {
-  const items = [
-    ...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)"),
-  ];
+  const items = enabledItems(e.currentTarget);
   if (!items.length) return;
   const i = items.indexOf(document.activeElement as HTMLButtonElement);
   const next =
@@ -208,6 +212,36 @@ function Actions({
   );
 }
 
+/**
+ * Shows the menu above everything and returns how to close it. Not with `showModal`: that makes
+ * the page inert, and web views then restyle every element on it, which took most of a second
+ * with a thousand albums loaded. The layer covers the page instead, and the component handles
+ * the keyboard.
+ */
+function showLayer(el: HTMLDialogElement): () => void {
+  const covered = [...document.querySelectorAll("dialog[open]")].some((d) => !d.contains(el));
+  // Over a modal dialog elsewhere on the page only another modal one can be used.
+  if (covered || !el.showPopover) {
+    if (!el.open) el.showModal?.();
+    return () => {
+      if (el.open) el.close?.();
+    };
+  }
+  const before = document.activeElement;
+  // Set here, not in the markup: without popover support the attribute could only hide it.
+  el.popover = "manual";
+  el.showPopover();
+  enabledItems(el)[0]?.focus({ preventScroll: true });
+  return () => {
+    // React may have removed the focused action already, which leaves the focus on the page.
+    const active = document.activeElement;
+    const focused = !active || active === document.body || el.contains(active);
+    if (el.isConnected) el.hidePopover();
+    el.removeAttribute("popover");
+    if (focused && before instanceof HTMLElement) before.focus({ preventScroll: true });
+  };
+}
+
 /** What can be done with a library item: a compact menu at the pointer, or a sheet on touch. */
 export function ItemMenu({
   open,
@@ -221,24 +255,42 @@ export function ItemMenu({
   sheet = false,
 }: ItemMenuProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const asSheet = sheet || !at || at.touch;
+  const shown = open && !asSheet;
 
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || asSheet) return;
-    if (!open) {
-      if (el.open) el.close?.();
-      return;
-    }
-    if (!el.open) el.showModal?.();
-    if (!at) return;
+    if (shown && ref.current) return showLayer(ref.current);
+  }, [shown]);
+
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (!shown || !el || !at) return;
     const r = el.getBoundingClientRect();
     const gap = 8;
     const left = Math.max(gap, Math.min(at.x, window.innerWidth - r.width - gap));
     const top = at.y + r.height > window.innerHeight - gap ? Math.max(gap, at.y - r.height) : at.y;
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
-  }, [open, at, asSheet]);
+  }, [shown, at]);
+
+  // On the window: a click on a disabled action can take the focus out of the menu.
+  const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if (e.key !== "Escape" && e.key !== "Tab") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") return onClose();
+    const items = ref.current ? enabledItems(ref.current) : [];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.shiftKey ? (i > 0 ? i - 1 : items.length - 1) : (i + 1) % items.length;
+    items[next]?.focus();
+  });
+  useEffect(() => {
+    if (!shown) return;
+    const listener = (e: globalThis.KeyboardEvent) => onKey(e);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, [shown]);
 
   if (asSheet) {
     return (
@@ -264,9 +316,10 @@ export function ItemMenu({
   return (
     <dialog
       ref={ref}
-      className="ta-menu ta-glass"
-      data-level="thick"
+      className="ta-menu-layer"
+      data-open={open || undefined}
       aria-label={title}
+      aria-modal="true"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -282,7 +335,11 @@ export function ItemMenu({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      {open && <Actions groups={groups} label={title} onClose={onClose} />}
+      {open && (
+        <div ref={menu} className="ta-menu ta-glass" data-level="thick">
+          <Actions groups={groups} label={title} onClose={onClose} />
+        </div>
+      )}
     </dialog>
   );
 }

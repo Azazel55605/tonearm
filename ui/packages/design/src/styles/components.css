@@ -3764,8 +3764,31 @@ button.ta-crumbs__item:hover {
 }
 
 /* Item menu --------------------------------------------------------------- */
-/* A compact menu at the pointer: a modal <dialog> (focus trap, Escape, clicks
-   outside close it) positioned by the component. */
+/* A compact menu at the pointer, positioned by the component. The clear layer around it
+   covers the window, so a click outside only closes the menu. */
+.ta-menu-layer {
+  position: fixed;
+  inset: 0;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: none;
+  color: inherit;
+}
+
+.ta-menu-layer:popover-open {
+  display: block;
+}
+
+.ta-menu-layer::backdrop {
+  background: transparent;
+}
+
 .ta-menu {
   position: fixed;
   inset: auto;
@@ -3778,10 +3801,6 @@ button.ta-crumbs__item:hover {
   color: inherit;
   border-radius: var(--ta-radius-md);
   animation: ta-pop var(--ta-motion-duration-fast) var(--ta-motion-easing-standard) both;
-}
-
-.ta-menu::backdrop {
-  background: transparent;
 }
 
 .ta-menu__list {
