@@ -793,6 +793,54 @@ fn device_loudness_runs_only_when_enabled_and_invalidates_changed_music() {
 }
 
 #[tokio::test]
+async fn device_origins_and_playable_tracks_stay_in_the_negative_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("catalog");
+    let root = dir.path().join("Music");
+    fs::create_dir_all(root.join("Jazz")).unwrap();
+    write_wav(
+        &root.join("Jazz/Song.wav"),
+        &FixtureTags::default(),
+        48000,
+        16,
+        48000,
+        None,
+    );
+    let lib = Library::open(&data, || {}).unwrap();
+    lib.index_fixture(&root);
+    let song = lib.get("tracks/random").unwrap()[0].clone();
+    let id = song["id"].as_i64().unwrap();
+    assert!(id < 0);
+    let map = lib
+        .listening_request("POST", "discovery/map", Some(json!({})))
+        .await
+        .unwrap();
+    let point = &map["items"][0];
+    assert_eq!(point["trackId"], id);
+    assert!(point["artistId"].as_i64().unwrap() < 0);
+    lib.listening_request(
+        "PUT",
+        "discovery/origin",
+        Some(json!({
+            "artistId":point["artistId"],"artist":point["artist"],
+            "origin":{"label":"Innsbruck","latitude":47.27,"longitude":11.39,"source":"Booklet"}
+        })),
+    )
+    .await
+    .unwrap();
+    let map = lib
+        .listening_request(
+            "POST",
+            "discovery/map",
+            Some(json!({"artistId":point["artistId"]})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(map["items"][0]["origin"]["label"], "Innsbruck");
+    assert_eq!(map["trackIds"], json!([id]));
+}
+
+#[tokio::test]
 async fn radio_device_stations_use_the_negative_namespace_and_survive_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("catalog");

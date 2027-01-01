@@ -79,13 +79,13 @@ fn all_quality_combinations_render_real_precision_after_unaligned_seeks() {
                 sample_rate,
                 bit_depth,
             };
-            let mut bytes = Wave::with_format(mix, format).unwrap();
+            let mut bytes = Wave::with_format(mix.clone(), format).unwrap();
             let header = if bytes.is_caf() { 68 } else { 44 };
             let frame = format.frames(mix.minutes) - u64::from(sample_rate);
             let aligned = (frame / BLOCK as u64) * BLOCK as u64;
             let offset = header + aligned * format.frame_bytes();
             let mut samples = [0; 2 * BLOCK];
-            Renderer::new(mix, format)
+            Renderer::new(mix.clone(), format)
                 .unwrap()
                 .render(aligned, &mut samples);
             let width = usize::from(bit_depth / 8);
@@ -116,13 +116,13 @@ fn noise_width_seed_and_cutoffs_change_the_signal() {
         Renderer::new(m, Format::HIGH).unwrap().render(0, &mut data);
         data
     };
-    let stereo = samples(mix);
+    let stereo = samples(mix.clone());
     assert!(stereo.as_chunks::<2>().0.iter().any(|s| s[0] != s[1]));
     mix.settings.white.width = 0;
-    let mono = samples(mix);
+    let mono = samples(mix.clone());
     assert!(mono.as_chunks::<2>().0.iter().all(|s| s[0] == s[1]));
     mix.settings.seed = 187;
-    let seeded = samples(mix);
+    let seeded = samples(mix.clone());
     assert_ne!(mono, seeded);
     mix.settings.white.high_cut_hz = 420;
     let filtered = samples(mix);
@@ -136,7 +136,7 @@ fn noise_width_seed_and_cutoffs_change_the_signal() {
 
 #[test]
 fn receiver_quality_respects_the_length_and_target() {
-    let mut mix = Mix::presets()[3].1;
+    let mut mix = Mix::presets()[3].1.clone();
     mix.settings.quality = Quality::Ultra;
     for minutes in [1, 60, 90, 120, 240, 360] {
         mix.minutes = minutes;
@@ -162,8 +162,8 @@ fn weather_controls_change_their_own_events() {
     // Compare the same seed at the same times. Small, sparse windows catch
     // both short drops and slower changes in the gust and surf envelopes.
     fn changed_windows(before: &Mix, after: &Mix) -> usize {
-        let mut a = Renderer::new(*before, Format::STANDARD).unwrap();
-        let mut b = Renderer::new(*after, Format::STANDARD).unwrap();
+        let mut a = Renderer::new(before.clone(), Format::STANDARD).unwrap();
+        let mut b = Renderer::new(after.clone(), Format::STANDARD).unwrap();
         let mut left = [0; 2 * BLOCK];
         let mut right = [0; 2 * BLOCK];
         (0..160)
@@ -176,28 +176,28 @@ fn weather_controls_change_their_own_events() {
             .count()
     }
     let presets = Mix::presets();
-    let beach = presets[3].1;
-    let mut fast = beach;
+    let beach = presets[3].1.clone();
+    let mut fast = beach.clone();
     fast.settings.ocean.interval = 5;
     assert!(changed_windows(&beach, &fast) > 0);
-    let mut foamy = fast;
+    let mut foamy = fast.clone();
     foamy.settings.ocean.foam = 100;
     assert!(changed_windows(&fast, &foamy) > 0);
 
-    let rain = presets[4].1;
-    let mut drippy = rain;
+    let rain = presets[4].1.clone();
+    let mut drippy = rain.clone();
     drippy.settings.rain.drips = 80;
     drippy.settings.rain.drip_interval = 2;
     assert!((1..80).contains(&changed_windows(&rain, &drippy)));
-    let mut heavy = rain;
+    let mut heavy = rain.clone();
     heavy.settings.rain.intensity = 92;
     assert_eq!(changed_windows(&rain, &heavy), 160);
 
-    let wind = presets[5].1;
-    let mut sharp = wind;
+    let wind = presets[5].1.clone();
+    let mut sharp = wind.clone();
     sharp.settings.wind.swell = 5;
     assert!(changed_windows(&wind, &sharp) > 0);
-    let mut frequent = sharp;
+    let mut frequent = sharp.clone();
     frequent.settings.wind.interval = 3;
     assert!(changed_windows(&sharp, &frequent) > 0);
 }
@@ -205,11 +205,11 @@ fn weather_controls_change_their_own_events() {
 #[test]
 fn turning_off_surf_rain_and_gusts_leaves_no_residual_noise() {
     let presets = Mix::presets();
-    let mut ocean = presets[3].1;
+    let mut ocean = presets[3].1.clone();
     ocean.settings.ocean.strength = 0;
-    let mut rain = presets[4].1;
+    let mut rain = presets[4].1.clone();
     rain.settings.rain.intensity = 0;
-    let mut wind = presets[5].1;
+    let mut wind = presets[5].1.clone();
     wind.settings.wind.strength = 0;
     wind.settings.wind.gust_strength = 0;
     for mix in [ocean, rain, wind] {

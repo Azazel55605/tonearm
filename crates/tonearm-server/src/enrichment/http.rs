@@ -17,6 +17,7 @@ const INVALID: ApiError = ApiError::Provider("The lookup service sent an invalid
 pub(super) struct Sources {
     pub acoustid: Remote,
     pub music: Remote,
+    pub places: Remote,
     pub art: Remote,
     pub lyrics: Remote,
 }
@@ -56,6 +57,7 @@ impl Sources {
             .map_err(|e| StartError::Setup(e.to_string()))?;
         Ok(Self {
             acoustid: Remote::new(&client, "https://api.acoustid.org/v2", 400, 12),
+            places: Remote::new(&client, "https://geocoding-api.open-meteo.com/v1", 1000, 8),
             music: Remote::new(&client, "https://musicbrainz.org/ws/2", 1100, 12),
             art: Remote::new(&client, "https://coverartarchive.org", 1100, 15),
             lyrics: Remote::new(&client, "https://lrclib.net/api", 400, 5),
@@ -75,6 +77,7 @@ impl Sources {
         Self {
             acoustid: remote(),
             music: remote(),
+            places: remote(),
             art: remote(),
             lyrics: remote(),
         }

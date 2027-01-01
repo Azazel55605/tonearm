@@ -10,11 +10,12 @@ use super::Window;
 use crate::Samples;
 
 // Over two seconds at 384 kHz, including the output queue and FFT history.
-const CAPACITY: usize = 1 << 20;
+pub(super) const CAPACITY: usize = 1 << 20;
 const NO_REPORT: u64 = u64::MAX;
 
 #[derive(Debug, Default)]
 struct Ring {
+    spatial: super::spatial::History,
     left: Vec<f32>,
     right: Vec<f32>,
     epoch: u64,
@@ -52,6 +53,7 @@ pub(super) struct Cursor {
 }
 
 pub(super) struct Snapshot {
+    pub spatial: Option<super::SpatialReading>,
     pub cursor: Cursor,
     pub fresh: usize,
     pub format: Option<AudioFormat>,
@@ -84,8 +86,11 @@ impl Default for Tap {
 }
 
 impl Tap {
-    pub(super) fn subscribe(&self) {
+    pub(super) fn subscribe(&self, spatial: bool) {
         let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        if spatial {
+            ring.spatial.subscribe();
+        }
         if !self.active() {
             ring.left.resize(CAPACITY, 0.0);
             ring.right.resize(CAPACITY, 0.0);
@@ -94,8 +99,11 @@ impl Tap {
         self.subscribers.fetch_add(1, Ordering::Release);
     }
 
-    pub(super) fn unsubscribe(&self) {
+    pub(super) fn unsubscribe(&self, spatial: bool) {
         let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        if spatial {
+            ring.spatial.unsubscribe();
+        }
         if self.subscribers.fetch_sub(1, Ordering::AcqRel) == 1 {
             *ring = Ring::default();
             self.rate.store(0, Ordering::Relaxed);
@@ -149,6 +157,8 @@ impl Tap {
         if ring.epoch != epoch || ring.format != Some(format) {
             ring.epoch = epoch;
             ring.format = Some(format);
+            let written = ring.written;
+            ring.spatial.reset(written);
             ring.written = 0;
             self.rate.store(format.sample_rate, Ordering::Release);
         } else if missed > 0 {
@@ -171,12 +181,16 @@ impl Tap {
                     }
                 };
                 for frame in pcm.chunks_exact(channels) {
+                    let at = ring.written;
+                    ring.spatial.push(at, frame, normalize);
                     ring.put(normalize(frame[0]), normalize(frame[right]));
                 }
             }
             Samples::Float(pcm) => {
                 let finite = |s: f32| if s.is_finite() { s } else { 0.0 };
                 for frame in pcm.chunks_exact(channels) {
+                    let at = ring.written;
+                    ring.spatial.push(at, frame, finite);
                     ring.put(finite(frame[0]), finite(frame[right]));
                 }
             }
@@ -191,13 +205,13 @@ impl Tap {
 
     #[cfg(test)]
     pub(crate) fn capture_for_test(&self, write: impl FnOnce() -> usize) -> (u32, Vec<f32>) {
-        self.subscribe();
+        self.subscribe(false);
         let before = Instant::now();
         let frames = write();
         self.set_delay_ms(Some(0));
         let mut window = Window::default();
         self.read(&mut window, frames, 0, None, before);
-        self.unsubscribe();
+        self.unsubscribe(false);
         (
             window.rate,
             window
@@ -280,7 +294,19 @@ impl Tap {
             }
             dst[pad + count..].fill(0.0);
         }
+        let spatial = ring
+            .format
+            .filter(|_| ring.epoch == epoch && ring.last_write.is_some())
+            .and_then(|f| {
+                ring.spatial.read(
+                    f.channels,
+                    heard,
+                    (window.rate as usize / 20).min(CAPACITY),
+                    trailing,
+                )
+            });
         Snapshot {
+            spatial,
             cursor: Cursor { epoch, heard },
             fresh,
             format: ring.format,
@@ -295,7 +321,7 @@ mod tests {
     #[test]
     fn audio_writes_and_flushes_return_while_a_reader_owns_the_ring() {
         let tap = Tap::default();
-        tap.subscribe();
+        tap.subscribe(false);
         let reader = tap.ring.lock().unwrap();
         std::thread::scope(|threads| {
             let (done, completion) = std::sync::mpsc::channel();
@@ -318,6 +344,6 @@ mod tests {
             completed_without_lock.expect("the audio thread waited for the reader");
         });
         assert_eq!(tap.rate(), 0);
-        tap.unsubscribe();
+        tap.unsubscribe(false);
     }
 }

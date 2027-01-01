@@ -232,7 +232,7 @@ fn local_ambient(s: &AppState, scene: &Scene) -> Result<i64, String> {
     };
     let preset = Preset {
         name: scene.name.clone(),
-        mix: **mix,
+        mix: (**mix).clone(),
     }
     .checked()?;
     s.device

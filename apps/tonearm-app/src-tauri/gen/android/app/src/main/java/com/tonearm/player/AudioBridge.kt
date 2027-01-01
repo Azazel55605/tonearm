@@ -120,6 +120,8 @@ object AudioBridge {
     external fun sceneRequested()
     external fun musicCardChanged()
     external fun decodeMusicCard(pixels: ByteArray, width: Int, height: Int): String
+    fun weatherLocation(): String = activity.get()?.weatherLocation?.read() ?: "{}"
+    fun cancelWeather() { activity.get()?.let { screen -> screen.runOnUiThread { screen.weatherLocation.cancel() } } }
     fun libraryTool(data: String): String = LibraryTools.request(context, activity.get(), data)
     fun musicCard(data: String): String = MusicCards.request(activity.get(), data)
     fun takeScene(): String = SceneShortcuts.take()

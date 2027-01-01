@@ -528,7 +528,7 @@ async fn surround_ambient_matches_the_track_metadata_and_negotiated_relay() {
     assert_eq!(track["format"]["bitrateKbps"], 6144);
     assert_eq!(track["fileSize"], 46_080_068);
     let shared = format!("/ambient/stream/{}", item["id"].as_str().unwrap());
-    let mut wave = Wave::with_channels(mix, Format::STANDARD, 8).unwrap();
+    let mut wave = Wave::with_channels(mix.clone(), Format::STANDARD, 8).unwrap();
     let mut expected = [0; 1024];
     wave.seek(SeekFrom::Start(6003)).unwrap();
     wave.read_exact(&mut expected).unwrap();
@@ -570,7 +570,7 @@ async fn surround_ambient_matches_the_track_metadata_and_negotiated_relay() {
             )
             .await;
         assert_eq!(res.status(), 206);
-        let mut wave = Wave::with_channels(mix, Format::STANDARD, channels).unwrap();
+        let mut wave = Wave::with_channels(mix.clone(), Format::STANDARD, channels).unwrap();
         wave.read_exact(&mut expected).unwrap();
         assert_eq!(to_bytes(res.into_body(), 1024).await.unwrap()[..], expected);
     }
@@ -695,8 +695,12 @@ async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
         )
         .await;
     assert_eq!(response.status(), 206);
-    let mut wave =
-        Wave::with_channels(mix, tonearm_core::ambient::Format::STANDARD, mix.channels()).unwrap();
+    let mut wave = Wave::with_channels(
+        mix.clone(),
+        tonearm_core::ambient::Format::STANDARD,
+        mix.channels(),
+    )
+    .unwrap();
     let mut expected = [0; 4096];
     wave.seek(SeekFrom::Start(8_444_001)).unwrap();
     wave.read_exact(&mut expected).unwrap();
@@ -716,4 +720,38 @@ async fn ambient_catalogue_browse_search_and_stream_agree_on_new_sounds() {
     assert_ne!(other["id"], first["id"]);
     body["mix"]["settings"]["layers"]["vinyl"]["dust"] = json!(101);
     f.admin("POST", "/ambient/mix", body, 422).await;
+}
+#[tokio::test]
+async fn ambient_timeline_is_part_of_the_snapshot_and_the_cast_range() {
+    let f = Fixture::new().await;
+    enable(&f, "ambient").await;
+    let flat = json!({"name":"Shift","mix":{"white":60,"minutes":1}});
+    let mut recipe = flat.clone();
+    recipe["mix"]["timeline"] = json!([{"atSec":4,"mix":{"pink":60}}]);
+    let original = f.admin("POST", "/ambient/mix", flat, 200).await;
+    let moving = f.admin("POST", "/ambient/mix", recipe.clone(), 200).await;
+    assert_ne!(moving["track"]["id"], original["track"]["id"]);
+    assert_eq!(moving, f.admin("POST", "/ambient/mix", recipe, 200).await);
+    let id = moving["track"]["id"].as_i64().unwrap();
+    let direct = format!("/api/v1/cast/tracks/{id}/audio");
+    let mut buffers = vec![];
+    for path in [
+        moving["track"]["streamUrl"].as_str().unwrap(),
+        &direct,
+        original["track"]["streamUrl"].as_str().unwrap(),
+    ] {
+        let response = f
+            .call(
+                &f.admin,
+                "GET",
+                path,
+                Value::Null,
+                Some("bytes=480044-488044"),
+            )
+            .await;
+        assert_eq!(response.status(), 206);
+        buffers.push(to_bytes(response.into_body(), 8200).await.unwrap());
+    }
+    assert_eq!(buffers[0], buffers[1]);
+    assert_ne!(buffers[0], buffers[2]);
 }

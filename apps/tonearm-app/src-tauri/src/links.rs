@@ -1,8 +1,14 @@
 //! Opens the few outside pages the interface links to in the person's browser.
 use tauri_plugin_opener::OpenerExt as _;
 
-/// Where people make their own tokens, and the source Discogs asks us to link.
-const HOSTS: [&str; 3] = ["listenbrainz.org", "discord.com", "www.discogs.com"];
+/// Where people make their own tokens, and the sources that ask us to link them.
+const HOSTS: [&str; 5] = [
+    "listenbrainz.org",
+    "discord.com",
+    "www.discogs.com",
+    "open-meteo.com",
+    "www.geonames.org",
+];
 
 fn allowed(url: &str) -> Option<url::Url> {
     let url = url::Url::parse(url).ok()?;
@@ -31,6 +37,8 @@ mod tests {
             "https://listenbrainz.org/settings/",
             "https://discord.com/developers/applications",
             "https://www.discogs.com/release/249504",
+            "https://open-meteo.com/",
+            "https://www.geonames.org/",
         ] {
             assert_eq!(allowed(url).unwrap().as_str(), url);
         }

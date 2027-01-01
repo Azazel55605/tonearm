@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use tonearm_core::ambient::{Format, Mix, Preset, Settings, catalogue, soundscapes};
+use tonearm_core::ambient::{Format, Mix, Preset, Settings, catalogue, soundscapes, timelines};
 
 mod ranges;
 pub(super) use ranges::Readers;
@@ -25,7 +25,7 @@ fn item(name: String, sound: &Mix) -> ApiResult<ProviderItem> {
     use sha2::{Digest, Sha256};
     // Keep distinct names for identical mixes in favourites and on other
     // devices. Browsing the built-ins must never rename a custom preset.
-    let key = if sound.settings == Settings::default() {
+    let key = if sound.timeline.is_empty() && sound.settings == Settings::default() {
         let digest = Sha256::digest(name.as_bytes());
         format!("{}_{}", sound.key(), B64.encode(&digest[..18]))
     } else {
@@ -40,7 +40,7 @@ fn item(name: String, sound: &Mix) -> ApiResult<ProviderItem> {
             .format(Format::STANDARD)
             .kbps_for(sound.channels()),
     ));
-    row.details.ambient = Some(Box::new(*sound));
+    row.details.ambient = Some(Box::new(sound.clone()));
     row.duration_ms = Some(sound.duration_ms());
     row.subtitle = Some("Ambient sound".into());
     Ok(row)
@@ -81,7 +81,7 @@ pub(super) async fn catalogue(
     p.require(crate::auth::Scope::Read)?;
     enabled(&s, Provider::Ambient).await?;
     Ok(Json(
-        serde_json::json!({"sounds":catalogue::sounds(), "soundscapes":soundscapes()}),
+        serde_json::json!({"sounds":catalogue::sounds(), "soundscapes":soundscapes(), "timelines":timelines()}),
     ))
 }
 
@@ -147,7 +147,7 @@ pub(super) async fn by_key(
         sqlx::query_scalar::<_, sqlx::types::Json<library::Details>>(
             "SELECT details FROM provider_tracks WHERE provider='ambient' AND user_id=? AND remote_id=?")
             .bind(user).bind(id).fetch_optional(&s.db).await?
-            .and_then(|details| details.ambient.as_deref().copied())
+            .and_then(|details| details.ambient.as_deref().cloned())
             .ok_or(ApiError::NotFound("mix"))?
     } else {
         snapshot(id).ok_or_else(invalid)?

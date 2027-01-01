@@ -2665,7 +2665,7 @@ mod output_tests {
             if matches!(encoding, Dsd | Dop) {
                 sink.chain
                     .overlay
-                    .set(Some(Box::new(Mix::presets()[0].1)), 100, false);
+                    .set(Some(Box::new(Mix::presets()[0].1.clone())), 100, false);
                 sink.chain.overlay.bind(Some(sink.accepted));
             }
             assert!(processing_stage(sink, None).is_none());
@@ -2992,7 +2992,7 @@ mod stop_tests {
     fn ambient_track(mix: &Mix) -> TrackSpec {
         TrackSpec {
             id: "room".into(),
-            source: TrackSource::Ambient(Box::new(*mix)),
+            source: TrackSource::Ambient(Box::new(mix.clone())),
             start_ms: 0,
             end_ms: None,
             album_id: None,
@@ -3061,9 +3061,9 @@ mod stop_tests {
         use tonearm_core::ambient::{BLOCK, Format, Layout, Renderer};
         let out = MemoryOutput::new();
         let (mut player, events) = engine(&out);
-        let mut mix = Mix::presets()[0].1;
+        let mut mix = Mix::presets()[0].1.clone();
         mix.settings.scene.layout = Layout::Surround51;
-        let mut renderer = Renderer::new(mix, Format::HIGH).unwrap();
+        let mut renderer = Renderer::new(mix.clone(), Format::HIGH).unwrap();
         let mut six = [0; BLOCK * 6];
         player.load(vec![ambient_track(&mix)], 0, true);
         player.pump();
@@ -3110,9 +3110,9 @@ mod stop_tests {
         use tonearm_core::ambient::{BLOCK, Format, Layout, Renderer};
         let out = MemoryOutput::new();
         let (mut player, events) = engine(&out);
-        let mut mix = Mix::presets()[0].1;
+        let mut mix = Mix::presets()[0].1.clone();
         mix.settings.scene.layout = Layout::Auto;
-        let mut renderer = Renderer::new(mix, Format::HIGH).unwrap();
+        let mut renderer = Renderer::new(mix.clone(), Format::HIGH).unwrap();
         player.load(vec![ambient_track(&mix)], 0, true);
         player.pump();
         let mut eight = [0; BLOCK * 8];
@@ -3164,7 +3164,7 @@ mod stop_tests {
         // followed by one isolated hit per speaker.
         let mut bytes = vec![0; 68];
         Wave::with_channels(
-            Mix::presets()[0].1,
+            Mix::presets()[0].1.clone(),
             Format::STANDARD,
             u8::try_from(channels).unwrap(),
         )
@@ -3238,7 +3238,7 @@ mod stop_tests {
             mix.settings.quality = Quality::Standard;
             // The start of what the server sends for this scene.
             let mut bytes = Vec::new();
-            Wave::with_channels(mix, Format::STANDARD, mix.channels())
+            Wave::with_channels(mix.clone(), Format::STANDARD, mix.channels())
                 .unwrap()
                 .take((FRAMES * 2 * 2 * usize::from(mix.channels())) as u64)
                 .read_to_end(&mut bytes)
@@ -3281,7 +3281,7 @@ mod stop_tests {
             probe: false,
             attempts: 0,
         }));
-        let mut mix = Mix::presets()[0].1;
+        let mut mix = Mix::presets()[0].1.clone();
         mix.settings.scene.layout = Layout::Surround51;
         player
             .restore(
@@ -3316,14 +3316,14 @@ mod stop_tests {
         use tonearm_core::ambient::{BLOCK, Format, Renderer};
         let out = MemoryOutput::new();
         let (mut player, events) = engine(&out);
-        let mix = Mix::presets()[0].1;
+        let mix = Mix::presets()[0].1.clone();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("music.wav");
         // The odd length leaves part of an ambient block for the next track.
         let samples = vec![0x7f_ffff; 3 * BLOCK];
         write_wav(&path, 48_000, 24, 2, &samples);
         player.handle(Command::SetAmbientOverlay {
-            mix: Some(Box::new(mix)),
+            mix: Some(Box::new(mix.clone())),
             level: 100,
         });
         player.load(
@@ -3344,7 +3344,7 @@ mod stop_tests {
         let music = out.log().int;
         assert_eq!(music.len(), samples.len() * 2);
         let mut renderer = Renderer::new(
-            mix,
+            mix.clone(),
             Format {
                 sample_rate: 48_000,
                 bit_depth: 32,
@@ -3380,7 +3380,7 @@ mod stop_tests {
             float: false,
         });
         let (mut player, _events) = engine(&limited);
-        let mix = Mix::presets()[0].1;
+        let mix = Mix::presets()[0].1.clone();
         let edited = tonearm_core::ambient::catalogue::starters()
             .find(|(name, _)| *name == "Fireplace")
             .unwrap()
@@ -3400,26 +3400,26 @@ mod stop_tests {
             .render(n, &mut pcm);
             pcm
         };
-        assert_eq!(limited.log().int, data(mix, 0));
+        assert_eq!(limited.log().int, data(mix.clone(), 0));
         assert!(player.sink.as_ref().unwrap().converter.is_none());
         let preview = |id: &str, m: Option<Mix>| Command::PreviewAmbient {
             id: id.into(),
             mix: m.map(Box::new),
         };
-        player.handle(preview("another song", Some(edited)));
+        player.handle(preview("another song", Some(edited.clone())));
         player.pump();
-        assert_eq!(limited.log().int[2 * BLOCK..], data(mix, 512));
-        player.handle(preview("room", Some(edited)));
+        assert_eq!(limited.log().int[2 * BLOCK..], data(mix.clone(), 512));
+        player.handle(preview("room", Some(edited.clone())));
         for _ in 0..10 {
             player.pump();
         }
         let mixed = limited.log().int.clone();
-        let a = data(mix, 1024);
-        let b = data(edited, 1024);
+        let a = data(mix.clone(), 1024);
+        let b = data(edited.clone(), 1024);
         assert_eq!(&mixed[4 * BLOCK..4 * BLOCK + 2], &a[..2]);
         assert_ne!(&mixed[4 * BLOCK..6 * BLOCK], &a);
         assert_ne!(&mixed[4 * BLOCK..6 * BLOCK], &b);
-        assert_eq!(&mixed[22 * BLOCK..], &data(edited, 11 * 512));
+        assert_eq!(&mixed[22 * BLOCK..], &data(edited.clone(), 11 * 512));
         player.handle(Command::Seek(5120));
         player.pump();
         assert_eq!(&limited.log().int[24 * BLOCK..], &data(edited, 225_792));
@@ -3442,7 +3442,7 @@ mod stop_tests {
         use tonearm_core::ambient::Quality;
         let out = MemoryOutput::new();
         let (mut player, _events) = engine(&out);
-        let mut mix = Mix::presets()[0].1;
+        let mut mix = Mix::presets()[0].1.clone();
         mix.minutes = 360;
         mix.settings.quality = Quality::Custom;
         mix.settings.sample_rate = 384_000;

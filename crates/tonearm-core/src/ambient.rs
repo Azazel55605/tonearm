@@ -11,6 +11,7 @@ mod presets;
 mod scene;
 mod settings;
 mod synth;
+mod timeline;
 pub use catalogue::{Layers, Positions, sounds};
 pub use presets::layer_presets;
 pub use scene::{Layout, Position, Room, Soundscape, soundscapes};
@@ -18,6 +19,7 @@ pub use settings::{
     DEPTHS, Environment, Format, Noise, Ocean, Quality, RATES, Rain, Settings, Surface, Wind,
 };
 pub use synth::Renderer;
+pub use timeline::{Keyframe, timelines};
 
 pub const RATE: u32 = 48_000;
 pub const HEADER: u64 = 44;
@@ -26,7 +28,7 @@ pub const BLOCK: usize = 512;
 const MASK: u64 = (1 << 51) - 1;
 const LOCAL: i64 = 1 << 52;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Mix {
     pub white: u8,
@@ -38,6 +40,8 @@ pub struct Mix {
     pub minutes: u16,
     #[serde(skip_serializing_if = "Settings::is_default")]
     pub settings: Settings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<Keyframe>,
 }
 impl Default for Mix {
     fn default() -> Self {
@@ -50,12 +54,13 @@ impl Default for Mix {
             wind: 0,
             minutes: 60,
             settings: Settings::default(),
+            timeline: Vec::new(),
         }
     }
 }
 
 impl Mix {
-    fn levels(self) -> [u8; 6] {
+    fn levels(&self) -> [u8; 6] {
         [
             self.white, self.pink, self.brown, self.ocean, self.rain, self.wind,
         ]
@@ -66,6 +71,22 @@ impl Mix {
         let mut count = self.levels().iter().filter(|&&level| level != 0).count();
         self.settings.layers.visit(|_, _, _| count += 1);
         count
+    }
+
+    fn has_layer(&self, id: &str) -> bool {
+        match id {
+            "white" => self.white > 0,
+            "pink" => self.pink > 0,
+            "brown" => self.brown > 0,
+            "ocean" => self.ocean > 0,
+            "rain" => self.rain > 0,
+            "wind" => self.wind > 0,
+            _ => {
+                let mut found = false;
+                self.settings.layers.visit(|key, _, _| found |= key == id);
+                found
+            }
+        }
     }
 
     /// Every audible sound and its level, by wire key.
@@ -89,7 +110,7 @@ impl Mix {
 
     /// # Errors
     /// Reject silent or invalid mixes.
-    pub fn validate(self) -> Result<Self, &'static str> {
+    pub fn validate(&self) -> Result<(), &'static str> {
         if !(1..=360).contains(&self.minutes) {
             return Err("Choose a length from 1 to 360 minutes.");
         }
@@ -97,17 +118,17 @@ impl Mix {
             return Err("Set a level from 0 to 100 for each sound and turn at least one up.");
         }
         self.settings.validate()?;
-        Ok(self)
+        self.validate_timeline()
     }
     #[must_use]
-    pub fn duration_ms(self) -> u64 {
+    pub fn duration_ms(&self) -> u64 {
         u64::from(self.minutes) * 60_000
     }
 
     // Legacy v1 only. Advanced mixes use persistent snapshots.
     // 6 x 7 bits for gains, 9 bits for minutes. Queue handles retain a full
     // immutable snapshot even if a named preset is edited or removed later.
-    fn packed(self) -> u64 {
+    fn packed(&self) -> u64 {
         self.levels()
             .into_iter()
             .fold(u64::from(self.minutes), |acc, n| (acc << 7) | u64::from(n))
@@ -130,11 +151,12 @@ impl Mix {
             white: next()?,
             minutes: u16::try_from(value).ok()?,
             settings: Settings::default(),
+            timeline: Vec::new(),
         };
-        mix.validate().ok()
+        mix.validate().ok().map(|()| mix)
     }
     #[must_use]
-    pub fn key(self) -> String {
+    pub fn key(&self) -> String {
         format!("mix-{:x}", self.packed())
     }
     #[must_use]
@@ -143,7 +165,7 @@ impl Mix {
         (key == mix.key()).then_some(mix)
     }
     #[must_use]
-    pub fn local_id(self) -> i64 {
+    pub fn local_id(&self) -> i64 {
         -LOCAL - i64::try_from(self.packed()).unwrap_or_default()
     }
     #[must_use]
@@ -152,14 +174,49 @@ impl Mix {
     }
     #[must_use]
     pub fn presets() -> [(&'static str, Self); 6] {
-        let d = Self::default();
         [
-            ("White noise", Self { white: 60, ..d }),
-            ("Pink noise", Self { pink: 75, ..d }),
-            ("Brown noise", Self { brown: 75, ..d }),
-            ("Ocean waves", Self { ocean: 80, ..d }),
-            ("Rain", Self { rain: 70, ..d }),
-            ("Wind", Self { wind: 75, ..d }),
+            (
+                "White noise",
+                Self {
+                    white: 60,
+                    ..Self::default()
+                },
+            ),
+            (
+                "Pink noise",
+                Self {
+                    pink: 75,
+                    ..Self::default()
+                },
+            ),
+            (
+                "Brown noise",
+                Self {
+                    brown: 75,
+                    ..Self::default()
+                },
+            ),
+            (
+                "Ocean waves",
+                Self {
+                    ocean: 80,
+                    ..Self::default()
+                },
+            ),
+            (
+                "Rain",
+                Self {
+                    rain: 70,
+                    ..Self::default()
+                },
+            ),
+            (
+                "Wind",
+                Self {
+                    wind: 75,
+                    ..Self::default()
+                },
+            ),
         ]
     }
 }
@@ -233,13 +290,14 @@ impl Wave {
         if !matches!(channels, 2 | 6 | 8) {
             return Err("Choose stereo, 5.1 or 7.1 for ambient playback.");
         }
+        let minutes = mix.minutes;
         let renderer = Renderer::new(mix, format)?;
-        let length = format.stream_len_for(mix.minutes, channels);
-        let size = format.frames(mix.minutes) * format.frame_bytes_for(channels);
+        let length = format.stream_len_for(minutes, channels);
+        let size = format.frames(minutes) * format.frame_bytes_for(channels);
         let width = u16::from(format.bit_depth / 8) * u16::from(channels);
         let rate = format.sample_rate;
         let mut h = Vec::with_capacity(92);
-        if format.fits_wav_for(mix.minutes, channels) {
+        if format.fits_wav_for(minutes, channels) {
             let n = u32::try_from(size).map_err(|_| "Invalid WAV length.")?;
             h.extend_from_slice(b"RIFF");
             h.extend_from_slice(
@@ -434,8 +492,8 @@ mod legacy_tests {
     #[test]
     fn stable_seek_and_queue_ids() {
         for (_, mix) in Mix::presets() {
-            assert_eq!(Mix::from_key(&mix.key()), Some(mix));
-            assert_eq!(Mix::from_local_id(mix.local_id()), Some(mix));
+            assert_eq!(Mix::from_key(&mix.key()), Some(mix.clone()));
+            assert_eq!(Mix::from_local_id(mix.local_id()), Some(mix.clone()));
             let mut wav = Wave::new(mix).unwrap();
             let mut bytes = [0; 16000];
             wav.read_exact(&mut bytes).unwrap();

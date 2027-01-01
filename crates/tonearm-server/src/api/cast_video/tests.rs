@@ -608,7 +608,7 @@ async fn ambient_video_uses_real_pcm_for_glow_and_visualizer_without_a_file() {
         ..Default::default()
     };
     let track = cast_media::Prepared {
-        ambient: Some(Arc::new(mix)),
+        ambient: Some(Arc::new(mix.clone())),
         path: PathBuf::new(),
         keep: None,
         description: cast_media::Description {
@@ -660,7 +660,7 @@ async fn nvenc_ambient_glow_keeps_1080p60_segments_small() {
         .unwrap()
         .mix;
     let mut track = generated_source(&dir, "anullsrc=d=1");
-    track.ambient = Some(Arc::new(mix));
+    track.ambient = Some(Arc::new(mix.clone()));
     track.description.duration_ms = SEGMENT_MS * 3;
     let cover = scene::ambient_cover(&mix).unwrap();
     for delivery in [None, Some(Delivery::HevcMp4)] {
@@ -709,7 +709,7 @@ async fn ambient_halo_moves_with_the_sound_and_has_a_cover() {
         ..Default::default()
     };
     let mut track = generated_source(&dir, "anullsrc=d=1");
-    track.ambient = Some(Arc::new(mix));
+    track.ambient = Some(Arc::new(mix.clone()));
     track.description.duration_ms = mix.duration_ms();
     let mut scene = scene();
     scene.lines.clear();
@@ -793,7 +793,7 @@ async fn ambient_cover_moves_on_the_tv_once_its_loop_is_ready() {
         ..Default::default()
     };
     let mut track = generated_source(&dir, "anullsrc=d=1");
-    track.ambient = Some(Arc::new(mix));
+    track.ambient = Some(Arc::new(mix.clone()));
     track.description.duration_ms = mix.duration_ms();
     let mut scene = scene();
     scene.lines.clear();

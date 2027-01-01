@@ -10,6 +10,8 @@
 
 mod meters;
 mod scope;
+mod spatial;
+pub use spatial::SpatialReading;
 mod spectrum;
 mod tap;
 
@@ -48,10 +50,12 @@ pub struct Kinds {
     pub glow: bool,
     /// Glow also tracks kicks and beats, for lighting.
     pub beats: bool,
+    pub spatial: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Frame {
+    pub spatial: Option<SpatialReading>,
     pub spectrum: Option<[f32; BANDS]>,
     pub spectrogram: Option<[f32; BANDS]>,
     pub meters: Option<MeterReading>,
@@ -102,6 +106,7 @@ impl Analyser {
             spectrogram = self.kinds.spectrogram.then_some(s.instant);
         }
         Frame {
+            spatial: None,
             spectrum,
             spectrogram,
             meters: self.meters.as_mut().map(|m| m.read(w, fresh, dt, format)),
@@ -112,11 +117,11 @@ impl Analyser {
     }
 }
 
-struct Subscription(Arc<Tap>);
+struct Subscription(Arc<Tap>, bool);
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        self.0.unsubscribe();
+        self.0.unsubscribe(self.1);
     }
 }
 
@@ -147,8 +152,8 @@ impl Visualizer {
         let period = Duration::from_secs(1) / fps;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        tap.subscribe();
-        let sub = Subscription(tap);
+        tap.subscribe(kinds.spatial);
+        let sub = Subscription(tap, kinds.spatial);
         let thread = thread::Builder::new()
             .name("tonearm-visualizer".into())
             .spawn(move || {
@@ -173,7 +178,11 @@ impl Visualizer {
                         analyser = Analyser::new(kinds);
                     }
                     cursor = Some(snap.cursor);
-                    let frame = analyser.frame(&window, snap.fresh, dt.as_secs_f32(), snap.format);
+                    let mut frame =
+                        analyser.frame(&window, snap.fresh, dt.as_secs_f32(), snap.format);
+                    if kinds.spatial {
+                        frame.spatial = snap.spatial;
+                    }
                     if tap.epoch() == snap.cursor.epoch
                         && !flag.load(Ordering::Acquire)
                         && !send(frame)

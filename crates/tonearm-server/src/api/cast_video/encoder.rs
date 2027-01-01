@@ -522,7 +522,7 @@ async fn ambient_source(
     let (_, _, fps) = stream.settings.quality.dimensions();
     let halo =
         (stream.settings.glow != Glow::Off).then(|| (fps, envelope(stream.settings.glow, fps).0));
-    let mix = **mix;
+    let mix = mix.clone();
     tokio::task::spawn_blocking(move || super::ambient_glow::Source::new(&mix, begin, ms, halo))
         .await
         .map_err(io::Error::other)?

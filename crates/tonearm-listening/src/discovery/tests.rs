@@ -179,3 +179,74 @@ async fn explicit_order_uses_the_same_beat_planner_and_respects_disabled_fades()
     assert_eq!(source["entries"].as_array().unwrap().len(), 1);
     assert_eq!(source["entries"][0]["track"]["id"], 3);
 }
+#[tokio::test]
+async fn exploration_uses_available_profiles_and_scoped_ids() {
+    let db = library().await;
+    let page = call(&db, 1, "POST", "discovery/map", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(page["unknown"], 1);
+    let id = page["items"][0]["artistId"].as_i64().unwrap();
+    let pin = json!({"latitude":48.2,"longitude":16.4,"source":"Sleeve","label":"Vienna"});
+    let correct = |origin: Value| {
+        call(
+            &db,
+            1,
+            "PUT",
+            "discovery/origin",
+            json!({"artistId":id,"artist":"Artist","origin":origin}),
+        )
+    };
+    correct(pin.clone()).await.unwrap();
+    let mut invalid = pin.clone();
+    invalid["latitude"] = json!(95);
+    assert!(correct(invalid).await.is_err());
+    let saved = call(&db, 2, "POST", "discovery/map", json!({"artistId":id}))
+        .await
+        .unwrap();
+    assert_eq!(saved["items"][0]["origin"], pin);
+    assert_eq!(saved["trackIds"].as_array().unwrap().len(), 5);
+    let device = async |path, input| {
+        execute(
+            &db,
+            Scope::Device,
+            &TestCatalog,
+            request("POST", path, Some(input)).unwrap(),
+            NOW,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    let local = device("discovery/map", json!({"artistId":-id})).await;
+    assert_eq!(local["items"][0]["artistId"], -id);
+    assert_eq!(local["trackIds"][0], -1);
+    correct(Value::Null).await.unwrap();
+    sqlx::raw_sql(
+        "DROP VIEW discovery_exclusions; CREATE VIEW discovery_exclusions AS SELECT 3 AS id;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let graph = device("discovery/universe", json!({"trackId":-1})).await;
+    assert_eq!(graph["nodes"][0]["trackId"], -1);
+    assert_eq!(graph["coverage"], json!({"total":4,"analysed":3}));
+    assert_eq!(graph["edges"].as_array().unwrap().len(), 3);
+    for node in graph["nodes"].as_array().unwrap() {
+        assert!(matches!(node["trackId"].as_i64(), Some(-1 | -2 | -4)));
+    }
+    assert_eq!(
+        graph,
+        device("discovery/universe", json!({"trackId":-1})).await
+    );
+    assert!(
+        call(&db, 1, "POST", "discovery/universe", json!({"trackId":5}))
+            .await
+            .is_err()
+    );
+    assert!(
+        call(&db, 1, "POST", "discovery/universe", json!({"limit":1000}))
+            .await
+            .is_err()
+    );
+}

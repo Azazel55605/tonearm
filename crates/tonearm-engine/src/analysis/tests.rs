@@ -21,7 +21,7 @@ fn idle_tap_keeps_nothing() {
 #[test]
 fn normalises_integers_and_splits_channels() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     tap.set_delay_ms(Some(0));
     let at = Instant::now();
     tap.push(
@@ -37,7 +37,7 @@ fn normalises_integers_and_splits_channels() {
 #[test]
 fn mono_is_shown_on_both_sides() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     tap.set_delay_ms(Some(0));
     let at = Instant::now();
     tap.push(
@@ -55,7 +55,7 @@ fn mono_is_shown_on_both_sides() {
 #[test]
 fn the_window_lags_by_the_output_delay() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     tap.set_delay_ms(Some(0));
     let at = Instant::now();
     let ramp: Vec<f32> = (0..1000).map(|i| i as f32 / 1000.0).collect();
@@ -77,7 +77,7 @@ fn the_window_lags_by_the_output_delay() {
 #[test]
 fn clear_drops_buffered_audio() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     tap.set_delay_ms(Some(0));
     let at = Instant::now();
     tap.push(
@@ -94,7 +94,7 @@ fn clear_drops_buffered_audio() {
 #[test]
 fn dsd_is_not_tapped() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     for encoding in [SampleEncoding::Dsd, SampleEncoding::Dop] {
         tap.push(
             Samples::Int(&[0x05_AA_AA; 4]),
@@ -226,7 +226,7 @@ fn no_kinds_never_starts_a_worker_or_taps_audio() {
 #[test]
 fn queue_depth_advances_between_writes_and_each_clip_is_counted_once() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     let mut pcm = [1000; 1000];
     pcm[890] = i32::from(i16::MAX);
     tap.push(Samples::Int(&pcm), fmt(1000, 16, 1));
@@ -266,15 +266,15 @@ fn queue_depth_advances_between_writes_and_each_clip_is_counted_once() {
 #[test]
 fn pause_and_resubscribe_do_not_display_old_audio() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     let now = Instant::now();
     tap.push(Samples::Int(&[16384; 256]), fmt(1000, 16, 1));
     tap.set_delay_ms(Some(0));
     assert_eq!(read(&tap, 1, now).left, [0.5]);
     tap.set_playing(false);
     assert_eq!(read(&tap, 1, now).left, [0.0]);
-    tap.unsubscribe();
-    tap.subscribe();
+    tap.unsubscribe(false);
+    tap.subscribe(false);
     tap.set_playing(true);
     assert_eq!(read(&tap, 1, now).left, [0.0]);
 }
@@ -282,7 +282,7 @@ fn pause_and_resubscribe_do_not_display_old_audio() {
 #[test]
 fn a_32_bit_sample_one_unit_below_full_scale_is_not_a_clip() {
     let tap = Tap::default();
-    tap.subscribe();
+    tap.subscribe(false);
     tap.set_delay_ms(Some(0));
     let at = Instant::now();
     tap.push(
@@ -293,4 +293,37 @@ fn a_32_bit_sample_one_unit_below_full_scale_is_not_a_clip() {
     let s = tap.read(&mut w, 2, 2, None, at);
     let meters = Meters::default().read(&w, s.fresh, 0.01, s.format);
     assert_eq!(meters.clips, 2);
+}
+#[test]
+fn spatial_measures_all_output_channels_with_delay_and_clears_on_stereo() {
+    let tap = Tap::default();
+    tap.subscribe(true);
+    let at = Instant::now();
+    tap.set_delay_ms(Some(10));
+    let first = [0, 0, 0, 0, 0, 0, 16384, 0].repeat(480);
+    let second = [0, 0, 0, 16384, 0, 0, 0, 0].repeat(480);
+    tap.push(Samples::Int(&first), fmt(48000, 16, 8));
+    tap.push(Samples::Int(&second), fmt(48000, 16, 8));
+    let read = || tap.read(&mut Window::default(), 0, 0, None, at).spatial;
+    let levels = read().unwrap();
+    assert_eq!(levels.channels, 8);
+    assert!((levels.rms[6] + 6.0206).abs() < 0.01);
+    assert!(levels.peak[3] < -119.);
+    tap.clear();
+    assert!(read().is_none());
+    tap.set_delay_ms(Some(0));
+    let channels = [0., 0., 0., 0.25, 0., 0.].repeat(96);
+    tap.push(
+        Samples::Float(&channels),
+        AudioFormat {
+            encoding: SampleEncoding::PcmFloat,
+            ..fmt(48_000, 32, 6)
+        },
+    );
+    let levels = read().unwrap();
+    assert_eq!(levels.channels, 6);
+    assert!((levels.peak[3] + 12.0412).abs() < 0.01);
+    tap.push(Samples::Int(&[1; 256]), fmt(48000, 16, 2));
+    assert!(read().is_none());
+    tap.unsubscribe(true);
 }

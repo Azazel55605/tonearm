@@ -9,14 +9,17 @@ pub fn layer_presets() -> BTreeMap<&'static str, Vec<Preset>> {
     let builtin = Mix::presets();
     let mut list = BTreeMap::new();
     let mut group = |layer, index: usize, recipes: [(&str, Settings); 3]| {
-        let base = builtin[index].1;
+        let base = &builtin[index].1;
         list.insert(
             layer,
             recipes
                 .into_iter()
                 .map(|(name, settings)| Preset {
                     name: name.to_owned(),
-                    mix: Mix { settings, ..base },
+                    mix: Mix {
+                        settings,
+                        ..base.clone()
+                    },
                 })
                 .collect(),
         );

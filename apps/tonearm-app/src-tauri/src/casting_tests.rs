@@ -434,7 +434,7 @@ async fn direct_receiver_pulls_generated_ranges_offline_without_music_files() {
     let id = lib
         .remember_ambient(&tonearm_core::ambient::Preset {
             name: "Rainfall".into(),
-            mix,
+            mix: mix.clone(),
         })
         .unwrap();
     let metadata = lib.get(&format!("tracks/{id}")).unwrap();

@@ -206,7 +206,7 @@ pub(super) async fn prepare(
     // The apps draw ambient covers from the mix; paint the same one here.
     let cover = match (cover, &track.ambient) {
         (None, Some(mix)) => {
-            let mix = **mix;
+            let mix = mix.clone();
             tokio::task::spawn_blocking(move || scene::ambient_cover(&mix))
                 .await
                 .ok()

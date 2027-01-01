@@ -5,17 +5,21 @@ use super::{BLOCK, Mix, Plane, Scene, TAU, balance, drift, pct, roll, stereo, vo
 use crate::ambient::{Position, Positions, Room, Soundscape};
 
 mod reflections;
+mod timeline;
+pub(super) use timeline::Bus;
+use timeline::Motion;
 #[cfg(test)]
 mod tests;
 use reflections::History;
 
 #[derive(Debug, Default)]
-pub(super) struct Bus {
+struct Field {
     history: History,
     next_frame: Option<u64>,
+    earliest: u64,
 }
 
-impl Bus {
+impl Field {
     pub fn reset(&mut self) {
         self.next_frame = None;
     }
@@ -37,10 +41,22 @@ impl Bus {
         rate: u32,
         start: u64,
         out: &mut [Plane; N],
+        motion: Motion<'_>,
     ) {
+        // Adjacent fades can immediately reuse the slot of the outgoing
+        // source. Never feed that old room into a different destination.
+        if self.earliest != motion.earliest {
+            self.earliest = motion.earliest;
+            self.reset();
+        }
         let config = &mix.settings.scene;
         let wet = config.room != Room::Dry && config.reverb > 0;
-        if N == 2 && !wet && config.evolution == 0 && config.positions == Positions::default() {
+        if N == 2
+            && motion.other.is_none()
+            && !wet
+            && config.evolution == 0
+            && config.positions == Positions::default()
+        {
             out.copy_from_slice(&stereo(mix, rate, start));
             self.reset();
             return;
@@ -52,21 +68,23 @@ impl Bus {
             // can affect this block, even six hours into a range request.
             if self.next_frame != Some(start) {
                 self.history.clear();
-                let mut frame = start.saturating_sub(tail);
+                let mut frame = start
+                    .saturating_sub(tail)
+                    .max(motion.earliest / BLOCK as u64 * BLOCK as u64);
                 while frame < start {
-                    collect::<0>(mix, rate, frame, &mut [], &mut send);
+                    collect::<0>(mix, rate, frame, &mut [], &mut send, Motion::default());
                     self.history.feed(&send);
                     send.fill(0.);
                     frame += BLOCK as u64;
                 }
             }
-            collect(mix, rate, start, out, &mut send);
+            collect(mix, rate, start, out, &mut send, motion);
             let diffuse =
                 N >= 6 && mix.active_layers() == 1 && config.positions == Positions::default();
             self.history.apply(&send, out, pct(config.reverb), diffuse);
             self.next_frame = Some(start + BLOCK as u64);
         } else {
-            collect(mix, rate, start, out, &mut send);
+            collect(mix, rate, start, out, &mut send, motion);
             self.reset();
         }
     }
@@ -78,6 +96,7 @@ fn collect<const N: usize>(
     start: u64,
     out: &mut [Plane; N],
     send: &mut Plane,
+    motion: Motion<'_>,
 ) {
     let clock = Scene::new(start, rate, mix.settings.seed);
     let s = &mix.settings;
@@ -98,7 +117,10 @@ fn collect<const N: usize>(
             (key ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
         });
         let at = |t| location(&s.scene, pos, key, t);
-        let [a, b] = [clock.start, clock.end].map(at);
+        let [mut a, mut b] = [clock.start, clock.end].map(at);
+        let offsets = motion.steer(id, pos.azimuth);
+        a.0 += offsets[0];
+        b.0 += offsets[1];
         let distance = pct(pos.distance);
         let direct = norm / (1. + 1.65 * distance);
         let wet = norm * 0.5 * (1. + 0.22 * distance);

@@ -18,6 +18,14 @@ struct MetersDto {
 }
 
 #[derive(Debug, Serialize)]
+struct SpatialDto {
+    layout: &'static str,
+    speakers: &'static [&'static str],
+    rms: Vec<f32>,
+    peak: Vec<f32>,
+}
+
+#[derive(Debug, Serialize)]
 struct ScopeDto {
     left: Vec<f32>,
     right: Vec<f32>,
@@ -33,6 +41,8 @@ struct GlowDto {
 #[serde(rename_all = "camelCase")]
 pub(super) struct FrameDto {
     available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spatial: Option<SpatialDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spectrum: Option<Vec<f32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +61,16 @@ impl From<Frame> for FrameDto {
     fn from(f: Frame) -> Self {
         Self {
             available: true,
+            spatial: f.spatial.map(|v| {
+                const ORDER: &[&str] = &["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"];
+                let n = usize::from(v.channels);
+                SpatialDto {
+                    layout: if n == 8 { "7.1" } else { "5.1" },
+                    speakers: &ORDER[..n],
+                    rms: v.rms[..n].to_vec(),
+                    peak: v.peak[..n].to_vec(),
+                }
+            }),
             spectrum: f.spectrum.map(|b| b.to_vec()),
             spectrogram: f.spectrogram.map(|b| b.to_vec()),
             meters: f.meters.map(|m: MeterReading| MetersDto {
@@ -81,6 +101,7 @@ fn kinds(names: &[String]) -> Kinds {
             "scope" => k.scope = true,
             "stereo" => k.stereo = true,
             "glow" => k.glow = true,
+            "spatial" => k.spatial = true,
             _ => {}
         }
     }

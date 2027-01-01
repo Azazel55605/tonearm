@@ -85,8 +85,11 @@ impl Mix {
     /// Requested channel count. Stereo-only transports can still ask the
     /// renderer to position this same scene for two speakers.
     #[must_use]
-    pub fn channels(self) -> u8 {
-        if self.settings.layers.binaural.is_some_and(|s| s.level > 0) && self.active_layers() == 1 {
+    pub fn channels(&self) -> u8 {
+        let solo = |m: &Self| {
+            m.settings.layers.binaural.is_some_and(|s| s.level > 0) && m.active_layers() == 1
+        };
+        if solo(self) && self.timeline.iter().all(|k| solo(&k.mix)) {
             return 2;
         }
         self.settings.scene.layout.limit()

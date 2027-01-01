@@ -311,6 +311,16 @@ pub fn devices() -> Vec<OutputDevice> {
     list
 }
 
+pub fn cancel_weather() {
+    let _ = with_bridge(|env, bridge| {
+        env.call_method(bridge, jni_str!("cancelWeather"), jni_sig!(() -> void), &[])?;
+        Ok(())
+    });
+}
+pub fn weather_location() -> std::result::Result<serde_json::Value, String> {
+    read_json(jni_str!("weatherLocation"))
+}
+
 fn read_json(method: &jni::strings::JNIStr) -> std::result::Result<serde_json::Value, String> {
     let json = with_bridge(|env, bridge| {
         let value = env

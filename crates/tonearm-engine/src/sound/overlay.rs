@@ -74,7 +74,7 @@ impl Overlay {
         let mut start = 0;
         if let Some(voice) = &mut self.voice {
             if voice.rate == route.sample_rate && voice.channels == usize::from(channels) {
-                let _ = voice.renderer.preview(*mix);
+                let _ = voice.renderer.preview(mix.clone());
                 return;
             }
             start = (voice.played * u64::from(route.sample_rate)).div_ceil(u64::from(voice.rate));
@@ -184,7 +184,7 @@ impl Voice {
             channels,
             played,
             converter,
-            renderer: Renderer::new(*mix, format).ok()?,
+            renderer: Renderer::new(mix.clone(), format).ok()?,
             next_block: at / BLOCK as u64 * BLOCK as u64,
             pending: Vec::with_capacity(BLOCK * channels),
             offset: usize::try_from(
@@ -250,10 +250,10 @@ mod tests {
 
     #[test]
     fn live_levels_ramp_from_the_last_gain_and_release_restores_the_original_pcm() {
-        let mix = Mix::presets()[0].1;
+        let mix = Mix::presets()[0].1.clone();
         let mut layer = Overlay::default();
         layer.bind(Some(pcm(48_000)));
-        layer.set(Some(Box::new(mix)), 100, true);
+        layer.set(Some(Box::new(mix.clone())), 100, true);
         let mut audio = [1.; 480 * 2];
         layer.process(&mut audio);
         assert!((layer.gain - 0.25).abs() < 1e-10);
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn overlay_resamples_only_the_scene_at_low_music_rates_and_keeps_time_on_reroute() {
         let mut layer = Overlay::default();
-        layer.set(Some(Box::new(Mix::presets()[1].1)), 40, false);
+        layer.set(Some(Box::new(Mix::presets()[1].1.clone())), 40, false);
         layer.bind(Some(pcm(32_000)));
         let mut pcm32 = vec![0.; 3200 * 2];
         layer.process(&mut pcm32);

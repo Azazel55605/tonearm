@@ -53,6 +53,13 @@ pub fn request(method: &str, path: &str, body: Option<Value>) -> Result<Request,
     let id = |s: &str| s.to_owned();
     Ok(match (method, segments.as_slice()) {
         ("POST", ["personal"]) => Request::Personal(serde_json::from_value(body)?),
+        ("POST", ["discovery", "map"]) => Request::Discovery(D::Map(serde_json::from_value(body)?)),
+        ("POST", ["discovery", "universe"]) => {
+            Request::Discovery(D::Universe(serde_json::from_value(body)?))
+        }
+        ("PUT", ["discovery", "origin"]) => {
+            Request::Discovery(D::Origin(serde_json::from_value(body)?))
+        }
         ("POST", ["discovery", "picks"]) => {
             Request::Discovery(D::Picks(serde_json::from_value(body)?))
         }

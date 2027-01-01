@@ -103,7 +103,7 @@ impl Source {
             }
             None => (begin, None),
         };
-        let mut wave = Wave::new(*mix).map_err(io::Error::other)?;
+        let mut wave = Wave::new(mix.clone()).map_err(io::Error::other)?;
         wave.seek(SeekFrom::Start(HEADER + next * FRAME))?;
         Ok(Self {
             wave,
@@ -204,7 +204,7 @@ mod tests {
         }
         let frames = data.as_chunks::<6>().0;
         assert_eq!(frames.len(), 48 * 1000);
-        let mut wave = Wave::new(mix).unwrap();
+        let mut wave = Wave::new(mix.clone()).unwrap();
         wave.seek(SeekFrom::Start(HEADER + start * 48 * FRAME))
             .unwrap();
         let mut expected = vec![0; 48 * 1000 * 4];
@@ -236,16 +236,27 @@ mod tests {
 
     #[test]
     fn changing_sounds_move_the_halo_and_constant_noise_stays_still() {
-        let d = Mix::default();
         for mix in [
-            Mix { ocean: 80, ..d },
-            Mix { wind: 75, ..d },
-            Mix { brown: 75, ..d },
+            Mix {
+                ocean: 80,
+                ..Mix::default()
+            },
+            Mix {
+                wind: 75,
+                ..Mix::default()
+            },
+            Mix {
+                brown: 75,
+                ..Mix::default()
+            },
         ] {
             let (low, high) = spread(&mix);
             assert!(high - low > 60, "{mix:?}: {low}..{high}");
         }
-        let (low, high) = spread(&Mix { white: 60, ..d });
+        let (low, high) = spread(&Mix {
+            white: 60,
+            ..Mix::default()
+        });
         assert!(high - low < 40, "white noise: {low}..{high}");
     }
 

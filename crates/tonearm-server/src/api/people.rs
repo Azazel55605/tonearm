@@ -7,7 +7,7 @@ use super::{
 use crate::{
     AppState,
     auth::{Principal, Role, Scope},
-    enrichment::people::Decision,
+    enrichment::people::{Decision, OriginLookup},
     error::{ApiError, ApiResult},
 };
 use axum::{
@@ -136,4 +136,16 @@ pub(super) async fn decide(
 ) -> ApiResult<Json<Value>> {
     p.require(Scope::Admin)?;
     Ok(Json(s.enrichment.decide_person(&id, action).await?))
+}
+
+/// Preview an origin from an explicit MusicBrainz and Open-Meteo request.
+#[utoipa::path(post,path="/discovery/origin/lookup",tag="library",request_body=OriginLookup,
+    responses((status=200,body=Object)),security(("bearer"=["admin"]),("cookie"=[])))]
+pub(super) async fn lookup_origin(
+    State(s): State<AppState>,
+    p: Principal,
+    Json(input): Json<OriginLookup>,
+) -> ApiResult<Json<Value>> {
+    p.require(Scope::Admin)?;
+    Ok(Json(s.enrichment.lookup_origin(input).await?))
 }

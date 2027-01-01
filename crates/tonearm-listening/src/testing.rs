@@ -14,6 +14,10 @@ pub(crate) async fn db() -> SqlitePool {
         .connect("sqlite::memory:")
         .await
         .unwrap();
+    sqlx::raw_sql(crate::discovery::ORIGINS)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(crate::discovery::SCHEMA)
         .execute(&pool)
         .await

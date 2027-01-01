@@ -51,6 +51,7 @@ mod stream_cache;
 mod tv;
 mod visualizer;
 mod volume;
+mod weather;
 #[cfg(any(test, target_os = "android"))]
 mod widget_signal;
 
@@ -194,6 +195,7 @@ struct AppData {
     config_dir: std::path::PathBuf,
     sound_notice: Mutex<Option<String>>,
     ambient: Mutex<()>,
+    weather: weather::Weather,
 }
 
 /// Atomically replaces a JSON file using a private temporary file in the same directory.
@@ -274,6 +276,7 @@ async fn server_connect(
         let info = s
             .server
             .connect(&url, &username, &password, check_certificate)?;
+        s.weather.clear();
         s.sendspin.disable()?;
         #[cfg(target_os = "android")]
         {
@@ -312,6 +315,7 @@ async fn server_disconnect(app: tauri::AppHandle) -> Result<(), String> {
         }
         s.playback().send(tonearm_engine::Command::Stop);
         s.sendspin.disable()?;
+        s.weather.clear();
         s.server.disconnect();
         #[cfg(target_os = "android")]
         {
@@ -1127,6 +1131,7 @@ fn build_state(
         scenes: scenes::Scenes::default(),
         sound_notice: Mutex::new(sound_notice),
         ambient: Mutex::new(()),
+        weather: weather::Weather::default(),
         config_dir,
     }));
     radio::install(&state, radio_ui);
@@ -1304,6 +1309,9 @@ pub fn run() {
             history::device_listens::device_listens_set,
             sleep::sleep_get,
             sleep::sleep_set,
+            weather::weather_consent,
+            weather::weather_places,
+            weather::weather_mix,
             ambient::ambient_get,
             ambient::ambient_inspect,
             ambient::ambient_preview,

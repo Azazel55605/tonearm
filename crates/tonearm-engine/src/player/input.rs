@@ -23,11 +23,12 @@ pub(super) struct Generated {
 
 impl Generated {
     fn new(mix: &Mix, f: Format) -> Result<Self> {
-        let renderer = Renderer::new(*mix, f).map_err(|why| Error::InvalidInput(why.into()))?;
+        let renderer =
+            Renderer::new(mix.clone(), f).map_err(|why| Error::InvalidInput(why.into()))?;
         Ok(Self {
             renderer,
-            original: *mix,
-            latest: *mix,
+            original: mix.clone(),
+            latest: mix.clone(),
             negotiated: false,
             position: 0,
             end: None,
@@ -140,7 +141,7 @@ impl Input {
         }
         let convert = |n: u64| (n * u64::from(f.sample_rate)).div_ceil(u64::from(old.sample_rate));
         let mut new = Generated::new(&g.latest, f)?;
-        new.original = g.original;
+        new.original = g.original.clone();
         new.info.format.channels = channels;
         new.negotiated = true;
         new.position = convert(g.position);
@@ -150,9 +151,9 @@ impl Input {
     }
     pub fn preview(&mut self, mix: Option<&Mix>) {
         if let Self::Generated(g) = self {
-            let mut sound = mix.copied().unwrap_or(g.original);
+            let mut sound = mix.unwrap_or(&g.original).clone();
             sound.minutes = g.original.minutes;
-            if g.renderer.preview(sound).is_ok() {
+            if g.renderer.preview(sound.clone()).is_ok() {
                 if g.latest.channels() != sound.channels() {
                     g.negotiated = false;
                 }

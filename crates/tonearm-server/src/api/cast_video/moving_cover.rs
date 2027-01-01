@@ -277,7 +277,7 @@ pub(super) fn prepare(mix: &Mix, size: u32, radius: u32) -> Arc<Pending> {
         let _ = pending.0.set(made.clone());
         return pending;
     }
-    let (mix, out) = (*mix, pending.clone());
+    let (mix, out) = (mix.clone(), pending.clone());
     tokio::task::spawn_blocking(move || {
         let made = (|| {
             let cover = Cover::draw(&mix, size).ok_or("The cover could not be drawn.")?;

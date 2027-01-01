@@ -62,10 +62,7 @@ impl Library {
             .await?)
     }
 
-    pub fn open(dir: &Path, changed: impl Fn() + Send + Sync + 'static) -> Result<Arc<Self>> {
-        std::fs::create_dir_all(dir)?;
-        let mut db = Connection::open(dir.join("library.sqlite3"))?;
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+    fn migrate(db: &mut Connection) -> Result<bool> {
         let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version: i64 = migration.pragma_query_value(None, "user_version", |row| row.get(0))?;
         match version {
@@ -84,7 +81,7 @@ impl Library {
                     )?;
                 }
             }
-            2..=13 => {}
+            2..=14 => {}
             _ => return Err("This device library needs a newer version of Tonearm.".into()),
         }
         if version < 3 {
@@ -152,7 +149,19 @@ impl Library {
             migration.execute_batch(tonearm_listening::personal::SCHEMA)?;
             migration.pragma_update(None, "user_version", 13)?;
         }
+        if version < 14 {
+            migration.execute_batch(tonearm_listening::discovery::ORIGINS)?;
+            migration.pragma_update(None, "user_version", 14)?;
+        }
         migration.commit()?;
+        Ok(discovery)
+    }
+
+    pub fn open(dir: &Path, changed: impl Fn() + Send + Sync + 'static) -> Result<Arc<Self>> {
+        std::fs::create_dir_all(dir)?;
+        let mut db = Connection::open(dir.join("library.sqlite3"))?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+        let discovery = Self::migrate(&mut db)?;
         Ok(Arc::new(Self {
             directory: dir.to_owned(),
             db: Mutex::new(db),

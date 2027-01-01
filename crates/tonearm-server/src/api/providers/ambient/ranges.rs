@@ -44,7 +44,7 @@ impl Readers {
 
     fn retain(&self, cursor: Box<Cursor>) {
         let mut idle = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // Each cursor holds one block and at most one 128 KiB room history.
+        // Each cursor holds one block and up to two 128 KiB room histories during a timeline fade.
         if idle.len() == 8 {
             idle.pop_front();
         }
@@ -62,11 +62,12 @@ impl Readers {
         let cursor = if let Some(cursor) = self.resume(user, mix, format, channels, range.start) {
             cursor
         } else {
-            let mut wave = Wave::with_channels(*mix, format, channels).map_err(|_| invalid())?;
+            let mut wave =
+                Wave::with_channels(mix.clone(), format, channels).map_err(|_| invalid())?;
             wave.seek(SeekFrom::Start(range.start))?;
             Box::new(Cursor {
                 user,
-                mix: *mix,
+                mix: mix.clone(),
                 format,
                 channels,
                 offset: range.start,
@@ -107,11 +108,11 @@ impl Readers {
 #[tokio::test]
 async fn only_matching_contiguous_ranges_can_reuse_a_renderer() {
     let readers = Readers::default();
-    let mix = Mix::presets()[0].1;
+    let mix = Mix::presets()[0].1.clone();
     let format = Format::STANDARD;
     let body = readers.body(1, &mix, format, 6, 0..65_537).unwrap();
     axum::body::to_bytes(body, 65_537).await.unwrap();
-    let mut other = mix;
+    let mut other = mix.clone();
     other.settings.seed += 1;
     assert!(readers.resume(2, &mix, format, 6, 65_537).is_none());
     assert!(readers.resume(1, &other, format, 6, 65_537).is_none());

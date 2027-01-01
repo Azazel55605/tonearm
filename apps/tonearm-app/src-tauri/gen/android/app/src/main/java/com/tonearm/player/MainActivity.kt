@@ -30,6 +30,8 @@ class MainActivity : TauriActivity() {
     if (!granted) Toast.makeText(this, "To connect to a LAN server, allow Nearby devices in Tonearm’s app settings.", Toast.LENGTH_LONG).show()
   }
 
+  internal val weatherLocation = WeatherLocation(this)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     AudioBridge.attach(applicationContext)
     if (savedInstanceState == null) SceneShortcuts.accept(intent)
@@ -79,6 +81,7 @@ class MainActivity : TauriActivity() {
     AudioBridge.detachWindow(this)
     DeviceFolders.detach(musicFolder, isFinishing)
     if (isFinishing) LibraryTools.close()
+    weatherLocation.cancel()
     bluetoothAccess.detach()
     super.onDestroy()
   }

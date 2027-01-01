@@ -2,7 +2,7 @@ use super::{BLOCK, Format, Layout, Mix, Quality, Renderer, Room, Wave};
 use std::io::{Read, Seek, SeekFrom};
 
 fn surround(minutes: u16) -> Mix {
-    let mut mix = Mix::presets()[4].1;
+    let mut mix = Mix::presets()[4].1.clone();
     mix.minutes = minutes;
     mix.settings.scene.layout = Layout::Surround51;
     mix
@@ -16,7 +16,7 @@ fn surround_wave_declares_the_speaker_order_and_interleaves_integer_pcm() {
             bit_depth,
             ..Format::STANDARD
         };
-        let mut wave = Wave::with_channels(mix, format, 6).unwrap();
+        let mut wave = Wave::with_channels(mix.clone(), format, 6).unwrap();
         let mut header = [0; 68];
         wave.read_exact(&mut header).unwrap();
         let width = 6 * u16::from(bit_depth / 8);
@@ -36,7 +36,7 @@ fn surround_wave_declares_the_speaker_order_and_interleaves_integer_pcm() {
         assert_eq!(&header[60..64], b"data");
         assert_eq!(&header[64..], &size.to_le_bytes());
 
-        let mut renderer = Renderer::new(mix, format).unwrap();
+        let mut renderer = Renderer::new(mix.clone(), format).unwrap();
         let mut pcm = [0; BLOCK * 6];
         let mut expected = Vec::new();
         for start in [0, BLOCK as u64] {
@@ -66,7 +66,7 @@ fn fresh_surround_http_range_matches_continuous_reverb_and_bass() {
         bit_depth: 32,
         ..Format::STANDARD
     };
-    let mut continuous = Wave::with_channels(mix, format, 6).unwrap();
+    let mut continuous = Wave::with_channels(mix.clone(), format, 6).unwrap();
     let mut ranged = Wave::with_channels(mix, format, 6).unwrap();
     let frames = 100 * BLOCK as u64;
     let offset = 68 + frames * format.frame_bytes_for(6) + 7;
@@ -83,7 +83,7 @@ fn fresh_surround_http_range_matches_continuous_reverb_and_bass() {
 fn surround_caf_is_seekable_past_four_gibibytes_and_video_stays_stereo() {
     let mix = surround(360);
     let format = Format::STANDARD;
-    let mut source = Wave::with_channels(mix, format, 6).unwrap();
+    let mut source = Wave::with_channels(mix.clone(), format, 6).unwrap();
     assert!(source.is_caf());
     let size = 48_000u64 * 360 * 60 * 6 * 2;
     assert_eq!(source.byte_len(), size + 92);
@@ -108,13 +108,13 @@ fn surround_caf_is_seekable_past_four_gibibytes_and_video_stays_stereo() {
     assert_eq!(&range, &tail[9310..]);
     assert_eq!(source.read(&mut range).unwrap(), 0);
 
-    let mut stereo = Wave::new(mix).unwrap();
+    let mut stereo = Wave::new(mix.clone()).unwrap();
     assert_eq!(stereo.byte_len(), format.stream_len(360));
     let mut h = [0; 44];
     stereo.read_exact(&mut h).unwrap();
     assert_eq!(&h[22..24], &2u16.to_le_bytes());
     assert_eq!(&h[36..40], b"data");
-    let mut wide = Wave::with_channels(mix, format, 8).unwrap();
+    let mut wide = Wave::with_channels(mix.clone(), format, 8).unwrap();
     let mut header = [0; 92];
     wide.read_exact(&mut header).unwrap();
     assert_eq!(&header[44..48], &8u32.to_be_bytes());
@@ -128,7 +128,7 @@ fn receiver_wav_only_uses_surround_when_supported_and_within_riff_limits() {
     mix.settings.quality = Quality::Ultra;
     let pick = |m: Mix, cast, surround| m.receiver_stream(Some(192_000), Some(24), cast, surround);
     assert_eq!(
-        pick(mix, false, 6),
+        pick(mix.clone(), false, 6),
         (
             Format {
                 sample_rate: 96_000,
@@ -137,16 +137,16 @@ fn receiver_wav_only_uses_surround_when_supported_and_within_riff_limits() {
             6
         )
     );
-    assert_eq!(pick(mix, false, 2).1, 2);
-    assert_eq!(pick(mix, true, 6), (Format::STANDARD, 2));
+    assert_eq!(pick(mix.clone(), false, 2).1, 2);
+    assert_eq!(pick(mix.clone(), true, 6), (Format::STANDARD, 2));
     mix.settings.scene.layout = Layout::Auto;
-    assert_eq!(pick(mix, false, 8).1, 8);
-    assert_eq!(pick(mix, true, 8), (Format::STANDARD, 2));
+    assert_eq!(pick(mix.clone(), false, 8).1, 8);
+    assert_eq!(pick(mix.clone(), true, 8), (Format::STANDARD, 2));
     // At 110 minutes even 44.1 kHz/16-bit 7.1 overflows RIFF,
     // but 5.1 still fits without shortening the scene.
     mix.minutes = 110;
-    assert_eq!(pick(mix, false, 8).1, 6);
+    assert_eq!(pick(mix.clone(), false, 8).1, 6);
     mix.minutes = 360;
     assert_eq!(pick(mix, false, 6), (Format::STANDARD, 2));
-    assert_eq!(pick(Mix::presets()[0].1, false, 6).1, 2);
+    assert_eq!(pick(Mix::presets()[0].1.clone(), false, 6).1, 2);
 }

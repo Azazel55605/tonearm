@@ -16,6 +16,7 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig};
 
 mod provider;
+pub mod weather;
 pub use provider::ProviderStream;
 
 /// Cache and seek granularity. Playback can consume each piece as it arrives.

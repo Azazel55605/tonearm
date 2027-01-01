@@ -104,9 +104,13 @@ async fn call(
     path: &str,
     body: Option<Value>,
 ) -> ApiResult<Response> {
-    p.require(Scope::Read)?;
     let req = request(method, path, body)?;
-    if req.writes() {
+    let origin = matches!(
+        req,
+        tonearm_listening::Request::Discovery(tonearm_listening::discovery::Action::Origin(_))
+    );
+    p.require(if origin { Scope::Admin } else { Scope::Read })?;
+    if req.writes() && !origin {
         // Changing personal data or reporting plays needs a playback-capable token, as for playlists.
         p.require(Scope::Stream)?;
     }
@@ -450,4 +454,27 @@ pub async fn delete_recipe(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     call(&s, &p, "DELETE", &format!("discovery/recipes/{id}"), None).await
+}
+#[utoipa::path(post,path="/discovery/map",tag="listening",request_body=Value,responses((status=200,description="Artist origins and unmapped artists")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn music_map(
+    State(s): State<AppState>,
+    p: Principal,
+    input: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "POST", "discovery/map", body(input)?).await
+}
+
+#[utoipa::path(post,path="/discovery/universe",tag="listening",request_body=Value,responses((status=200,description="Audio similarity graph")),security(("bearer"=["read"]),("cookie"=[])))]
+pub async fn universe(
+    State(s): State<AppState>,
+    p: Principal,
+    input: Input,
+) -> ApiResult<Response> {
+    call(&s, &p, "POST", "discovery/universe", body(input)?).await
+}
+
+#[utoipa::path(put,path="/discovery/origin",tag="listening",request_body=Value,responses((status=204,description="Shared library origin saved or reset")),security(("bearer"=["admin"]),("cookie"=[])))]
+pub async fn origin(State(s): State<AppState>, p: Principal, input: Input) -> ApiResult<Response> {
+    p.require(Scope::Admin)?;
+    call(&s, &p, "PUT", "discovery/origin", body(input)?).await
 }

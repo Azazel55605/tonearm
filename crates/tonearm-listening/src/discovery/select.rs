@@ -71,25 +71,7 @@ impl Song {
             add(5, "Similar era");
         }
         if let (Some(a), Some(b)) = (&self.profile, &anchor.profile) {
-            if a.bpm.zip(b.bpm).is_some_and(|(x, y)| x.abs_diff(y) <= 6) {
-                add(18, "Similar tempo");
-            }
-            if a.key.is_some() && a.key == b.key {
-                add(14, "Same key");
-            }
-            if a.energy.abs_diff(b.energy) <= 10 {
-                add(10, "Similar energy");
-            }
-            if a.rhythm.abs_diff(b.rhythm) <= 10 {
-                add(10, "Similar rhythm");
-            }
-            if u16::from(a.bass.abs_diff(b.bass))
-                + u16::from(a.brightness.abs_diff(b.brightness))
-                + u16::from(a.tonal.abs_diff(b.tonal))
-                <= 40
-            {
-                add(15, "Similar timbre");
-            }
+            audio_similarity(a, b, &mut add);
         }
         points
     }
@@ -370,4 +352,26 @@ pub(super) async fn choose(
         return Err(Error::NotFound("mix track"));
     }
     Ok((order(pool, kept, input, picks)?, coverage))
+}
+
+pub(super) fn audio_similarity(a: &Profile, b: &Profile, mut add: impl FnMut(i64, &'static str)) {
+    if a.bpm.zip(b.bpm).is_some_and(|(x, y)| x.abs_diff(y) <= 6) {
+        add(18, "Similar tempo");
+    }
+    if a.key.is_some() && a.key == b.key {
+        add(14, "Same key");
+    }
+    if a.energy.abs_diff(b.energy) <= 10 {
+        add(10, "Similar energy");
+    }
+    if a.rhythm.abs_diff(b.rhythm) <= 10 {
+        add(10, "Similar rhythm");
+    }
+    if u16::from(a.bass.abs_diff(b.bass))
+        + u16::from(a.brightness.abs_diff(b.brightness))
+        + u16::from(a.tonal.abs_diff(b.tonal))
+        <= 40
+    {
+        add(15, "Similar timbre");
+    }
 }

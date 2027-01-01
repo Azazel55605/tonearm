@@ -34,6 +34,7 @@ fn artist(v: &Value) -> Option<Value> {
     let id = field(v, "id").filter(|s| valid_id(s))?;
     Some(
         json!({"id":id,"name":field(v,"name")?,"type":field(v,"type"),"country":field(v,"country"),
+        "beginArea":field(&v["begin-area"],"name").or_else(|| field(&v["begin_area"],"name")),
         "area":field(&v["area"],"name"),"disambiguation":field(v,"disambiguation"),
         "begin":field(&v["life-span"],"begin"),"end":field(&v["life-span"],"end"),
         "sourceUrl":format!("https://musicbrainz.org/artist/{id}")}),
@@ -213,5 +214,93 @@ impl Enrichment {
             return Err(ApiError::Conflict("The credit changed.".into()));
         }
         self.person(person, true).await
+    }
+}
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct OriginLookup {
+    artist_id: i64,
+    online: bool,
+    #[serde(rename = "musicBrainzId")]
+    music_brainz_id: Option<String>,
+    place: Option<String>,
+}
+
+impl Enrichment {
+    /// A preview only. Never change a person match or persist a guess.
+    pub(crate) async fn lookup_origin(&self, input: OriginLookup) -> ApiResult<Value> {
+        if !input.online || !self.settings().await?.music_brainz {
+            return Err(ApiError::BadRequest(
+                "Enable MusicBrainz and allow online place lookup first.".into(),
+            ));
+        }
+        let (name, id): (String, Option<String>) = sqlx::query_as(
+            "SELECT a.name,coalesce(m.profile->>'$.id',nullif(a.musicbrainz_id,''),
+            (SELECT mbid FROM contributors WHERE person=h.person AND mbid IS NOT NULL LIMIT 1))
+            FROM artists a LEFT JOIN discovery_hints h ON h.artist_id=a.id
+            LEFT JOIN person_matches m ON m.person=h.person
+            WHERE a.id=? AND coalesce(m.status,'')!='ignored'
+            AND EXISTS(SELECT 1 FROM listening_tracks t WHERE t.artist_id=a.id AND t.id NOT IN (SELECT id FROM discovery_exclusions))")
+            .bind(input.artist_id).fetch_optional(&self.db).await?.ok_or(ApiError::NotFound("artist"))?;
+        let mut candidates = vec![];
+        let mut selected = None;
+        let mut place = input.place;
+        if place.is_none() {
+            if let Some(mbid) = input.music_brainz_id.or(id) {
+                let profile = self.lookup_person(&mbid.to_ascii_lowercase()).await?;
+                place = field(&profile, "beginArea").map(str::to_owned);
+                selected = Some(profile);
+            } else {
+                let query = format!("artist:\"{}\"", super::musicbrainz::phrase(&name));
+                if let Some(v) = self
+                    .sources
+                    .music
+                    .json::<Value>(
+                        "/artist",
+                        &[("query", &query), ("fmt", "json"), ("limit", "10")],
+                    )
+                    .await?
+                {
+                    candidates = v["artists"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(artist)
+                        .take(10)
+                        .collect();
+                }
+            }
+        }
+        let mut places = vec![];
+        if let Some(area) = place {
+            let q = area.trim();
+            if !(2..=128).contains(&q.chars().count()) || q.chars().any(char::is_control) {
+                return Err(ApiError::BadRequest(
+                    "Enter a place name of 2–128 characters.".into(),
+                ));
+            }
+            if !self.settings().await?.music_brainz {
+                return Err(ApiError::Conflict("MusicBrainz was disabled.".into()));
+            }
+            if let Some(data) = self
+                .sources
+                .places
+                .json::<Value>("/search", &[("name", q), ("count", "8")])
+                .await?
+            {
+                for p in data["results"].as_array().into_iter().flatten().take(8) {
+                    if let (Some(name), Some(lat), Some(lon)) = (
+                        field(p, "name"),
+                        p["latitude"].as_f64(),
+                        p["longitude"].as_f64(),
+                    ) && (-90.0..=90.0).contains(&lat)
+                        && (-180.0..=180.0).contains(&lon)
+                    {
+                        places.push(json!({"name":name,"latitude":lat,"longitude":lon,"admin1":field(p,"admin1"),"country":field(p,"country")}));
+                    }
+                }
+            }
+        }
+        Ok(json!({"candidates":candidates,"selected":selected,"places":places}))
     }
 }

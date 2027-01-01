@@ -22,12 +22,15 @@ const ALL: OnlineSources = OnlineSources {
 
 fn remote(uri: &Uri, ambiguous: bool) -> axum::response::Response {
     let path = uri.path();
+    if path == "/search" {
+        return Json(json!({"results":[{"name":"Vienna","latitude":48.2,"longitude":16.4,"country":"Austria"}]})).into_response();
+    }
     if path == "/artist" {
         return Json(json!({"artists":[{"id":OTHER,"name":"Lena","country":"DE"},{"id":GROUP,"name":"Lena","disambiguation":"Drummer"}]})).into_response();
     }
     if path == format!("/artist/{OTHER}") {
         return Json(
-            json!({"id":OTHER,"name":"Lena","type":"Person","relations":[
+            json!({"id":OTHER,"name":"Lena","type":"Person","begin-area":{"name":"Vienna"},"area":{"name":"Berlin"},"relations":[
             {"type":"member of band","artist":{"id":GROUP,"name":"The Players"}},
             {"type":"official homepage","url":{"resource":"https://artist.example/"}},
             {"type":"other","url":{"resource":"javascript:unsafe"}}]}),
@@ -579,6 +582,13 @@ async fn person_names_require_review_and_preserve_tagged_credits() {
     .unwrap();
     assert_eq!(result["status"], "selected");
     assert_eq!(result["profile"]["relationships"][0]["artist"]["id"], GROUP);
+    let hint: (String, String) =
+        sqlx::query_as("SELECT begin_area, area FROM discovery_hints WHERE person=?")
+            .bind(&id)
+            .fetch_one(&f.service.db)
+            .await
+            .unwrap();
+    assert_eq!(hint, ("Vienna".into(), "Berlin".into()));
     assert_eq!(result["profile"]["links"].as_array().unwrap().len(), 1);
     assert_eq!(
         result["profile"]["sourceUrl"],
@@ -591,4 +601,29 @@ async fn person_names_require_review_and_preserve_tagged_credits() {
     );
     assert!(decide(Decision::Reset).await.unwrap()["profile"].is_null());
     assert_eq!(f.calls.lock().await.len(), 2);
+}
+#[tokio::test]
+async fn origin_lookup_requires_both_opt_ins_and_never_commits_a_guess() {
+    let f = Fixture::new(false, false).await;
+    let artist: i64 = f
+        .one("SELECT id FROM artists WHERE name='Lena' LIMIT 1")
+        .await;
+    let input = |online| {
+        serde_json::from_value::<super::people::OriginLookup>(
+            json!({"artistId":artist,"online":online,"musicBrainzId":OTHER}),
+        )
+        .unwrap()
+    };
+    assert!(f.service.lookup_origin(input(true)).await.is_err());
+    f.service.configure(ALL).await.unwrap();
+    assert!(f.service.lookup_origin(input(false)).await.is_err());
+    assert!(f.calls.lock().await.is_empty());
+    let hit = f.service.lookup_origin(input(true)).await.unwrap();
+    assert_eq!(hit["selected"]["beginArea"], "Vienna");
+    assert_eq!(hit["places"][0]["longitude"], 16.4);
+    let calls = f.calls.lock().await;
+    assert_eq!(calls.len(), 2);
+    assert!(calls[1].query().unwrap().contains("name=Vienna"));
+    assert_eq!(f.one::<i64>("SELECT count(*) FROM artist_origins").await, 0);
+    assert_eq!(f.one::<i64>("SELECT count(*) FROM person_matches").await, 0);
 }

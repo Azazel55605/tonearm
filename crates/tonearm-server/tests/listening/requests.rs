@@ -786,6 +786,7 @@ async fn discovery_broadcasts_freeze_draws_share_by_invite_and_survive_restart()
     )
     .await;
     assert_eq!(picks["coverage"]["total"], 3);
+    check_exploration(&s, &admin, &guest).await;
     let id = |n: usize| picks["entries"][n]["track"]["id"].as_i64().unwrap();
     let preview = api(
         &s,
@@ -924,4 +925,70 @@ async fn discovery_broadcasts_freeze_draws_share_by_invite_and_survive_restart()
     .await;
     api(&s, &guest, "GET", &live, None, Code::NOT_FOUND).await;
     api(&s, &admin, "DELETE", &path, None, Code::NO_CONTENT).await;
+}
+async fn check_exploration(s: &Server, admin: &str, guest: &str) {
+    use StatusCode as Code;
+    let page = api(s, guest, "POST", "discovery/map", Some(json!({})), Code::OK).await;
+    assert_eq!(page["unknown"], 1);
+    let id = &page["items"][0]["artistId"];
+    let pin = json!({"latitude":48.2,"longitude":16.4,"label":"Vienna","source":"Liner notes"});
+    let input = json!({"artistId":id,"artist":"Artist","origin":pin});
+    api(
+        s,
+        guest,
+        "PUT",
+        "discovery/origin",
+        Some(input.clone()),
+        Code::FORBIDDEN,
+    )
+    .await;
+    api(
+        s,
+        admin,
+        "PUT",
+        "discovery/origin",
+        Some(input),
+        Code::NO_CONTENT,
+    )
+    .await;
+    let page = api(
+        s,
+        guest,
+        "POST",
+        "discovery/map",
+        Some(json!({"artistId":id})),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(page["items"][0]["origin"], pin);
+    assert_eq!(page["trackIds"].as_array().unwrap().len(), 3);
+    let lookup = json!({"artistId":id,"online":true});
+    api(
+        s,
+        guest,
+        "POST",
+        "discovery/origin/lookup",
+        Some(lookup.clone()),
+        Code::FORBIDDEN,
+    )
+    .await;
+    api(
+        s,
+        admin,
+        "POST",
+        "discovery/origin/lookup",
+        Some(lookup),
+        Code::BAD_REQUEST,
+    )
+    .await;
+    let sky = api(
+        s,
+        guest,
+        "POST",
+        "discovery/universe",
+        Some(json!({})),
+        Code::OK,
+    )
+    .await;
+    assert_eq!(sky["coverage"]["total"], 3);
 }

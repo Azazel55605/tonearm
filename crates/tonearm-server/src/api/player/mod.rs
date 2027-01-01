@@ -6,7 +6,7 @@ mod tabs;
 use super::{
     auth, casting, connect,
     dto::{Credentials, Page, Paging, Track},
-    folders, library, media, playback, playlists,
+    folders, library, listening, media, playback, playlists,
 };
 use crate::{
     AppState,
@@ -44,6 +44,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/tracks/{id}/audio", get(audio::stream))
         .route("/artwork/{id}", get(media::artwork))
         .route("/search", get(library::search))
+        .route("/discovery/map", post(listening::music_map))
+        .route("/discovery/universe", post(listening::universe))
         .route("/playlists", get(playlists::list).post(playlists::create))
         .route(
             "/playlists/{id}",

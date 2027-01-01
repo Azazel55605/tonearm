@@ -22,10 +22,8 @@ fn editable_scenes_round_trip_and_old_mixes_stay_compact() {
         mix.settings.scene.layout = Layout::Surround51;
         let saved = json!(mix);
         assert_eq!(saved["settings"]["scene"]["layout"], "surround51");
-        let restored = serde_json::from_value::<Mix>(saved)
-            .unwrap()
-            .validate()
-            .unwrap();
+        let restored = serde_json::from_value::<Mix>(saved).unwrap();
+        restored.validate().unwrap();
         assert_eq!(restored, mix);
         assert_eq!(restored.channels(), 6);
     }
@@ -77,7 +75,7 @@ fn pairwise_pan_keeps_power_around_the_whole_ring_and_never_uses_lfe() {
 fn a_single_sound_fills_all_eight_speakers_and_seeks_identically() {
     let mut mix = noise();
     mix.settings.scene.layout = Layout::Auto;
-    let mut renderer = Renderer::new(mix, Format::STANDARD).unwrap();
+    let mut renderer = Renderer::new(mix.clone(), Format::STANDARD).unwrap();
     let mut pcm = [0; BLOCK * 8];
     let last = 6 * BLOCK as u64;
     for block in 0..=6 {
@@ -154,7 +152,7 @@ fn evolution_and_motion_are_independent_and_leave_binaural_dry() {
     m.settings.layers.binaural = Some(Binaural::default());
     let mut reference = [0; BLOCK * 2];
     let frame = BLOCK as u64 * 112;
-    Renderer::new(m, Format::HIGH)
+    Renderer::new(m.clone(), Format::HIGH)
         .unwrap()
         .render(frame, &mut reference);
     assert!(reference.iter().any(|v| *v != 0));
@@ -234,9 +232,9 @@ fn continuous_and_seeked_moving_room_samples_match() {
             sample_rate,
             ..Format::HIGH
         };
-        let mut renderer = Renderer::new(m, format).unwrap();
+        let mut renderer = Renderer::new(m.clone(), format).unwrap();
         let mut expected = [0; BLOCK * 6];
-        let mut stereo = Renderer::new(m, format).unwrap();
+        let mut stereo = Renderer::new(m.clone(), format).unwrap();
         let mut expected_pair = [0; BLOCK * 2];
         for k in 0..=135 {
             renderer.render_surround(k * BLOCK as u64, &mut expected);
@@ -245,10 +243,10 @@ fn continuous_and_seeked_moving_room_samples_match() {
         let mut actual = [0; BLOCK * 6];
         let mut actual_pair = [0; BLOCK * 2];
         let at = 135 * BLOCK as u64;
-        Renderer::new(m, format)
+        Renderer::new(m.clone(), format)
             .unwrap()
             .render_surround(at, &mut actual);
-        Renderer::new(m, format)
+        Renderer::new(m.clone(), format)
             .unwrap()
             .render(at, &mut actual_pair);
         assert_eq!(expected_pair, actual_pair);

@@ -5,14 +5,13 @@ use std::io::{Read, Seek, SeekFrom};
 
 fn recipe(id: &str, values: &Value) -> Mix {
     let v = json!({"settings":{"layers":{id:values}}});
-    serde_json::from_value::<Mix>(v)
-        .unwrap()
-        .validate()
-        .unwrap()
+    let mix = serde_json::from_value::<Mix>(v).unwrap();
+    mix.validate().unwrap();
+    mix
 }
 
 fn samples(mix: &Mix) -> Vec<i32> {
-    let mut r = Renderer::new(*mix, Format::HIGH).unwrap();
+    let mut r = Renderer::new(mix.clone(), Format::HIGH).unwrap();
     let mut data = [0; BLOCK * 2];
     let mut excerpt = Vec::new();
     for frame in (0..256).step_by(5) {
@@ -112,14 +111,14 @@ fn partial_mixes_keep_muted_settings_and_reject_invalid_recipes() {
             "{layers}"
         );
     }
-    let old = Mix::presets()[4].1;
-    let mut m = old;
+    let old = Mix::presets()[4].1.clone();
+    let mut m = old.clone();
     m.settings.layers.forest = Some(super::Forest {
         level: 0,
         birds: 64,
         ..super::Forest::default()
     });
-    assert_eq!(m.validate().unwrap(), m);
+    m.validate().unwrap();
     assert_eq!(samples(&m), samples(&old));
     assert_eq!(json!(m)["settings"]["layers"]["forest"]["birds"], 64);
     assert!(json!(old).get("settings").is_none());
@@ -145,7 +144,7 @@ fn all_layers_seek_deterministically_at_high_rates() {
             bit_depth: 32,
         },
     ] {
-        let mut source = Wave::with_format(mix, f).unwrap();
+        let mut source = Wave::with_format(mix.clone(), f).unwrap();
         let mut data = [0; 16000];
         source.seek(SeekFrom::End(-16_000)).unwrap();
         source.read_exact(&mut data).unwrap();
@@ -166,7 +165,7 @@ fn additional_layers_participate_in_the_same_gain_normalisation() {
     };
     let both = Mix {
         rain: 100,
-        ..forest
+        ..forest.clone()
     };
     let blended = samples(&both);
     for ((a, b), c) in samples(&rain).iter().zip(samples(&forest)).zip(&blended) {
@@ -210,7 +209,7 @@ fn binaural_tones_keep_each_ear_at_the_selected_frequency() {
 // Relative power in the first difference distinguishes progressively
 // brighter noise from the more correlated midrange of green noise.
 fn brightness(m: &Mix) -> f64 {
-    let mut renderer = Renderer::new(*m, Format::HIGH).unwrap();
+    let mut renderer = Renderer::new(m.clone(), Format::HIGH).unwrap();
     let mut energy = 0.;
     let mut delta = 0.;
     let mut last = 0.;
@@ -272,7 +271,7 @@ fn hybrid_space_blends_both_styles_without_losing_the_bass_in_mono() {
     }
     // Sample half-second windows around the orbit. A phase-shifted bass
     // can lose most of its power when a single speaker sums both ears.
-    for mix in [hybrid, cinematic, dark] {
+    for mix in [hybrid, cinematic.clone(), dark.clone()] {
         for start in (0..8400).step_by(375) {
             let (_, side) = stereo_energy(&mix, start..start + 47);
             assert!(side < 0.4, "lost {side:.2} of the mix in mono");
@@ -390,7 +389,7 @@ fn fast_river_keeps_headroom_when_all_sources_are_at_full_level() {
 // Measure total energy and the fraction in the stereo difference. A louder
 // copy of a dry source must not pass as a wider, reflected sound.
 fn stereo_energy(mix: &Mix, blocks: impl Iterator<Item = u64>) -> (f64, f64) {
-    let mut renderer = Renderer::new(*mix, Format::HIGH).unwrap();
+    let mut renderer = Renderer::new(mix.clone(), Format::HIGH).unwrap();
     let mut pcm = [0; 2 * BLOCK];
     let (mut total, mut side) = (0., 0.);
     for block in blocks {
@@ -474,7 +473,7 @@ fn cafe_keeps_the_counter_audible_when_the_room_fills_up() {
         recipe("coffeeShop", &json!({})),
         recipe("coffeeShop", &json!(lunch.values)),
     ] {
-        let mut voices = mix;
+        let mut voices = mix.clone();
         let talk = voices.settings.layers.coffee_shop.as_mut().unwrap();
         talk.machine = 0;
         talk.dishes = 0;
@@ -609,7 +608,7 @@ fn forest_rustles_leave_room_for_birdsong_and_insects() {
     // Sample the same gusts and calls across 45 seconds. Measure the two
     // parts separately so a master volume change cannot hide an imbalance.
     let balance = |mix: Mix| {
-        let mut leaves = mix;
+        let mut leaves = mix.clone();
         let forest = leaves.settings.layers.forest.as_mut().unwrap();
         forest.birds = 0;
         forest.insects = 0;

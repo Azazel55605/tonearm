@@ -275,7 +275,7 @@ impl Mix {
     /// Assume stereo when the receiver has not advertised its channel layout.
     #[must_use]
     pub fn receiver_format(
-        self,
+        &self,
         max_rate: Option<u32>,
         max_depth: Option<u8>,
         cast: bool,
@@ -288,7 +288,7 @@ impl Mix {
     /// may fit in stereo only, even at the lowest supported rate and depth.
     #[must_use]
     pub fn receiver_stream(
-        self,
+        &self,
         max_rate: Option<u32>,
         max_depth: Option<u8>,
         cast: bool,

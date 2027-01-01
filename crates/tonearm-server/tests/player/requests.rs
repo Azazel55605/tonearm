@@ -157,6 +157,21 @@ async fn separate_cookies_and_restricted_session_even_for_admin() {
     );
 }
 
+async fn check_discovery(browser: &Browser<'_>, id: i64) {
+    let page = browser.call("POST", "discovery/map", Some(json!({}))).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.json()["items"][0]["trackId"], id);
+    let graph = browser
+        .call("POST", "discovery/universe", Some(json!({})))
+        .await;
+    assert_eq!(graph.status, StatusCode::OK);
+    assert_eq!(graph.json()["coverage"]["total"], 1);
+    let write = browser
+        .call("PUT", "discovery/origin", Some(json!({})))
+        .await;
+    assert!(!write.status.is_success());
+}
+
 #[tokio::test]
 async fn browser_library_playlists_permissions_and_seekable_audio() {
     let s = Server::new().await;
@@ -191,6 +206,7 @@ async fn browser_library_playlists_permissions_and_seekable_audio() {
     let track = &a.get("tracks?limit=1").await["items"][0];
     assert!(track.get("path").is_none());
     let id = track["id"].as_i64().unwrap();
+    check_discovery(&b, id).await;
     let art = track["artworkId"].as_i64().unwrap();
     let img = s
         .call(

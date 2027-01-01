@@ -90,7 +90,7 @@ impl Sources {
         let mix = track
             .provider
             .as_ref()
-            .and_then(|r| r.ambient.as_deref().copied());
+            .and_then(|r| r.ambient.as_deref().cloned());
         let color = async {
             if let Some(mix) = &mix {
                 return tonearm_core::ambient::look::color(mix);

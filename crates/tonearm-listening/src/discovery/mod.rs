@@ -1,6 +1,9 @@
 //! Private discovery and mixes. Both indices publish the same analysis view.
 //! No audio or personal data leaves the index for ranking.
+mod map;
 mod recipes;
+mod universe;
+pub const ORIGINS: &str = include_str!("origins.sql");
 mod select;
 #[cfg(test)]
 mod tests;
@@ -117,6 +120,9 @@ pub struct Preview {
 
 #[derive(Debug)]
 pub enum Action {
+    Map(map::Map),
+    Universe(universe::Request),
+    Origin(map::Correction),
     Picks(Recipe),
     Preview(Preview),
     List,
@@ -126,7 +132,7 @@ pub enum Action {
 }
 impl Action {
     pub(crate) fn writes(&self) -> bool {
-        matches!(self, Self::Save(..) | Self::Delete(_))
+        matches!(self, Self::Origin(_) | Self::Save(..) | Self::Delete(_))
     }
 }
 
@@ -138,6 +144,12 @@ pub(crate) async fn run<C: Catalog>(
     now: i64,
 ) -> Result<Option<Value>, Error> {
     let out = match action {
+        Action::Map(m) => map::page(db, scope, m).await?,
+        Action::Universe(u) => universe::build(db, scope, u).await?,
+        Action::Origin(c) => {
+            map::save(db, scope, c).await?;
+            return Ok(None);
+        }
         Action::Picks(recipe) => {
             preview(
                 db,

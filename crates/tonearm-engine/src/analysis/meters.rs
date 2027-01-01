@@ -31,7 +31,7 @@ pub struct Meters {
     phases: [[f32; TAPS]; OVERSAMPLE - 1],
 }
 
-fn db(linear: f32) -> f32 {
+pub(super) fn db(linear: f32) -> f32 {
     if linear <= 0.0 {
         METER_FLOOR_DB
     } else {

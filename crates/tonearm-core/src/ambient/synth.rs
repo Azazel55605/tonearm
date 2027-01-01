@@ -489,8 +489,9 @@ impl Renderer {
         if !format.valid() {
             return Err("Unsupported ambient output format.");
         }
+        mix.validate()?;
         Ok(Self {
-            mix: mix.validate()?,
+            mix,
             format,
             target: None,
             pending: None,
@@ -502,7 +503,8 @@ impl Renderer {
     /// # Errors
     /// Rejects invalid settings. The reader owns duration and format.
     pub fn preview(&mut self, mix: Mix) -> Result<(), &'static str> {
-        self.pending = Some(mix.validate()?);
+        mix.validate()?;
+        self.pending = Some(mix);
         Ok(())
     }
 
@@ -543,10 +545,11 @@ impl Renderer {
         }
         let mut audio = [[0.; BLOCK]; N];
         self.bus.render(&self.mix, hz, start, &mut audio);
-        if let Some((mix, from)) = self.target {
+        if let Some((mix, from)) = &self.target {
+            let from = *from;
             let fade = u64::from(hz) * 90 / 1000;
             let mut next = [[0.; BLOCK]; N];
-            self.preview_bus.render(&mix, hz, start, &mut next);
+            self.preview_bus.render(mix, hz, start, &mut next);
             for i in 0..BLOCK {
                 let w = smooth((start + i as u64).saturating_sub(from) as f64 / fade as f64);
                 for ch in 0..N {
@@ -554,8 +557,7 @@ impl Renderer {
                 }
             }
             if start + BLOCK as u64 >= from + fade {
-                self.mix = mix;
-                self.target = None;
+                self.mix = self.target.take().expect("transition").0;
                 std::mem::swap(&mut self.bus, &mut self.preview_bus);
             }
         }

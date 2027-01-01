@@ -35,8 +35,8 @@ impl Input {
     fn reader(&self, offset: u64) -> io::Result<Box<dyn Read + '_>> {
         match self {
             Self::Generated(mix, format, channels) => {
-                let mut wave =
-                    Wave::with_channels(**mix, *format, *channels).map_err(io::Error::other)?;
+                let mut wave = Wave::with_channels((**mix).clone(), *format, *channels)
+                    .map_err(io::Error::other)?;
                 wave.seek(SeekFrom::Start(offset))?;
                 Ok(Box::new(wave))
             }
@@ -171,7 +171,7 @@ impl Source {
             audio.channels = Some(channels);
             audio.converted = channels != mix.channels();
             Asset {
-                input: Input::Generated(Box::new(mix), format, channels),
+                input: Input::Generated(Box::new(mix.clone()), format, channels),
                 len: format.stream_len_for(mix.minutes, channels),
                 mime: "audio/wav".into(),
             }
@@ -397,12 +397,12 @@ fn local_surround_mix_adapts_to_the_receiver_and_preserves_range_offsets() {
     use tonearm_core::ambient::{Layout, Preset};
     let temp = tempfile::tempdir().unwrap();
     let library = Library::open(temp.path(), || {}).unwrap();
-    let mut mix = Mix::presets()[3].1;
+    let mut mix = Mix::presets()[3].1.clone();
     mix.settings.scene.layout = Layout::Auto;
     let id = library
         .remember_ambient(&Preset {
             name: "Coast".into(),
-            mix,
+            mix: mix.clone(),
         })
         .unwrap();
     let source = Source::new(library);
@@ -432,7 +432,7 @@ fn local_surround_mix_adapts_to_the_receiver_and_preserves_range_offsets() {
             )
             .unwrap();
         assert_eq!(desc.audio.unwrap().channels, Some(channels));
-        let mut wave = Wave::with_channels(mix, Format::STANDARD, channels).unwrap();
+        let mut wave = Wave::with_channels(mix.clone(), Format::STANDARD, channels).unwrap();
         assert_eq!(asset.len, wave.byte_len());
         let mut expected = [0; 512];
         let mut actual = [0; 512];
