@@ -297,16 +297,17 @@ The server sends H.264 with 48 kHz stereo AAC over a single MPEG-TS or
 fragmented MP4 URL. Video audio is lossy. **Audio only** remains the default.
 
 If the TV or console omits video support, set **UPnP video format** manually
-to reveal **TV display**. Try MPEG-TS first, then MP4. HEVC is experimental.
+to reveal **TV display**. Try MPEG-TS first, then MP4. On an Xbox, Auto uses
+MP4, because it stalls after seeking in MPEG-TS. HEVC is experimental.
 With a compatible receiver, select **4K · 60 fps** and **Auto** to try
 [NVIDIA hardware encoding](#nvidia-acceleration-in-docker). Check the active
 resolution, format and encoder in admin or Signal Path after starting a track.
 
-MPEG-TS is served like a file, with a fixed length and byte ranges. To make
-that possible while it is still being encoded, it is padded to a constant rate
-slightly above the selected bitrate. For MP4 the receiver must accept
-progressive HTTP streaming without a fixed length, which can stall on some
-players. Time seeks start on 3.2-second keyframes. If video preparation fails or the
+Both are served like a file, with a fixed length and byte ranges. To make that
+possible while the video is still being encoded, each 3.2-second segment is
+padded to a fixed size. MPEG-TS therefore uses slightly more than the selected
+bitrate. MP4 can use up to twice as much on a receiver that downloads the
+padding instead of skipping it. If video preparation fails or the
 receiver rejects startup, Tonearm tries audio. A TV can also report playback
 while showing a blank screen. In that case select another format or
 **Audio only** and restart the track. These features control renderers and

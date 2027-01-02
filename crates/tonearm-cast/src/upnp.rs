@@ -4,9 +4,13 @@ pub(crate) use audio::audio_suffix;
 pub use audio::{AudioOutput, Delivery, Format, Limits, Policy};
 pub use info::{Room, RoomAction, UpnpInfo};
 use roxmltree::{Document, Node};
+use std::time::{Duration, Instant};
 use url::Url;
 
 use super::{Device, Media, Observation, Protocol, Result, TIMEOUT, http_url};
+
+/// An Xbox takes three to four seconds to load a new position.
+const SEEK_WAIT: Duration = Duration::from_secs(6);
 
 struct Service {
     kind: String,
@@ -56,7 +60,6 @@ fn seconds(value: &str) -> Option<u64> {
         .checked_mul(1000)?
         .checked_add(u64::try_from(s.as_millis()).ok()?)
 }
-use std::time::Duration;
 
 fn time(ms: u64) -> String {
     format!(
@@ -352,11 +355,16 @@ impl Renderer {
         if self.is_sonos() {
             target.truncate(target.len() - 4);
         }
-        self.call(
-            &self.transport,
-            "Seek",
-            &format!("<Unit>REL_TIME</Unit><Target>{target}</Target>"),
-        )?;
+        let args = format!("<Unit>REL_TIME</Unit><Target>{target}</Target>");
+        // A receiver can refuse to seek while it still loads the last position.
+        // Wait for that, so that scrubbing ends where it was released.
+        let deadline = Instant::now() + SEEK_WAIT;
+        while let Err(error) = self.call(&self.transport, "Seek", &args) {
+            if Instant::now() >= deadline || self.transport_state()? != "TRANSITIONING" {
+                return Err(error);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
         Ok(())
     }
 

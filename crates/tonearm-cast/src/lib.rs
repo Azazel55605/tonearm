@@ -254,8 +254,8 @@ pub trait Video: std::fmt::Debug + Send + Sync {
     fn initialization(&self, _kind: SegmentKind) -> Option<&[u8]> {
         None
     }
-    /// The fixed size every segment of a transport stream can be padded to, so
-    /// that a receiver can treat the whole stream as a file.
+    /// The fixed size every segment can be padded to, so that a receiver can
+    /// treat the whole stream as a file.
     fn padded_segment(&self) -> Option<u64> {
         None
     }

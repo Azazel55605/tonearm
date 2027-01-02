@@ -169,6 +169,11 @@ impl Renderer {
     }
 }
 
+fn fault(code: u16) -> Response {
+    let body = format!("<Fault><errorCode>{code}</errorCode></Fault>");
+    (StatusCode::INTERNAL_SERVER_ERROR, body).into_response()
+}
+
 async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Response {
     let Some(action) = headers
         .get("soapaction")
@@ -209,11 +214,7 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
             if (s.reject == Some(Reject::Video) && value("CurrentURI").contains("/video/"))
                 || (s.reject == Some(Reject::Metadata) && !value("CurrentURIMetaData").is_empty())
             {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "<Fault><errorCode>714</errorCode></Fault>",
-                )
-                    .into_response();
+                return fault(714);
             }
             s.metadata = value("CurrentURIMetaData").into();
             s.uri = value("CurrentURI").into();
@@ -229,6 +230,9 @@ async fn soap(State(r): State<Renderer>, headers: HeaderMap, body: String) -> Re
             }
             .into();
             String::new()
+        }
+        "Seek" if s.state == "TRANSITIONING" => {
+            return fault(701);
         }
         "Seek" => {
             s.time = value("Target").into();

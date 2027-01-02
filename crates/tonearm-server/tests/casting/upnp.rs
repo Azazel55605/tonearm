@@ -263,6 +263,25 @@ async fn format_limits_metadata_and_receiver_driven_next_track() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_seek_waits_for_a_receiver_that_is_still_loading() {
+    let (s, token, id) = setup().await;
+    let r = Renderer::with_formats("http-get:*:audio/wav:*").await;
+    let (path, _) = register(&s, &token, &r).await;
+    let session = format!("{path}/session");
+    let load = json!({"command":{"type":"load","ids":[id],"index":0}});
+    send(&s, &token, &session, load).await;
+    r.set_state("TRANSITIONING");
+    let busy = r.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        busy.set_state("PLAYING");
+    });
+    let seek = json!({"command":{"type":"seek","positionMs":2000}});
+    let snapshot = send(&s, &token, &session, seek).await;
+    assert_eq!(snapshot["positionMs"], 2000, "{snapshot}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn progressive_video_time_seek_and_rejected_video_fallback() {
     let (s, token, id) = setup().await;
     let r = Renderer::with_formats(
@@ -299,18 +318,12 @@ async fn progressive_video_time_seek_and_rejected_video_fallback() {
         let bytes = s
             .call("GET", &url, None, None, &[("range", "bytes=0-")])
             .await;
-        // A transport stream is served like a file, remuxed MP4 as it comes.
-        let file = delivery == "ts";
-        if file {
-            assert_eq!(bytes.status, StatusCode::PARTIAL_CONTENT);
-            assert_eq!(
-                meta.headers[header::CONTENT_LENGTH],
-                bytes.body.len().to_string()
-            );
-        } else {
-            assert_eq!(bytes.status, StatusCode::OK);
-            assert!(!meta.headers.contains_key(header::CONTENT_LENGTH));
-        }
+        // Served like a file, although it is still being encoded.
+        assert_eq!(bytes.status, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            meta.headers[header::CONTENT_LENGTH],
+            bytes.body.len().to_string()
+        );
         let streams = inspect(&bytes.body);
         assert_eq!(streams[0]["codec_name"], codec, "{streams}");
         assert_eq!(streams[1]["codec_name"], "aac");
@@ -332,11 +345,7 @@ async fn progressive_video_time_seek_and_rejected_video_fallback() {
             s.call("GET", &url, None, None, &[("range", "bytes=100-")])
                 .await
                 .status,
-            if file {
-                StatusCode::PARTIAL_CONTENT
-            } else {
-                StatusCode::RANGE_NOT_SATISFIABLE
-            }
+            StatusCode::PARTIAL_CONTENT
         );
         send(&s, &token, &session, json!({"command":{"type":"stop"}})).await;
         assert_eq!(

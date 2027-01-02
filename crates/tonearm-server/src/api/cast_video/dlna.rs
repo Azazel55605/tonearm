@@ -2,11 +2,10 @@
 //! batches from the Cast encoder. A disconnected TV cannot retain the grant.
 //!
 //! Some players, the Xbox's among them, stop reading for seconds at a time when
-//! a stream has no known length, and then run dry. A transport stream is
-//! therefore padded to a fixed size per segment and served like a file, with a
-//! length and byte ranges, although it is still being encoded.
+//! a stream has no known length, and then run dry. Every segment is therefore
+//! padded to a fixed size and the stream served like a file, with a length and
+//! byte ranges, although it is still being encoded.
 use std::io;
-use std::process::Stdio;
 use std::sync::{Arc, Weak};
 
 use axum::{
@@ -16,10 +15,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::stream;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tonearm_cast::{Video, upnp::Delivery};
+use tonearm_cast::{SegmentKind, Video, upnp::Delivery};
 
-use super::SEGMENT_MS;
+use super::{SEGMENT_MS, mp4};
 use crate::error::{ApiError, ApiResult};
 
 const PACKET: usize = 188;
@@ -101,8 +99,8 @@ impl Segments {
             return Ok(None);
         }
         let mut data = video.segment(self.next).await.map_err(io::Error::other)?;
-        // Each FFmpeg batch starts fresh counters. Both progressive TVs and
-        // the MP4 demuxer consume one continuous timeline across batches.
+        // Each FFmpeg batch starts fresh counters. The TV consumes
+        // one continuous timeline across batches.
         let (packets, tail) = data.as_chunks_mut::<188>();
         if !tail.is_empty() {
             return Err(io::Error::other("Incomplete transport stream."));
@@ -136,74 +134,6 @@ impl Segments {
                 Ok(Some((window.cut(index, data)?, (s, window))))
             },
         ))
-    }
-
-    // Remux H.264/HEVC and AAC without a second encode. Piping one segment
-    // at a time gives backpressure even for a long album or a paused TV.
-    fn mp4(mut self, hevc: bool) -> io::Result<Body> {
-        let mut cmd = tokio::process::Command::new("ffmpeg");
-        cmd.kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "mpegts",
-                "-i",
-                "pipe:0",
-                "-map",
-                "0:v",
-                "-map",
-                "0:a",
-                "-c",
-                "copy",
-                "-bsf:a",
-                "aac_adtstoasc",
-                "-movflags",
-                "frag_keyframe+empty_moov+default_base_moof",
-            ]);
-        if hevc {
-            cmd.args(["-tag:v", "hvc1"]);
-        }
-        let mut child = cmd.args(["-f", "mp4", "pipe:1"]).spawn()?;
-        let mut input = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("Missing MP4 input."))?;
-        let output = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("Missing MP4 output."))?;
-        let mut writers = tokio::task::JoinSet::new();
-        // Dropping the body also cancels a pending encoder read.
-        writers.spawn(async move {
-            while let Some(bytes) = self.read().await? {
-                input.write_all(&bytes).await?;
-            }
-            Ok::<_, io::Error>(())
-        });
-        Ok(Body::from_stream(stream::try_unfold(
-            (child, output, writers),
-            |(mut child, mut out, mut writers)| async move {
-                let mut chunk = vec![0; 65536];
-                let n = out.read(&mut chunk).await?;
-                if n == 0 {
-                    let status = child.wait().await?;
-                    if let Some(result) = writers.join_next().await {
-                        result.map_err(io::Error::other)??;
-                    }
-                    if !status.success() {
-                        return Err(io::Error::other("Could not remux video."));
-                    }
-                    return Ok(None);
-                }
-                chunk.truncate(n);
-                Ok(Some((chunk, (child, out, writers))))
-            },
-        )))
     }
 }
 
@@ -258,26 +188,24 @@ pub(in crate::api) fn response(
     req: &Request,
 ) -> ApiResult<Response> {
     let headers = req.headers();
-    // Remuxed MP4 has no known byte length, so it only accepts an initial open
-    // range. Both support DLNA time seeks at an independent keyframe.
-    let segment = video.padded_segment().filter(|_| !delivery.mp4());
-    let total = segment.map(|size| size * video.segments());
-    let range = headers.get(header::RANGE);
-    let mut bytes = total.map(|total| (0, total));
-    if let (Some(range), Some(total)) = (range, total) {
-        bytes = range.to_str().ok().and_then(|v| byte_range(v, total));
-        if bytes.is_none() {
-            return Ok((
-                StatusCode::RANGE_NOT_SATISFIABLE,
-                [(header::CONTENT_RANGE, format!("bytes */{total}"))],
-            )
-                .into_response());
-        }
-    } else if range.is_some_and(|v| v != "bytes=0-") {
-        return Ok(StatusCode::RANGE_NOT_SATISFIABLE.into_response());
-    }
+    let size = video
+        .padded_segment()
+        .ok_or_else(|| ApiError::Internal("Missing segment size.".into()))?;
+    let file = if delivery.mp4() {
+        let file = video
+            .initialization(SegmentKind::Video)
+            .and_then(|head| mp4::File::new(head, size, video.segments(), delivery.hevc()))
+            .ok_or_else(|| ApiError::Internal("Missing MP4 header.".into()))?;
+        Some(file)
+    } else {
+        None
+    };
+    let total = file
+        .as_ref()
+        .map_or(size * video.segments(), mp4::File::len);
     let duration = video.duration_ms();
-    let mut index = 0;
+    // A DLNA time seek starts at an independent keyframe.
+    let mut time = None;
     if let Some(range) = headers.get("timeseekrange.dlna.org") {
         let start = range
             .to_str()
@@ -288,56 +216,66 @@ pub(in crate::api) fn response(
         let Some(ms) = start.filter(|&n| n < duration) else {
             return Ok(StatusCode::RANGE_NOT_SATISFIABLE.into_response());
         };
-        index = ms / SEGMENT_MS;
-        if let (Some(size), Some(total)) = (segment, total) {
-            bytes = Some((index * size, total - index * size));
-        }
-    } else if let (Some(size), Some((first, _))) = (segment, bytes) {
-        index = first / size;
+        time = Some(ms / SEGMENT_MS);
     }
-    let segments = Segments {
-        source: Arc::downgrade(video),
-        next: index,
-        continuity: Box::new([0; 8192]),
-    };
-    let body = if req.method() == axum::http::Method::HEAD {
-        // Preserve the unknown body length on HEAD. A zero Content-Length
-        // would tell some renderers to skip the media entirely.
-        Body::from_stream(stream::empty::<io::Result<Vec<u8>>>())
-    } else if let (Some(size), Some((first, length))) = (segment, bytes) {
-        segments.ts(Window::new(size, first, length))
+    let range = headers.get(header::RANGE).filter(|_| time.is_none());
+    let (first, length) = if let Some(range) = range {
+        let Some(bytes) = range.to_str().ok().and_then(|v| byte_range(v, total)) else {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{total}"))],
+            )
+                .into_response());
+        };
+        bytes
     } else {
-        segments
-            .mp4(delivery.hevc())
-            .map_err(|e| ApiError::Internal(e.to_string()))?
+        let index = time.unwrap_or_default();
+        let first = match &file {
+            Some(file) if index > 0 => file.slot_start(index),
+            Some(_) => 0,
+            None => index * size,
+        };
+        (first, total - first)
+    };
+    // An MP4 that starts later still needs its header.
+    let head = file
+        .as_ref()
+        .filter(|_| time.is_some_and(|index| index > 0))
+        .map_or(0, |file| file.slot_start(0));
+    let op = if file.is_some() { "01" } else { "11" };
+    let source = Arc::downgrade(video);
+    let body = if req.method() == axum::http::Method::HEAD {
+        Body::from_stream(stream::empty::<io::Result<Vec<u8>>>())
+    } else if let Some(file) = file {
+        file.body(source, first, length, head > 0)
+    } else {
+        let segments = Segments {
+            source,
+            next: first / size,
+            continuity: Box::new([0; 8192]),
+        };
+        segments.ts(Window::new(size, first, length))
     };
     let mut builder = Response::builder()
         .header(header::CONTENT_TYPE, delivery.mime())
-        .header(
-            header::ACCEPT_RANGES,
-            if segment.is_some() { "bytes" } else { "none" },
-        )
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, head + length)
         .header("transferMode.dlna.org", "Streaming")
         .header(
             "contentFeatures.dlna.org",
-            if segment.is_some() {
-                "DLNA.ORG_OP=11;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000"
-            } else {
-                "DLNA.ORG_OP=10;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000"
-            },
+            format!(
+                "DLNA.ORG_OP={op};DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+            ),
         )
         .header("content-duration", seconds(duration));
-    if let (Some((first, length)), Some(total)) = (bytes, total) {
-        builder = builder.header(header::CONTENT_LENGTH, length);
-        if range.is_some() && !headers.contains_key("timeseekrange.dlna.org") {
-            let last = first + length - 1;
-            builder = builder.status(StatusCode::PARTIAL_CONTENT).header(
-                header::CONTENT_RANGE,
-                format!("bytes {first}-{last}/{total}"),
-            );
-        }
+    if range.is_some() {
+        let last = first + length - 1;
+        builder = builder.status(StatusCode::PARTIAL_CONTENT).header(
+            header::CONTENT_RANGE,
+            format!("bytes {first}-{last}/{total}"),
+        );
     }
-    if headers.contains_key("timeseekrange.dlna.org") {
+    if let Some(index) = time {
         let end = seconds(duration);
         builder = builder.header(
             "TimeSeekRange.dlna.org",

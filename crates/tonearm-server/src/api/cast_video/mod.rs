@@ -5,6 +5,7 @@ mod dash;
 pub(super) mod dlna;
 mod encoder;
 mod moving_cover;
+mod mp4;
 mod panel;
 mod scene;
 
@@ -299,6 +300,8 @@ struct Stream {
     /// Whether a batch already showed the moving picture across the screen.
     moved: std::sync::atomic::AtomicBool,
     presentation: Option<dash::Presentation>,
+    /// The header of the MP4 file a UPnP receiver gets.
+    mp4_head: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Default)]
@@ -382,6 +385,7 @@ impl Stream {
             backend: encoder::Backend::Software,
             batches: Mutex::default(),
             presentation: None,
+            mp4_head: None,
         };
         // Prove the actual encoder, filters and source work before issuing LOAD.
         // An advertised GPU may be missing drivers or inaccessible in Docker.
@@ -412,7 +416,7 @@ impl Stream {
 
     async fn prime(&mut self) -> Result<()> {
         *self.batches.get_mut() = Batches::default();
-        self.fetch(0, SegmentKind::Video).await?;
+        let first = self.fetch(0, SegmentKind::Video).await?;
         if self.settings.fragmented() {
             self.fetch(0, SegmentKind::Audio).await?;
             let batch = self
@@ -422,6 +426,13 @@ impl Stream {
                 .as_ref()
                 .ok_or("Missing DASH batch.")?;
             self.presentation = Some(batch.presentation(self.settings, self.duration_ms).await?);
+        }
+        self.mp4_head = None;
+        if let Some(delivery) = self.output().delivery.filter(|d| d.mp4()) {
+            let (head, _) = mp4::remux(&first, delivery.hevc())
+                .await
+                .map_err(|e| e.to_string())?;
+            self.mp4_head = Some(head);
         }
         Ok(())
     }
@@ -502,11 +513,22 @@ impl Video for Stream {
         self.duration_ms
     }
     fn padded_segment(&self) -> Option<u64> {
-        // Video and audio with a tenth to spare for the container. A segment
-        // can exceed this briefly, but the encoder's rate limit evens it out.
-        let kbps =
-            u64::from(self.settings.quality.bitrate_kbps(self.settings.bitrate)) + AUDIO_KBPS;
-        Some((kbps * SEGMENT_MS / 8 * 11 / 10).next_multiple_of(188))
+        let rate = u64::from(self.settings.quality.bitrate_kbps(self.settings.bitrate));
+        let kbits = if self
+            .output()
+            .delivery
+            .is_some_and(tonearm_cast::upnp::Delivery::mp4)
+        {
+            // An MP4 segment can't borrow room from the next one, so leave
+            // space for the largest the encoder's two-second buffer allows.
+            rate * (SEGMENT_MS + 2000) + AUDIO_KBPS * SEGMENT_MS
+        } else {
+            // A segment can exceed this briefly, but the encoder's rate limit
+            // evens it out.
+            (rate + AUDIO_KBPS) * SEGMENT_MS
+        };
+        // A tenth to spare for the container.
+        Some((kbits / 8 * 11 / 10).next_multiple_of(188))
     }
     fn mode(&self) -> VideoMode {
         self.settings.mode
@@ -537,6 +559,9 @@ impl Video for Stream {
     }
 
     fn initialization(&self, kind: SegmentKind) -> Option<&[u8]> {
+        if let Some(head) = &self.mp4_head {
+            return Some(head);
+        }
         let dash = self.presentation.as_ref()?;
         Some(match kind {
             SegmentKind::Video => &dash.video_init,
@@ -565,6 +590,7 @@ impl Video for Stream {
             moved: false.into(),
             batches: Mutex::default(),
             presentation: None,
+            mp4_head: None,
         }))
     }
 

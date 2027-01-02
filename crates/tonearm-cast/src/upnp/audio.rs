@@ -295,6 +295,11 @@ impl UpnpInfo {
         if self.is_sonos() {
             return None;
         }
+        // The Xbox offers both, but stalls after a seek in a transport stream.
+        let xbox = self.model.as_ref().is_some_and(|m| m.contains("Xbox"));
+        if xbox && self.video.iter().any(|m| m == "video/mp4") {
+            return Some(Delivery::Mp4);
+        }
         if self
             .video
             .iter()
@@ -337,5 +342,12 @@ mod tests {
             ..UpnpInfo::default()
         };
         assert_eq!(info.delivery().unwrap().mime(), "video/mp2t");
+        let mut info = UpnpInfo {
+            video: vec!["video/mpeg".into(), "video/mp4".into()],
+            ..UpnpInfo::default()
+        };
+        assert_eq!(info.delivery(), Some(Delivery::Ts));
+        info.model = Some("Xbox One".into());
+        assert_eq!(info.delivery(), Some(Delivery::Mp4));
     }
 }

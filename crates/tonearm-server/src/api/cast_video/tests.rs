@@ -430,6 +430,15 @@ async fn hls_handles_parallel_requests_and_primes_the_next_batch_before_rollover
 
 #[tokio::test]
 async fn continuous_upnp_stream_crosses_encoder_batches() {
+    continuous_upnp_stream(Delivery::Ts).await;
+}
+
+#[tokio::test]
+async fn continuous_upnp_mp4_crosses_encoder_batches() {
+    continuous_upnp_stream(Delivery::Mp4).await;
+}
+
+async fn continuous_upnp_stream(delivery: Delivery) {
     use http_body_util::BodyExt;
     let dir = tempfile::tempdir().unwrap();
     let track = source(&dir);
@@ -437,7 +446,7 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
         mode: VideoMode::ListeningRoom,
         quality: Quality::Hd,
         upnp: Some(Options {
-            delivery: Some(Delivery::Ts),
+            delivery: Some(delivery),
             ..Options::default()
         }),
         encoder: Encoder::Software,
@@ -449,23 +458,25 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
             .unwrap(),
     );
     let req = axum::extract::Request::new(axum::body::Body::empty());
-    let response = dlna::response(&stream, Delivery::Ts, &req).unwrap();
+    let response = dlna::response(&stream, delivery, &req).unwrap();
     assert_eq!(response.status(), 200);
     let length = response.headers()["content-length"].to_str().unwrap();
     let length = length.parse::<usize>().unwrap();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     // Like a file: the promised length, and any part of it on request.
     assert_eq!(body.len(), length);
+    let middle = format!("bytes={}-{}", length / 2, length / 2 + 99_999);
     for (range, first, last) in [
         ("bytes=0-", 0, length - 1),
         ("bytes=1000-2999", 1000, 2999),
         ("bytes=-500", length - 500, length - 1),
+        (&middle, length / 2, length / 2 + 99_999),
     ] {
         let req = axum::extract::Request::builder()
             .header("range", range)
             .body(axum::body::Body::empty())
             .unwrap();
-        let response = dlna::response(&stream, Delivery::Ts, &req).unwrap();
+        let response = dlna::response(&stream, delivery, &req).unwrap();
         assert_eq!(response.status(), 206);
         assert_eq!(
             response.headers()["content-range"],
@@ -473,14 +484,18 @@ async fn continuous_upnp_stream_crosses_encoder_batches() {
         );
         let part = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(part.len(), last - first + 1, "{range}");
+        // A transport stream restarts its packet counters, an MP4 is exact.
+        if delivery.mp4() {
+            assert!(part == body[first..=last], "{range}");
+        }
     }
     let req = axum::extract::Request::builder()
         .header("range", format!("bytes={length}-"))
         .body(axum::body::Body::empty())
         .unwrap();
-    let response = dlna::response(&stream, Delivery::Ts, &req).unwrap();
+    let response = dlna::response(&stream, delivery, &req).unwrap();
     assert_eq!(response.status(), 416);
-    let file = dir.path().join("stream.ts");
+    let file = dir.path().join(delivery.file());
     std::fs::write(&file, &body).unwrap();
     let result = Command::new("ffmpeg")
         .args(["-nostdin", "-v", "error", "-xerror", "-i"])
