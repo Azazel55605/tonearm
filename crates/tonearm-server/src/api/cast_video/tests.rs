@@ -495,6 +495,12 @@ async fn continuous_upnp_stream(delivery: Delivery) {
         .unwrap();
     let response = dlna::response(&stream, delivery, &req).unwrap();
     assert_eq!(response.status(), 416);
+    if delivery.mp4() {
+        // Some players need the header to describe the audio: AAC-LC, 48 kHz,
+        // stereo. FFmpeg would also read it from the packets.
+        let config = [0x05, 0x80, 0x80, 0x80, 0x02, 0x11, 0x90];
+        assert!(body[..4096].windows(7).any(|w| w == config));
+    }
     let file = dir.path().join(delivery.file());
     std::fs::write(&file, &body).unwrap();
     let result = Command::new("ffmpeg")

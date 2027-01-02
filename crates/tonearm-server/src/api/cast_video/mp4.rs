@@ -134,7 +134,11 @@ pub(super) async fn remux(ts: &[u8], hevc: bool) -> io::Result<(Vec<u8>, Vec<u8>
         .args(["-nostdin", "-v", "error", "-f", "mpegts", "-i", "pipe:0"])
         .args(["-map", "0:v", "-map", "0:a", "-c", "copy"])
         .args(["-bsf:a", "aac_adtstoasc", "-movflags"])
-        .arg("frag_keyframe+empty_moov+default_base_moof");
+        // Without delay_moov the header is written before the first audio
+        // packet and lacks the AAC configuration. Players then stay silent.
+        .arg("frag_keyframe+empty_moov+default_base_moof+delay_moov")
+        // The header serves every segment, so it can't hold one's offsets.
+        .args(["-use_editlist", "0"]);
     if hevc {
         cmd.args(["-tag:v", "hvc1"]);
     }
